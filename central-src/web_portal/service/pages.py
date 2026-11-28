@@ -137,7 +137,7 @@ def link_page(csrf, last, can_start, enabled, note=""):
     refresh = ""
     if last:
         stt = last.get("status")
-        refresh = "<meta http-equiv=\"refresh\" content=\"4\">" if stt in ("pending", "processing") else ""
+        refresh = "<meta http-equiv=\"refresh\" content=\"3\">" if stt in ("pending", "processing") else ""
         body += "<p>آخر محاولة: <span class=\"t\">%s</span></p>" % esc(LINK_STATUS.get(stt, stt))
         if last.get("message"): body += "<p class=\"%s\">%s</p>" % ("o" if stt == "done" else "m", esc(last.get("message")))
         res = last.get("result") or {}
@@ -211,7 +211,7 @@ def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None):
     body = (nav + hero + (("<div class=\"c\">%s</div>" % msg("e", note)) if note else "") + hint + lcard + radios + "<div class=\"tiles\">" + tiles + "</div>" + panels +
             "<p class=\"foot\">هذي نسخة تجريبية للعرض فقط. رفع الحملات وربط الحسابات يجي بالمراحل الجاية.</p>")
     out = page("لوحة التحكم", body + assistant_widget(csrf, chat))
-    return out.replace("<title>", "<meta http-equiv=\"refresh\" content=\"4\">" + "<title>", 1) if chat and chat.get("pending") else out
+    return out.replace("<title>", "<meta http-equiv=\"refresh\" content=\"3\">" + "<title>", 1) if chat and chat.get("pending") else out
 
 
 # ---------- صفحة الحساب + رفع حملة تيك توك ----------
@@ -263,7 +263,7 @@ def account_page(csrf, who, acct, enabled, recent, note="", v=None, opts=None, c
                 "<button>مراجعة الحملة</button></form></div>" % (msg("e", note), radios, esc(csrf), esc(acct.get("external_id")), seg, g("codes"), g("budget"), curseg, g("days", "1"), g("name"), g("whatsapp"), ages("age_min"), ages("age_max"), gseg, cseg, asel, g("url")))
     body = head + form + "<div class=\"c\"><h2>آخر رفعات الموقع على هذا الحساب</h2>%s</div>" % _recent_rows(recent)
     out = page("حساب تيك توك", body + assistant_widget(csrf, chat))
-    return out.replace("<title>", "<meta http-equiv=\"refresh\" content=\"4\">" + "<title>", 1) if chat and chat.get("pending") else out
+    return out.replace("<title>", "<meta http-equiv=\"refresh\" content=\"3\">" + "<title>", 1) if chat and chat.get("pending") else out
 
 
 def preview_page(csrf, acct, plan, action_id, token):

@@ -7,7 +7,7 @@ from service import launch as L
 
 AR = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
 DAYS_W = {"واحد": 1, "يوم": 1, "يومين": 2, "يومان": 2, "ثلاثه": 3, "ثلاث": 3, "اربعه": 4, "اربع": 4, "خمسه": 5, "خمس": 5, "سته": 6, "ست": 6, "سبعه": 7, "سبع": 7, "اسبوع": 7, "عشره": 10, "عشر": 10}
-OBJ_W = (("whatsapp", r"واتس|whats|محادث|رسائل|رسايل|مراسل"), ("traffic", r"زيار|ترافيك|traffic|نقرات|كليك"), ("leads", r"عملاء محتمل|ليد|lead|تسجيل"), ("sales", r"مبيع|بيع|sales|شراء"),
+OBJ_W = (("whatsapp", r"واتس|whats|محادث|رسائل|رسايل|مراسل"), ("traffic", r"زيار|ترافيك|traffic|نقرات|كليك"), ("leads", r"عميل محتمل|عملاء محتمل|ليد|lead|تسجيل"), ("sales", r"مبيع|بيع|sales|شراء"),
          ("awareness", r"وعي|وصول|انتشار|reach|awareness"), ("engagement", r"تفاعل|لايك|engagement"))
 FB_WORDS = r"فيس ?بوك|facebook|انستغرام|انستا|instagram|ميتا|\bfb\b|\bmeta\b"
 TT_WORDS = r"تيك ?توك|tiktok"

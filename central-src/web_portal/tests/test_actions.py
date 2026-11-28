@@ -122,7 +122,7 @@ class CDeps:
 
 class TC(unittest.TestCase):
     def run1(self, text, **k):
-        d = CDeps(text, **k); out = []; self.assertTrue(wa.process_chat(d, out.append)); return d
+        d = CDeps(text, **k); out = []; self.assertTrue(wa.process_chat(d, out.append, spawn=lambda fn: fn())); return d
 
     def test_01_nothing_pending(self):
         class D(CDeps):
@@ -196,6 +196,16 @@ https://fb.watch/L9MP0g4T2x/?
         self.assertEqual(pr["spark_codes"], ["#" + code]); self.assertEqual(pr["campaign_name"], "سديم"); self.assertEqual((pr["budget"], pr["days"]), (9000, 1))
         for tok in ("act_1143673748321865", "7593807340588253185", "1234567890123456"): self.assertEqual(wa.assistant.extract("ارفع حملة " + tok, ACCTS + [FBACC], {}).get("codes"), None, tok)
         self.assertEqual(wa.assistant.extract("سميها حملة الصيف الكبرى", ACCTS, {}).get("name"), "حملة الصيف الكبرى")
+
+    def test_12_pause_runs_in_its_own_thread_so_chat_is_not_blocked(self):
+        d = CDeps("طفي حملة زوز بحساب poost"); queued = []; out = []
+        self.assertTrue(wa.process_chat(d, out.append, spawn=queued.append)); self.assertEqual((len(d.replies), d.jobs), (1, [])); self.assertIn("أدور على الحملة", d.replies[0]["body"]); self.assertEqual(len(queued), 1)   # الرد الأول فوري والإيقاف مؤجّل
+        queued[0](); self.assertEqual(len(d.jobs), 1); self.assertEqual(len(d.replies), 2); self.assertIn("أنا طفيت", d.replies[1]["body"])
+
+    def test_13_owners_leads_message_with_arabic_digits(self):
+        code = "#tRaCmkg7cMPgFr+FEaS1cttNYoGT3ru1Z7XEIRJ4YRvI4RLCiJ7VP9c0AZUSFMM="
+        d = self.run1("ارفع حمله يدويه عميل محتمل\n07868800195\n\nيوم واحد\nميزانيه ٩ الف\nسميها سديم\n\n" + code + "\n\nبحساب boostpro13"); (c,) = d.created; pr = json.loads(c["params"])
+        self.assertEqual((pr["objective"], pr["budget"], pr["days"], pr["campaign_name"], pr["spark_codes"]), ("leads", 9000, 1, "سديم", [code])); self.assertNotIn("whatsapp_number", pr)
 
     def test_08_broker_op_allowlist_and_bad_ids(self):
         with self.assertRaises(RuntimeError): wa.Deps().broker({"op": "tiktok.set_campaign_status", "platform": "tiktok"})

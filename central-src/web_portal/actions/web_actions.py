@@ -5,7 +5,7 @@
 نفس المصادقة (HMAC n8n-runtime داخل صورة Broker، ما يطلع المفتاح لأي حاوية ثانية) ونفس فحوصات Broker (قفل العراق، السقوف، idempotency).
 أمان إضافي: فحص ثاني للمعاملات قبل الإرسال (service/launch.py)، العميل لازم READY وميزة web_launch شغالة وقت التنفيذ، مفتاح idempotency ثابت
 لكل إجراء، وما في إعادة محاولة تلقائية أبداً (لو انقطع التنفيذ نخبرك تتأكد من تيك توك بدل ما نرفع مرتين). النتيجة صادقة: تمت ≠ تصرف."""
-import hashlib, json, os, re, secrets, subprocess, sys, time
+import hashlib, json, os, re, secrets, subprocess, sys, threading, time
 
 ROOT = os.environ.get("WEB_ACTIONS_ROOT", "/opt/central")
 sys.path.insert(0, os.path.join(ROOT, "web_portal"))
@@ -176,7 +176,10 @@ def format_pause(resp, name):
     return (t or "ما صار أي إيقاف للحملة «%s»." % nm) + note
 
 
-def process_chat(deps, out=print):
+def _spawn(fn): threading.Thread(target=fn, daemon=True).start()
+
+
+def process_chat(deps, out=print, spawn=_spawn):
     """يعالج رسالة محادثة واحدة. يرجع True لو لقى شي."""
     deps.psql(CHAT_SWEEP_SQL)
     row = deps.psql(CHAT_CLAIM_SQL)
@@ -208,11 +211,14 @@ def process_chat(deps, out=print):
     if r.get("pause"):
         pz = r["pause"]; idem = "wc-" + secrets.token_hex(15)
         reply(r["reply"], None, None)
-        try: resp = deps.broker({"ctx": scrub_ctx(deps, tid), "host": HOST, "acct": "", "params": {"name": pz["name"], "accounts": pz["accounts"]}, "idem": idem, "platform": "tiktok", "op": "tiktok.pause_by_name"})
-        except subprocess.TimeoutExpired: resp = {"ok": False, "error": {"message": "انتهت مهلة الانتظار"}}
-        except Exception as e: resp = {"ok": False, "error": {"message": "تعذّر الاتصال بـBroker: " + scrub(e, 80)}}
-        try: deps.psql(CHAT_REPLY_SQL, {"u": uid, "t": tid, "mid": "0", "st": "done", "body": format_pause(resp, pz["name"])[:2900], "payload": "", "state": ""})
-        except Exception as e: out("pause reply write failed: %s" % scrub(e, 160))
+
+        def do_pause():      # بخيط مستقل: فحص عشرات الحسابات يأخذ وقت وما لازم يوقّف الرد على بقية الرسائل
+            try: resp = deps.broker({"ctx": scrub_ctx(deps, tid), "host": HOST, "acct": "", "params": {"name": pz["name"], "accounts": pz["accounts"]}, "idem": idem, "platform": "tiktok", "op": "tiktok.pause_by_name"})
+            except subprocess.TimeoutExpired: resp = {"ok": False, "error": {"message": "انتهت مهلة الانتظار"}}
+            except Exception as e: resp = {"ok": False, "error": {"message": "تعذّر الاتصال بـBroker: " + scrub(e, 80)}}
+            try: deps.psql(CHAT_REPLY_SQL, {"u": uid, "t": tid, "mid": "0", "st": "done", "body": format_pause(resp, pz["name"])[:2900], "payload": "", "state": ""})
+            except Exception as e: out("pause reply write failed: %s" % scrub(e, 160))
+        spawn(do_pause)
         return True
     reply(r.get("reply") or assistant.HELP, None, r.get("state") or None); return True
 
@@ -225,11 +231,15 @@ def scrub_ctx(deps, tid):
 
 
 def main():
-    deps = Deps(); print("web-actions started", flush=True)
-    while True:
-        try: busy = process_one(deps, lambda m: print(m, flush=True)); busy = process_chat(deps, lambda m: print(m, flush=True)) or busy
-        except Exception as e: print("loop error: %s" % scrub(e, 200), flush=True); busy = False
-        time.sleep(0.5 if busy else 3)
+    deps = Deps(); print("web-actions started", flush=True); say = lambda m: print(m, flush=True)
+
+    def loop(step, name):
+        while True:
+            try: busy = step(deps, say)
+            except Exception as e: print("%s loop error: %s" % (name, scrub(e, 200)), flush=True); busy = False
+            time.sleep(0.5 if busy else 1.5)
+    threading.Thread(target=loop, args=(process_chat, "chat"), daemon=True).start()      # المحادثة بخيطها: ما تنتظر رفعة طويلة
+    loop(process_one, "actions")
 
 
 if __name__ == "__main__":
