@@ -145,7 +145,7 @@ def _merge(state, got):
     return f
 
 
-MISSING_Q = (("objective", "هدف الحملة: محادثات واتساب / زيارات / عملاء محتملين / مبيعات؟"), ("codes", "كود Spark (الصقه، كل كود بسطر)"), ("budget", "الميزانية الإجمالية (مثل 25000 دينار أو 20 دولار)"), ("days", "كم يوم؟"))
+MISSING_Q = (("objective", "هدف الحملة: محادثات واتساب / زيارات / عملاء محتملين / مبيعات؟"), ("codes", "كود Spark (الصقه، كل كود بسطر)"), ("budget", "الميزانية الإجمالية (مثل 25000 دينار أو 20 دولار)"), ("days", "كم يوم؟ اكتب مثل «يوم واحد» أو «3 ايام»"))
 
 
 def handle(text, accounts, opts, state):
@@ -206,7 +206,7 @@ def handle(text, accounts, opts, state):
         if form.get("days"): have.append("%s يوم" % form["days"])
         if form.get("codes"): have.append("%d كود Spark" % len(form["codes"]))
         if form.get("post"): have.append("رابط المنشور")
-        return {"state": new_state, "reply": (note + "\n" if note else "") + "فهمت: " + "، ".join(have) + ".\nناقصني:\n" + "\n".join("• " + q for q in missing) + "\n(أو اكتب «إلغاء»)"}
+        return {"state": new_state, "reply": (note + "\n" if note else "") + "✅ استلمت وحفظت: " + "، ".join(have) + ".\n" + ("ناقصني شي واحد بس:\n" if len(missing) == 1 else "ناقصني:\n") + "\n".join("• " + q for q in missing) + "\n↩️ جاوبني على الناقص فقط، لا تعيد إرسال الباقي. (أو اكتب «إلغاء»)"}
     amt = ("%d" % form["budget"]) if float(form["budget"]) == int(form["budget"]) else ("%.2f" % form["budget"])
     f = {"objective": obj, "budget": amt, "currency": form["currency"], "days": form["days"], "name": form.get("name", ""), "whatsapp": form.get("whatsapp", ""), "url": form.get("url", ""),
          "age_min": form.get("age_min", ""), "age_max": form.get("age_max", ""), "gender": form.get("gender", "all"), "countries": form.get("countries", [])}
