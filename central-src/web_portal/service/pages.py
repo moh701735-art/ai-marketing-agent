@@ -198,6 +198,7 @@ def dashboard_page(csrf, who, accounts, campaigns, note=""):
 
 # ---------- صفحة الحساب + رفع حملة تيك توك ----------
 OBJ_OPTS = (("whatsapp", "محادثات واتساب"), ("traffic", "زيارات للموقع"), ("leads", "عملاء محتملين"), ("sales", "مبيعات"))
+COUNTRY_NAMES = {"IQ": "العراق", "SA": "السعودية", "KW": "الكويت", "AE": "الإمارات", "QA": "قطر", "BH": "البحرين", "OM": "عُمان", "JO": "الأردن", "EG": "مصر", "SY": "سوريا", "LB": "لبنان", "YE": "اليمن", "TR": "تركيا", "IR": "إيران", "PS": "فلسطين", "LY": "ليبيا", "TN": "تونس", "DZ": "الجزائر", "MA": "المغرب", "SD": "السودان"}
 ACT_STAT = {"draft": "مسودة", "confirmed": "بالانتظار", "processing": "جاري التنفيذ", "done": "تمت", "failed": "فشلت", "expired": "انتهت"}
 
 
@@ -208,8 +209,8 @@ def _recent_rows(recent):
         "ok" if r.get("status") == "done" else "off" if r.get("status") == "failed" else "", esc(ACT_STAT.get(r.get("status"), r.get("status")))) for i, r in enumerate(recent))
 
 
-def account_page(csrf, who, acct, enabled, recent, note="", v=None):
-    v = v or {}
+def account_page(csrf, who, acct, enabled, recent, note="", v=None, opts=None):
+    v = v or {}; opts = opts or {"countries": ["IQ"], "audiences": []}
     g = lambda k, d="": esc(v.get(k, d))
     sel = v.get("objective") or "whatsapp"
     head = ("<div class=\"c top\"><div class=\"who\">%s<div><b>%s</b><div class=\"m\" dir=\"ltr\">%s</div></div></div><div><span class=\"chip\">%s</span> <a href=\"/\">‹ رجوع</a></div></div>" % (
@@ -222,15 +223,26 @@ def account_page(csrf, who, acct, enabled, recent, note="", v=None):
         cur = v.get("currency") or ("IQD" if acct.get("currency") == "IQD" else "USD")
         curseg = "<div class=\"seg\">%s%s</div>" % ("<input type=\"radio\" name=\"currency\" id=\"c-iqd\" value=\"IQD\"%s><label for=\"c-iqd\">دينار</label>" % (" checked" if cur == "IQD" else ""),
                                                   "<input type=\"radio\" name=\"currency\" id=\"c-usd\" value=\"USD\"%s><label for=\"c-usd\">دولار</label>" % (" checked" if cur == "USD" else ""))
+        ages = lambda name: "<select name=\"%s\"><option value=\"\">الكل</option>%s</select>" % (name, "".join("<option value=\"%d\"%s>%d</option>" % (n, " selected" if str(v.get(name, "")) == str(n) else "", n) for n in range(18, 66)))
+        gsel = v.get("gender") or "all"
+        gseg = "<div class=\"seg\">%s</div>" % "".join("<input type=\"radio\" name=\"gender\" id=\"g-%s\" value=\"%s\"%s><label for=\"g-%s\">%s</label>" % (k, k, " checked" if k == gsel else "", k, l) for k, l in (("all", "الكل"), ("male", "ذكور"), ("female", "إناث")))
+        picked = v.get("countries") or []; picked = [picked] if isinstance(picked, str) else picked
+        cseg = "<div class=\"seg\">%s</div>" % "".join("<input type=\"checkbox\" name=\"countries\" id=\"k-%s\" value=\"%s\"%s><label for=\"k-%s\">%s</label>" % (esc(c), esc(c), " checked" if c in picked else "", esc(c), esc(COUNTRY_NAMES.get(c, c))) for c in (opts.get("countries") or ["IQ"]))
+        auds = opts.get("audiences") or []
+        asel = "<select name=\"audience\"><option value=\"\">بدون اهتمامات (استهداف عام)</option>%s</select>" % "".join("<option value=\"%s\"%s>%s (%d اهتمام)</option>" % (esc(a.get("id")), " selected" if str(v.get("audience", "")) == str(a.get("id")) else "", esc(a.get("name")), len(a.get("interests") or [])) for a in auds)
         form = ("<div class=\"c\"><h2>رفع حملة جديدة</h2>%s<form method=\"post\" action=\"/launch/preview\" autocomplete=\"off\">%s<input type=\"hidden\" name=\"csrf\" value=\"%s\"><input type=\"hidden\" name=\"account\" value=\"%s\">"
                 "<label>الهدف</label>%s"
                 "<label>أكواد Spark (كود بكل سطر)</label><textarea name=\"codes\" rows=\"3\" dir=\"ltr\" required placeholder=\"AbCdEf123456\">%s</textarea>"
                 "<div class=\"two\"><div><label>الميزانية الإجمالية (أرقام فقط)</label><input name=\"budget\" inputmode=\"decimal\" required dir=\"ltr\" value=\"%s\" placeholder=\"25000\"></div><div><label>العملة</label>%s</div></div>"
                 "<div class=\"two\"><div><label>عدد الأيام (1 إلى 30)</label><input name=\"days\" inputmode=\"numeric\" required dir=\"ltr\" value=\"%s\" placeholder=\"1\"></div><div><label>اسم الحملة (اختياري)</label><input name=\"name\" maxlength=\"120\" value=\"%s\"></div></div>"
                 "<div class=\"fld only f-wa\"><label>رقم واتساب (للمحادثات)</label><input name=\"whatsapp\" inputmode=\"tel\" dir=\"ltr\" value=\"%s\" placeholder=\"0770XXXXXXX\"><div class=\"cap\">لازم يكون مربوط بحساب الإعلان بتيك توك.</div></div>"
+                "<div class=\"two\"><div><label>العمر من</label>%s</div><div><label>إلى</label>%s</div></div>"
+                "<label>الجنس</label>%s"
+                "<label>الدول (إذا ما اخترت شي: العراق)</label>%s"
+                "<label>الجمهور المحفوظ (الاهتمامات)</label>%s"
                 "<div class=\"fld only f-url\"><label>رابط الوجهة (للزيارات)</label><input name=\"url\" inputmode=\"url\" dir=\"ltr\" value=\"%s\" placeholder=\"https://...\"></div>"
-                "<p class=\"cap\">الميزانية إجمالية للحملة كلها (مو يومية). حد الموقع 300$ للرفعة. الاستهداف: العراق، العربية. راح تشوف بطاقة مراجعة قبل أي صرف.</p>"
-                "<button>مراجعة الحملة</button></form></div>" % (msg("e", note), radios, esc(csrf), esc(acct.get("external_id")), seg, g("codes"), g("budget"), curseg, g("days", "1"), g("name"), g("whatsapp"), g("url")))
+                "<p class=\"cap\">الميزانية إجمالية للحملة كلها (مو يومية). حد الموقع 300$ للرفعة. اللغة: العربية. راح تشوف بطاقة مراجعة قبل أي صرف.</p>"
+                "<button>مراجعة الحملة</button></form></div>" % (msg("e", note), radios, esc(csrf), esc(acct.get("external_id")), seg, g("codes"), g("budget"), curseg, g("days", "1"), g("name"), g("whatsapp"), ages("age_min"), ages("age_max"), gseg, cseg, asel, g("url")))
     body = head + form + "<div class=\"c\"><h2>آخر رفعات الموقع على هذا الحساب</h2>%s</div>" % _recent_rows(recent)
     return page("حساب تيك توك", body)
 

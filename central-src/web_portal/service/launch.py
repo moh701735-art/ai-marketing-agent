@@ -17,7 +17,10 @@ NUM_RE = re.compile(r"[0-9]{1,9}(\.[0-9]{1,2})?")
 URL_RE = re.compile(r"^https://[^\s<>\"'`]{4,900}$")
 AR_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
 # المفاتيح المسموح بها فقط بطلب Broker (العامل يرفض غيرها)
-ALLOWED_PARAMS = {"objective", "budget", "budget_mode", "days", "spark_codes", "campaign_name", "activate_now", "whatsapp_number", "landing_url"}
+ALLOWED_PARAMS = {"objective", "budget", "budget_mode", "days", "spark_codes", "campaign_name", "activate_now", "whatsapp_number", "landing_url",
+                  "countries", "age_min", "age_max", "gender", "interest_ids", "interest_names", "use_interests"}
+COUNTRY_AR = {"IQ": "العراق", "SA": "السعودية", "KW": "الكويت", "AE": "الإمارات", "QA": "قطر", "BH": "البحرين", "OM": "عُمان", "JO": "الأردن", "EG": "مصر", "SY": "سوريا", "LB": "لبنان", "YE": "اليمن", "TR": "تركيا", "IR": "إيران", "PS": "فلسطين", "LY": "ليبيا", "TN": "تونس", "DZ": "الجزائر", "MA": "المغرب", "SD": "السودان"}
+GENDERS = {"all": "الكل", "male": "ذكور", "female": "إناث"}
 
 
 def clean_text(v, n):
@@ -55,7 +58,22 @@ def usd_of(v, cur):
     return round(v / FX, 2) if cur == "IQD" else round(v, 2)
 
 
-def build_plan(form, acct):
+def _audience(opts, aid):
+    """يرجع (interest_ids, interest_names, اسم، عدد) من الجماهير المحفوظة للعميل (مو من الطلب)، أو None، أو ("bad",...)"""
+    for a in (opts or {}).get("audiences") or []:
+        if str(a.get("id")) == str(aid):
+            ids, names = [], []
+            for x in a.get("interests") or []:
+                if isinstance(x, (list, tuple)): i, n = x[0], (x[1] if len(x) > 1 else "")
+                elif isinstance(x, dict): i, n = x.get("id"), x.get("name")
+                else: continue
+                if i is not None and re.fullmatch(r"[0-9]{1,20}", str(i)) and str(i) not in ids: ids.append(str(i)); names.append(clean_text(n, 60))
+            if 1 <= len(ids) <= 50: return ids, [n for n in names if n][:8], clean_text(a.get("name"), 40), len(ids)
+            return "bad", None, None, None
+    return None
+
+
+def build_plan(form, acct, opts=None):
     """form: dict حقول النموذج. acct: {'id','name','currency'} حساب تيك توك للمستخدم. يرجع (plan, error) حيث plan = {params, usd, card}."""
     if not acct or not ADV_RE.fullmatch(str(acct.get("id") or "")): return None, "حساب غير صالح."
     acur = str(acct.get("currency") or "").upper()
@@ -91,6 +109,31 @@ def build_plan(form, acct):
         params["landing_url"] = u; extra = "الرابط: " + u
     elif form.get("whatsapp") or form.get("url"):
         pass   # حقول زائدة لهدف ما يستعملها: نتجاهلها (ما تروح للـBroker)
+    # ---- الاستهداف (نفس معاملات بوتات تليجرام؛ Broker يفرض قفل الدول والباقي)
+    allowed = [c for c in ((opts or {}).get("countries") or ["IQ"]) if re.fullmatch(r"[A-Z]{2}", str(c))] or ["IQ"]
+    cs = form.get("countries") or []
+    cs = [cs] if isinstance(cs, str) else list(cs)
+    cs = list(dict.fromkeys(str(c).upper() for c in cs if str(c).strip()))
+    bad = [c for c in cs if c not in allowed]
+    if bad: return None, "الدولة (%s) غير مسموحة لحسابك. المسموح: %s." % ("، ".join(bad)[:30], "، ".join(COUNTRY_AR.get(c, c) for c in allowed))
+    if cs: params["countries"] = cs
+    ages = {}
+    for k in ("age_min", "age_max"):
+        raw = str(form.get(k) or "").strip().translate(AR_DIGITS)
+        if raw:
+            if not re.fullmatch(r"[0-9]{2}", raw) or not 18 <= int(raw) <= 65: return None, "العمر لازم بين 18 و 65."
+            ages[k] = int(raw)
+    if len(ages) == 2 and ages["age_min"] > ages["age_max"]: return None, "العمر «من» لازم يكون أصغر أو يساوي «إلى»."
+    params.update(ages)
+    gender = str(form.get("gender") or "all")
+    if gender not in GENDERS: return None, "اختيار الجنس غير صالح."
+    if gender != "all": params["gender"] = gender
+    aud = None
+    if str(form.get("audience") or "").strip():
+        aud = _audience(opts, str(form.get("audience")).strip())
+        if aud is None: return None, "الجمهور المحفوظ ما انلقى (يمكن انحذف). اختار من القائمة من جديد."
+        if aud[0] == "bad": return None, "هذا الجمهور المحفوظ غير صالح للرفع (لازم من 1 إلى 50 اهتمام)."
+        params["interest_ids"], params["interest_names"], params["use_interests"] = aud[0], aud[1], True
     card = [
         ("الحساب", "%s (%s)" % (clean_text(acct.get("name"), 60) or acct["id"], acur)),
         ("الهدف", OBJECTIVES[obj]),
@@ -101,7 +144,11 @@ def build_plan(form, acct):
         ("الاسم", name),
     ]
     if extra: card.append(("التفاصيل", extra))
-    card.append(("بعد التأكيد", "تنرفع الحملة وتنفعّل مباشرة وتبدأ تصرف. الاستهداف: العراق، العربية، بدون اهتمامات."))
+    card.append(("الدول", "، ".join(COUNTRY_AR.get(c, c) for c in (params.get("countries") or ["IQ"])) + ("" if params.get("countries") else " (الافتراضي)")))
+    card.append(("العمر", (("من %s" % ages["age_min"] if "age_min" in ages else "") + (" إلى %s" % ages["age_max"] if "age_max" in ages else "")).strip() if ages else "كل الأعمار"))
+    card.append(("الجنس", GENDERS[gender]))
+    card.append(("الجمهور", ("%s (%d اهتمام)" % (aud[2], aud[3])) if aud else "بدون اهتمامات (استهداف عام)"))
+    card.append(("بعد التأكيد", "تنرفع الحملة وتنفعّل مباشرة وتبدأ تصرف. اللغة: العربية (يفرضها النظام)."))
     return {"params": params, "usd": usd, "currency": acur, "card": card}, None
 
 
@@ -126,4 +173,14 @@ def validate_params(params, usd, acct_currency):
     if not isinstance(params.get("campaign_name"), str) or not 1 <= len(params["campaign_name"]) <= 120 or CTRL.search(params["campaign_name"]): return "campaign_name"
     if params["objective"] == "whatsapp" and not re.fullmatch(r"07[3-9][0-9]{8}", str(params.get("whatsapp_number") or "")): return "whatsapp_number"
     if params["objective"] == "traffic" and not URL_RE.fullmatch(str(params.get("landing_url") or "")): return "landing_url"
+    cs = params.get("countries")
+    if cs is not None and (not isinstance(cs, list) or not 1 <= len(cs) <= 12 or any(not isinstance(c, str) or not re.fullmatch(r"[A-Z]{2}", c) for c in cs)): return "countries"
+    for k in ("age_min", "age_max"):
+        if k in params and (not isinstance(params[k], int) or isinstance(params[k], bool) or not 18 <= params[k] <= 65): return k
+    if "age_min" in params and "age_max" in params and params["age_min"] > params["age_max"]: return "age_range"
+    if "gender" in params and params["gender"] not in ("male", "female"): return "gender"
+    ids, names, ui = params.get("interest_ids"), params.get("interest_names"), params.get("use_interests")
+    if ids is not None or names is not None or ui is not None:
+        if ui is not True or not isinstance(ids, list) or not 1 <= len(ids) <= 50 or any(not isinstance(i, str) or not re.fullmatch(r"[0-9]{1,20}", i) for i in ids): return "interest_ids"
+        if names is not None and (not isinstance(names, list) or len(names) > 8 or any(not isinstance(n, str) or len(n) > 60 or CTRL.search(n) for n in names)): return "interest_names"
     return None

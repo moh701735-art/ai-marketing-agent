@@ -54,5 +54,28 @@ class T(unittest.TestCase):
         q = dict(pr); q["budget"] = 25000 * 10; self.assertTrue(L.validate_params(q, usd, "IQD"))     # ميزانية لا تطابق المبلغ المؤكد
         self.assertTrue(L.validate_params(pr, 301, "IQD")); self.assertTrue(L.validate_params(pr, usd, "EUR"))
 
+    OPTS = {"countries": ["IQ", "SA"], "audiences": [{"id": "7", "name": "جمهور 1", "interests": [[111, "ملابس"], [222, "عطور"]]}, {"id": "8", "name": "فاضي", "interests": []}]}
+
+    def test_10_targeting_params_and_card(self):
+        p, e = L.build_plan(F(countries=["IQ", "SA"], age_min="25", age_max="40", gender="female", audience="7"), IQ, self.OPTS); self.assertIsNone(e)
+        pr = p["params"]; self.assertEqual((pr["countries"], pr["age_min"], pr["age_max"], pr["gender"]), (["IQ", "SA"], 25, 40, "female")); self.assertEqual((pr["interest_ids"], pr["interest_names"], pr["use_interests"]), (["111", "222"], ["ملابس", "عطور"], True))
+        txt = " ".join(a + " " + b for a, b in p["card"]); [self.assertIn(w, txt) for w in ("العراق، السعودية", "من 25 إلى 40", "إناث", "جمهور 1 (2 اهتمام)")]
+        self.assertIsNone(L.validate_params(pr, p["usd"], "IQD"))
+        p, _ = L.build_plan(F(), IQ, self.OPTS); self.assertEqual({k for k in p["params"]} & {"countries", "age_min", "age_max", "gender", "interest_ids", "use_interests"}, set()); self.assertIn("كل الأعمار", " ".join(b for a, b in p["card"])); self.assertIn("بدون اهتمامات", " ".join(b for a, b in p["card"]))
+
+    def test_11_targeting_rejections(self):
+        for bad in (dict(countries=["KW"]), dict(countries="IR"), dict(age_min="17"), dict(age_max="70"), dict(age_min="40", age_max="30"), dict(age_min="2x"), dict(gender="x"), dict(audience="999"), dict(audience="8")):
+            p, e = L.build_plan(F(**bad), IQ, self.OPTS); self.assertIsNone(p, bad); self.assertTrue(e, bad)
+        p, e = L.build_plan(F(countries=["KW"]), IQ); self.assertIsNone(p)                        # بدون خيارات = العراق فقط
+        p, e = L.build_plan(F(countries=["iq", "IQ"]), IQ); self.assertIsNone(e); self.assertEqual(p["params"]["countries"], ["IQ"])
+        p, e = L.build_plan(F(audience="7"), IQ); self.assertIsNone(p)                            # الجمهور لازم يجي من خيارات العميل مو من الطلب
+
+    def test_12_validate_params_targeting(self):
+        p, _ = L.build_plan(F(countries=["IQ"], age_min="20", age_max="30", gender="male", audience="7"), IQ, self.OPTS); pr, usd = p["params"], p["usd"]
+        for k, v in (("countries", []), ("countries", ["iraq"]), ("age_min", 10), ("age_max", True), ("gender", "all"), ("interest_ids", ["a"]), ("interest_ids", []), ("use_interests", False), ("interest_names", ["x"] * 9)):
+            q = dict(pr); q[k] = v; self.assertTrue(L.validate_params(q, usd, "IQD"), k)
+        q = dict(pr); q["age_min"], q["age_max"] = 50, 30; self.assertTrue(L.validate_params(q, usd, "IQD"))
+        q = dict(pr); del q["use_interests"]; self.assertTrue(L.validate_params(q, usd, "IQD"))
+
 
 if __name__ == "__main__": unittest.main()

@@ -49,4 +49,4 @@ class Store:
     def action_confirm(self, uid, aid, chash): return self._js(self._one("SELECT web.action_confirm(%s::uuid, %s::uuid, %s)", (uid, aid, chash)))
     def action_get(self, uid, aid): return self._js(self._one("SELECT web.action_get(%s::uuid, %s::uuid)", (uid, aid)))
     def actions_recent(self, uid, acct, n=8): return self._js(self._one("SELECT web.actions_recent(%s::uuid, %s, %s)", (uid, acct, n))) or []
-
+    def targeting_options(self, uid): return self._js(self._one("SELECT web.targeting_options(%s::uuid)", (uid,))) or {"countries": ["IQ"], "audiences": []}

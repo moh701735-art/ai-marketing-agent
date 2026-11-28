@@ -95,13 +95,29 @@ LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, web AS $$
     FROM web.actions a JOIN web.users u ON u.user_id = a.user_id AND u.status = 'active'
     WHERE a.user_id = p_user AND (p_account IS NULL OR a.ad_account = p_account) AND a.status <> 'draft' ORDER BY a.created_at DESC LIMIT least(greatest(p_n, 1), 30)) s $$;
 
+-- خيارات الاستهداف لعميل المستخدم: الدول المسموحة (api.tenant_countries، الافتراضي IQ) والجماهير المحفوظة (smart_audience.saved_list). أي فشل = الافتراضي.
+CREATE OR REPLACE FUNCTION web.targeting_options(p_user uuid) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, private, web AS $$
+DECLARE v_ctx text; v_c jsonb := '["IQ"]'::jsonb; v_a jsonb := '[]'::jsonb;
+BEGIN
+  v_ctx := web.user_ctx(p_user); IF v_ctx IS NULL THEN RETURN NULL; END IF;
+  BEGIN
+    EXECUTE 'SELECT coalesce(jsonb_agg(c), ''["IQ"]''::jsonb) FROM unnest(api.tenant_countries($1)) c WHERE c ~ ''^[A-Z]{2}$''' INTO v_c USING v_ctx;
+  EXCEPTION WHEN OTHERS THEN v_c := '["IQ"]'::jsonb; END;
+  BEGIN
+    EXECUTE 'SELECT coalesce(jsonb_agg(jsonb_build_object(''id'', v.id, ''name'', v.name, ''interests'', v.interests)), ''[]''::jsonb) FROM smart_audience.saved_list($1) v' INTO v_a USING v_ctx;
+  EXCEPTION WHEN OTHERS THEN v_a := '[]'::jsonb; END;
+  RETURN jsonb_build_object('countries', v_c, 'audiences', v_a);
+END $$;
+
 ALTER FUNCTION web.user_ctx(uuid) OWNER TO app_owner;
 ALTER FUNCTION web.launch_enabled(uuid) OWNER TO app_owner;
+ALTER FUNCTION web.targeting_options(uuid) OWNER TO app_owner;
 ALTER FUNCTION web.action_create(uuid, text, text, jsonb, jsonb, numeric, text, text, text) OWNER TO app_owner;
 ALTER FUNCTION web.action_confirm(uuid, uuid, text) OWNER TO app_owner;
 ALTER FUNCTION web.action_get(uuid, uuid) OWNER TO app_owner;
 ALTER FUNCTION web.actions_recent(uuid, text, int) OWNER TO app_owner;
-REVOKE ALL ON FUNCTION web.user_ctx(uuid), web.launch_enabled(uuid), web.action_create(uuid, text, text, jsonb, jsonb, numeric, text, text, text), web.action_confirm(uuid, uuid, text), web.action_get(uuid, uuid), web.actions_recent(uuid, text, int) FROM PUBLIC;
+REVOKE ALL ON FUNCTION web.user_ctx(uuid), web.launch_enabled(uuid), web.targeting_options(uuid), web.action_create(uuid, text, text, jsonb, jsonb, numeric, text, text, text), web.action_confirm(uuid, uuid, text), web.action_get(uuid, uuid), web.actions_recent(uuid, text, int) FROM PUBLIC;
 RESET ROLE;
-GRANT EXECUTE ON FUNCTION web.launch_enabled(uuid), web.action_create(uuid, text, text, jsonb, jsonb, numeric, text, text, text), web.action_confirm(uuid, uuid, text), web.action_get(uuid, uuid), web.actions_recent(uuid, text, int) TO web_rt;
+GRANT EXECUTE ON FUNCTION web.launch_enabled(uuid), web.targeting_options(uuid), web.action_create(uuid, text, text, jsonb, jsonb, numeric, text, text, text), web.action_confirm(uuid, uuid, text), web.action_get(uuid, uuid), web.actions_recent(uuid, text, int) TO web_rt;
 -- web.user_ctx داخلي فقط (ما يُمنح لـweb_rt). العامل (ops/web-actions.py) يشتغل بصلاحية postgres عبر docker exec مثل عامل الربط.

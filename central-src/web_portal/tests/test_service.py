@@ -39,6 +39,9 @@ class FakeStore:
         self.begun = (uid, code); self.last = {"status": "pending", "message": None, "result": None}
     def link_status(self, uid): return getattr(self, "last", None)
     def launch_enabled(self, uid): self._chk(); return bool(getattr(self, "launch_on", False))
+    def targeting_options(self, uid):
+        if getattr(self, "opts_down", False): raise RuntimeError("opts down")
+        return getattr(self, "opts", {"countries": ["IQ"], "audiences": []})
     def action_create(self, uid, acct, params, card, usd, cur, idem, chash):
         self._chk(); self.actions = getattr(self, "actions", {})
         if getattr(self, "act_err", None): raise RuntimeError(self.act_err)
@@ -255,6 +258,16 @@ class T(unittest.TestCase):
         a["status"] = "done"; a["result"] = {"campaign_id": "1883", "adgroup_id": "2", "ad_id": "3", "status": "ENABLE", "evil": "<script>"}; s, b, _ = self.cl.req("GET", "/action/" + aid)
         self.assertIn("1883", b); self.assertIn("&lt;script&gt;", b); self.assertNotIn("<script>", b); self.assertNotIn('http-equiv="refresh"', b); self.assertIn("مو ضمان", b)
         a["status"] = "failed"; a["message"] = "<b>رفض تيك توك</b>"; s, b, _ = self.cl.req("GET", "/action/" + aid); self.assertIn("فشلت", b); self.assertIn("&lt;b&gt;رفض", b)
+
+    def test_11f_targeting_form_options_and_server_side_validation(self):
+        tok = self.launch_ready(); self.st.opts = {"countries": ["IQ", "SA"], "audiences": [{"id": "7", "name": "جمهور <1>", "interests": [[111, "a"], [222, "b"]]}]}
+        s, b, _ = self.cl.req("GET", "/account/tiktok/7593807340588253185"); self.assertEqual(b.count('name="countries"'), 2); self.assertIn("جمهور &lt;1&gt; (2 اهتمام)", b); self.assertIn('name="age_min"', b); self.assertIn('name="gender"', b)
+        tg = urllib.parse.urlencode([(k, v) for k, v in {**self.FORM, "csrf": tok, "age_min": "25", "age_max": "40", "gender": "male", "audience": "7"}.items()] + [("countries", "IQ"), ("countries", "SA")])
+        s, b, _ = self.cl.req("POST", "/launch/preview", None, {"Content-Type": "application/x-www-form-urlencoded"}) if False else (None, None, None)
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10); c.request("POST", "/launch/preview", tg, {"Content-Type": "application/x-www-form-urlencoded", "Cookie": "; ".join("%s=%s" % kv for kv in self.cl.jar.items())}); r = c.getresponse(); b = r.read().decode(); self.assertEqual(r.status, 200, b[:300])
+        (aid, a), = self.st.actions.items(); pr = a["params"]; self.assertEqual((pr["countries"], pr["age_min"], pr["gender"], pr["interest_ids"]), (["IQ", "SA"], 25, "male", ["111", "222"])); self.assertIn("جمهور &lt;1&gt;", b)
+        self.st.actions.clear(); tg2 = urllib.parse.urlencode([(k, v) for k, v in {**self.FORM, "csrf": tok}.items()] + [("countries", "KW")]); c.request("POST", "/launch/preview", tg2, {"Content-Type": "application/x-www-form-urlencoded", "Cookie": "; ".join("%s=%s" % kv for kv in self.cl.jar.items())}); r = c.getresponse(); r.read(); self.assertEqual(r.status, 400); self.assertEqual(self.st.actions, {})
+        self.st.opts_down = True; s, b, _ = self.cl.req("GET", "/account/tiktok/7593807340588253185"); self.assertEqual(s, 200); self.assertEqual(b.count('name="countries"'), 1)     # فشل الخيارات = العراق فقط، الصفحة تشتغل
 
     def test_11e_actions_are_per_user_and_errors_mapped(self):
         tok = self.launch_ready(); self.cl.req("POST", "/launch/preview", {**self.FORM, "csrf": tok}); (aid, a), = self.st.actions.items()

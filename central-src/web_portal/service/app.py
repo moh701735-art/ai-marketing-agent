@@ -63,7 +63,9 @@ def make_handler(store, cookie_secure=True, cfg=None):
             except ValueError: return None
             if n < 0 or n > MAX_BODY: return None
             raw = self.rfile.read(n).decode("utf-8", "replace")
-            return {k: v[0] for k, v in urllib.parse.parse_qs(raw, keep_blank_values=True, max_num_fields=16).items()}
+            q = urllib.parse.parse_qs(raw, keep_blank_values=True, max_num_fields=40)
+            d = {k: v[0] for k, v in q.items()}; d["countries"] = q.get("countries", [])      # الدول متعددة القيم (خانات اختيار)
+            return d
 
         def session(self):
             sid = self.cookies().get("sid")
@@ -194,6 +196,12 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 if a.get("platform") == "tiktok" and str(a.get("external_id")) == acct_id and a.get("enabled"): return a
             return None
 
+        def opts_of(self, uid):
+            try: o = store.targeting_options(uid)
+            except Exception as e:
+                log("targeting_options_error %s" % type(e).__name__); o = None
+            return o if isinstance(o, dict) else {"countries": ["IQ"], "audiences": []}
+
         def web_pages(self, path):
             who = self.session()
             if not who: return self.send(302, "", location="/login")
@@ -206,7 +214,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                     enabled = store.launch_enabled(uid); recent = store.actions_recent(uid, m.group(1), 8) if enabled else []
                 except Exception as e:
                     log("account_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
-                csrf, ck = self.csrf_cookie(); return self.send(200, pages.account_page(csrf, who, acct, enabled, recent), cookies=ck)
+                csrf, ck = self.csrf_cookie(); return self.send(200, pages.account_page(csrf, who, acct, enabled, recent, "", None, self.opts_of(uid) if enabled else None), cookies=ck)
             m = re.fullmatch(r"/action/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", path)
             if m:
                 try: a = store.action_get(uid, m.group(1))
@@ -226,9 +234,10 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 if not acct: return self.send(404, pages.message_page("غير موجود", "هذا الحساب مو من حساباتك."))
                 if not store.launch_enabled(uid): return self.send(403, pages.message_page("غير مفعّل", "الرفع من الموقع غير مفعّل لحسابك بعد."))
             except Exception as e: return self.act_error(e)
-            plan, err = launch.build_plan(f, {"id": acct_id, "name": acct.get("name"), "currency": acct.get("currency")})
+            opts = self.opts_of(uid)
+            plan, err = launch.build_plan(f, {"id": acct_id, "name": acct.get("name"), "currency": acct.get("currency")}, opts)
             if err:
-                csrf, ck = self.csrf_cookie(); return self.send(400, pages.account_page(csrf, who, acct, True, [], err, f), cookies=ck)
+                csrf, ck = self.csrf_cookie(); return self.send(400, pages.account_page(csrf, who, acct, True, [], err, f, opts), cookies=ck)
             token = secrets.token_hex(16); idem = "wa-" + secrets.token_hex(15)
             try: r = store.action_create(uid, acct_id, plan["params"], plan["card"], plan["usd"], plan["currency"], idem, sec.token_hash(token))
             except Exception as e: return self.act_error(e)

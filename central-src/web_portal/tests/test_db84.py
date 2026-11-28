@@ -108,6 +108,17 @@ class T84(B.WebDB):
         self.confirm(a); r = json.loads(self.sql("SELECT web.actions_recent('%s'::uuid,'1111111',10)" % self.ua, "web_rt")); self.assertEqual([x["status"] for x in r], ["confirmed"]); self.assertEqual(r[0]["name"], "t")
         self.assertEqual(json.loads(self.sql("SELECT web.actions_recent('%s'::uuid,'9999999',10)" % self.ua, "web_rt")), [])
 
+    def test_21b_targeting_options_fallback_and_real_functions(self):
+        self.assertEqual(json.loads(self.sql("SELECT web.targeting_options('%s'::uuid)" % self.ua, "web_rt")), {"countries": ["IQ"], "audiences": []})        # الدوال الحية غير موجودة: الافتراضي
+        self.sql("CREATE SCHEMA IF NOT EXISTS smart_audience; CREATE OR REPLACE FUNCTION smart_audience.saved_list(p_ctx text) RETURNS TABLE (id bigint, name text, interests jsonb) LANGUAGE sql AS $f$ SELECT 7::bigint, 'جمهور 1'::text, '[[111,\"a\"]]'::jsonb $f$;"
+                 "CREATE OR REPLACE FUNCTION api.tenant_countries(p_ctx text) RETURNS text[] LANGUAGE sql AS $f$ SELECT ARRAY['IQ','SA','bad','KW'] $f$;"
+                 "ALTER FUNCTION smart_audience.saved_list(text) OWNER TO app_owner; GRANT USAGE ON SCHEMA smart_audience TO app_owner; ALTER FUNCTION api.tenant_countries(text) OWNER TO app_owner;")      # مثل الحي: دوال app_owner
+        try:
+            o = json.loads(self.sql("SELECT web.targeting_options('%s'::uuid)" % self.ua, "web_rt")); self.assertEqual(o["countries"], ["IQ", "SA", "KW"]); self.assertEqual(o["audiences"][0]["name"], "جمهور 1"); self.assertEqual(o["audiences"][0]["interests"], [[111, "a"]])
+            self.sql("UPDATE web.users SET status = 'disabled' WHERE user_id = '%s'" % self.ua); self.assertEqual(self.sql("SELECT web.targeting_options('%s'::uuid)" % self.ua, "web_rt"), "")
+        finally:
+            self.sql("UPDATE web.users SET status = 'active' WHERE user_id = '%s'" % self.ua); self.sql("DROP FUNCTION smart_audience.saved_list(text); DROP SCHEMA smart_audience; DROP FUNCTION api.tenant_countries(text)")
+
     def test_22_idempotent_apply_changes_nothing_outside_web_and_down_cleans(self):
         self.assertEqual(self.sql(B.SNAP), self.base2); self.file("84_web_actions.sql"); self.assertEqual(self.sql(B.SNAP), self.base2)
         self.file("84_web_actions_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND p.proname LIKE 'action%'"), "0")
