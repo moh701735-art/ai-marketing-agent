@@ -137,7 +137,7 @@ class TC(unittest.TestCase):
 
     def test_04_full_request_creates_draft_with_confirm_token_and_never_launches(self):
         d = self.run1("ارفع حملة على حساب boostpro13 محادثات واتساب 07701234567 ميزانية 25000 دينار يوم واحد " + CODE); (r,) = d.replies; (c,) = d.created
-        self.assertEqual((c["acct"], c["cur"], c["u"]), (ACCTS[0]["id"], "IQD", UID)); pr = json.loads(c["params"]); self.assertEqual((pr["budget"], pr["days"], pr["objective"], pr["activate_now"], pr["whatsapp_number"]), (25000, 1, "whatsapp", True, "07701234567")); self.assertEqual(pr["spark_codes"], [CODE[1:]])
+        self.assertEqual((c["acct"], c["cur"], c["u"]), (ACCTS[0]["id"], "IQD", UID)); pr = json.loads(c["params"]); self.assertEqual((pr["budget"], pr["days"], pr["objective"], pr["activate_now"], pr["whatsapp_number"]), (25000, 1, "whatsapp", True, "07701234567")); self.assertEqual(pr["spark_codes"], [CODE])
         pay = json.loads(r["payload"]); self.assertEqual(pay["confirm"]["action_id"], AID); self.assertEqual(hashlib.sha256(pay["confirm"]["token"].encode()).hexdigest(), c["hash"]); self.assertRegex(c["idem"], r"^wa-[0-9a-f]{30}$"); self.assertTrue(pay["card"]); self.assertEqual(d.jobs, [])
         self.assertEqual(r["state"], "")          # الحوار يتصفّر بعد تجهيز المسودة
 
@@ -193,7 +193,7 @@ https://fb.watch/L9MP0g4T2x/?
         code = "tRaCmkg7cMPgFr+FEaS1cttNYoGT3ru1Z7XEIRJ4YRvI4RLCiJ7VP9c0AZUSFMM="
         txt = "ارفع حملة تيك توك بحساب boostpro13 واتساب 07868800195 ميزانية 9000 دينار يوم واحد act_1143673748321865\nسميها سديم #" + code + "\n" + code
         d = self.run1(txt, accts=ACCTS + [FBACC]); (c,) = d.created; pr = json.loads(c["params"])
-        self.assertEqual(pr["spark_codes"], [code]); self.assertEqual(pr["campaign_name"], "سديم"); self.assertEqual((pr["budget"], pr["days"]), (9000, 1))
+        self.assertEqual(pr["spark_codes"], ["#" + code]); self.assertEqual(pr["campaign_name"], "سديم"); self.assertEqual((pr["budget"], pr["days"]), (9000, 1))
         for tok in ("act_1143673748321865", "7593807340588253185", "1234567890123456"): self.assertEqual(wa.assistant.extract("ارفع حملة " + tok, ACCTS + [FBACC], {}).get("codes"), None, tok)
         self.assertEqual(wa.assistant.extract("سميها حملة الصيف الكبرى", ACCTS, {}).get("name"), "حملة الصيف الكبرى")
 

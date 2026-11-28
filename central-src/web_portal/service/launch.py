@@ -28,11 +28,11 @@ def clean_text(v, n):
 
 
 def split_codes(raw):
-    """يقسّم حسب الأسطر/المسافات/الفواصل (مو حسب نوع الحرف: الكود الحقيقي فيه + / = ولازم ما ينكسر). يشيل # من أول الكود مثل بوتات تليجرام."""
+    """يقسّم حسب الأسطر/المسافات/الفواصل (مو حسب نوع الحرف: الكود الحقيقي فيه + / = ولازم ما ينكسر). ما يعدّل الكود أبداً (علامة # الأولى تبقى)."""
     out = []
     for tok in re.split(r"[\s,;،]+", str(raw or "")):
-        tok = tok.strip().lstrip("#")
-        if tok and tok not in out: out.append(tok)
+        tok = tok.strip()                     # بدون أي تعديل: كود Spark يبدأ بـ# وCODE_RE الحي يسمح بيه، فنرسله مثل ما انلصق
+        if tok and tok.lstrip("#") not in [x.lstrip("#") for x in out]: out.append(tok)      # نفس الكود بـ# وبدونها = كود واحد
     return out
 
 

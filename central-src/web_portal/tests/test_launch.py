@@ -28,7 +28,7 @@ class T(unittest.TestCase):
     def test_04b_real_spark_codes_with_base64_chars_are_not_split(self):
         long1 = "#Kq9Z+abc/DEF=ghi12_jk-34.lmN0pQr5stu6vwXyz7Ab8Cd9Ef0Gh1Ij2Kl3Mn4Op5Qr6St7Uv8Wx9Yz=="
         long2 = "Zm9vYmFy/MTIzNDU2Nzg5MDEyMzQ1Njc4OTA+abc=="
-        p, e = L.build_plan(F(codes=long1 + "\n" + long2 + ", " + long1), IQ); self.assertIsNone(e, e); self.assertEqual(p["params"]["spark_codes"], [long1[1:], long2])   # # تنشال، التكرار ينشال، + / = تبقى
+        p, e = L.build_plan(F(codes=long1 + "\n" + long2 + ", " + long1), IQ); self.assertIsNone(e, e); self.assertEqual(p["params"]["spark_codes"], [long1, long2])   # الكود يبقى مثل ما انلصق (مع # الأولى)، التكرار ينشال، + / = تبقى
         self.assertIn("…", " ".join(b for a, b in p["card"] if a == "أكواد Spark")); self.assertNotIn(long2, " ".join(b for a, b in p["card"]))                     # البطاقة تعرض الكود مختصراً
         self.assertIsNone(L.validate_params(p["params"], p["usd"], "IQD"))
         p, e = L.build_plan(F(codes="short12 abcdefghijkl"), IQ); self.assertIsNone(p); self.assertIn("رقم 1", e)           # كود أقصر من 12
@@ -40,7 +40,7 @@ class T(unittest.TestCase):
         self.assertEqual(L.build_plan(F(days="٣"), IQ)[0]["params"]["days"], 3)
         self.assertIsNone(L.build_plan(F(codes=""), IQ)[0]); self.assertIsNone(L.build_plan(F(codes="abc"), IQ)[0])
         self.assertIsNone(L.build_plan(F(codes="\n".join("code%010d" % i for i in range(6))), IQ)[0])
-        self.assertEqual(L.parse_codes("#abcdef123456, abcdef123456 xyz-12345678 short"), ["abcdef123456", "xyz-12345678"])
+        self.assertEqual(L.parse_codes("#abcdef123456, abcdef123456 xyz-12345678 short"), ["#abcdef123456", "abcdef123456", "xyz-12345678"])
     def test_06_objective_requirements(self):
         self.assertIsNone(L.build_plan(F(whatsapp="12345"), IQ)[0]); self.assertIsNone(L.build_plan(F(whatsapp="0660000000"), IQ)[0])
         for n in ("+964 770 123 4567", "9647701234567", "٠٧٧٠١٢٣٤٥٦٧", "0770-123-4567"): self.assertEqual(L.wa_local(n), "07701234567", n)

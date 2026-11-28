@@ -86,8 +86,12 @@ def extract(text, accounts, opts):
     out = {}; raw = str(text or "")
     toks = [x for x in re.split(r"[\s,;،]+", raw) if x]
     ids = {str(a.get("id")) for a in accounts}
-    codes = [x.lstrip("#") for x in toks if _looks_like_code(x) and x.lstrip("#") not in ids]
-    if codes: out["codes"] = list(dict.fromkeys(codes))
+    codes = [x for x in toks if _looks_like_code(x) and x.lstrip("#") not in ids]       # الكود يُرسل مثل ما انلصق (مع # الأولى)
+    if codes:
+        uniq = []
+        for c in codes:
+            if c.lstrip("#") not in [u.lstrip("#") for u in uniq]: uniq.append(c)
+        out["codes"] = uniq
     for x in toks:
         wa = L.wa_local(x)
         if wa and "whatsapp" not in out: out["whatsapp"] = wa
@@ -127,7 +131,11 @@ def extract(text, accounts, opts):
 def _merge(state, got):
     f = dict(state.get("form") or {})
     for k, v in got.items():
-        if k == "codes": f["codes"] = list(dict.fromkeys((f.get("codes") or []) + v))[: L.MAX_CODES + 5]
+        if k == "codes":
+            cur = list(f.get("codes") or [])
+            for c in v:
+                if c.lstrip("#") not in [u.lstrip("#") for u in cur]: cur.append(c)
+            f["codes"] = cur[: L.MAX_CODES + 5]
         else: f[k] = v
     return f
 
