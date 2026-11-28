@@ -473,3 +473,8 @@ Ingress intercepts the legacy callback `wz:ac:act_<digits>` (Meta account) and r
 - فيسبوك: يُسجّل للتقرير الساعي فقط (verdict)، بدون إيقاف تلقائي.
 - فشل التسجيل لا يخفي نتيجة الرفع. العملاء بدون تليجرام (web-only) لسا بدون قناة تنبيه (الجرس داخل الموقع لم يُبنَ).
 - اختبار: `tests/test_db84.py::test_25` (Postgres حقيقي بدوال بنفس توقيع الحية) + `test_actions.TG` (7).
+
+## 2026-11-28 web portal v24b — إصلاح IndexError بالموظف الذكي
+- السبب (من `journalctl -u web-actions`: «assistant error IndexError» ×4): `assistant._budget` — البديل الثالث للـregex («25 الف» بدون كلمة ميزانية/عملة) فيه مجموعتين فقط وكود يقرأ `group(3)` → `no such group` → الرسالة تفشل كلها. أي رسالة رفع بميزانية «N الف» بلا كلمة «ميزانية» كانت تفشل.
+- الإصلاح: مجموعة ثالثة فاضية `()`؛ اختبار انحدار `BudgetWords`.
+- فحص `llm.chat` بالـBroker: يقبل `{text: 1..800}` فقط (service.py:1978) ونظام ثابت `CHAT_SYSTEM` وبدون تاريخ → للموظف الذكي الحقيقي (تاريخ + سياق) نحتاج إما حشر السياق داخل 800 حرف أو op جديد `llm.assist` (قرار موافقة).

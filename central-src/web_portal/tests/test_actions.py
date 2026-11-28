@@ -84,6 +84,15 @@ FB = {"id": "act_1143673748321865", "name": "محمد جديد 1", "currency": "
 MP, _ = L.build_meta_plan({"objective": "whatsapp", "post": "https://fb.watch/L9MP0g4T2x/", "budget": "10", "currency": "USD", "days": "1", "name": "ترويج", "whatsapp": "07811317191"}, FB)
 
 
+class BudgetWords(unittest.TestCase):
+    def test_bare_thousand_words_do_not_crash(self):
+        """«25 الف» بدون كلمة ميزانية كان يرمي IndexError (no such group) ويفشّل رسالة الرفع كلها."""
+        for s, want in (("25 الف", (25000.0, "IQD", False)), ("25الف", (25000.0, "IQD", False)), ("20 الف", (20000.0, "IQD", False)), ("10 دولار", (10.0, "USD", False)), ("ميزانية 5000", (5000.0, "IQD", True)), ("5", (5.0, "USD", True))):
+            self.assertEqual(wa.assistant._budget("ارفع حملة يوم واحد " + s), want, s)
+        r = wa.assistant.handle("ارفع حملة محادثات واتساب 07701234567 يوم واحد 25 الف\nAX8s9nC/RxQ/UCU5a0WezVNYa6fRXT4AC#=PwO2xrtIBdlfGo55J6r1o2YA1kOPqk\nبحساب boostpro13", [{"platform": "tiktok", "id": "7593807340588253185", "name": "boostpro13", "currency": "IQD"}], {}, None)
+        self.assertTrue(r.get("launch"), r.get("reply"))
+
+
 class TG(unittest.TestCase):
     """تسجيل الحملات بالحارس بعد الرفع الناجح (نفس تسلسل تليجرام)"""
     def go(self, meta=False, resp=None, **k):
