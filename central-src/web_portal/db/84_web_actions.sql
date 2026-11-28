@@ -23,6 +23,11 @@ CREATE TABLE IF NOT EXISTS web.actions (
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   expires_at timestamptz NOT NULL);
+-- فيسبوك (v18+): نوع إجراء جديد وحساب act_… (تعديل القيود بشكل idempotent لجدول موجود)
+ALTER TABLE web.actions DROP CONSTRAINT IF EXISTS actions_kind_check;
+ALTER TABLE web.actions ADD CONSTRAINT actions_kind_check CHECK (kind IN ('tiktok_launch','meta_launch'));
+ALTER TABLE web.actions DROP CONSTRAINT IF EXISTS actions_ad_account_check;
+ALTER TABLE web.actions ADD CONSTRAINT actions_ad_account_check CHECK (ad_account ~ '^([0-9]{5,25}|act_[0-9]{5,25})$');
 CREATE UNIQUE INDEX IF NOT EXISTS web_actions_idem_uq ON web.actions (idem);
 CREATE INDEX IF NOT EXISTS web_actions_user_idx ON web.actions (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS web_actions_status_idx ON web.actions (status, created_at) WHERE status IN ('confirmed','processing');
@@ -56,7 +61,8 @@ BEGIN
   IF v_tid IS NULL THEN RAISE EXCEPTION 'user_inactive' USING ERRCODE = '28000'; END IF;
   IF NOT web.launch_enabled(p_user) THEN RAISE EXCEPTION 'launch_disabled' USING ERRCODE = '42501'; END IF;
   v_ctx := web.user_ctx(p_user);
-  IF NOT EXISTS (SELECT 1 FROM api.list_ad_accounts(v_ctx) a WHERE a.platform::text = 'tiktok' AND a.external_id = p_account AND a.enabled AND upper(a.currency) = upper(p_cur)) THEN
+  IF p_kind NOT IN ('tiktok_launch','meta_launch') THEN RAISE EXCEPTION 'account_invalid' USING ERRCODE = '22023'; END IF;
+  IF NOT EXISTS (SELECT 1 FROM api.list_ad_accounts(v_ctx) a WHERE a.platform::text = CASE WHEN p_kind = 'meta_launch' THEN 'meta' ELSE 'tiktok' END AND a.external_id = p_account AND a.enabled AND upper(a.currency) = upper(p_cur)) THEN
     RAISE EXCEPTION 'account_invalid' USING ERRCODE = '22023'; END IF;
   IF (SELECT count(*) FROM web.actions WHERE user_id = p_user AND created_at > now() - interval '1 hour') >= 10 THEN RAISE EXCEPTION 'rate_limited' USING ERRCODE = '54000'; END IF;
   IF EXISTS (SELECT 1 FROM web.actions WHERE tenant_id = v_tid AND status IN ('confirmed','processing') AND updated_at > now() - interval '20 minutes') THEN RAISE EXCEPTION 'action_in_progress' USING ERRCODE = '55000'; END IF;

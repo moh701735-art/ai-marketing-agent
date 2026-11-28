@@ -9,7 +9,7 @@ import hashlib, json, os, re, secrets, subprocess, sys, time
 
 ROOT = os.environ.get("WEB_ACTIONS_ROOT", "/opt/central")
 sys.path.insert(0, os.path.join(ROOT, "web_portal"))
-ALLOWED_OPS = ("tiktok.launch_spark", "tiktok.pause_by_name")
+ALLOWED_OPS = {"tiktok.launch_spark": "tiktok", "tiktok.pause_by_name": "tiktok", "meta.launch_whatsapp": "meta"}   # العملية → المنصة (قائمة بيضاء بالكود فقط)
 from service import launch   # noqa: E402  (وحدة نقية بدون شبكة)
 from actions import assistant   # noqa: E402
 
@@ -25,7 +25,7 @@ SWEEP_SQL = ("UPDATE web.actions SET status = 'expired', updated_at = now() WHER
              "UPDATE web.actions SET status = 'failed', updated_at = now(), message = 'ما انبدأ التنفيذ (العامل كان متوقف). ما انرفع شي؛ ارفع من جديد.' WHERE status = 'confirmed' AND updated_at < now() - interval '15 minutes';\n"
              "UPDATE web.actions SET status = 'failed', updated_at = now(), message = 'التنفيذ انقطع قبل ما نعرف النتيجة. ممكن الحملة انرفعت: افتح تيك توك Ads Manager وتأكد قبل ما ترفع ثانية.' WHERE status = 'processing' AND updated_at < now() - interval '15 minutes';")
 CLAIM_SQL = ("UPDATE web.actions a SET status = 'processing', updated_at = now() WHERE a.action_id = (SELECT q.action_id FROM web.actions q WHERE q.status = 'confirmed' ORDER BY q.created_at LIMIT 1 FOR UPDATE SKIP LOCKED) "
-             "RETURNING jsonb_build_object('action_id', a.action_id, 'tenant_id', a.tenant_id, 'ad_account', a.ad_account, 'currency', a.currency, 'usd', a.usd_total, 'idem', a.idem, 'params', a.params)::text;")
+             "RETURNING jsonb_build_object('action_id', a.action_id, 'kind', a.kind, 'tenant_id', a.tenant_id, 'ad_account', a.ad_account, 'currency', a.currency, 'usd', a.usd_total, 'idem', a.idem, 'params', a.params)::text;")
 FINISH_SQL = "UPDATE web.actions SET status = :'st', message = :'msg', result = :'res'::jsonb, updated_at = now() WHERE action_id = :'aid'::uuid AND status = 'processing';"
 CTX_SQL = ("SELECT (SELECT ctx FROM api.job_contexts_for_status(ARRAY['READY'], 200) j WHERE j.tenant_id = '{t}' LIMIT 1) || '|' || "
            "coalesce((SELECT features->>'web_launch' FROM core.tenants WHERE tenant_id = '{t}'), '');")
@@ -35,7 +35,7 @@ PY = r'''
 import base64, hmac, hashlib, json, secrets, sys, time, urllib.request, urllib.error
 job = json.loads(sys.stdin.read())
 S = json.load(open("/s.json")); key = base64.b64decode(S["hmac_keys"]["n8n-runtime"]["key"])
-body = json.dumps({"ctx": job["ctx"], "platform": "tiktok", "op": job.get("op", "tiktok.launch_spark"), "ad_account": job["acct"], "params": job["params"], "idempotency_key": job["idem"]}).encode()
+body = json.dumps({"ctx": job["ctx"], "platform": job["platform"], "op": job["op"], "ad_account": job["acct"], "params": job["params"], "idempotency_key": job["idem"]}).encode()
 ts, n = int(time.time()), secrets.token_hex(12)
 sig = hmac.new(key, ("%d.%s." % (ts, n)).encode() + body, hashlib.sha256).hexdigest()
 req = urllib.request.Request("http://%s:8080/v1/call" % job["host"], data=body, method="POST", headers={"content-type": "application/json", "x-key-id": "n8n-runtime", "x-timestamp": str(ts), "x-nonce": n, "x-signature": sig})
@@ -43,7 +43,7 @@ try: print(json.dumps(json.loads(urllib.request.urlopen(req, timeout=__TO__).rea
 except urllib.error.HTTPError as e: print(e.read().decode("utf-8", "replace") or json.dumps({"ok": False, "error": {"message": "http %s" % e.code}}))
 except Exception as e: print(json.dumps({"ok": False, "error": {"message": str(e)[:200]}}))
 '''.replace("__TO__", str(CALL_TIMEOUT - 20))
-KNOWN = ("campaign_id", "adgroup_id", "ad_id", "status", "readback", "interests_note", "interests_dropped", "activation_error", "budget_note", "currency", "page_title", "created_before_failure", "stage")
+KNOWN = ("campaign_id", "adgroup_id", "adset_id", "creative_id", "ad_id", "status", "readback", "interests_note", "interests_dropped", "activation_error", "budget_note", "currency", "page_title", "created_before_failure", "stage")
 SENSITIVE = re.compile(r"(?i)token|secret|key|password|auth|signature|ctx")
 
 
@@ -68,15 +68,16 @@ def interpret(resp):
     if not isinstance(resp, dict): return "failed", "رد غير مفهوم من Broker. تأكد من تيك توك قبل ما ترفع ثانية.", {}
     data = clean_data(resp.get("data"))
     if resp.get("ok"):
-        ids = ["%s %s" % (lab, scrub(data[k], 40)) for k, lab in (("campaign_id", "حملة"), ("adgroup_id", "مجموعة"), ("ad_id", "إعلان")) if data.get(k)]
+        ids = ["%s %s" % (lab, scrub(data[k], 40)) for k, lab in (("campaign_id", "حملة"), ("adgroup_id", "مجموعة"), ("adset_id", "مجموعة"), ("ad_id", "إعلان")) if data.get(k)]
         if not data.get("campaign_id"):
             return "failed", "Broker قال تم بدون رقم حملة. تأكد من تيك توك قبل ما ترفع ثانية.", data
         msg = "تيك توك قبل الإنشاء (%s)." % "، ".join(ids)
         if data.get("activation_error"): msg += " لكن التفعيل ما تم: " + scrub(data["activation_error"], 200)
+        elif str(data.get("status") or "").upper() == "PAUSED": msg += " بس الحملة بقت متوقفة (ما تفعّلت). فعّلها من Ads Manager إذا تريد."
         return "done", msg, data
     e = resp.get("error") or {}
     msg = "رفض: %s%s" % (scrub(e.get("message") or "فشل غير معروف"), (" [%s]" % scrub(e.get("class"), 40)) if e.get("class") else "")
-    made = data.get("created_before_failure") or {k: data[k] for k in ("campaign_id", "adgroup_id", "ad_id") if data.get(k)}
+    made = data.get("created_before_failure") or {k: data[k] for k in ("campaign_id", "adgroup_id", "adset_id", "ad_id") if data.get(k)}
     if made: msg += " — انخلق جزء من الحملة قبل الفشل (%s). افتحها بتيك توك Ads Manager وتأكد (ما نحذف شي تلقائياً)." % scrub(json.dumps(made, ensure_ascii=False), 160)
     return "failed", msg, data
 
@@ -94,7 +95,7 @@ class Deps:
         return o.strip()
 
     def broker(self, job):
-        if job.get("op", "tiktok.launch_spark") not in ALLOWED_OPS: raise RuntimeError("op not allowed")
+        if ALLOWED_OPS.get(job.get("op")) != job.get("platform"): raise RuntimeError("op not allowed")
         rc, o, e = self.sh(["docker", "run", "--rm", "-i", "--network", NET, "-v", SECRETS + ":/s.json:ro", "--entrypoint", "python", IMG, "-c", PY], input=json.dumps(job), timeout=CALL_TIMEOUT)
         if rc or not o.strip(): raise RuntimeError("broker call failed: " + scrub(e or o, 200))
         return json.loads(o.strip().splitlines()[-1])
@@ -115,8 +116,10 @@ def process_one(deps, out=print):
     if not UUID_RE.fullmatch(aid): out("bad action id"); return True
     tid = str(j.get("tenant_id") or "")
     if not UUID_RE.fullmatch(tid): finish(deps, aid, "failed", "بيانات الإجراء تالفة. ما انرفع شي.", {}); return True
-    bad = launch.validate_params(j.get("params"), j.get("usd"), j.get("currency"))
-    if bad or not re.fullmatch(r"[0-9]{5,25}", str(j.get("ad_account") or "")) or not re.fullmatch(r"wa-[0-9a-f]{30}", str(j.get("idem") or "")):
+    meta = j.get("kind") == "meta_launch"
+    if j.get("kind") not in ("tiktok_launch", "meta_launch"): finish(deps, aid, "failed", "نوع الإجراء غير معروف. ما انرفع شي.", {}); return True
+    bad = launch.validate_meta_params(j.get("params"), j.get("usd"), j.get("currency")) if meta else launch.validate_params(j.get("params"), j.get("usd"), j.get("currency"))
+    if bad or not re.fullmatch(r"act_[0-9]{5,25}" if meta else r"[0-9]{5,25}", str(j.get("ad_account") or "")) or not re.fullmatch(r"wa-[0-9a-f]{30}", str(j.get("idem") or "")):
         finish(deps, aid, "failed", "فحص الأمان رفض الطلب (%s). ما انرفع شي." % (bad or "حقل"), {}); out("rejected %s %s" % (aid[:8], bad)); return True
     try: ctx_raw = deps.psql(CTX_SQL.format(t=tid))
     except Exception as e: finish(deps, aid, "failed", "ما قدرت أجهّز سياق التنفيذ (%s). ما انرفع شي." % scrub(e, 100), {}); return True
@@ -125,7 +128,7 @@ def process_one(deps, out=print):
     if not ctx.strip() or flag != "true":
         finish(deps, aid, "failed", "الحساب مو جاهز أو الرفع من الموقع انوقف وقت التنفيذ. ما انرفع شي.", {}); out("not ready %s" % aid[:8]); return True
     out("launching %s account=%s usd=%s" % (aid[:8], j["ad_account"], j["usd"]))
-    try: resp = deps.broker({"ctx": ctx.strip(), "host": HOST, "acct": j["ad_account"], "params": j["params"], "idem": j["idem"]})
+    try: resp = deps.broker({"ctx": ctx.strip(), "host": HOST, "acct": j["ad_account"], "params": j["params"], "idem": j["idem"], "platform": "meta" if meta else "tiktok", "op": "meta.launch_whatsapp" if meta else "tiktok.launch_spark"})
     except subprocess.TimeoutExpired: finish(deps, aid, "failed", "انتهت مهلة الانتظار قبل ما نعرف النتيجة. ممكن الحملة انرفعت: تأكد من تيك توك Ads Manager قبل ما ترفع ثانية.", {}); return True
     except Exception as e: finish(deps, aid, "failed", "تعذّر الاتصال بـBroker (%s). تأكد من تيك توك قبل ما ترفع ثانية." % scrub(e, 100), {}); return True
     st, msg, res = interpret(resp); finish(deps, aid, st, msg, res); out("%s %s" % (st, aid[:8])); return True
@@ -136,13 +139,13 @@ CHAT_SWEEP_SQL = ("UPDATE web.chat_messages SET status = 'failed' WHERE role = '
 CHAT_CLAIM_SQL = ("UPDATE web.chat_messages m SET status = 'processing' WHERE m.msg_id = (SELECT q.msg_id FROM web.chat_messages q WHERE q.role = 'user' AND q.status = 'pending' ORDER BY q.msg_id LIMIT 1 FOR UPDATE SKIP LOCKED) "
                   "RETURNING jsonb_build_object('msg_id', m.msg_id, 'user_id', m.user_id, 'tenant_id', m.tenant_id, 'text', m.body)::text;")
 CHAT_CTX_SQL = ("SELECT jsonb_build_object('enabled', web.launch_enabled('{u}'::uuid), "
-                "'accounts', coalesce((SELECT jsonb_agg(jsonb_build_object('id', a.external_id, 'name', a.name, 'currency', a.currency)) FROM api.list_ad_accounts(web.user_ctx('{u}'::uuid)) a WHERE a.platform::text = 'tiktok' AND a.enabled), '[]'::jsonb), "
+                "'accounts', coalesce((SELECT jsonb_agg(jsonb_build_object('id', a.external_id, 'name', a.name, 'currency', a.currency, 'platform', a.platform::text)) FROM api.list_ad_accounts(web.user_ctx('{u}'::uuid)) a WHERE a.platform::text IN ('tiktok','meta') AND a.enabled), '[]'::jsonb), "
                 "'opts', web.targeting_options('{u}'::uuid), 'state', (SELECT s.state FROM web.chat_state s WHERE s.user_id = '{u}'::uuid))::text;")
 CHAT_REPLY_SQL = ("INSERT INTO web.chat_messages (user_id, tenant_id, role, body, payload) VALUES (:'u'::uuid, :'t'::uuid, 'assistant', :'body', nullif(:'payload', '')::jsonb);\n"
                   "UPDATE web.chat_messages SET status = :'st' WHERE msg_id = :'mid'::bigint;\n"
                   "DELETE FROM web.chat_state WHERE user_id = :'u'::uuid AND :'state' = '';\n"
                   "INSERT INTO web.chat_state (user_id, state) SELECT :'u'::uuid, :'state'::jsonb WHERE :'state' <> '' ON CONFLICT (user_id) DO UPDATE SET state = EXCLUDED.state, updated_at = now();")
-CREATE_SQL = "SELECT web.action_create(:'u'::uuid, :'acct', 'tiktok_launch', :'params'::jsonb, :'card'::jsonb, :'usd'::numeric, :'cur', :'idem', :'hash');"
+CREATE_SQL = "SELECT web.action_create(:'u'::uuid, :'acct', :'kind', :'params'::jsonb, :'card'::jsonb, :'usd'::numeric, :'cur', :'idem', :'hash');"
 ACT_ERR = {"launch_disabled": "الرفع من الموقع غير مفعّل لحسابك.", "account_invalid": "الحساب أو عملته تغيّرت. جرّب من جديد.", "rate_limited": "طلبات كثيرة بالساعة، انتظر شوي.",
            "action_in_progress": "عندك رفعة قيد التنفيذ. انتظر تخلص وبعدين ارفع ثانية."}
 
@@ -192,7 +195,7 @@ def process_chat(deps, out=print):
         pl, acct = r["launch"]["plan"], r["launch"]["account"]
         token = secrets.token_hex(16); idem = "wa-" + secrets.token_hex(15)
         try:
-            res = json.loads(deps.psql(CREATE_SQL, {"u": uid, "acct": acct, "params": json.dumps(pl["params"], ensure_ascii=False), "card": json.dumps(pl["card"], ensure_ascii=False), "usd": str(pl["usd"]), "cur": pl["currency"], "idem": idem, "hash": hashlib.sha256(token.encode()).hexdigest()}) or "{}")
+            res = json.loads(deps.psql(CREATE_SQL, {"u": uid, "acct": acct, "kind": pl.get("kind", "tiktok_launch"), "params": json.dumps(pl["params"], ensure_ascii=False), "card": json.dumps(pl["card"], ensure_ascii=False), "usd": str(pl["usd"]), "cur": pl["currency"], "idem": idem, "hash": hashlib.sha256(token.encode()).hexdigest()}) or "{}")
             aid = str(res.get("action_id") or "")
             if not UUID_RE.fullmatch(aid): raise RuntimeError("no action id")
         except Exception as e:
@@ -202,7 +205,7 @@ def process_chat(deps, out=print):
     if r.get("pause"):
         pz = r["pause"]; idem = "wc-" + secrets.token_hex(15)
         reply(r["reply"], None, None)
-        try: resp = deps.broker({"ctx": scrub_ctx(deps, tid), "host": HOST, "acct": "", "params": {"name": pz["name"], "accounts": pz["accounts"]}, "idem": idem, "op": "tiktok.pause_by_name"})
+        try: resp = deps.broker({"ctx": scrub_ctx(deps, tid), "host": HOST, "acct": "", "params": {"name": pz["name"], "accounts": pz["accounts"]}, "idem": idem, "platform": "tiktok", "op": "tiktok.pause_by_name"})
         except subprocess.TimeoutExpired: resp = {"ok": False, "error": {"message": "انتهت مهلة الانتظار"}}
         except Exception as e: resp = {"ok": False, "error": {"message": "تعذّر الاتصال بـBroker: " + scrub(e, 80)}}
         deps.psql(CHAT_REPLY_SQL, {"u": uid, "t": tid, "mid": "0", "st": "done", "body": format_pause(resp, pz["name"])[:2900], "payload": "", "state": ""})

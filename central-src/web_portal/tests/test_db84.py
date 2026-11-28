@@ -7,7 +7,7 @@ PARAMS = {"objective": "traffic", "budget": 25000, "budget_mode": "total", "days
 STUB2 = """
 ALTER TABLE core.tenants ADD COLUMN features jsonb NOT NULL DEFAULT '{}'::jsonb;
 UPDATE core.tenants SET status = 'READY' WHERE slug = 'beta';
-INSERT INTO core.ad_accounts VALUES ('%(a)s','tiktok','1111111','A1','IQD','ENABLE',true,NULL), ('%(a)s','tiktok','1111112','A2','USD','ENABLE',false,NULL), ('%(b)s','tiktok','2222222','B1','IQD','ENABLE',true,NULL);
+INSERT INTO core.ad_accounts VALUES ('%(a)s','tiktok','1111111','A1','IQD','ENABLE',true,NULL), ('%(a)s','tiktok','1111112','A2','USD','ENABLE',false,NULL), ('%(b)s','tiktok','2222222','B1','IQD','ENABLE',true,NULL), ('%(a)s','meta','act_1143673748321865','FB','USD','1',true,NULL), ('%(a)s','meta','act_1143673748321866','FB2','USD','1',false,NULL);
 CREATE OR REPLACE FUNCTION api.readiness_facts(p_ctx text) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, core, private AS $f$
 BEGIN PERFORM private.enter_ctx(p_ctx, 'system', false); RETURN jsonb_build_object('status', (SELECT t.status FROM core.tenants t WHERE t.tenant_id = current_setting('t.tenant')::uuid),
   'features', (SELECT t.features FROM core.tenants t WHERE t.tenant_id = current_setting('t.tenant')::uuid),
@@ -137,6 +137,15 @@ class T84(B.WebDB):
         self.sql("UPDATE web.users SET status = 'disabled' WHERE user_id = '%s'" % self.ua)
         try: self.assertEqual(json.loads(self.sql("SELECT web.chat_list('%s'::uuid, 30)" % self.ua, "web_rt"))["messages"], []); self.raises("SELECT web.chat_send('%s'::uuid,'x')" % self.ua, "user_inactive")
         finally: self.sql("UPDATE web.users SET status = 'active' WHERE user_id = '%s'" % self.ua); self.sql("DELETE FROM web.chat_messages")
+
+    def test_21c_meta_launch_kind_and_account_rules(self):
+        self.enable(); h = lambda x: __import__("hashlib").sha256(x.encode()).hexdigest()
+        mk = lambda acct, kind, cur, n: self.sql("SELECT web.action_create('%s'::uuid,'%s','%s','%s'::jsonb,'[]'::jsonb,10,'%s','wa-%030x','%s')" % (self.ua, acct, kind, json.dumps({"x": 1}), cur, n, h("t")), "web_rt")
+        self.assertTrue(json.loads(mk("act_1143673748321865", "meta_launch", "USD", 0xf001))["action_id"])
+        self.sql("DELETE FROM web.actions")
+        for acct, kind, cur in (("act_1143673748321865", "tiktok_launch", "USD"), ("1111111", "meta_launch", "IQD"), ("act_1143673748321866", "meta_launch", "USD"), ("act_1143673748321865", "meta_launch", "IQD"), ("act_1143673748321865", "other", "USD")):
+            r = self.psql("SELECT web.action_create('%s'::uuid,'%s','%s','{}'::jsonb,'[]'::jsonb,10,'%s','wa-%s','%s')" % (self.ua, acct, kind, cur, "e" * 30, h("t")), "web_rt"); self.assertNotEqual(r.returncode, 0, (acct, kind)); self.assertTrue("account_invalid" in r.stderr or "violates check" in r.stderr, r.stderr)
+        self.raises("INSERT INTO web.actions (user_id, tenant_id, kind, ad_account, currency, params, card, usd_total, idem, confirm_hash, expires_at) VALUES ('%s','%s','meta_launch','act_x','USD','{}','[]',10,'wa-%s','%s', now())" % (self.ua, B.TA, "d" * 30, "1" * 64), "violates check constraint", None)
 
     def test_22_idempotent_apply_changes_nothing_outside_web_and_down_cleans(self):
         self.assertEqual(self.sql(B.SNAP), self.base2); self.file("84_web_actions.sql"); self.assertEqual(self.sql(B.SNAP), self.base2)

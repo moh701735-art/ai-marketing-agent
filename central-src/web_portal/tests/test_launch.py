@@ -87,5 +87,25 @@ class T(unittest.TestCase):
         q = dict(pr); q["age_min"], q["age_max"] = 50, 30; self.assertTrue(L.validate_params(q, usd, "IQD"))
         q = dict(pr); del q["use_interests"]; self.assertTrue(L.validate_params(q, usd, "IQD"))
 
+    FB = {"id": "act_1143673748321865", "name": "محمد جديد 1", "currency": "USD"}
+
+    def FM(self, **k):
+        d = {"objective": "whatsapp", "post": "https://fb.watch/L9MP0g4T2x/", "budget": "10", "currency": "USD", "days": "1", "name": "ترويج", "whatsapp": "07811317191"}; d.update(k); return d
+
+    def test_13_meta_plan_shapes_and_validation(self):
+        p, e = L.build_meta_plan(self.FM(), self.FB); self.assertIsNone(e); self.assertEqual(p["kind"], "meta_launch"); self.assertEqual(p["params"]["whatsapp"], "07811317191"); self.assertNotIn("objective_key", p["params"]); self.assertIsNone(L.validate_meta_params(p["params"], p["usd"], "USD"))
+        p, e = L.build_meta_plan(self.FM(objective="traffic", url="https://a.com", gender="male", age_min="20", age_max="30", budget="31100", currency="IQD"), self.FB); self.assertIsNone(e)
+        self.assertEqual((p["params"]["objective_key"], p["params"]["link_url"], p["params"]["genders"], p["params"]["age_min"], p["params"]["budget_usd"]), ("traffic", "https://a.com", ["1"], 20, 20.0)); self.assertNotIn("whatsapp", p["params"]); self.assertIsNone(L.validate_meta_params(p["params"], p["usd"], "USD"))
+        for bad in (dict(post="https://evil.com/x"), dict(post="http://fb.watch/x"), dict(post=""), dict(whatsapp="12"), dict(budget="301"), dict(budget="5,000"), dict(currency=""), dict(days="0"), dict(objective="leads"), dict(objective="traffic", url="http://x"), dict(objective="awareness", age_min="10")):
+            p, e = L.build_meta_plan(self.FM(**bad), self.FB); self.assertIsNone(p, bad); self.assertTrue(e, bad)
+        for acct in (None, {**self.FB, "id": "123456"}, {**self.FB, "currency": "EUR"}): self.assertIsNone(L.build_meta_plan(self.FM(), acct)[0])
+        self.assertIsNone(L.build_meta_plan(self.FM(), {"id": "act_1143673748321865", "name": "x", "currency": "IQD"})[1])
+
+    def test_14_meta_validate_params_tamper(self):
+        p, _ = L.build_meta_plan(self.FM(), self.FB); pr, usd = p["params"], p["usd"]
+        for k, v in (("budget_usd", 500.0), ("budget_mode", "daily"), ("activate_now", False), ("days", 40), ("post_url", "https://x.com/y"), ("countries", ["SA"]), ("whatsapp", "1"), ("genders", ["1"]), ("link_url", "https://a.com"), ("objective_key", "dm"), ("extra", 1)):
+            q = dict(pr); q[k] = v; self.assertTrue(L.validate_meta_params(q, usd, "USD"), k)
+        self.assertTrue(L.validate_meta_params(pr, 301, "USD")); self.assertTrue(L.validate_meta_params(pr, usd, "EUR")); self.assertTrue(L.validate_meta_params([], usd, "USD"))
+
 
 if __name__ == "__main__": unittest.main()

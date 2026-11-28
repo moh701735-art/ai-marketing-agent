@@ -12,7 +12,7 @@ class Deps:
     def __init__(self, **k):
         self.sql = []; self.jobs = []; self.k = k
     def row(self, params=None, **ov):
-        d = {"action_id": AID, "tenant_id": TID, "ad_account": IQ["id"], "currency": "IQD", "usd": PL["usd"], "idem": "wa-" + "ab" * 15, "params": params or PL["params"]}; d.update(ov); return json.dumps(d)
+        d = {"action_id": AID, "kind": "tiktok_launch", "tenant_id": TID, "ad_account": IQ["id"], "currency": "IQD", "usd": PL["usd"], "idem": "wa-" + "ab" * 15, "params": params or PL["params"]}; d.update(ov); return json.dumps(d)
     def psql(self, sql, v=None):
         self.sql.append((sql, v or {}))
         if sql.startswith("UPDATE web.actions a SET status = 'processing'"): return self.k.get("claim", "")
@@ -34,7 +34,7 @@ class T(unittest.TestCase):
 
     def test_02_success_sends_exact_launch_spark_params_with_stable_idem(self):
         d, busy, out = self.run1(); self.assertTrue(busy); (job,) = d.jobs
-        self.assertEqual((job["ctx"], job["acct"], job["idem"], job["host"]), ("ctx-abc", IQ["id"], "wa-" + "ab" * 15, wa.HOST)); self.assertEqual(job["params"], PL["params"])
+        self.assertEqual((job["ctx"], job["acct"], job["idem"], job["host"], job["platform"], job["op"]), ("ctx-abc", IQ["id"], "wa-" + "ab" * 15, wa.HOST, "tiktok", "tiktok.launch_spark")); self.assertEqual(job["params"], PL["params"])
         (st, msg, res), = d.finished(); self.assertEqual(st, "done"); self.assertIn("1883", msg); self.assertEqual(res["campaign_id"], "1883")
         self.assertIn("'processing'", wa.FINISH_SQL); self.assertTrue(all("ctx" not in o for o in out))
 
@@ -70,23 +70,46 @@ class T(unittest.TestCase):
         self.assertNotIn("confirmed' ORDER", s)
 
     def test_10_broker_runner_embeds_hmac_and_timeout(self):
-        self.assertIn("n8n-runtime", wa.PY); self.assertIn("tiktok.launch_spark", wa.PY); self.assertNotIn("__TO__", wa.PY); compile(wa.PY, "py", "exec")
+        self.assertIn("n8n-runtime", wa.PY); self.assertIn("job[\"op\"]", wa.PY); self.assertNotIn("__TO__", wa.PY); compile(wa.PY, "py", "exec")
         self.assertNotIn("ops-admin", wa.PY)
+
+
+FB = {"id": "act_1143673748321865", "name": "محمد جديد 1", "currency": "USD"}
+MP, _ = L.build_meta_plan({"objective": "whatsapp", "post": "https://fb.watch/L9MP0g4T2x/", "budget": "10", "currency": "USD", "days": "1", "name": "ترويج", "whatsapp": "07811317191"}, FB)
+
+
+class TM(unittest.TestCase):
+    def run1(self, params=None, **ov):
+        kw = {"kind": "meta_launch", "ad_account": FB["id"], "currency": "USD", "usd": MP["usd"]}; kw.update(ov)
+        d = Deps(); d.k["claim"] = d.row(params or MP["params"], **kw); wa.process_one(d, lambda m: None); return d
+
+    def test_01_meta_launch_goes_to_meta_op_and_is_reported(self):
+        d = self.run1(); (job,) = d.jobs; self.assertEqual((job["platform"], job["op"], job["acct"], job["params"]), ("meta", "meta.launch_whatsapp", FB["id"], MP["params"])); (st, msg, res), = d.finished(); self.assertEqual(st, "done")
+        d = Deps(resp={"ok": True, "data": {"campaign_id": "1", "adset_id": "2", "ad_id": "3", "status": "PAUSED"}}); d.k["claim"] = d.row(MP["params"], kind="meta_launch", ad_account=FB["id"], currency="USD", usd=MP["usd"]); wa.process_one(d, lambda m: None)
+        (st, msg, res), = d.finished(); self.assertEqual(st, "done"); self.assertIn("بقت متوقفة", msg); self.assertIn("مجموعة 2", msg)
+
+    def test_02_meta_second_validation_and_kind_checks(self):
+        for bad in ({"budget_usd": 500.0}, {"countries": ["SA"]}, {"post_url": "https://evil.com/x"}, {"whatsapp": "123"}, {"extra": 1}, {"activate_now": False}):
+            p = dict(MP["params"]); p.update(bad); d = self.run1(p); self.assertEqual(d.jobs, [], bad); self.assertEqual(d.finished()[0][0], "failed")
+        d = self.run1(ad_account="1234567"); self.assertEqual(d.jobs, [])                          # حساب تيك توك بنوع فيسبوك
+        d = Deps(); d.k["claim"] = d.row(kind="x"); wa.process_one(d, lambda m: None); self.assertEqual(d.jobs, []); self.assertEqual(d.finished()[0][0], "failed")
+        d = Deps(); d.k["claim"] = d.row(kind="tiktok_launch", ad_account="act_1234567"); wa.process_one(d, lambda m: None); self.assertEqual(d.jobs, [])   # العكس
 
 
 UID = "b0000000-0000-0000-0000-000000000002"
 CODE = "#Kq9Z+abc/DEF=ghi12_jk-34.lmN0pQr5stu6vwXyz7Ab8Cd9Ef0=="
-ACCTS = [{"id": "7593807340588253185", "name": "boostpro13", "currency": "IQD"}, {"id": "7598585002137501703", "name": "poost", "currency": "IQD"}]
+ACCTS = [{"id": "7593807340588253185", "name": "boostpro13", "currency": "IQD", "platform": "tiktok"}, {"id": "7598585002137501703", "name": "poost", "currency": "IQD", "platform": "tiktok"}]
+FBACC = {"id": "act_1143673748321865", "name": "محمد جديد 1", "currency": "USD", "platform": "meta"}
 
 
 class CDeps:
-    def __init__(self, text, state=None, enabled=True, resp=None, create_err=None):
-        self.text, self.state, self.enabled, self.resp, self.create_err = text, state, enabled, resp, create_err; self.replies = []; self.created = []; self.jobs = []
+    def __init__(self, text, state=None, enabled=True, resp=None, create_err=None, accts=None):
+        self.text, self.state, self.enabled, self.resp, self.create_err, self.accts = text, state, enabled, resp, create_err, accts or ACCTS; self.replies = []; self.created = []; self.jobs = []
     def psql(self, sql, v=None):
         v = v or {}
         if sql.startswith("UPDATE web.chat_messages SET status = 'failed'"): return ""
         if sql.startswith("UPDATE web.chat_messages m SET"): return json.dumps({"msg_id": 5, "user_id": UID, "tenant_id": TID, "text": self.text})
-        if sql.startswith("SELECT jsonb_build_object('enabled'"): return json.dumps({"enabled": self.enabled, "accounts": ACCTS, "opts": {"countries": ["IQ"], "audiences": []}, "state": self.state})
+        if sql.startswith("SELECT jsonb_build_object('enabled'"): return json.dumps({"enabled": self.enabled, "accounts": self.accts, "opts": {"countries": ["IQ"], "audiences": []}, "state": self.state})
         if sql.startswith("SELECT web.action_create"):
             if self.create_err: raise RuntimeError(self.create_err)
             self.created.append(v); return json.dumps({"action_id": AID})
@@ -123,7 +146,7 @@ class TC(unittest.TestCase):
         d2 = self.run1("https://example.com " + CODE + " ميزانية 20 دولار 3 ايام", state=json.loads(st)); self.assertEqual(len(d2.created), 1); pr = json.loads(d2.created[0]["params"]); self.assertEqual((pr["objective"], pr["budget"], pr["days"], pr["landing_url"]), ("traffic", 31100, 3, "https://example.com"))   # 20$ → 31100 دينار
 
     def test_06_pause_uses_pause_by_name_immediately_and_reports_honestly(self):
-        d = self.run1("طفي حملة زوز بحساب poost"); (job,) = d.jobs; self.assertEqual((job["op"], job["params"], job["acct"]), ("tiktok.pause_by_name", {"name": "زوز", "accounts": [ACCTS[1]["id"]]}, "")); self.assertRegex(job["idem"], r"^wc-[0-9a-f]{30}$")
+        d = self.run1("طفي حملة زوز بحساب poost"); (job,) = d.jobs; self.assertEqual((job["op"], job["platform"], job["params"], job["acct"]), ("tiktok.pause_by_name", "tiktok", {"name": "زوز", "accounts": [ACCTS[1]["id"]]}, "")); self.assertRegex(job["idem"], r"^wc-[0-9a-f]{30}$")
         self.assertEqual(len(d.replies), 2); self.assertIn("أنا طفيت الحملة «زوز»", d.replies[1]["body"]); self.assertEqual(d.created, [])
         d = self.run1("وقف حملة بسبوسة"); self.assertEqual(d.jobs[0]["params"]["accounts"], [a["id"] for a in ACCTS])                      # بدون حساب: كل حسابات العميل فقط
         d = self.run1("طفي حملة x", resp={"ok": True, "data": {"mode": "not_found", "similar": ["زوز 2"]}}); self.assertIn("ما لقيت حملة", d.replies[1]["body"]); self.assertIn("ما طفيت شي", d.replies[1]["body"])
@@ -136,8 +159,39 @@ class TC(unittest.TestCase):
         d = self.run1("ارفع حملة على حساب boostpro13 محادثات واتساب 07701234567 ميزانية 25000 دينار يوم واحد " + CODE, create_err="action_in_progress"); self.assertIn("قيد التنفيذ", d.replies[0]["body"]); self.assertEqual(d.jobs, [])
         d = self.run1("ارفع حملة على حساب boostpro13 محادثات واتساب 07701234567 ميزانية 99999999 دينار يوم واحد " + CODE); self.assertEqual(d.created, []); self.assertIn("حد الموقع", d.replies[0]["body"])    # فوق السقف: ما تنشأ مسودة
 
+    OWNER_FB = """ارفع حمله على فيس بوك
+
+ارفع حمله يوم واحد
+ميزانيه 10 دولار
+بحساب محمد جديد 1
+على فيس بوك
+
+https://fb.watch/L9MP0g4T2x/?
+
+الرقم 07811317191
+
+سميها ترويج"""
+
+    def test_09_facebook_launch_from_the_owners_real_message(self):
+        d = self.run1(self.OWNER_FB, accts=ACCTS + [FBACC]); (c,) = d.created; self.assertEqual((c["acct"], c["kind"], c["cur"]), (FBACC["id"], "meta_launch", "USD")); pr = json.loads(c["params"])
+        self.assertEqual(pr, {"post_url": "https://fb.watch/L9MP0g4T2x/", "budget_usd": 10.0, "days": 1, "name": "ترويج", "budget_mode": "total", "countries": ["IQ"], "activate_now": True, "whatsapp": "07811317191"}); self.assertEqual(d.jobs, [])
+        pay = json.loads(d.replies[0]["payload"]); self.assertEqual(hashlib.sha256(pay["confirm"]["token"].encode()).hexdigest(), c["hash"])
+
+    def test_10_platform_questions_and_cross_platform_safety(self):
+        both = ACCTS + [FBACC]
+        d = self.run1("ارفع حملة", accts=both); self.assertIn("على أي منصة", d.replies[0]["body"]); self.assertEqual(d.created, [])
+        d = self.run1("ارفع حملة على فيسبوك", accts=both); b = d.replies[0]["body"]; self.assertIn("رابط منشور", b); self.assertIn("الميزانية", b); self.assertNotIn("Spark", b)       # ما يسأل عن كود Spark لفيسبوك
+        d = self.run1("ارفع حملة على تيك توك واتساب", accts=both); self.assertIn("كود Spark", d.replies[0]["body"]); self.assertNotIn("منشور", d.replies[0]["body"])
+        d = self.run1("ارفع حملة وعي على تيك توك", accts=both); self.assertIn("تيك توك يدعم", d.replies[0]["body"])
+        d = self.run1("ارفع حملة مبيعات على فيسبوك", accts=both); self.assertIn("فيسبوك يدعم", d.replies[0]["body"])
+        d = self.run1("طفي حملة زوز على فيسبوك", accts=both); self.assertEqual(d.jobs, []); self.assertIn("ما انبنى بعد", d.replies[0]["body"])
+        d = self.run1("وقف حملة بسبوسة", accts=both); self.assertEqual(d.jobs[0]["params"]["accounts"], [a["id"] for a in ACCTS])                # الإيقاف لحسابات تيك توك فقط
+        d = self.run1("ارفع حملة على حساب محمد جديد 1 رابط https://fb.watch/abc123/ ميزانية 500 دولار يوم واحد الرقم 07811317191", accts=both); self.assertEqual(d.created, []); self.assertIn("حد الموقع", d.replies[0]["body"])   # فوق السقف
+        d = self.run1("ارفع حملة على فيسبوك بحساب boostpro13 رابط https://fb.watch/abc123/", accts=both); self.assertIn("ناقصني", d.replies[0]["body"])         # حساب تيك توك لا يصلح لفيسبوك
+
     def test_08_broker_op_allowlist_and_bad_ids(self):
-        with self.assertRaises(RuntimeError): wa.Deps().broker({"op": "tiktok.set_campaign_status"})
+        with self.assertRaises(RuntimeError): wa.Deps().broker({"op": "tiktok.set_campaign_status", "platform": "tiktok"})
+        with self.assertRaises(RuntimeError): wa.Deps().broker({"op": "meta.launch_whatsapp", "platform": "tiktok"})
         class D(CDeps):
             def psql(self, sql, v=None): return json.dumps({"msg_id": 5, "user_id": "x", "tenant_id": "y", "text": "t"}) if sql.startswith("UPDATE web.chat_messages m SET") else super().psql(sql, v)
         d = D("x"); self.assertTrue(wa.process_chat(d, lambda m: None)); self.assertEqual(d.replies, [])

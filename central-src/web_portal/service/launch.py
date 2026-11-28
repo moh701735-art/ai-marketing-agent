@@ -198,3 +198,91 @@ def validate_params(params, usd, acct_currency):
         if ui is not True or not isinstance(ids, list) or not 1 <= len(ids) <= 50 or any(not isinstance(i, str) or not re.fullmatch(r"[0-9]{1,20}", i) for i in ids): return "interest_ids"
         if names is not None and (not isinstance(names, list) or len(names) > 8 or any(not isinstance(n, str) or len(n) > 60 or CTRL.search(n) for n in names)): return "interest_names"
     return None
+
+
+# ---------------- فيسبوك/إنستغرام: نفس الشكل اللي ترسله بوتات تليجرام لـmeta.launch_whatsapp (رابط منشور فيديو/ريل من صفحة الحساب) ----------------
+META_OBJECTIVES = {"whatsapp": "رسائل واتساب", "traffic": "زيارات للموقع", "awareness": "وعي (وصول)", "engagement": "تفاعل مع المنشور"}
+ACT_RE = re.compile(r"^act_[0-9]{5,25}$")
+POST_RE = re.compile(r"^https://(?:www\.|m\.|web\.|mbasic\.)?(?:facebook\.com|fb\.watch|fb\.com)/\S{3,800}$")
+META_ALLOWED = {"objective_key", "post_url", "budget_usd", "days", "name", "budget_mode", "countries", "activate_now", "whatsapp", "link_url", "age_min", "age_max", "genders"}
+GENDER_META = {"male": ["1"], "female": ["2"]}
+
+
+def build_meta_plan(form, acct, opts=None):
+    """form: objective(whatsapp|traffic|awareness|engagement) post budget currency days name whatsapp url [countries age_min age_max gender]. acct: {'id':'act_…','name','currency'}.
+    يرجع (plan, error) حيث plan = {kind:'meta_launch', params, usd, currency, card}."""
+    if not acct or not ACT_RE.fullmatch(str(acct.get("id") or "")): return None, "حساب فيسبوك غير صالح."
+    acur = str(acct.get("currency") or "").upper()
+    if acur not in ("USD", "IQD"): return None, "عملة هذا الحساب (%s) غير مدعومة للرفع من الموقع." % (acur or "؟")
+    obj = str(form.get("objective") or "whatsapp")
+    if obj not in META_OBJECTIVES: return None, "اختار هدف الحملة."
+    post = str(form.get("post") or "").strip()
+    if not POST_RE.fullmatch(post): return None, "ألصق رابط منشور الفيديو/الريل من فيسبوك (يبدأ بـ https://fb.watch أو https://www.facebook.com)."
+    v, err = money(form.get("budget"), form.get("currency"))
+    if err: return None, err
+    ucur = str(form.get("currency")).upper(); usd = usd_of(v, ucur)
+    if usd < MIN_USD: return None, "الميزانية أقل من الحد الأدنى (%d دولار تقريباً)." % MIN_USD
+    if usd > CAP_USD: return None, "الميزانية (%.2f$ تقريباً) فوق حد الموقع %d$ للرفعة الواحدة. للمبالغ الأكبر استعمل بوت تليجرام." % (usd, CAP_USD)
+    try: days = int(str(form.get("days") or "").strip().translate(AR_DIGITS))
+    except Exception: return None, "عدد الأيام لازم رقم (1 إلى 30)."
+    if not 1 <= days <= 30: return None, "عدد الأيام لازم بين 1 و 30."
+    name = clean_text(form.get("name"), 120) or "حملة موقع"
+    params = {"post_url": post, "budget_usd": usd, "days": days, "name": name, "budget_mode": "total", "countries": ["IQ"], "activate_now": True}
+    extra = ""
+    if obj == "whatsapp":
+        wa = wa_local(form.get("whatsapp"))
+        if not wa: return None, "اكتب رقم واتساب عراقي صحيح (مثل 0770XXXXXXX) لحملة الرسائل."
+        params["whatsapp"] = wa; extra = "الرقم: " + wa
+    else:
+        params["objective_key"] = obj
+        if obj == "traffic":
+            u = str(form.get("url") or "").strip()
+            if not URL_RE.fullmatch(u): return None, "اكتب رابط الموقع كاملاً يبدأ بـ https://"
+            params["link_url"] = u; extra = "الرابط: " + u
+        ages = {}
+        for k in ("age_min", "age_max"):
+            raw = str(form.get(k) or "").strip().translate(AR_DIGITS)
+            if raw:
+                if not re.fullmatch(r"[0-9]{2}", raw) or not 18 <= int(raw) <= 65: return None, "العمر لازم بين 18 و 65."
+                ages[k] = int(raw)
+        if len(ages) == 2 and ages["age_min"] > ages["age_max"]: return None, "العمر «من» لازم يكون أصغر أو يساوي «إلى»."
+        params.update(ages)
+        if form.get("gender") in GENDER_META: params["genders"] = GENDER_META[form["gender"]]
+    card = [("الحساب", "%s (%s)" % (clean_text(acct.get("name"), 60) or acct["id"], acur)), ("المنصة", "فيسبوك/إنستغرام"), ("الهدف", META_OBJECTIVES[obj]),
+            ("الميزانية الإجمالية", "%s %s ≈ %.2f$ (إجمالي، مو يومي)" % (("{:,}".format(int(round(v))) if ucur == "IQD" else "%.2f" % v), "دينار" if ucur == "IQD" else "دولار", usd)),
+            ("المدة", "%d يوم" % days), ("المنشور", post[:80]), ("الاسم", name)]
+    if extra: card.append(("التفاصيل", extra))
+    card.append(("الدول", "العراق"))
+    card.append(("بعد التأكيد", "تنرفع الحملة وتنفعّل مباشرة وتبدأ تصرف (فيسبوك ما عنده إيقاف تلقائي للصرف: راقبها). المنشور لازم من صفحة مربوطة بالحساب."))
+    return {"kind": "meta_launch", "params": params, "usd": usd, "currency": acur, "card": card}, None
+
+
+def validate_meta_params(params, usd, acct_currency):
+    """فحص ثاني للعامل قبل الـBroker."""
+    if not isinstance(params, dict): return "معاملات غير صالحة"
+    extra = sorted(set(params) - META_ALLOWED)
+    if extra: return "مفاتيح غير مسموحة: " + "، ".join(str(k)[:30] for k in extra[:5])
+    try: usd = float(usd)
+    except Exception: return "usd"
+    if not MIN_USD <= usd <= CAP_USD: return "المبلغ خارج الحدود"
+    b = params.get("budget_usd")
+    if not isinstance(b, (int, float)) or isinstance(b, bool) or abs(b - usd) > 0.02 * max(usd, 1): return "الميزانية لا تطابق المبلغ"
+    if acct_currency not in ("USD", "IQD"): return "عملة"
+    if params.get("budget_mode") != "total" or params.get("activate_now") is not True: return "budget_mode/activate_now"
+    d = params.get("days")
+    if not isinstance(d, int) or isinstance(d, bool) or not 1 <= d <= 30: return "days"
+    if not POST_RE.fullmatch(str(params.get("post_url") or "")): return "post_url"
+    if not isinstance(params.get("name"), str) or not 1 <= len(params["name"]) <= 120 or CTRL.search(params["name"]): return "name"
+    if params.get("countries") != ["IQ"]: return "countries"
+    key = params.get("objective_key")
+    if key is None:
+        if not re.fullmatch(r"07[3-9][0-9]{8}", str(params.get("whatsapp") or "")): return "whatsapp"
+        if set(params) & {"link_url", "age_min", "age_max", "genders"}: return "مفاتيح غير متوافقة مع الرسائل"
+    else:
+        if key not in ("traffic", "awareness", "engagement"): return "objective_key"
+        if key == "traffic" and not URL_RE.fullmatch(str(params.get("link_url") or "")): return "link_url"
+        if "whatsapp" in params: return "whatsapp"
+    for k in ("age_min", "age_max"):
+        if k in params and (not isinstance(params[k], int) or isinstance(params[k], bool) or not 18 <= params[k] <= 65): return k
+    if "genders" in params and params["genders"] not in (["1"], ["2"]): return "genders"
+    return None
