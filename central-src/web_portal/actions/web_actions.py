@@ -9,7 +9,7 @@ import hashlib, json, os, re, secrets, subprocess, sys, threading, time
 
 ROOT = os.environ.get("WEB_ACTIONS_ROOT", "/opt/central")
 sys.path.insert(0, os.path.join(ROOT, "web_portal"))
-ALLOWED_OPS = {"tiktok.launch_spark": "tiktok", "tiktok.pause_by_name": "tiktok", "meta.launch_whatsapp": "meta"}   # العملية → المنصة (قائمة بيضاء بالكود فقط)
+ALLOWED_OPS = {"tiktok.launch_spark": "tiktok", "tiktok.pause_by_name": "tiktok", "meta.launch_whatsapp": "meta", "llm.assist": "llm"}   # العملية → المنصة (قائمة بيضاء بالكود فقط)
 from service import launch   # noqa: E402  (وحدة نقية بدون شبكة)
 from actions import assistant   # noqa: E402
 
@@ -162,7 +162,11 @@ CHAT_CLAIM_SQL = ("UPDATE web.chat_messages m SET status = 'processing' WHERE m.
                   "RETURNING jsonb_build_object('msg_id', m.msg_id, 'user_id', m.user_id, 'tenant_id', m.tenant_id, 'text', m.body)::text;")
 CHAT_CTX_SQL = ("SELECT jsonb_build_object('enabled', web.launch_enabled('{u}'::uuid), "
                 "'accounts', coalesce((SELECT jsonb_agg(jsonb_build_object('id', a.external_id, 'name', a.name, 'currency', a.currency, 'platform', a.platform::text)) FROM api.list_ad_accounts(web.user_ctx('{u}'::uuid)) a WHERE a.platform::text IN ('tiktok','meta') AND a.enabled), '[]'::jsonb), "
-                "'opts', web.targeting_options('{u}'::uuid), 'state', (SELECT s.state FROM web.chat_state s WHERE s.user_id = '{u}'::uuid))::text;")
+                "'opts', web.targeting_options('{u}'::uuid), 'state', (SELECT s.state FROM web.chat_state s WHERE s.user_id = '{u}'::uuid), "
+                "'assist', coalesce((SELECT t.features->>'web_assist' FROM core.tenants t JOIN web.users w ON w.tenant_id = t.tenant_id WHERE w.user_id = '{u}'::uuid), '') <> 'false')::text;")
+# آخر 8 رسائل قبل الحالية (للذاكرة): المستخدم/المساعد، النص مقصوص
+CHAT_HIST_SQL = ("SELECT coalesce(jsonb_agg(x ORDER BY mid), '[]'::jsonb)::text FROM (SELECT m.msg_id AS mid, jsonb_build_object('r', CASE m.role WHEN 'user' THEN 'u' ELSE 'a' END, 't', left(m.body, 500)) AS x "
+                 "FROM web.chat_messages m WHERE m.user_id = '{u}'::uuid AND m.msg_id < {mid} ORDER BY m.msg_id DESC LIMIT 8) s;")
 CHAT_REPLY_SQL = ("BEGIN;\n"
                   "INSERT INTO web.chat_messages (user_id, tenant_id, role, body, payload) VALUES (:'u'::uuid, :'t'::uuid, 'assistant', :'body', nullif(:'payload', '')::jsonb);\n"
                   "UPDATE web.chat_messages SET status = :'st' WHERE msg_id = :'mid'::bigint;\n"
@@ -199,6 +203,54 @@ def format_pause(resp, name):
     if bad: t += ("\n" if t else "") + "⛔ ما كدرت أطفي:\n" + "\n".join("• %s (حساب %s): %s" % (scrub(x.get("name"), 60), ac(x.get("account")), scrub(x.get("why") or "فشل", 80)) for x in bad[:15] if isinstance(x, dict))
     if was: t += ("\n" if t else "") + ("وموقوفة أصلاً:\n" if (ok or bad) else "الحملة «%s» موقوفة أصلاً:\n" % nm) + L(was)
     return (t or "ما صار أي إيقاف للحملة «%s»." % nm) + note
+
+
+ASSIST_DOWN = "\n\n(الذكاء الاصطناعي مو متاح حالياً. حاول بعد شوي، وبقية الأوامر شغالة.)"
+
+
+def redact_text(s):
+    """قبل ما أي نص يطلع للذكاء الاصطناعي: نخفي أكواد Spark/توكنات والروابط والأرقام والإيميلات. القيم الأصلية تبقى عندنا فقط."""
+    s = str(s or "").translate(assistant.AR)
+    s = re.sub(r"https?://\S+", "<رابط>", s)
+    s = re.sub(r"[\w.+-]+@[\w-]+\.[\w.-]+", "<إيميل>", s)
+    s = re.sub(r"\S+", lambda m: "<كود>" if assistant._looks_like_code(m.group(0)) else m.group(0), s)
+    s = re.sub(r"(?:\+?964|0)?7[3-9][0-9]{8}", "<رقم>", s)
+    s = re.sub(r"\d{9,}", "<رقم>", s)
+    return re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", " ", s).strip()
+
+
+def assist_context(ctx):
+    """حقائق بسيطة عن العميل (من نظامنا) للذكاء الاصطناعي: أسماء الحسابات وعملاتها وقواعد الموقع. ما فيها أرقام حسابات ولا أسرار."""
+    nm = lambda a: "%s (%s)" % (redact_text(a.get("name") or "بدون اسم")[:40], str(a.get("currency") or "؟")[:4])
+    acc = ctx.get("accounts") or []; tt = [a for a in acc if a.get("platform") != "meta"]; fb = [a for a in acc if a.get("platform") == "meta"]
+    L = []
+    if tt: L.append("حسابات تيك توك (%d): %s" % (len(tt), "، ".join(nm(a) for a in tt[:45])))
+    if fb: L.append("حسابات فيسبوك (%d): %s" % (len(fb), "، ".join(nm(a) for a in fb[:10])))
+    aud = [redact_text(a.get("name"))[:30] for a in ((ctx.get("opts") or {}).get("audiences") or [])[:20] if isinstance(a, dict) and a.get("name")]
+    if aud: L.append("جماهير محفوظة: " + "، ".join(aud))
+    L.append("قواعد الموقع: رفع تيك توك (محادثات واتساب / زيارات / عملاء محتملين / مبيعات) وفيسبوك (رسائل واتساب / زيارات / وعي / تفاعل). الميزانية إجمالية، الدولار = 1555 دينار، الحد 300$ بالرفعة. كل رفع يمر على بطاقة مراجعة وزر تأكيد. إيقاف الحملات بالاسم لتيك توك فقط.")
+    return "\n".join(L)[:1800]
+
+
+def ask_assist(deps, uid, tid, mid, text, ctx):
+    """يرجع (نص، ok). النص من الذكاء الاصطناعي فقط للعرض؛ ما يدخل بأي مبلغ ولا مسودة رفع."""
+    try: hist = json.loads(deps.psql(CHAT_HIST_SQL.format(u=uid, mid=int(mid))) or "[]")
+    except Exception: hist = []
+    h = []
+    for x in hist[-8:] if isinstance(hist, list) else []:
+        if isinstance(x, dict) and x.get("r") in ("u", "a"):
+            tx = redact_text(x.get("t"))[:500]
+            if tx: h.append({"r": x["r"], "t": tx})
+    params = {"text": redact_text(text)[:800] or "."}
+    c = assist_context(ctx)
+    if c: params["context"] = c
+    if h: params["history"] = h
+    try: resp = deps.broker({"ctx": scrub_ctx(deps, tid), "host": HOST, "acct": "", "params": params, "idem": "wl-" + secrets.token_hex(15), "platform": "llm", "op": "llm.assist"})
+    except Exception as e: return "ما قدرت أوصل للذكاء الاصطناعي (%s)." % scrub(e, 60), False
+    if isinstance(resp, dict) and resp.get("ok") is True and isinstance((resp.get("data") or {}).get("reply"), str) and resp["data"]["reply"].strip():
+        return resp["data"]["reply"].strip()[:2800], True
+    e = (resp or {}).get("error") if isinstance(resp, dict) else None
+    return "الذكاء الاصطناعي ما جاوب (%s)." % scrub((e or {}).get("class") or "خطأ", 40), False
 
 
 def _spawn(fn): threading.Thread(target=fn, daemon=True).start()
@@ -245,6 +297,11 @@ def process_chat(deps, out=print, spawn=_spawn):
             except Exception as e: out("pause reply write failed: %s" % scrub(e, 160))
         spawn(do_pause)
         return True
+    if r.get("unknown") and ctx.get("assist"):
+        def do_assist():      # بخيط مستقل: الذكاء الاصطناعي ياخذ ثواني وما لازم يوقّف بقية الرسائل
+            txt, ok = ask_assist(deps, uid, tid, mid, j.get("text"), ctx)
+            reply(txt if ok else assistant.HELP + ASSIST_DOWN, None, None)
+        spawn(do_assist); return True
     reply(r.get("reply") or assistant.HELP, None, r.get("state") or None); return True
 
 

@@ -155,7 +155,7 @@ def handle(text, accounts, opts, state):
     if re.search(r"^(?:الغاء|الغي|الغ|كنسل|cancel|لا تكمل|خلاص|انسى)\b", n):
         return {"state": {}, "reply": "تمام، ألغيت. كل شي ينقال من جديد 👍"}
     if not accounts: return {"state": {}, "reply": "ما لقيت حساب إعلاني مفعّل بحسابك. تواصل مع الإدارة."}
-    m = re.search(r"(?:طف[يى]|اطف[يى]|أطف[يى]|وقف|أوقف|ايقاف|إيقاف)\s+(?:لي\s+|لنا\s+)?(?:ال)?حمل[ةه]\s+(.+)", txt, re.S)
+    m = re.search(r"(?:طف[يى]|اطف[يى]|أطف[يى]|وقف|أوقف|ايقاف|إيقاف)\s+(?:لي\s+|لنا\s+)?(?:ال)?حمل[ةه]\s+(.+)", re.sub("[ً-ٟـ]", "", txt), re.S)      # بدون تشكيل: «طفّي» بالشدّة (مثل نص المساعدة) كانت ما تنقرى
     if m and not state.get("form") and re.search(FB_WORDS, n) and not re.search(TT_WORDS, n):
         return {"state": {}, "reply": "إيقاف حملات فيسبوك من الموقع ما انبنى بعد. تقدر توقفها من Ads Manager أو بوت تليجرام (/fbactivate…). إيقاف تيك توك شغّال."}
     if m and not state.get("form"):
@@ -165,7 +165,7 @@ def handle(text, accounts, opts, state):
         return {"state": {}, "reply": "ثواني، أدور على الحملة «%s» وأطفيها…" % name, "pause": {"name": name, "accounts": [acc["id"]] if acc and acc.get("platform", "tiktok") != "meta" else [a["id"] for a in accounts if a.get("platform", "tiktok") != "meta"][:40]}}
     launch_words = re.search(r"(?:ارفع|رفع|روج|روّج|اسوي|سوي|سوّي|انشئ|أنشئ|اريد|أريد|ابي|أبي)\b[^\n]{0,30}(?:حمل[ةه]|اعلان|إعلان)|(?:حمل[ةه]|اعلان)\s+(?:جديد|على)", txt)
     got = extract(txt, accounts, opts)
-    if not state.get("form") and not launch_words and not ({"codes", "budget", "post"} & set(got)): return {"state": {}, "reply": HELP}     # ما فهمت نيّة: ما أخمّن
+    if not state.get("form") and not launch_words and not ({"codes", "budget", "post"} & set(got)): return {"state": {}, "reply": HELP, "unknown": True}     # ما فهمت نيّة: ما أخمّن (العامل يحوّلها للذكاء الاصطناعي لو مفعّل)
     form = _merge(state, got)
     tt = [a for a in accounts if a.get("platform", "tiktok") != "meta"]; fb = [a for a in accounts if a.get("platform") == "meta"]
     plat = form.get("platform") or ("tiktok" if tt and not fb else "meta" if fb and not tt else None)

@@ -198,6 +198,21 @@ class T84(B.WebDB):
             self.assertNotEqual(r.returncode, 0); self.assertIn("campaign_not_found", r.stderr)                                        # حملة غير مسجّلة: الدالة ترفض (نفس الحي)
         finally: self.sql("DELETE FROM core.campaigns WHERE external_id = '1883107340966945'; DROP FUNCTION api.record_campaign(text, text, text, text, text, text, numeric); DROP FUNCTION api.start_watch(text, text, text, numeric[], numeric)")
 
+    def test_26_assist_flag_and_history_sql_run_for_real(self):
+        """CHAT_CTX_SQL يرجع assist (افتراضي true، ويطفى فقط بـfeatures.web_assist=false) وCHAT_HIST_SQL يرجع آخر 8 رسائل قبل الحالية بالترتيب."""
+        self.sql("DELETE FROM web.chat_messages; DELETE FROM web.chat_state; DELETE FROM web.actions"); self.enable()
+        self.assertIs(json.loads(self.run_sql(wa.CHAT_CTX_SQL.format(u=self.ua)))["assist"], True)
+        self.sql("UPDATE core.tenants SET features = features || '{\"web_assist\": \"false\"}'::jsonb WHERE slug = 'acme'"); self.assertIs(json.loads(self.run_sql(wa.CHAT_CTX_SQL.format(u=self.ua)))["assist"], False)
+        self.sql("UPDATE core.tenants SET features = features || '{\"web_assist\": true}'::jsonb WHERE slug = 'acme'"); self.assertIs(json.loads(self.run_sql(wa.CHAT_CTX_SQL.format(u=self.ua)))["assist"], True)
+        for i in range(11):
+            self.sql("INSERT INTO web.chat_messages (user_id, tenant_id, role, body, status) VALUES ('%s', '%s', '%s', '%s', 'done')" % (self.ua, B.TA, "user" if i % 2 == 0 else "assistant", ("م%d " % i) + "ي" * (600 if i == 10 else 1)))
+        ids = [int(x) for x in self.sql("SELECT msg_id FROM web.chat_messages ORDER BY msg_id").split()]; cur = ids[-1]
+        h = json.loads(self.run_sql(wa.CHAT_HIST_SQL.format(u=self.ua, mid=cur)))
+        self.assertEqual(len(h), 8); self.assertEqual([x["r"] for x in h], ["u", "a"] * 4); self.assertTrue(h[0]["t"].startswith("م2 ")); self.assertTrue(h[-1]["t"].startswith("م9"))    # آخر 8 قبل الحالية، الأقدم أول
+        h2 = json.loads(self.run_sql(wa.CHAT_HIST_SQL.format(u=self.ua, mid=ids[-1] + 1))); self.assertEqual(len(h2[-1]["t"]), 500)                                          # النص مقصوص 500
+        self.assertEqual(json.loads(self.run_sql(wa.CHAT_HIST_SQL.format(u=self.ua, mid=ids[0]))), [])
+        self.sql("DELETE FROM web.chat_messages")
+
     def test_22_idempotent_apply_changes_nothing_outside_web_and_down_cleans(self):
         self.assertEqual(self.sql(B.SNAP), self.base2); self.file("84_web_actions.sql"); self.assertEqual(self.sql(B.SNAP), self.base2)
         self.file("85_web_chat_down.sql"); self.file("84_web_actions_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND (p.proname LIKE 'action%' OR p.proname LIKE 'chat%')"), "0")

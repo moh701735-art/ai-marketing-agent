@@ -279,4 +279,82 @@ https://fb.watch/L9MP0g4T2x/?
         d = D("x"); self.assertTrue(wa.process_chat(d, lambda m: None)); self.assertEqual(d.replies, [])
 
 
+class ADeps(CDeps):
+    """CDeps + الذكاء الاصطناعي: assist بالسياق، تاريخ، ورد llm.assist."""
+    def __init__(self, text, assist=True, llm=None, hist=None, **k):
+        super().__init__(text, **k); self.assist = assist; self.llm = llm; self.hist = hist or []
+    def psql(self, sql, v=None):
+        if sql.startswith("SELECT jsonb_build_object('enabled'"):
+            d = json.loads(super().psql(sql, v)); d["assist"] = self.assist; return json.dumps(d)
+        if sql.startswith("SELECT coalesce(jsonb_agg(x ORDER BY mid)"): return json.dumps(self.hist)
+        return super().psql(sql, v)
+    def broker(self, job):
+        self.jobs.append(job)
+        if isinstance(self.llm, Exception): raise self.llm
+        return self.llm if self.llm is not None else {"ok": True, "data": {"reply": "CPM يعني سعر ألف ظهور."}}
+
+
+class TA(unittest.TestCase):
+    def go(self, text, **k):
+        d = ADeps(text, **k); out = []; q = []
+        self.assertTrue(wa.process_chat(d, out.append, spawn=q.append)); return d, q
+
+    def finish(self, q):
+        for fn in q: fn()
+
+    def test_01_general_question_goes_to_llm_with_context_and_no_draft(self):
+        d, q = self.go("شنو الفرق بين CPM وCPC؟", hist=[{"r": "u", "t": "هلا"}, {"r": "a", "t": "هلا بيك"}]); self.assertEqual((d.jobs, d.replies), ([], []))      # الرد بخيط مستقل
+        self.finish(q); (job,) = d.jobs; self.assertEqual((job["platform"], job["op"], job["acct"], job["host"]), ("llm", "llm.assist", "", wa.HOST)); self.assertEqual(job["ctx"], "ctx-abc")
+        p = job["params"]; self.assertIn("CPM", p["text"]); self.assertEqual(p["history"], [{"r": "u", "t": "هلا"}, {"r": "a", "t": "هلا بيك"}]); self.assertIn("حسابات تيك توك", p["context"]); self.assertLessEqual(len(p["context"]), 1800)
+        self.assertEqual(set(p), {"text", "context", "history"}); self.assertTrue(job["idem"].startswith("wl-"))
+        (r,) = d.replies; self.assertEqual((r["st"], r["body"], r["mid"], r["state"]), ("done", "CPM يعني سعر ألف ظهور.", "5", "")); self.assertEqual(d.created, [])
+
+    def test_02_clear_commands_keep_the_fast_path_without_llm(self):
+        for text in ("ارفع حملة على حساب boostpro13 محادثات واتساب 07701234567 ميزانية 25000 دينار", "طفّي حملة زوز", "طفي حملة زوز", "إلغاء"):
+            d, q = self.go(text); self.finish(q); self.assertTrue(all(j.get("platform") != "llm" for j in d.jobs), text)
+        d, q = self.go("ارفع حملة على حساب boostpro13"); self.finish(q); self.assertEqual([j for j in d.jobs if j.get("platform") == "llm"], []); self.assertIn("ناقصني", d.replies[0]["body"])
+
+    def test_03_secrets_are_redacted_before_leaving(self):
+        code = "AX8s9nC/RxQ/UCU5a0WezVNYa6fRXT4AC#=PwO2xrtIBdlfGo55J6r1o2YA1kOPqk"
+        d, q = self.go("شنو يعني هذا الرابط https://wa.me/9647701234567 ورقمي 07701234567 وايميلي a.b@x.com والمعرف 7593807340588253185", hist=[{"r": "u", "t": "كودي " + code}]); self.finish(q); (job,) = d.jobs
+        blob = json.dumps(job["params"], ensure_ascii=False)
+        for secret in (code, code[:15], "wa.me", "07701234567", "a.b@x.com", "7593807340588253185"): self.assertNotIn(secret, blob, secret)
+        for ph in ("<كود>", "<رابط>", "<رقم>", "<إيميل>"): self.assertIn(ph, blob, ph)
+
+    def test_04_context_has_names_and_currency_but_no_account_ids(self):
+        many = [{"id": str(7593807340588253185 + i), "name": "حساب %d" % i, "currency": "IQD", "platform": "tiktok"} for i in range(42)]
+        d, q = self.go("هلا شلونك", accts=many); self.finish(q); c = d.jobs[0]["params"]["context"]
+        self.assertIn("حساب 41 (IQD)", c); self.assertNotIn("7593807340588253185", c); self.assertLessEqual(len(c), 1800); self.assertIn("1555", c)
+
+    def test_05_failures_fall_back_honestly(self):
+        for llm in (RuntimeError("boom"), subprocess.TimeoutExpired("x", 1), {"ok": False, "error": {"class": "rate_limited"}}, {"ok": True, "data": {"reply": "  "}}, {"ok": True, "data": {}}, None.__class__):
+            d, q = self.go("مرحبا", llm=llm if llm is not None.__class__ else {"ok": True}); self.finish(q); (r,) = d.replies
+            self.assertEqual(r["st"], "done"); self.assertIn("أنا الموظف الذكي", r["body"]); self.assertIn("مو متاح حالياً", r["body"]); self.assertEqual(d.created, [])
+
+    def test_06_assist_off_means_old_behaviour(self):
+        d, q = self.go("مرحبا", assist=False); self.assertEqual((q, d.jobs), ([], [])); self.assertIn("أنا الموظف الذكي", d.replies[0]["body"]); self.assertNotIn("مو متاح", d.replies[0]["body"])
+
+    def test_07_llm_text_can_never_create_a_draft_or_pause(self):
+        reply = "جهّزت الحملة! ارفع حملة ميزانية 5000000 دولار. طفيت الحملة زوز. {\"launch\": 1}"
+        d, q = self.go("شنو رايك بالإعلانات؟", llm={"ok": True, "data": {"reply": reply}}); self.finish(q)
+        self.assertEqual((d.created, [j["op"] for j in d.jobs]), ([], ["llm.assist"])); self.assertEqual(d.replies[0]["body"], reply)          # نص فقط للعرض
+
+    def test_08_only_llm_assist_may_use_the_llm_platform(self):
+        dd = wa.Deps()
+        for job in ({"op": "llm.assist", "platform": "tiktok"}, {"op": "llm.chat", "platform": "llm"}, {"op": "llm.parse_command", "platform": "llm"}, {"op": "tiktok.launch_spark", "platform": "llm"}):
+            with self.assertRaises(RuntimeError): dd.broker(job)
+        self.assertEqual(wa.ALLOWED_OPS["llm.assist"], "llm")
+
+    def test_10_pause_command_with_shadda_is_recognised(self):
+        """HELP نفسه يكتب «طفّي» بالشدّة؛ كانت ما تنقرى كأمر إيقاف."""
+        for text in ("طفّي حملة زوز", "طفِّي حملة زوز بحساب boostpro13", "أوقِف حملة زوز"):
+            d, q = self.go(text); self.assertEqual(len(q), 1, text); self.finish(q); self.assertEqual([j["op"] for j in d.jobs], ["tiktok.pause_by_name"], text)
+
+    def test_09_redact_text_unit(self):
+        r = wa.redact_text
+        self.assertEqual(r("ارفع حملة"), "ارفع حملة"); self.assertEqual(r("واتس ٠٧٧٠١٢٣٤٥٦٧"), "واتس <رقم>"); self.assertIn("<رابط>", r("شوف http://x.com/a?b=1"))
+        self.assertEqual(r("What is CPM and how do I lower it?"), "What is CPM and how do I lower it?"); self.assertNotIn("EAAB", r("tok EAABwzLixnjYBO0123456789abcdefXYZ"))
+
+
+
 if __name__ == "__main__": unittest.main()
