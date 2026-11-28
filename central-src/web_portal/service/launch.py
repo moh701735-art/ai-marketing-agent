@@ -19,7 +19,7 @@ AR_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "012345678
 # المفاتيح المسموح بها فقط بطلب Broker (العامل يرفض غيرها)
 ALLOWED_PARAMS = {"objective", "budget", "budget_mode", "days", "spark_codes", "campaign_name", "activate_now", "whatsapp_number", "landing_url",
                   "countries", "age_min", "age_max", "gender", "interest_ids", "interest_names", "use_interests"}
-COUNTRY_AR = {"IQ": "العراق", "SA": "السعودية", "KW": "الكويت", "AE": "الإمارات", "QA": "قطر", "BH": "البحرين", "OM": "عُمان", "JO": "الأردن", "EG": "مصر", "SY": "سوريا", "LB": "لبنان", "YE": "اليمن", "TR": "تركيا", "IR": "إيران", "PS": "فلسطين", "LY": "ليبيا", "TN": "تونس", "DZ": "الجزائر", "MA": "المغرب", "SD": "السودان"}
+COUNTRY_AR = {"IQ": "العراق", "SA": "السعودية", "KW": "الكويت", "AE": "الإمارات", "QA": "قطر", "BH": "البحرين", "OM": "عُمان", "JO": "الأردن", "EG": "مصر", "SY": "سوريا", "LB": "لبنان", "YE": "اليمن", "TR": "تركيا", "IR": "إيران", "PS": "فلسطين", "LY": "ليبيا", "TN": "تونس", "DZ": "الجزائر", "MA": "المغرب", "SD": "السودان", "MR": "موريتانيا", "SO": "الصومال", "DJ": "جيبوتي", "KM": "جزر القمر"}
 GENDERS = {"all": "الكل", "male": "ذكور", "female": "إناث"}
 
 
@@ -166,7 +166,9 @@ def build_plan(form, acct, opts=None):
 
 def validate_params(params, usd, acct_currency):
     """فحص ثاني (العامل قبل الـBroker): مفاتيح مسموحة فقط، أنواع وحدود صحيحة، الميزانية متسقة مع السقف."""
-    if not isinstance(params, dict) or set(params) - ALLOWED_PARAMS: return "مفاتيح غير مسموحة"
+    if not isinstance(params, dict): return "معاملات غير صالحة"
+    extra = sorted(set(params) - ALLOWED_PARAMS)
+    if extra: return "مفاتيح غير مسموحة: " + "، ".join(str(k)[:30] for k in extra[:5])
     if params.get("objective") not in OBJECTIVES: return "هدف غير معروف"
     if params.get("budget_mode") != "total": return "budget_mode لازم total"
     if params.get("activate_now") is not True: return "activate_now"

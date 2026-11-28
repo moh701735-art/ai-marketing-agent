@@ -10,6 +10,7 @@ class T(unittest.TestCase):
         def run(cmd, input=None, check=True, timeout=300):
             self.cmds.append((list(cmd), input))
             if cmd[0] == "systemctl" and cmd[1] == "is-active": return self.active
+            if cmd[:2] == ["docker", "inspect"]: return 0, "net1 net2 ", ""
             if "psql" in cmd: return 0, self.psql_out, ""
             return 0, "", ""
         ctl.run = run; self.out = []; self.o = lambda *a: self.out.append(" ".join(map(str, a)))
@@ -24,6 +25,13 @@ class T(unittest.TestCase):
             with self.assertRaises(SystemExit): ctl.cmd_enable_launch(self.ns(slug=bad, off=False), self.o)
         self.psql_out = ""
         with self.assertRaises(SystemExit): ctl.cmd_enable_launch(self.ns(slug="nobody", off=False), self.o)
+
+    def test_01b_set_countries(self):
+        ctl.cmd_set_countries(self.ns(slug="mohm", all=True, list=None), self.o); (cmd, sql), = [c for c in self.cmds if "psql" in c[0]]
+        self.assertIn("allowed_countries", sql); self.assertIn("cs=", " ".join(cmd)); self.assertIn('"IQ"', " ".join(cmd)); self.assertIn('"KM"', " ".join(cmd))
+        self.cmds.clear(); ctl.cmd_set_countries(self.ns(slug="mohm", all=False, list="iq, sa"), self.o); self.assertIn('["IQ", "SA"]', " ".join(" ".join(c[0]) for c in self.cmds))
+        for bad in (dict(slug="mohm", all=False, list=""), dict(slug="mohm", all=False, list="IQ,ZZ"), dict(slug="Bad;", all=True, list=None)):
+            with self.assertRaises(SystemExit): ctl.cmd_set_countries(self.ns(**bad), self.o)
 
     def test_02_install_actions_needs_package_then_writes_unit_and_restarts(self):
         with self.assertRaises(SystemExit): ctl.cmd_install_actions(None, self.o)
@@ -45,6 +53,11 @@ class T(unittest.TestCase):
         try: ctl.cmd_install(self.ns(), self.o)
         except SystemExit: pass
         sqls = [c[1] for c in self.cmds if c[1] and "psql" in c[0]]; self.assertTrue(any("-- 84 migration" in s for s in sqls))
+        sc = [c[0][1:] for c in self.cmds if c[0][0] == "systemctl"]; self.assertIn(["restart", "web-linker.service"], sc); self.assertIn(["restart", "web-actions.service"], sc)     # العمال الشغّالين ينعاد تشغيلهم
+        self.cmds.clear(); self.active = (3, "inactive\n", "")
+        try: ctl.cmd_install(self.ns(), self.o)
+        except SystemExit: pass
+        self.assertNotIn(["restart", "web-actions.service"], [c[0][1:] for c in self.cmds if c[0][0] == "systemctl"])                    # غير الشغّال ما ينلمس
 
 
 if __name__ == "__main__": unittest.main()

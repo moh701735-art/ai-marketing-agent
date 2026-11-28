@@ -60,7 +60,7 @@ class T(unittest.TestCase):
         self.assertIsNone(L.validate_params(pr, usd, "IQD"))
         for k, v in (("budget_mode", "daily"), ("activate_now", False), ("days", 99), ("spark_codes", []), ("spark_codes", ["a b c d e f"]), ("spark_codes", ["short"]), ("spark_codes", ["abcdefghijkl"] * 6), ("budget", 0), ("budget", True), ("campaign_name", ""), ("objective", "dm"), ("whatsapp_number", "123")):
             q = dict(pr); q[k] = v; self.assertTrue(L.validate_params(q, usd, "IQD"), k)
-        q = dict(pr); q["extra"] = 1; self.assertTrue(L.validate_params(q, usd, "IQD"))
+        q = dict(pr); q["extra"] = 1; self.assertIn("extra", L.validate_params(q, usd, "IQD"))                       # الرسالة تسمّي الحقل
         q = dict(pr); q["budget"] = 25000 * 10; self.assertTrue(L.validate_params(q, usd, "IQD"))     # ميزانية لا تطابق المبلغ المؤكد
         self.assertTrue(L.validate_params(pr, 301, "IQD")); self.assertTrue(L.validate_params(pr, usd, "EUR"))
 

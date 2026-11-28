@@ -11,6 +11,7 @@
   install-bridge     : جسر Caddy: يخلي رابط تيك توك المسجّل (agent…/tiktok-code) يحوّل طلبات البوابة (state يبدأ w-) لـ app…/tiktok/callback، وغيرها يبقى للصفحة القديمة. يجرّب صيغ Caddy بالترتيب ويتحقق بطلبين اختباريين وإلا يرجّع الملف. bridge-down يشيله
   install-actions    : عامل رفع الحملات (خدمة systemd) للإجراءات المؤكّدة من الموقع. actions-status | actions-down
   enable-web-launch --slug S [--off] : يفعّل/يطفّي ميزة الرفع من الموقع لعميل واحد (features.web_launch)
+  set-countries --slug S (--all | --list IQ,SA,...) : الدول المسموحة لعميل واحد (features.allowed_countries؛ --all = كل دول Broker الـ23)
   down               : يوقف ويحذف الحاوية ويشيل بلوك Caddy (البيانات تبقى؛ التراجع الكامل بـ81_web_portal_down.sql يدوياً)"""
 import argparse, getpass, hashlib, os, re, secrets, shutil, socket, subprocess, sys, time
 
@@ -230,6 +231,9 @@ def cmd_install(a, out=print):
         _, lo, le = run(["docker", "logs", "--tail", "6", NAME], check=False)
         raise Fail("FAIL: container not healthy (غالباً دخول قاعدة البيانات للدور web_rt مرفوض أو pg_hba). آخر السطور: " + (lo + le).strip()[-300:].replace("\n", " | "))
     out("✅ الحاوية سليمة (/healthz).")
+    for unit in ("web-linker.service", "web-actions.service"):      # العمال يقرؤون الكود عند التشغيل فقط: نعيد تشغيل الشغّال منهم حتى ما يتأخر عن الحزمة
+        rc, o, _ = sysctl("is-active", unit, check=False)
+        if rc == 0 and o.strip() == "active": sysctl("restart", unit, check=False); out("   (أعدت تشغيل %s ليقرأ الكود الجديد)" % unit)
     out("5) Caddy ..."); apply_caddy(False, out)
     rc, o, _ = psql("SELECT slug FROM core.tenants WHERE status::text = 'READY' ORDER BY slug LIMIT 1;", check=False)
     slug = o.strip().splitlines()[0] if rc == 0 and o.strip() else ""
@@ -381,16 +385,30 @@ def cmd_enable_launch(a, out=print):
     out("✅ الرفع من الموقع %s للعميل %s. (ما غيّرنا أي عميل ثاني؛ يقدر يرجع بنفس الأمر مع --off)" % ("مطفّى" if a.off else "مفعّل", a.slug))
 
 
+BROKER_COUNTRIES = ["IQ", "SA", "KW", "AE", "QA", "BH", "OM", "JO", "EG", "LB", "TR", "SY", "YE", "LY", "MA", "DZ", "TN", "SD", "PS", "MR", "SO", "DJ", "KM"]   # spark.COUNTRY_IDS الحي: الدول اللي Broker يقدر يحوّلها لـlocation_ids
+
+
+def cmd_set_countries(a, out=print):
+    if not SLUG_RE.fullmatch(a.slug or ""): raise Fail("FAIL: bad slug")
+    cs = BROKER_COUNTRIES if a.all else [x.strip().upper() for x in (a.list or "").split(",") if x.strip()]
+    if not cs or any(x not in BROKER_COUNTRIES for x in cs): raise Fail("FAIL: استعمل --all أو --list بدول من: " + ",".join(BROKER_COUNTRIES))
+    import json as _j
+    rc, o, e = psql("UPDATE core.tenants SET features = coalesce(features, '{}'::jsonb) || jsonb_build_object('allowed_countries', :'cs'::jsonb) WHERE slug = :'slug' RETURNING slug;", {"slug": a.slug, "cs": _j.dumps(cs)}, check=False)
+    if rc or a.slug not in o: raise Fail("FAIL: ما لقيت العميل %s (%s)" % (a.slug, (e or o).strip()[-120:]))
+    out("✅ الدول المسموحة للعميل %s: %s. (بقية العملاء ما انلمسوا؛ الافتراضي لهم العراق فقط)" % (a.slug, ",".join(cs)))
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); s = p.add_subparsers(dest="cmd", required=True)
     s.add_parser("install"); s.add_parser("status"); s.add_parser("down")
     s.add_parser("install-linker"); s.add_parser("linker-status"); s.add_parser("linker-down"); s.add_parser("install-bridge"); s.add_parser("bridge-down"); s.add_parser("install-actions"); s.add_parser("actions-status"); s.add_parser("actions-down")
+    sc = s.add_parser("set-countries"); sc.add_argument("--slug", required=True); sc.add_argument("--all", action="store_true"); sc.add_argument("--list")
     el = s.add_parser("enable-web-launch"); el.add_argument("--slug", required=True); el.add_argument("--off", action="store_true")
     e = s.add_parser("enable-web-tenants"); e.add_argument("--yes", action="store_true")
     ct = s.add_parser("create-tenant"); ct.add_argument("--slug", required=True); ct.add_argument("--name", required=True); ct.add_argument("--currency", default="IQD"); ct.add_argument("--days", type=int, default=30)
     ct.add_argument("--tz", default="Asia/Baghdad"); ct.add_argument("--plan", default="standard")
     i = s.add_parser("invite"); i.add_argument("--slug", required=True); i.add_argument("--email", required=True); i.add_argument("--hours", type=int, default=72)
-    a = p.parse_args(argv); {"install": cmd_install, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch}[a.cmd](a)
+    a = p.parse_args(argv); {"install": cmd_install, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "set-countries": cmd_set_countries}[a.cmd](a)
 
 
 if __name__ == "__main__":
