@@ -189,6 +189,14 @@ https://fb.watch/L9MP0g4T2x/?
         d = self.run1("ارفع حملة على حساب محمد جديد 1 رابط https://fb.watch/abc123/ ميزانية 500 دولار يوم واحد الرقم 07811317191", accts=both); self.assertEqual(d.created, []); self.assertIn("حد الموقع", d.replies[0]["body"])   # فوق السقف
         d = self.run1("ارفع حملة على فيسبوك بحساب boostpro13 رابط https://fb.watch/abc123/", accts=both); self.assertIn("ناقصني", d.replies[0]["body"])         # حساب تيك توك لا يصلح لفيسبوك
 
+    def test_11_account_ids_and_codes_in_name_are_not_mistaken(self):
+        code = "tRaCmkg7cMPgFr+FEaS1cttNYoGT3ru1Z7XEIRJ4YRvI4RLCiJ7VP9c0AZUSFMM="
+        txt = "ارفع حملة تيك توك بحساب boostpro13 واتساب 07868800195 ميزانية 9000 دينار يوم واحد act_1143673748321865\nسميها سديم #" + code + "\n" + code
+        d = self.run1(txt, accts=ACCTS + [FBACC]); (c,) = d.created; pr = json.loads(c["params"])
+        self.assertEqual(pr["spark_codes"], [code]); self.assertEqual(pr["campaign_name"], "سديم"); self.assertEqual((pr["budget"], pr["days"]), (9000, 1))
+        for tok in ("act_1143673748321865", "7593807340588253185", "1234567890123456"): self.assertEqual(wa.assistant.extract("ارفع حملة " + tok, ACCTS + [FBACC], {}).get("codes"), None, tok)
+        self.assertEqual(wa.assistant.extract("سميها حملة الصيف الكبرى", ACCTS, {}).get("name"), "حملة الصيف الكبرى")
+
     def test_08_broker_op_allowlist_and_bad_ids(self):
         with self.assertRaises(RuntimeError): wa.Deps().broker({"op": "tiktok.set_campaign_status", "platform": "tiktok"})
         with self.assertRaises(RuntimeError): wa.Deps().broker({"op": "meta.launch_whatsapp", "platform": "tiktok"})

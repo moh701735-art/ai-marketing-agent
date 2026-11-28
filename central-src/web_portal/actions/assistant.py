@@ -27,16 +27,21 @@ def norm(s):
 
 def _looks_like_code(tok):
     t = tok.lstrip("#")
+    if re.match(r"(?i)act_", t) or re.fullmatch(r"[0-9_\-.]+", t): return False      # رقم حساب إعلاني/أرقام فقط مو كود Spark
     return bool(L.CODE_RE.fullmatch(t)) and bool(re.search(r"[A-Za-z]", t)) and bool(re.search(r"[0-9+/=_\-.]", t)) and not t.lower().startswith("http") and not re.fullmatch(r"[0-9]+", t)
 
 
 def _find_account(text, accounts):
+    """الاسم الصريح يغلب الرقم الشارد: نفضّل أطول اسم حساب مذكور، وبعدها فقط رقم الحساب."""
     nt = norm(text); best = None
     for a in accounts:
         nm = norm(a.get("name"))
         if len(nm) >= 3 and nm in nt and (best is None or len(nm) > len(norm(best.get("name")))): best = a
-        if str(a.get("id")) in nt.replace(" ", ""): return a
-    return best
+    if best: return best
+    flat = nt.replace(" ", "")
+    for a in accounts:
+        if str(a.get("id")).lower() in flat: return a
+    return None
 
 
 def _budget(text):
@@ -80,7 +85,8 @@ def extract(text, accounts, opts):
     """يطلع كل الحقول المفهومة من رسالة واحدة (قاموس بالحقول الموجودة فقط)."""
     out = {}; raw = str(text or "")
     toks = [x for x in re.split(r"[\s,;،]+", raw) if x]
-    codes = [x.lstrip("#") for x in toks if _looks_like_code(x)]
+    ids = {str(a.get("id")) for a in accounts}
+    codes = [x.lstrip("#") for x in toks if _looks_like_code(x) and x.lstrip("#") not in ids]
     if codes: out["codes"] = list(dict.fromkeys(codes))
     for x in toks:
         wa = L.wa_local(x)
@@ -103,8 +109,11 @@ def extract(text, accounts, opts):
     if "platform" not in out:
         if re.search(FB_WORDS, nn) or "post" in out: out["platform"] = "meta"
         elif re.search(TT_WORDS, nn) or "codes" in out: out["platform"] = "tiktok"
-    m = re.search(r"(?:سمي(?:ها|ه)?|اسم(?: الحمل[ةه])?)\s*[:=]?\s*(.+?)(?:\s+(?:بحساب|ميزاني|يوم|ايام|واتس|محادث|زيار)|$)", raw.translate(AR), re.S)
-    if m and m.group(1).strip(): out["name"] = L.clean_text(m.group(1), 120)
+    m = re.search(r"(?:سمي(?:ها|ه)?|اسم(?: الحمل[ةه])?)[ \t]*[:=]?[ \t]*([^\n]+?)(?:\s+(?:بحساب|ميزاني|يوم|ايام|واتس|محادث|زيار)|\n|$)", raw.translate(AR))
+    if m:
+        keep = [w for w in re.split(r"\s+", m.group(1).strip()) if w and not _looks_like_code(w) and not re.match(r"https?://|(?i:act_)", w) and not L.wa_local(w) and w.lstrip("#") not in ids]
+        nm = L.clean_text(" ".join(keep), 120)
+        if nm: out["name"] = nm
     m = re.search(r"(?:عمر|اعمار|أعمار)\s*(?:من)?\s*([0-9]{2})\s*(?:الى|إلى|لين|حتى|-)\s*([0-9]{2})", raw.translate(AR))
     if m: out["age_min"], out["age_max"] = m.group(1), m.group(2)
     n = norm(raw)
