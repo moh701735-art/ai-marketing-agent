@@ -67,7 +67,7 @@ DAY_PHRASES = (("يوم واحد", 1), ("يومين", 2), ("يومان", 2), ("�
 
 def _days(text):
     t = norm(text)
-    m = re.search(r"(?<!\d)(\d{1,2})\s*(?:يوم|ايام)", t)
+    m = re.search(r"(?<![a-z0-9_])(\d{1,2})[ \t]*(?:يوم|ايام)", t)     # الرقم ما يكون جزء من كلمة/اسم حساب (boostpro13) ولا يمتد لسطر ثاني
     if m: return int(m.group(1))
     if re.search(r"اسبوعين", t): return 14
     for ph, v in DAY_PHRASES:

@@ -85,6 +85,11 @@ MP, _ = L.build_meta_plan({"objective": "whatsapp", "post": "https://fb.watch/L9
 
 
 class BudgetWords(unittest.TestCase):
+    def test_account_name_digits_are_not_days(self):
+        """boostpro13 + سطر «يوم واحد» كان يتقرأ 13 يوم (حدث فعلاً: تيك توك رفض الميزانية). الرقم داخل اسم الحساب مو مدة."""
+        for s, d in (("بحساب boostpro13\nيوم واحد", 1), ("بحساب boostpro13 يوم واحد", 1), ("بحساب boostpro13", None), ("حساب acc7 يومين", 2), ("لمدة 13 يوم", 13), ("13 يوم", 13), ("بحساب boostpro13\n3 ايام", 3), ("x_5\nيوم", 1)):
+            self.assertEqual(wa.assistant._days(s), d, s)
+
     def test_day_phrases(self):
         for s, d in (("يوم واحد", 1), ("لمدة يوم", 1), ("ليوم", 1), ("يوم", 1), ("يوم وحده", 1), ("ليوم وحد", 1), ("24 ساعة", 1), ("٤٨ ساعه", 2), ("يومين", 2), ("3 ايام", 3), ("اسبوع", 7), ("اسبوعين", 14), ("كل يوم", None), ("اليوم", None), ("ارفعها اليوم", None), ("بدون مدة", None)):
             self.assertEqual(wa.assistant._days("حملة " + s), d, s)
