@@ -278,7 +278,7 @@ def action_page(a):
     st = a.get("status"); res = a.get("result") or {}
     refresh = "<meta http-equiv=\"refresh\" content=\"3\">" if st in ("confirmed", "processing") else ""
     rows = "".join("<dt>%s</dt><dd>%s</dd>" % (esc(k), esc(v)) for k, v in (a.get("card") or []))
-    lab = {"campaign_id": "رقم الحملة", "adgroup_id": "رقم المجموعة", "ad_id": "رقم الإعلان", "status": "الحالة عند تيك توك", "readback": "قراءة راجعة", "interests_note": "ملاحظة الاستهداف", "activation_error": "خطأ التفعيل"}
+    lab = {"campaign_id": "رقم الحملة", "adgroup_id": "رقم المجموعة", "ad_id": "رقم الإعلان", "status": "الحالة عند تيك توك", "readback": "قراءة راجعة", "interests_note": "ملاحظة الاستهداف", "activation_error": "خطأ التفعيل", "guard": "الحارس"}
     det = "".join("<dt>%s</dt><dd dir=\"ltr\">%s</dd>" % (esc(lab.get(k, k)), esc(res[k] if not isinstance(res[k], (dict, list)) else str(res[k])[:300])) for k in list(lab) + sorted(x for x in res if x not in lab) if res.get(k) not in (None, ""))
     kind = {"done": "o", "failed": "e"}.get(st, "m")
     stline = "<p class=\"%s\"><b>%s</b>%s</p>" % (kind, esc(ACT_STAT.get(st, st)), (" — " + esc(a.get("message"))) if a.get("message") else "")

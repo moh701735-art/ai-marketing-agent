@@ -181,6 +181,23 @@ class T84(B.WebDB):
             self.enable(on=False); self.assertEqual(self.run_sql(wa.CTX_SQL.format(t=B.TA)), "ctx-acme|false")
         finally: self.sql("DROP FUNCTION api.job_contexts_for_status(text[], int)")
 
+    def test_25_guard_registration_sql_runs_for_real(self):
+        """RECORD_SQL/WATCH_SQL على Postgres حقيقي مع دوال بنفس توقيع الحية (api.record_campaign يرجع uuid، api.start_watch يعدّل صف الحملة)."""
+        self.sql("ALTER TABLE core.campaigns ADD COLUMN IF NOT EXISTS platform text, ADD COLUMN IF NOT EXISTS ad_account_external_id text, ADD COLUMN IF NOT EXISTS objective text, ADD COLUMN IF NOT EXISTS daily_budget_minor numeric, ADD COLUMN IF NOT EXISTS rule_state text, ADD COLUMN IF NOT EXISTS rule_alerts numeric[], ADD COLUMN IF NOT EXISTS rule_stop numeric, ADD COLUMN IF NOT EXISTS rule_last_level numeric, ADD COLUMN IF NOT EXISTS activated_at timestamptz;"
+                 "CREATE OR REPLACE FUNCTION api.record_campaign(p_ctx text, p_platform text, p_ad_account text, p_external_id text, p_name text, p_objective text, p_budget numeric) RETURNS uuid LANGUAGE plpgsql AS $f$ BEGIN "
+                 "INSERT INTO core.campaigns (tenant_id, platform, ad_account_external_id, external_id, name, objective, daily_budget_minor, status) VALUES (split_part(p_ctx, ':', 2)::uuid, p_platform, p_ad_account, p_external_id, p_name, p_objective, p_budget, 'PAUSED'); RETURN gen_random_uuid(); END $f$;"
+                 "CREATE OR REPLACE FUNCTION api.start_watch(p_ctx text, p_platform text, p_external_id text, p_alerts numeric[], p_stop numeric) RETURNS TABLE (ad_account text, name text) LANGUAGE plpgsql AS $f$ BEGIN "
+                 "IF p_stop IS NOT NULL AND p_stop <= 0 THEN RAISE EXCEPTION 'bad_rule'; END IF; RETURN QUERY UPDATE core.campaigns c SET rule_state = 'watching', rule_alerts = p_alerts, rule_stop = p_stop, rule_last_level = 0, activated_at = now(), status = 'ACTIVE' "
+                 "WHERE c.platform = p_platform AND c.external_id = p_external_id RETURNING c.ad_account_external_id, c.name; IF NOT FOUND THEN RAISE EXCEPTION 'campaign_not_found'; END IF; END $f$;")
+        ctx = "ctx:%s:system:9999999999" % B.TA; v = {"ctx": ctx, "platform": "tiktok", "acct": "1111111", "ext": "1883107340966945", "name": "حملة الموقع", "obj": "whatsapp", "usd": "16.08"}
+        try:
+            self.assertRegex(self.run_sql(wa.RECORD_SQL, v), r"^[0-9a-f-]{36}$"); self.assertEqual(self.sql("select status from core.campaigns where external_id = '1883107340966945'"), "PAUSED")
+            self.assertEqual(self.run_sql(wa.WATCH_SQL, {"ctx": ctx, "ext": "1883107340966945"}), "1")
+            self.assertEqual(self.sql("select rule_state || '|' || rule_alerts::text || '|' || rule_stop::text || '|' || status from core.campaigns where external_id = '1883107340966945'"), "watching|{0.3,0.4}|0.5|ACTIVE")
+            r = self.run_pg([B.PGBIN + "/psql", "-h", self.sock, "-p", "54331", "-U", "postgres", "-X", "-q", "-At", "-v", "ON_ERROR_STOP=1", "-v", "ctx=" + ctx, "-v", "ext=9999999999999999", "-d", "postgres", "-c", wa.WATCH_SQL.replace(":'ctx'", "'x'").replace(":'ext'", "'9999999999999999'")], check=False)
+            self.assertNotEqual(r.returncode, 0); self.assertIn("campaign_not_found", r.stderr)                                        # حملة غير مسجّلة: الدالة ترفض (نفس الحي)
+        finally: self.sql("DELETE FROM core.campaigns WHERE external_id = '1883107340966945'; DROP FUNCTION api.record_campaign(text, text, text, text, text, text, numeric); DROP FUNCTION api.start_watch(text, text, text, numeric[], numeric)")
+
     def test_22_idempotent_apply_changes_nothing_outside_web_and_down_cleans(self):
         self.assertEqual(self.sql(B.SNAP), self.base2); self.file("84_web_actions.sql"); self.assertEqual(self.sql(B.SNAP), self.base2)
         self.file("85_web_chat_down.sql"); self.file("84_web_actions_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND (p.proname LIKE 'action%' OR p.proname LIKE 'chat%')"), "0")

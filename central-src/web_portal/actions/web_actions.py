@@ -105,6 +105,24 @@ def finish(deps, aid, st, msg, res):
     deps.psql(FINISH_SQL, {"st": st, "msg": msg, "res": json.dumps(res, ensure_ascii=False), "aid": aid})
 
 
+def register_guard(deps, ctx, j, meta, res, msg, out=print):
+    """بعد رفعة ناجحة: يسجّل الحملة بنظامنا ويضعها بالحارس (تيك توك). أي فشل = رسالة صريحة (ما في نجاح وهمي) وما نلغي شي. يرجع (msg, res)."""
+    cid = str(res.get("campaign_id") or ""); p = j["params"]
+    if not re.fullmatch(r"[0-9]{4,25}", cid): return msg + " ⚠️ ما قدرت أسجّلها بالنظام (ما رجع رقم حملة واضح): راقبها يدوياً.", {**res, "guard": "none"}
+    name = scrub((p.get("name") if meta else p.get("campaign_name")) or "حملة موقع", 120)
+    obj = (p.get("objective_key") or "whatsapp") if meta else p.get("objective")
+    try: deps.psql(RECORD_SQL, {"ctx": ctx, "platform": "meta" if meta else "tiktok", "acct": j["ad_account"], "ext": cid, "name": name, "obj": obj, "usd": str(j["usd"])})
+    except Exception as e:
+        out("record failed %s" % scrub(e, 120)); return msg + " ⚠️ بس ما انسجلت عندنا بالنظام (%s): ما في مراقبة ولا إيقاف تلقائي، راقبها يدوياً." % scrub(e, 80), {**res, "guard": "not_recorded"}
+    if meta: return msg + " وتسجّلت بالنظام. فيسبوك: تقرير ساعي فقط بدون إيقاف تلقائي، راقبها.", {**res, "guard": "recorded"}
+    if res.get("activation_error") or str(res.get("status") or "").upper() in ("PAUSED", "DISABLE", "DISABLED"):
+        return msg + " وتسجّلت بالنظام، لكن ما انفعّلت فما حطيتها بالحارس.", {**res, "guard": "recorded_not_active"}
+    try: deps.psql(WATCH_SQL, {"ctx": ctx, "ext": cid})
+    except Exception as e:
+        out("watch failed %s" % scrub(e, 120)); return msg + " ⚠️ تسجّلت لكن الحارس ما اشتغل (%s): راقبها يدوياً." % scrub(e, 80), {**res, "guard": "recorded_no_watch"}
+    return msg + " وتسجّلت بالحارس: تنبيه عند سعر رسالة 0.30$ ثم 0.40$، وإيقاف تلقائي عند صرف 0.50$ بدون أي نتيجة.", {**res, "guard": "watching"}
+
+
 def process_one(deps, out=print):
     """يعالج إجراء مؤكَّد واحد. يرجع True لو لقى شي يشتغل عليه."""
     deps.psql(SWEEP_SQL)
@@ -131,7 +149,11 @@ def process_one(deps, out=print):
     try: resp = deps.broker({"ctx": ctx.strip(), "host": HOST, "acct": j["ad_account"], "params": j["params"], "idem": j["idem"], "platform": "meta" if meta else "tiktok", "op": "meta.launch_whatsapp" if meta else "tiktok.launch_spark"})
     except subprocess.TimeoutExpired: finish(deps, aid, "failed", "انتهت مهلة الانتظار قبل ما نعرف النتيجة. ممكن الحملة انرفعت: تأكد من تيك توك Ads Manager قبل ما ترفع ثانية.", {}); return True
     except Exception as e: finish(deps, aid, "failed", "تعذّر الاتصال بـBroker (%s). تأكد من تيك توك قبل ما ترفع ثانية." % scrub(e, 100), {}); return True
-    st, msg, res = interpret(resp); finish(deps, aid, st, msg, res); out("%s %s" % (st, aid[:8])); return True
+    st, msg, res = interpret(resp)
+    if st == "done":
+        try: msg, res = register_guard(deps, ctx.strip(), j, meta, res, msg, out)
+        except Exception as e: msg += " ⚠️ تعذّر تسجيلها بالحارس (%s): راقبها يدوياً." % scrub(e, 80)
+    finish(deps, aid, st, msg, res); out("%s %s" % (st, aid[:8])); return True
 
 
 # ---------- الموظف الذكي (محادثة الموقع) ----------
@@ -147,6 +169,9 @@ CHAT_REPLY_SQL = ("BEGIN;\n"
                   "DELETE FROM web.chat_state WHERE user_id = :'u'::uuid AND :'state' = '';\n"
                   "INSERT INTO web.chat_state (user_id, state) SELECT :'u'::uuid, nullif(:'state', '')::jsonb WHERE :'state' <> '' ON CONFLICT (user_id) DO UPDATE SET state = EXCLUDED.state, updated_at = now();\n"
                   "COMMIT;")      # nullif: ''::jsonb ثابت يفشل بالتخطيط حتى لو WHERE خطأ (خطأ حي: invalid input syntax for type json)
+# تسجيل الحملة بالحارس: نفس تسلسل بوتات تليجرام (api.record_campaign ثم api.start_watch بنفس قيم الحارس الموحّدة p201: تنبيه 0.30$ و0.40$، إيقاف 0.50$ بدون نتائج).
+RECORD_SQL = "SELECT api.record_campaign(:'ctx', :'platform', :'acct', :'ext', :'name', :'obj', :'usd'::numeric);"
+WATCH_SQL = "SELECT count(*) FROM api.start_watch(:'ctx', 'tiktok', :'ext', '{0.3,0.4}'::numeric[], 0.5);"
 CREATE_SQL = "SELECT web.action_create(:'u'::uuid, :'acct', :'kind', :'params'::jsonb, :'card'::jsonb, :'usd'::numeric, :'cur', :'idem', :'hash');"
 ACT_ERR = {"launch_disabled": "الرفع من الموقع غير مفعّل لحسابك.", "account_invalid": "الحساب أو عملته تغيّرت. جرّب من جديد.", "rate_limited": "طلبات كثيرة بالساعة، انتظر شوي.",
            "action_in_progress": "عندك رفعة قيد التنفيذ. انتظر تخلص وبعدين ارفع ثانية."}

@@ -15,6 +15,12 @@ class Deps:
         d = {"action_id": AID, "kind": "tiktok_launch", "tenant_id": TID, "ad_account": IQ["id"], "currency": "IQD", "usd": PL["usd"], "idem": "wa-" + "ab" * 15, "params": params or PL["params"]}; d.update(ov); return json.dumps(d)
     def psql(self, sql, v=None):
         self.sql.append((sql, v or {}))
+        if sql.startswith("SELECT api.record_campaign"):
+            if self.k.get("record_err"): raise RuntimeError(self.k["record_err"])
+            return "uuid"
+        if sql.startswith("SELECT count(*) FROM api.start_watch"):
+            if self.k.get("watch_err"): raise RuntimeError(self.k["watch_err"])
+            return "1"
         if sql.startswith("UPDATE web.actions a SET status = 'processing'"): return self.k.get("claim", "")
         if sql.startswith("SELECT (SELECT ctx"): return self.k.get("ctx", "ctx-abc|true")
         return ""
@@ -76,6 +82,46 @@ class T(unittest.TestCase):
 
 FB = {"id": "act_1143673748321865", "name": "محمد جديد 1", "currency": "USD"}
 MP, _ = L.build_meta_plan({"objective": "whatsapp", "post": "https://fb.watch/L9MP0g4T2x/", "budget": "10", "currency": "USD", "days": "1", "name": "ترويج", "whatsapp": "07811317191"}, FB)
+
+
+class TG(unittest.TestCase):
+    """تسجيل الحملات بالحارس بعد الرفع الناجح (نفس تسلسل تليجرام)"""
+    def go(self, meta=False, resp=None, **k):
+        if resp is not None: k["resp"] = resp
+        d = Deps(**k)
+        if meta: d.k["claim"] = d.row(MP["params"], kind="meta_launch", ad_account=FB["id"], currency="USD", usd=MP["usd"])
+        else: d.k["claim"] = d.row()
+        wa.process_one(d, lambda m: None); return d, d.finished()[0]
+
+    def calls(self, d): return [(s.split("(")[0][:40], v) for s, v in d.sql if "record_campaign" in s or "start_watch" in s]
+
+    def test_01_tiktok_success_records_then_watches_in_order(self):
+        d, (st, msg, res) = self.go(); c = self.calls(d); self.assertEqual(len(c), 2); self.assertIn("record_campaign", d.sql[[i for i, (s, v) in enumerate(d.sql) if "record_campaign" in s][0]][0])
+        rec = [v for s, v in d.sql if "record_campaign" in s][0]; self.assertEqual((rec["ctx"], rec["platform"], rec["acct"], rec["ext"], rec["name"], rec["obj"], rec["usd"]), ("ctx-abc", "tiktok", IQ["id"], "1883", "t", "whatsapp", str(PL["usd"])))
+        wat = [(s, v) for s, v in d.sql if "start_watch" in s][0]; self.assertIn("'{0.3,0.4}'::numeric[], 0.5", wat[0]); self.assertEqual(wat[1], {"ctx": "ctx-abc", "ext": "1883"})
+        self.assertEqual(st, "done"); self.assertEqual(res["guard"], "watching"); self.assertIn("بالحارس", msg); self.assertIn("0.30$", msg); self.assertIn("0.50$", msg)
+        self.assertLess([i for i, (s, v) in enumerate(d.sql) if "record_campaign" in s][0], [i for i, (s, v) in enumerate(d.sql) if "start_watch" in s][0])
+
+    def test_02_record_failure_is_loud_and_no_watch(self):
+        d, (st, msg, res) = self.go(record_err="ad_account_not_owned_or_disabled"); self.assertEqual(st, "done"); self.assertEqual(res["guard"], "not_recorded"); self.assertIn("ما انسجلت", msg); self.assertIn("راقبها يدوياً", msg)
+        self.assertFalse([1 for s, v in d.sql if "start_watch" in s])
+
+    def test_03_watch_failure_is_loud(self):
+        d, (st, msg, res) = self.go(watch_err="boom"); self.assertEqual(res["guard"], "recorded_no_watch"); self.assertIn("الحارس ما اشتغل", msg)
+
+    def test_04_not_activated_is_recorded_but_not_watched(self):
+        for data in ({"campaign_id": "1883", "activation_error": "cannot"}, {"campaign_id": "1883", "status": "DISABLE"}):
+            d, (st, msg, res) = self.go(resp={"ok": True, "data": data}); self.assertEqual(res["guard"], "recorded_not_active"); self.assertFalse([1 for s, v in d.sql if "start_watch" in s]); self.assertIn("ما حطيتها بالحارس", msg)
+
+    def test_05_meta_records_only_and_says_no_auto_stop(self):
+        d, (st, msg, res) = self.go(meta=True); rec = [v for s, v in d.sql if "record_campaign" in s]; self.assertEqual(len(rec), 1); self.assertEqual((rec[0]["platform"], rec[0]["acct"], rec[0]["obj"], rec[0]["name"]), ("meta", FB["id"], "whatsapp", "ترويج"))
+        self.assertFalse([1 for s, v in d.sql if "start_watch" in s]); self.assertEqual(res["guard"], "recorded"); self.assertIn("بدون إيقاف تلقائي", msg)
+
+    def test_06_failed_launch_registers_nothing(self):
+        d, (st, msg, res) = self.go(resp={"ok": False, "error": {"message": "nope"}}); self.assertEqual(st, "failed"); self.assertEqual(self.calls(d), [])
+
+    def test_07_ok_without_campaign_id_registers_nothing(self):
+        d, (st, msg, res) = self.go(resp={"ok": True, "data": {"adgroup_id": "2"}}); self.assertEqual(st, "failed"); self.assertEqual(self.calls(d), [])
 
 
 class TM(unittest.TestCase):
