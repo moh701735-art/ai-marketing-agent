@@ -37,7 +37,9 @@ class T(unittest.TestCase):
         with self.assertRaises(SystemExit): ctl.cmd_install_actions(None, self.o)
         open(self.d + "/ops/web-actions.py", "w").write("x")
         with self.assertRaises(SystemExit): ctl.cmd_install_actions(None, self.o)       # launch.py مفقود
-        open(self.root + "/service/launch.py", "w").write("x"); ctl.cmd_install_actions(None, self.o)
+        open(self.root + "/service/launch.py", "w").write("x")
+        with self.assertRaises(SystemExit): ctl.cmd_install_actions(None, self.o)       # assistant.py مفقود
+        os.makedirs(self.root + "/actions"); open(self.root + "/actions/assistant.py", "w").write("x"); ctl.cmd_install_actions(None, self.o)
         unit = open(ctl.ACTIONS_UNIT).read(); self.assertIn("WEB_ACTIONS_ROOT=" + self.d, unit); self.assertIn(self.d + "/ops/web-actions.py", unit); self.assertIn("Restart=always", unit)
         sc = [c[0][1:] for c in self.cmds if c[0][0] == "systemctl"]; self.assertIn(["daemon-reload"], sc); self.assertIn(["enable", "--now", "web-actions.service"], sc); self.assertIn(["restart", "web-actions.service"], sc)
         self.assertTrue(any("active" in x for x in self.out))

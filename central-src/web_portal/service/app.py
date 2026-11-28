@@ -156,7 +156,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 else: note = "" if dash else "حسابك غير متاح حالياً."
                 accts, camps, status = (dash.get("accounts") or [], dash.get("campaigns") or [], dash.get("status")) if dash else ([], [], None)
                 who = {**who, "status": status}
-                return self.send(200, pages.dashboard_page(csrf, who, accts, camps, note), cookies=ck)
+                return self.send(200, pages.dashboard_page(csrf, who, accts, camps, note, self.chat_of(who["user_id"])), cookies=ck)
             return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
 
         # ---- POST ----
@@ -173,6 +173,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                     try: store.session_delete(sec.token_hash(sid))
                     except Exception: pass
                 return self.send(302, "", location="/login", cookies=["sid=; Max-Age=0" + flags])
+            if path == "/assistant/send": return self.assistant_send(f)
             if path == "/launch/preview": return self.launch_preview(f)
             if path == "/launch/confirm": return self.launch_confirm(f)
             if path.startswith("/invite/"): return self.invite(path[len("/invite/"):], f)
@@ -182,7 +183,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
         ACT_ERR = {"launch_disabled": (403, "الرفع من الموقع غير مفعّل لحسابك."), "account_invalid": (400, "الحساب أو عملته تغيّرت. ارجع للوحة وحاول من جديد."),
                    "rate_limited": (429, "طلبات كثيرة بالساعة. انتظر شوي وحاول."), "action_in_progress": (409, "عندك رفعة قيد التنفيذ. انتظر تخلص وبعدين ارفع ثانية."),
                    "daily_cap": (403, "وصلت الحد اليومي للرفع من الموقع. كمّل من بوت تليجرام أو انتظر."), "action_invalid": (400, "انتهت صلاحية المراجعة أو انستعملت. ارجع وراجع الحملة من جديد."),
-                   "user_inactive": (403, "الحساب غير فعّال.")}
+                   "user_inactive": (403, "الحساب غير فعّال."), "bad_message": (400, "الرسالة فاضية أو طويلة (الحد 3000 حرف).")}
 
         def act_error(self, e):
             msg = str(e)
@@ -195,6 +196,25 @@ def make_handler(store, cookie_secure=True, cfg=None):
             for a in (dash or {}).get("accounts") or []:
                 if a.get("platform") == "tiktok" and str(a.get("external_id")) == acct_id and a.get("enabled"): return a
             return None
+
+        def chat_of(self, uid):
+            """المحادثة لو الميزة مفعّلة (وإلا None فما يظهر الزر). أي فشل = ما يظهر الزر (الموقع يشتغل بدونه)."""
+            try:
+                if not store.launch_enabled(uid): return None
+                return store.chat_list(uid, 30)
+            except Exception as e:
+                log("chat_list_error %s" % type(e).__name__); return None
+
+        def assistant_send(self, f):
+            who = self.session()
+            if not who: return self.send(302, "", location="/login")
+            text = str(f.get("text", ""))[:3000]
+            try: store.chat_send(who["user_id"], text)
+            except Exception as e:
+                msg = str(e)
+                if "chat_busy" in msg or "rate_limited" in msg: log("chat_send %s" % ("busy" if "chat_busy" in msg else "rate_limited")); return self.send(302, "", location="/#assistant")
+                return self.act_error(e)
+            return self.send(302, "", location="/#assistant")
 
         def opts_of(self, uid):
             try: o = store.targeting_options(uid)
@@ -214,7 +234,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                     enabled = store.launch_enabled(uid); recent = store.actions_recent(uid, m.group(1), 8) if enabled else []
                 except Exception as e:
                     log("account_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
-                csrf, ck = self.csrf_cookie(); return self.send(200, pages.account_page(csrf, who, acct, enabled, recent, "", None, self.opts_of(uid) if enabled else None), cookies=ck)
+                csrf, ck = self.csrf_cookie(); return self.send(200, pages.account_page(csrf, who, acct, enabled, recent, "", None, self.opts_of(uid) if enabled else None, self.chat_of(uid) if enabled else None), cookies=ck)
             m = re.fullmatch(r"/action/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", path)
             if m:
                 try: a = store.action_get(uid, m.group(1))

@@ -39,6 +39,13 @@ class FakeStore:
         self.begun = (uid, code); self.last = {"status": "pending", "message": None, "result": None}
     def link_status(self, uid): return getattr(self, "last", None)
     def launch_enabled(self, uid): self._chk(); return bool(getattr(self, "launch_on", False))
+    def chat_send(self, uid, body):
+        self._chk(); self.chat = getattr(self, "chat", {"pending": False, "messages": []})
+        if getattr(self, "chat_err", None): raise RuntimeError(self.chat_err)
+        self.chat["messages"].append({"msg_id": len(self.chat["messages"]) + 1, "role": "user", "body": body, "status": "pending", "payload": None}); self.chat["pending"] = True; return {"msg_id": 1}
+    def chat_list(self, uid, n=30):
+        if getattr(self, "chat_down", False): raise RuntimeError("chat down")
+        return getattr(self, "chat", {"pending": False, "messages": []})
     def targeting_options(self, uid):
         if getattr(self, "opts_down", False): raise RuntimeError("opts down")
         return getattr(self, "opts", {"countries": ["IQ"], "audiences": []})
@@ -268,6 +275,22 @@ class T(unittest.TestCase):
         (aid, a), = self.st.actions.items(); pr = a["params"]; self.assertEqual((pr["countries"], pr["age_min"], pr["gender"], pr["interest_ids"]), (["IQ", "SA"], 25, "male", ["111", "222"])); self.assertIn("جمهور &lt;1&gt;", b)
         self.st.actions.clear(); tg2 = urllib.parse.urlencode([(k, v) for k, v in {**self.FORM, "csrf": tok}.items()] + [("countries", "KW")]); c.request("POST", "/launch/preview", tg2, {"Content-Type": "application/x-www-form-urlencoded", "Cookie": "; ".join("%s=%s" % kv for kv in self.cl.jar.items())}); r = c.getresponse(); r.read(); self.assertEqual(r.status, 400); self.assertEqual(self.st.actions, {})
         self.st.opts_down = True; s, b, _ = self.cl.req("GET", "/account/tiktok/7593807340588253185"); self.assertEqual(s, 200); self.assertEqual(b.count('name="countries"'), 1)     # فشل الخيارات = العراق فقط، الصفحة تشتغل
+
+    def test_11g_assistant_widget_send_confirm_and_escaping(self):
+        self.st.extra_accts = [self.ACCT]; self.login(); s, b, _ = self.cl.req("GET", "/"); self.assertNotIn('href="#assistant"', b)               # الميزة مطفية: ما يظهر الزر
+        self.st.launch_on = True; tok = self.cl.csrf("/"); s, b, _ = self.cl.req("GET", "/"); self.assertIn('class="fab"', b); self.assertIn('id="assistant"', b); self.assertIn('action="/assistant/send"', b); self.assertIn("أهلاً! أنا الموظف الذكي", b)
+        self.assertEqual(self.cl.req("POST", "/assistant/send", {"text": "ارفع حملة"})[0], 403)                                                          # بلا CSRF
+        s, b, h = self.cl.req("POST", "/assistant/send", {"csrf": tok, "text": "<b>ارفع</b> حملة"}); self.assertEqual((s, h["location"]), (302, "/#assistant"))
+        s, b, _ = self.cl.req("GET", "/"); self.assertIn("&lt;b&gt;ارفع&lt;/b&gt; حملة", b); self.assertNotIn("<b>ارفع</b>", b); self.assertIn('http-equiv="refresh"', b); self.assertIn('class="dots"', b)   # بالانتظار: تحديث تلقائي
+        aid = "00000001-0000-0000-0000-000000000001"; token = "ab" * 16
+        self.st.chat = {"pending": False, "messages": [{"role": "user", "body": "ارفع"}, {"role": "assistant", "body": "جهّزت الحملة 👇", "payload": {"card": [["الحساب", "boost <i>x</i>"], ["سر", "x"]], "confirm": {"action_id": aid, "token": token}}}]}
+        s, b, _ = self.cl.req("GET", "/"); self.assertNotIn('http-equiv="refresh"', b); self.assertIn('action="/launch/confirm"', b); self.assertIn('value="%s"' % token, b); self.assertIn("boost &lt;i&gt;x&lt;/i&gt;", b); self.assertNotIn("<dt>سر</dt>", b)    # يعرض الحقول المعروفة فقط
+        self.st.chat["messages"][1]["payload"]["confirm"]["token"] = "bad"; s, b, _ = self.cl.req("GET", "/"); self.assertNotIn('action="/launch/confirm"', b)            # توكن غير صالح لا ينعرض
+        for err, code in (("launch_disabled", 403), ("bad_message", 400), ("boom", 503)):
+            self.st.chat_err = err; self.assertEqual(self.cl.req("POST", "/assistant/send", {"csrf": tok, "text": "x"})[0], code, err)
+        for err in ("chat_busy", "rate_limited"): self.st.chat_err = err; self.assertEqual(self.cl.req("POST", "/assistant/send", {"csrf": tok, "text": "x"})[0], 302)
+        self.st.chat_err = None; self.st.chat_down = True; s, b, _ = self.cl.req("GET", "/"); self.assertEqual(s, 200); self.assertNotIn('class="fab"', b)               # فشل المحادثة ما يكسر الصفحة
+        self.assertEqual(self.cl.req("GET", "/account/tiktok/7593807340588253185")[0], 200)
 
     def test_11e_actions_are_per_user_and_errors_mapped(self):
         tok = self.launch_ready(); self.cl.req("POST", "/launch/preview", {**self.FORM, "csrf": tok}); (aid, a), = self.st.actions.items()

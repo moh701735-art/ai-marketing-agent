@@ -213,9 +213,10 @@ def cmd_install(a, out=print):
         if not os.path.exists(os.path.join(ROOT, f)): raise Fail("FAIL: missing %s (install the package first)" % f)
     try: out("DNS: %s -> %s" % (HOST, socket.gethostbyname(HOST)))
     except Exception: out("⚠️ DNS: %s ما ينحل بعد (سجل A لازم يشير للسيرفر)" % HOST)
-    out("1) الهجرة 81 + 83 + 84 ..."); psql(open(os.path.join(ROOT, "db/81_web_portal.sql"), encoding="utf-8").read())
+    out("1) الهجرة 81 + 83 + 84 + 85 ..."); psql(open(os.path.join(ROOT, "db/81_web_portal.sql"), encoding="utf-8").read())
     if os.path.exists(os.path.join(ROOT, "db/83_web_links.sql")): psql(open(os.path.join(ROOT, "db/83_web_links.sql"), encoding="utf-8").read())
     if os.path.exists(os.path.join(ROOT, "db/84_web_actions.sql")): psql(open(os.path.join(ROOT, "db/84_web_actions.sql"), encoding="utf-8").read())
+    if os.path.exists(os.path.join(ROOT, "db/85_web_chat.sql")): psql(open(os.path.join(ROOT, "db/85_web_chat.sql"), encoding="utf-8").read())
     env = read_env()
     if not env.get("WEB_DB_DSN"):
         pw = secrets.token_urlsafe(32)
@@ -357,7 +358,8 @@ ACTIONS_UNIT = os.environ.get("WEB_ACTIONS_UNIT", "/etc/systemd/system/web-actio
 def cmd_install_actions(a, out=print):
     ops = os.path.join(os.path.dirname(ROOT), "ops", "web-actions.py")
     if not os.path.exists(ops): raise Fail("FAIL: ops/web-actions.py مو موجود (ثبّت الحزمة أول)")
-    if not os.path.exists(os.path.join(ROOT, "service", "launch.py")): raise Fail("FAIL: web_portal/service/launch.py مو موجود (ثبّت الحزمة أول)")
+    for need in ("service/launch.py", "actions/assistant.py"):
+        if not os.path.exists(os.path.join(ROOT, need)): raise Fail("FAIL: web_portal/%s مو موجود (ثبّت الحزمة أول)" % need)
     py = shutil.which("python3") or "/usr/bin/python3"
     unit = ("[Unit]\nDescription=Central web portal campaign launcher (confirmed web.actions -> Broker tiktok.launch_spark; no auto-retry)\nAfter=docker.service network-online.target\n\n[Service]\nType=simple\n"
             "WorkingDirectory=%s\nEnvironment=WEB_ACTIONS_ROOT=%s\nExecStart=%s %s\nRestart=always\nRestartSec=5\nNoNewPrivileges=true\n\n[Install]\nWantedBy=multi-user.target\n" % (os.path.dirname(ROOT), os.path.dirname(ROOT), py, ops))

@@ -72,6 +72,23 @@ select option{color:#111}textarea:focus,select:focus{border-color:var(--pink);bo
 .card dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:6px 16px}.card dt{color:var(--mut)}.card dd{margin:0;font-weight:600;overflow-wrap:anywhere}
 .warn{background:#ff3d8b1f;border:1px solid #ff3d8b66;color:#ffd3e6;padding:12px 14px;border-radius:12px;margin:12px 0}
 .btns{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.fab{position:fixed;left:18px;bottom:22px;z-index:50;width:64px;height:64px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(135deg,var(--pink),#7c3aed);box-shadow:0 16px 36px -8px var(--pink);text-decoration:none;color:#fff;animation:pulse 5s ease-in-out infinite;transition:transform .6s cubic-bezier(.2,.7,.2,1)}
+.fab:hover{transform:scale(1.08) rotate(-4deg)}.fab svg{width:34px;height:34px}.fab small{position:absolute;bottom:-19px;font-size:.7rem;white-space:nowrap;font-weight:700;text-shadow:0 1px 6px #000}
+.chat{display:none;position:fixed;left:18px;bottom:96px;z-index:60;width:min(400px,calc(100vw - 36px));height:min(580px,calc(100vh - 130px));flex-direction:column;padding:0;overflow:hidden}
+.chat:target{display:flex;animation:swap .7s cubic-bezier(.2,.7,.2,1) both}
+.chat .hd{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid rgba(255,255,255,.14);background:linear-gradient(90deg,#ff3d8b33,#7c3aed33)}
+.chat .hd a{color:#fff;text-decoration:none;font-size:1.3rem;line-height:1}
+.msgs{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column-reverse;gap:10px}
+.bub{max-width:88%;padding:10px 13px;border-radius:16px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.93rem;animation:rise .6s cubic-bezier(.2,.7,.2,1) both}
+.bub.u{align-self:flex-start;background:linear-gradient(135deg,#ff3d8b99,#7c3aed99);border:1px solid #ff7ab655}
+.bub.a{align-self:flex-end;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.16)}
+.bub dl{margin:8px 0;display:grid;grid-template-columns:auto 1fr;gap:3px 10px;font-size:.84rem}.bub dt{color:var(--mut)}.bub dd{margin:0;font-weight:600}
+.bub button{margin-top:8px;padding:9px 16px}
+.dots{display:inline-flex;gap:4px}.dots i{width:7px;height:7px;border-radius:50%;background:var(--pink2);animation:blink 1.2s infinite}.dots i:nth-child(2){animation-delay:.2s}.dots i:nth-child(3){animation-delay:.4s}
+.chat form.send{display:flex;gap:8px;padding:10px;border-top:1px solid rgba(255,255,255,.14);align-items:flex-end}
+.chat form.send textarea{flex:1;min-height:44px;max-height:120px;resize:none}.chat form.send button{margin:0;padding:11px 16px}
+@keyframes pulse{0%,100%{box-shadow:0 16px 36px -8px var(--pink)}50%{box-shadow:0 16px 46px -4px #4f7dff}}
+@keyframes blink{0%,80%,100%{opacity:.25}40%{opacity:1}}
 .empty{padding:26px;text-align:center;color:var(--mut)}
 .foot{color:var(--mut);font-size:.82rem;text-align:center;margin-top:26px}
 @keyframes drift{0%,100%{background-position:0% 40%}50%{background-position:100% 60%}}
@@ -167,7 +184,7 @@ def _acct_rows(accts):
     return "".join(out)
 
 
-def dashboard_page(csrf, who, accounts, campaigns, note=""):
+def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None):
     name = who.get("name") or ""
     nav = ("<div class=\"c top\"><div class=\"who\"><div class=\"av\">%s</div><div><b>%s</b><div class=\"m\" dir=\"ltr\">%s</div></div></div>"
            "<form method=\"post\" action=\"/logout\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><button class=\"g\" style=\"margin:0\">خروج</button></form></div>" % (esc(name[:1].upper() or "؟"), esc(name), esc(who.get("email")), esc(csrf)))
@@ -193,7 +210,8 @@ def dashboard_page(csrf, who, accounts, campaigns, note=""):
     radios = "<input class=\"r\" type=\"radio\" name=\"tab\" id=\"t-all\" checked><input class=\"r\" type=\"radio\" name=\"tab\" id=\"t-meta\"><input class=\"r\" type=\"radio\" name=\"tab\" id=\"t-tt\"><input class=\"r\" type=\"radio\" name=\"tab\" id=\"t-camp\">"
     body = (nav + hero + (("<div class=\"c\">%s</div>" % msg("e", note)) if note else "") + hint + lcard + radios + "<div class=\"tiles\">" + tiles + "</div>" + panels +
             "<p class=\"foot\">هذي نسخة تجريبية للعرض فقط. رفع الحملات وربط الحسابات يجي بالمراحل الجاية.</p>")
-    return page("لوحة التحكم", body)
+    out = page("لوحة التحكم", body + assistant_widget(csrf, chat))
+    return out.replace("<title>", "<meta http-equiv=\"refresh\" content=\"4\">" + "<title>", 1) if chat and chat.get("pending") else out
 
 
 # ---------- صفحة الحساب + رفع حملة تيك توك ----------
@@ -209,7 +227,7 @@ def _recent_rows(recent):
         "ok" if r.get("status") == "done" else "off" if r.get("status") == "failed" else "", esc(ACT_STAT.get(r.get("status"), r.get("status")))) for i, r in enumerate(recent))
 
 
-def account_page(csrf, who, acct, enabled, recent, note="", v=None, opts=None):
+def account_page(csrf, who, acct, enabled, recent, note="", v=None, opts=None, chat=None):
     v = v or {}; opts = opts or {"countries": ["IQ"], "audiences": []}
     g = lambda k, d="": esc(v.get(k, d))
     sel = v.get("objective") or "whatsapp"
@@ -244,7 +262,8 @@ def account_page(csrf, who, acct, enabled, recent, note="", v=None, opts=None):
                 "<p class=\"cap\">الميزانية إجمالية للحملة كلها (مو يومية). حد الموقع 300$ للرفعة. اللغة: العربية. راح تشوف بطاقة مراجعة قبل أي صرف.</p>"
                 "<button>مراجعة الحملة</button></form></div>" % (msg("e", note), radios, esc(csrf), esc(acct.get("external_id")), seg, g("codes"), g("budget"), curseg, g("days", "1"), g("name"), g("whatsapp"), ages("age_min"), ages("age_max"), gseg, cseg, asel, g("url")))
     body = head + form + "<div class=\"c\"><h2>آخر رفعات الموقع على هذا الحساب</h2>%s</div>" % _recent_rows(recent)
-    return page("حساب تيك توك", body)
+    out = page("حساب تيك توك", body + assistant_widget(csrf, chat))
+    return out.replace("<title>", "<meta http-equiv=\"refresh\" content=\"4\">" + "<title>", 1) if chat and chat.get("pending") else out
 
 
 def preview_page(csrf, acct, plan, action_id, token):
@@ -266,3 +285,30 @@ def action_page(a):
     note = "<p class=\"m\">تأكد من الحالة الفعلية (تفعيل/صرف) من تيك توك Ads Manager أو بوت تليجرام: «تمت» تعني أن تيك توك قبل الإنشاء، مو ضمان وصول الصرف.</p>" if st == "done" else ""
     body = ("<div class=\"c card\"><h1>رفع الحملة</h1>%s%s%s<dl>%s</dl><p><a href=\"/\">‹ رجوع للوحة</a></p></div>" % (stline, ("<dl>%s</dl>" % det) if det else "", note, rows))
     return page("رفع الحملة", body).replace("<title>", refresh + "<title>", 1)
+
+
+# ---------- الموظف الذكي: زر دائري عائم + لوحة محادثة (CSS فقط: الفتح بـ#assistant) ----------
+BOT = ("<svg viewBox=\"0 0 24 24\" role=\"img\" aria-label=\"الموظف الذكي\"><rect x=\"4\" y=\"7\" width=\"16\" height=\"12\" rx=\"4\" fill=\"#fff\"/><circle cx=\"9.2\" cy=\"13\" r=\"1.7\" fill=\"#7c3aed\"/><circle cx=\"14.8\" cy=\"13\" r=\"1.7\" fill=\"#ff3d8b\"/>"
+       "<rect x=\"11\" y=\"3.2\" width=\"2\" height=\"3.4\" rx=\"1\" fill=\"#fff\"/><circle cx=\"12\" cy=\"3\" r=\"1.4\" fill=\"#ff7ab6\"/><rect x=\"2\" y=\"11\" width=\"2\" height=\"4\" rx=\"1\" fill=\"#fff\"/><rect x=\"20\" y=\"11\" width=\"2\" height=\"4\" rx=\"1\" fill=\"#fff\"/></svg>")
+
+
+def assistant_widget(csrf, chat):
+    """chat = {'pending': bool, 'messages': [...]} (الأقدم أول). ما ينعرض إذا chat=None (الميزة مطفية)."""
+    if chat is None: return ""
+    items = []
+    for m in chat.get("messages") or []:
+        body = esc(m.get("body"))
+        if m.get("role") == "user":
+            items.append("<div class=\"bub u\">%s</div>" % body); continue
+        extra = ""; pay = m.get("payload") or {}
+        if pay.get("card"):
+            extra += "<dl>%s</dl>" % "".join("<dt>%s</dt><dd>%s</dd>" % (esc(k), esc(v)) for k, v in pay["card"] if k in ("الحساب", "الهدف", "الميزانية الإجمالية", "المدة", "الدول", "العمر", "الجنس", "الجمهور", "التفاصيل", "أكواد Spark"))
+        c = pay.get("confirm")
+        if c and re.fullmatch(r"[0-9a-f-]{36}", str(c.get("action_id"))) and re.fullmatch(r"[0-9a-f]{32}", str(c.get("token"))):
+            extra += "<form method=\"post\" action=\"/launch/confirm\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><input type=\"hidden\" name=\"action_id\" value=\"%s\"><input type=\"hidden\" name=\"token\" value=\"%s\"><button>تأكيد وارفع</button></form>" % (esc(csrf), esc(c["action_id"]), esc(c["token"]))
+        items.append("<div class=\"bub a\">%s%s</div>" % (body, extra))
+    if chat.get("pending"): items.append("<div class=\"bub a\"><span class=\"dots\"><i></i><i></i><i></i></span></div>")
+    if not items: items.append("<div class=\"bub a\">%s</div>" % esc("أهلاً! أنا الموظف الذكي. اكتب لي مثلاً: «ارفع حملة على حساب boostpro13 محادثات واتساب…» أو «طفّي حملة زوز»."))
+    return ("<a class=\"fab\" href=\"#assistant\" aria-label=\"الموظف الذكي\">%s<small>الموظف الذكي</small></a>"
+            "<div id=\"assistant\" class=\"c chat\"><div class=\"hd\"><b>🤖 الموظف الذكي</b><a href=\"#\" aria-label=\"إغلاق\">×</a></div><div class=\"msgs\">%s</div>"
+            "<form class=\"send\" method=\"post\" action=\"/assistant/send\" autocomplete=\"off\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><textarea name=\"text\" rows=\"2\" maxlength=\"3000\" required placeholder=\"اكتب طلبك…\"></textarea><button>إرسال</button></form></div>" % (BOT, "".join(reversed(items)), esc(csrf)))

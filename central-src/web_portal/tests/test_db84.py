@@ -20,7 +20,7 @@ class T84(B.WebDB):
     @classmethod
     def setUpClass(cls):
         B.WebDB.setUpClass.__func__(cls)
-        cls.sql(STUB2); cls.base2 = cls.sql(B.SNAP); cls.file("84_web_actions.sql")
+        cls.sql(STUB2); cls.base2 = cls.sql(B.SNAP); cls.file("84_web_actions.sql"); cls.file("85_web_chat.sql")
         for slug, tag in (("acme", "a1"), ("beta", "b1")):
             h = tag * 32; cls.sql("SELECT web.invite_create('%s','%s@x.co','%s',24)" % (slug, slug, h)); cls.sql("SELECT web.invite_accept('%s','%s')" % (h, B.PWD), "web_rt")
         cls.ua = cls.sql("SELECT user_id FROM web.users WHERE email = 'acme@x.co'"); cls.ub = cls.sql("SELECT user_id FROM web.users WHERE email = 'beta@x.co'")
@@ -119,10 +119,29 @@ class T84(B.WebDB):
         finally:
             self.sql("UPDATE web.users SET status = 'active' WHERE user_id = '%s'" % self.ua); self.sql("DROP FUNCTION smart_audience.saved_list(text); DROP SCHEMA smart_audience; DROP FUNCTION api.tenant_countries(text)")
 
+    def test_23_chat_lifecycle_limits_and_isolation(self):
+        self.sql("DELETE FROM web.chat_messages")
+        self.raises("SELECT web.chat_send('%s'::uuid,'ارفع حملة')" % self.ua, "launch_disabled")
+        self.enable(); self.enable("beta"); r = json.loads(self.sql("SELECT web.chat_send('%s'::uuid,'  ارفع حملة  ')" % self.ua, "web_rt")); self.assertTrue(r["msg_id"])
+        self.raises("SELECT web.chat_send('%s'::uuid,'ثاني')" % self.ua, "chat_busy")
+        self.raises("SELECT web.chat_send('%s'::uuid,'')" % self.ub, "bad_message"); self.raises("SELECT web.chat_send('%s'::uuid,'%s')" % (self.ub, "x" * 3001), "bad_message")
+        l = json.loads(self.sql("SELECT web.chat_list('%s'::uuid, 30)" % self.ua, "web_rt")); self.assertTrue(l["pending"]); self.assertEqual([(m["role"], m["body"], m["status"]) for m in l["messages"]], [("user", "ارفع حملة", "pending")])
+        self.assertEqual(json.loads(self.sql("SELECT web.chat_list('%s'::uuid, 30)" % self.ub, "web_rt"))["messages"], [])                         # عزل المستخدمين
+        self.sql("UPDATE web.chat_messages SET status = 'done'"); self.sql("INSERT INTO web.chat_messages (user_id, tenant_id, role, body, payload) VALUES ('%s','%s','assistant','رد','{\"a\":1}')" % (self.ua, B.TA))
+        l = json.loads(self.sql("SELECT web.chat_list('%s'::uuid, 30)" % self.ua, "web_rt")); self.assertFalse(l["pending"]); self.assertEqual([m["role"] for m in l["messages"]], ["user", "assistant"]); self.assertEqual(l["messages"][1]["payload"], {"a": 1})
+        for i in range(19): self.sql("INSERT INTO web.chat_messages (user_id, tenant_id, role, body, status) VALUES ('%s','%s','user','m%d','done')" % (self.ua, B.TA, i))
+        self.raises("SELECT web.chat_send('%s'::uuid,'زيادة')" % self.ua, "rate_limited")
+        self.sql("UPDATE web.chat_messages SET created_at = now() - interval '8 days'"); self.assertEqual(json.loads(self.sql("SELECT web.chat_send('%s'::uuid,'جديد')" % self.ua, "web_rt"))["msg_id"] > 0, True)
+        self.assertEqual(self.sql("SELECT count(*) FROM web.chat_messages WHERE user_id = '%s'" % self.ua), "1")                              # القديم انحذف
+        for q in ("SELECT * FROM web.chat_messages", "INSERT INTO web.chat_messages (user_id, tenant_id, role, body) VALUES ('%s','%s','user','x')" % (self.ua, B.TA), "SELECT * FROM web.chat_state"): self.raises(q, "permission denied")
+        self.sql("UPDATE web.users SET status = 'disabled' WHERE user_id = '%s'" % self.ua)
+        try: self.assertEqual(json.loads(self.sql("SELECT web.chat_list('%s'::uuid, 30)" % self.ua, "web_rt"))["messages"], []); self.raises("SELECT web.chat_send('%s'::uuid,'x')" % self.ua, "user_inactive")
+        finally: self.sql("UPDATE web.users SET status = 'active' WHERE user_id = '%s'" % self.ua); self.sql("DELETE FROM web.chat_messages")
+
     def test_22_idempotent_apply_changes_nothing_outside_web_and_down_cleans(self):
         self.assertEqual(self.sql(B.SNAP), self.base2); self.file("84_web_actions.sql"); self.assertEqual(self.sql(B.SNAP), self.base2)
-        self.file("84_web_actions_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND p.proname LIKE 'action%'"), "0")
-        self.assertEqual(self.sql(B.SNAP), self.base2); self.file("84_web_actions.sql")
+        self.file("85_web_chat_down.sql"); self.file("84_web_actions_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND (p.proname LIKE 'action%' OR p.proname LIKE 'chat%')"), "0")
+        self.assertEqual(self.sql(B.SNAP), self.base2); self.file("84_web_actions.sql"); self.file("85_web_chat.sql")
 
 
 for _n in [n for n in dir(B.WebDB) if n.startswith("test_")]: setattr(T84, _n, None)

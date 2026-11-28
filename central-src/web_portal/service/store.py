@@ -50,3 +50,8 @@ class Store:
     def action_get(self, uid, aid): return self._js(self._one("SELECT web.action_get(%s::uuid, %s::uuid)", (uid, aid)))
     def actions_recent(self, uid, acct, n=8): return self._js(self._one("SELECT web.actions_recent(%s::uuid, %s, %s)", (uid, acct, n))) or []
     def targeting_options(self, uid): return self._js(self._one("SELECT web.targeting_options(%s::uuid)", (uid,))) or {"countries": ["IQ"], "audiences": []}
+
+    # ---- الموظف الذكي (هجرة 85)
+    def chat_send(self, uid, body): return self._js(self._one("SELECT web.chat_send(%s::uuid, %s)", (uid, body)))
+    def chat_list(self, uid, n=30): return self._js(self._one("SELECT web.chat_list(%s::uuid, %s)", (uid, n))) or {"pending": False, "messages": []}
+
