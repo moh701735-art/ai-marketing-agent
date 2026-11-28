@@ -8,11 +8,11 @@ import re
 FX = 1555
 CAP_USD = 300        # سقف الموقع لكل رفع (Broker سقفه 1000$؛ تليجرام يطلب تأكيداً فوق 300$)
 MIN_USD = 1
-MAX_CODES = 10
+MAX_CODES = 5            # حد Broker (spark.validate): 1..5 أكواد
 OBJECTIVES = {"whatsapp": "محادثات واتساب", "traffic": "زيارات للموقع", "leads": "عملاء محتملين", "sales": "مبيعات"}
 ADV_RE = re.compile(r"^[0-9]{5,25}$")
 CTRL = re.compile(r"[\x00-\x1f\x7f‎‏‪-‮]+")
-CODE_RE = re.compile(r"[A-Za-z0-9_#\-]{6,64}")
+CODE_RE = re.compile(r"[A-Za-z0-9+/=_\-#.]{12,300}")   # نفس CODE_RE الحي بـbroker/app/spark.py (كود Spark طويل ويحتوي + / =)
 NUM_RE = re.compile(r"[0-9]{1,9}(\.[0-9]{1,2})?")
 URL_RE = re.compile(r"^https://[^\s<>\"'`]{4,900}$")
 AR_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
@@ -27,12 +27,22 @@ def clean_text(v, n):
     return CTRL.sub(" ", str(v or "")).strip()[:n]
 
 
-def parse_codes(raw):
+def split_codes(raw):
+    """يقسّم حسب الأسطر/المسافات/الفواصل (مو حسب نوع الحرف: الكود الحقيقي فيه + / = ولازم ما ينكسر). يشيل # من أول الكود مثل بوتات تليجرام."""
     out = []
-    for c in CODE_RE.findall(str(raw or "")):
-        c = c.lstrip("#")
-        if len(c) >= 6 and c not in out: out.append(c)
+    for tok in re.split(r"[\s,;،]+", str(raw or "")):
+        tok = tok.strip().lstrip("#")
+        if tok and tok not in out: out.append(tok)
     return out
+
+
+def parse_codes(raw):
+    """الأكواد الصالحة فقط (للتوافق)"""
+    return [c for c in split_codes(raw) if CODE_RE.fullmatch(c)]
+
+
+def mask(c):
+    return c if len(c) <= 10 else c[:4] + "…" + c[-4:]
 
 
 def wa_local(raw):
@@ -80,9 +90,11 @@ def build_plan(form, acct, opts=None):
     if acur not in ("USD", "IQD"): return None, "عملة هذا الحساب (%s) غير مدعومة للرفع من الموقع." % (acur or "؟")
     obj = str(form.get("objective") or "")
     if obj not in OBJECTIVES: return None, "اختار هدف الحملة."
-    codes = parse_codes(form.get("codes"))
+    codes = split_codes(form.get("codes"))
     if not codes: return None, "ألصق كود Spark واحد على الأقل (كود المنشور من تيك توك)."
-    if len(codes) > MAX_CODES: return None, "الحد %d أكواد بالرفعة الواحدة." % MAX_CODES
+    if len(codes) > MAX_CODES: return None, "الحد %d أكواد بالرفعة الواحدة (عندك %d)." % (MAX_CODES, len(codes))
+    for i, c in enumerate(codes, 1):
+        if not CODE_RE.fullmatch(c): return None, "الكود رقم %d (%s) غير صالح: لازم 12 إلى 300 حرف من الحروف والأرقام و + / = _ - . بدون مسافات. الصق كل كود بسطر لحاله." % (i, mask(c))
     v, err = money(form.get("budget"), form.get("currency"))
     if err: return None, err
     ucur = str(form.get("currency")).upper()
@@ -140,7 +152,7 @@ def build_plan(form, acct, opts=None):
         ("الميزانية الإجمالية", "%s %s ≈ %.2f$ (إجمالي، مو يومي)" % (("{:,}".format(int(round(v))) if ucur == "IQD" else "%.2f" % v), "دينار" if ucur == "IQD" else "دولار", usd)),
         ("بعملة الحساب", "%s %s" % (("{:,}".format(int(budget)) if acur == "IQD" else "%.2f" % budget), acur)),
         ("المدة", "%d يوم" % days),
-        ("أكواد Spark", "%d كود" % len(codes)),
+        ("أكواد Spark", "%d: %s" % (len(codes), "، ".join(mask(c) for c in codes))),
         ("الاسم", name),
     ]
     if extra: card.append(("التفاصيل", extra))
@@ -169,7 +181,7 @@ def validate_params(params, usd, acct_currency):
     d = params.get("days")
     if not isinstance(d, int) or isinstance(d, bool) or not 1 <= d <= 30: return "days"
     c = params.get("spark_codes")
-    if not isinstance(c, list) or not 1 <= len(c) <= MAX_CODES or any(not isinstance(x, str) or not re.fullmatch(r"[A-Za-z0-9_\-]{6,64}", x) for x in c): return "spark_codes"
+    if not isinstance(c, list) or not 1 <= len(c) <= MAX_CODES or any(not isinstance(x, str) or not CODE_RE.fullmatch(x) for x in c): return "spark_codes"
     if not isinstance(params.get("campaign_name"), str) or not 1 <= len(params["campaign_name"]) <= 120 or CTRL.search(params["campaign_name"]): return "campaign_name"
     if params["objective"] == "whatsapp" and not re.fullmatch(r"07[3-9][0-9]{8}", str(params.get("whatsapp_number") or "")): return "whatsapp_number"
     if params["objective"] == "traffic" and not URL_RE.fullmatch(str(params.get("landing_url") or "")): return "landing_url"

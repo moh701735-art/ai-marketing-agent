@@ -25,12 +25,22 @@ class T(unittest.TestCase):
         p, e = L.build_plan(F(budget="500000", currency="IQD"), IQ); self.assertIsNone(p)   # ≈321$
         p, e = L.build_plan(F(budget="300", currency="USD"), US); self.assertIsNone(e)
         p, e = L.build_plan(F(budget="1000", currency="IQD"), IQ); self.assertIsNone(p); self.assertIn("الأدنى", e)   # ≈0.64$
+    def test_04b_real_spark_codes_with_base64_chars_are_not_split(self):
+        long1 = "#Kq9Z+abc/DEF=ghi12_jk-34.lmN0pQr5stu6vwXyz7Ab8Cd9Ef0Gh1Ij2Kl3Mn4Op5Qr6St7Uv8Wx9Yz=="
+        long2 = "Zm9vYmFy/MTIzNDU2Nzg5MDEyMzQ1Njc4OTA+abc=="
+        p, e = L.build_plan(F(codes=long1 + "\n" + long2 + ", " + long1), IQ); self.assertIsNone(e, e); self.assertEqual(p["params"]["spark_codes"], [long1[1:], long2])   # # تنشال، التكرار ينشال، + / = تبقى
+        self.assertIn("…", " ".join(b for a, b in p["card"] if a == "أكواد Spark")); self.assertNotIn(long2, " ".join(b for a, b in p["card"]))                     # البطاقة تعرض الكود مختصراً
+        self.assertIsNone(L.validate_params(p["params"], p["usd"], "IQD"))
+        p, e = L.build_plan(F(codes="short12 abcdefghijkl"), IQ); self.assertIsNone(p); self.assertIn("رقم 1", e)           # كود أقصر من 12
+        p, e = L.build_plan(F(codes="abcdefghijkl bad!code!here1"), IQ); self.assertIsNone(p); self.assertIn("رقم 2", e)    # رمز غير مسموح
+        p, e = L.build_plan(F(codes="\n".join("code-number-%03d" % i for i in range(6))), IQ); self.assertIsNone(p); self.assertIn("5", e)   # حد Broker 5
+
     def test_05_days_and_codes(self):
         for d in ("0", "31", "x", "", "1.5"): self.assertIsNone(L.build_plan(F(days=d), IQ)[0], d)
         self.assertEqual(L.build_plan(F(days="٣"), IQ)[0]["params"]["days"], 3)
         self.assertIsNone(L.build_plan(F(codes=""), IQ)[0]); self.assertIsNone(L.build_plan(F(codes="abc"), IQ)[0])
-        self.assertIsNone(L.build_plan(F(codes="\n".join("code%05d" % i for i in range(11))), IQ)[0])
-        self.assertEqual(L.parse_codes("#abcdef123, abcdef123 xyz-123456"), ["abcdef123", "xyz-123456"])
+        self.assertIsNone(L.build_plan(F(codes="\n".join("code%010d" % i for i in range(6))), IQ)[0])
+        self.assertEqual(L.parse_codes("#abcdef123456, abcdef123456 xyz-12345678 short"), ["abcdef123456", "xyz-12345678"])
     def test_06_objective_requirements(self):
         self.assertIsNone(L.build_plan(F(whatsapp="12345"), IQ)[0]); self.assertIsNone(L.build_plan(F(whatsapp="0660000000"), IQ)[0])
         for n in ("+964 770 123 4567", "9647701234567", "٠٧٧٠١٢٣٤٥٦٧", "0770-123-4567"): self.assertEqual(L.wa_local(n), "07701234567", n)
@@ -48,7 +58,7 @@ class T(unittest.TestCase):
     def test_09_validate_params_second_check(self):
         p, _ = L.build_plan(F(), IQ); pr, usd = p["params"], p["usd"]
         self.assertIsNone(L.validate_params(pr, usd, "IQD"))
-        for k, v in (("budget_mode", "daily"), ("activate_now", False), ("days", 99), ("spark_codes", []), ("spark_codes", ["a b c d e f"]), ("budget", 0), ("budget", True), ("campaign_name", ""), ("objective", "dm"), ("whatsapp_number", "123")):
+        for k, v in (("budget_mode", "daily"), ("activate_now", False), ("days", 99), ("spark_codes", []), ("spark_codes", ["a b c d e f"]), ("spark_codes", ["short"]), ("spark_codes", ["abcdefghijkl"] * 6), ("budget", 0), ("budget", True), ("campaign_name", ""), ("objective", "dm"), ("whatsapp_number", "123")):
             q = dict(pr); q[k] = v; self.assertTrue(L.validate_params(q, usd, "IQD"), k)
         q = dict(pr); q["extra"] = 1; self.assertTrue(L.validate_params(q, usd, "IQD"))
         q = dict(pr); q["budget"] = 25000 * 10; self.assertTrue(L.validate_params(q, usd, "IQD"))     # ميزانية لا تطابق المبلغ المؤكد
