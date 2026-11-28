@@ -141,10 +141,12 @@ CHAT_CLAIM_SQL = ("UPDATE web.chat_messages m SET status = 'processing' WHERE m.
 CHAT_CTX_SQL = ("SELECT jsonb_build_object('enabled', web.launch_enabled('{u}'::uuid), "
                 "'accounts', coalesce((SELECT jsonb_agg(jsonb_build_object('id', a.external_id, 'name', a.name, 'currency', a.currency, 'platform', a.platform::text)) FROM api.list_ad_accounts(web.user_ctx('{u}'::uuid)) a WHERE a.platform::text IN ('tiktok','meta') AND a.enabled), '[]'::jsonb), "
                 "'opts', web.targeting_options('{u}'::uuid), 'state', (SELECT s.state FROM web.chat_state s WHERE s.user_id = '{u}'::uuid))::text;")
-CHAT_REPLY_SQL = ("INSERT INTO web.chat_messages (user_id, tenant_id, role, body, payload) VALUES (:'u'::uuid, :'t'::uuid, 'assistant', :'body', nullif(:'payload', '')::jsonb);\n"
+CHAT_REPLY_SQL = ("BEGIN;\n"
+                  "INSERT INTO web.chat_messages (user_id, tenant_id, role, body, payload) VALUES (:'u'::uuid, :'t'::uuid, 'assistant', :'body', nullif(:'payload', '')::jsonb);\n"
                   "UPDATE web.chat_messages SET status = :'st' WHERE msg_id = :'mid'::bigint;\n"
                   "DELETE FROM web.chat_state WHERE user_id = :'u'::uuid AND :'state' = '';\n"
-                  "INSERT INTO web.chat_state (user_id, state) SELECT :'u'::uuid, :'state'::jsonb WHERE :'state' <> '' ON CONFLICT (user_id) DO UPDATE SET state = EXCLUDED.state, updated_at = now();")
+                  "INSERT INTO web.chat_state (user_id, state) SELECT :'u'::uuid, nullif(:'state', '')::jsonb WHERE :'state' <> '' ON CONFLICT (user_id) DO UPDATE SET state = EXCLUDED.state, updated_at = now();\n"
+                  "COMMIT;")      # nullif: ''::jsonb ثابت يفشل بالتخطيط حتى لو WHERE خطأ (خطأ حي: invalid input syntax for type json)
 CREATE_SQL = "SELECT web.action_create(:'u'::uuid, :'acct', :'kind', :'params'::jsonb, :'card'::jsonb, :'usd'::numeric, :'cur', :'idem', :'hash');"
 ACT_ERR = {"launch_disabled": "الرفع من الموقع غير مفعّل لحسابك.", "account_invalid": "الحساب أو عملته تغيّرت. جرّب من جديد.", "rate_limited": "طلبات كثيرة بالساعة، انتظر شوي.",
            "action_in_progress": "عندك رفعة قيد التنفيذ. انتظر تخلص وبعدين ارفع ثانية."}
@@ -185,7 +187,8 @@ def process_chat(deps, out=print):
     if not (UUID_RE.fullmatch(uid) and UUID_RE.fullmatch(tid) and mid.isdigit()): out("bad chat ids"); return True
 
     def reply(body, payload=None, state=None, st="done"):
-        deps.psql(CHAT_REPLY_SQL, {"u": uid, "t": tid, "mid": mid, "st": st, "body": body[:2900], "payload": json.dumps(payload, ensure_ascii=False) if payload else "", "state": json.dumps(state, ensure_ascii=False) if state else ""})
+        try: deps.psql(CHAT_REPLY_SQL, {"u": uid, "t": tid, "mid": mid, "st": st, "body": body[:2900], "payload": json.dumps(payload, ensure_ascii=False) if payload else "", "state": json.dumps(state, ensure_ascii=False) if state else ""})
+        except Exception as e: out("reply write failed: %s" % scrub(e, 160))
     try: ctx = json.loads(deps.psql(CHAT_CTX_SQL.format(u=uid)) or "{}")
     except Exception as e: reply("ما قدرت أجهّز سياق المحادثة (%s). حاول بعد شوي." % scrub(e, 80), st="failed"); return True
     if not ctx.get("enabled"): reply("الرفع من الموقع غير مفعّل لحسابك.", st="failed"); return True
@@ -208,7 +211,8 @@ def process_chat(deps, out=print):
         try: resp = deps.broker({"ctx": scrub_ctx(deps, tid), "host": HOST, "acct": "", "params": {"name": pz["name"], "accounts": pz["accounts"]}, "idem": idem, "platform": "tiktok", "op": "tiktok.pause_by_name"})
         except subprocess.TimeoutExpired: resp = {"ok": False, "error": {"message": "انتهت مهلة الانتظار"}}
         except Exception as e: resp = {"ok": False, "error": {"message": "تعذّر الاتصال بـBroker: " + scrub(e, 80)}}
-        deps.psql(CHAT_REPLY_SQL, {"u": uid, "t": tid, "mid": "0", "st": "done", "body": format_pause(resp, pz["name"])[:2900], "payload": "", "state": ""})
+        try: deps.psql(CHAT_REPLY_SQL, {"u": uid, "t": tid, "mid": "0", "st": "done", "body": format_pause(resp, pz["name"])[:2900], "payload": "", "state": ""})
+        except Exception as e: out("pause reply write failed: %s" % scrub(e, 160))
         return True
     reply(r.get("reply") or assistant.HELP, None, r.get("state") or None); return True
 

@@ -1,7 +1,10 @@
 """اختبار الهجرة 84 (إجراءات الرفع من الموقع) على Postgres مؤقت. يعيد استعمال مختبر الهجرة 81 ويضيف features لـreadiness_facts مثل الحي."""
 import json, os, sys, unittest
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import importlib.util
 from tests import test_db as B
+os.environ["WEB_ACTIONS_ROOT"] = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+_spec = importlib.util.spec_from_file_location("wa", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "actions", "web_actions.py")); wa = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(wa)
 
 PARAMS = {"objective": "traffic", "budget": 25000, "budget_mode": "total", "days": 1, "spark_codes": ["AbCdEf123456"], "campaign_name": "t", "activate_now": True, "landing_url": "https://example.com"}
 STUB2 = """
@@ -146,6 +149,37 @@ class T84(B.WebDB):
         for acct, kind, cur in (("act_1143673748321865", "tiktok_launch", "USD"), ("1111111", "meta_launch", "IQD"), ("act_1143673748321866", "meta_launch", "USD"), ("act_1143673748321865", "meta_launch", "IQD"), ("act_1143673748321865", "other", "USD")):
             r = self.psql("SELECT web.action_create('%s'::uuid,'%s','%s','{}'::jsonb,'[]'::jsonb,10,'%s','wa-%s','%s')" % (self.ua, acct, kind, cur, "e" * 30, h("t")), "web_rt"); self.assertNotEqual(r.returncode, 0, (acct, kind)); self.assertTrue("account_invalid" in r.stderr or "violates check" in r.stderr, r.stderr)
         self.raises("INSERT INTO web.actions (user_id, tenant_id, kind, ad_account, currency, params, card, usd_total, idem, confirm_hash, expires_at) VALUES ('%s','%s','meta_launch','act_x','USD','{}','[]',10,'wa-%s','%s', now())" % (self.ua, B.TA, "d" * 30, "1" * 64), "violates check constraint", None)
+
+    def run_sql(self, sql, v=None):
+        """يشغّل SQL العامل الحقيقي بـpsql مع متغيرات (مثل docker exec -i ... psql -v k=v -f -)"""
+        f = self.dir + "/w.sql"; open(f, "w", encoding="utf-8").write(sql); os.chmod(f, 0o644)
+        cmd = [B.PGBIN + "/psql", "-h", self.sock, "-p", "54331", "-U", "postgres", "-X", "-q", "-At", "-v", "ON_ERROR_STOP=1", "-d", "postgres"]
+        for k, val in (v or {}).items(): cmd += ["-v", "%s=%s" % (k, val)]
+        r = self.run_pg(cmd + ["-f", f], check=False); self.assertEqual(r.returncode, 0, r.stderr); return r.stdout.strip()
+
+    def test_24_worker_sql_runs_for_real(self):
+        """كل أوامر SQL بالعامل تشتغل فعلياً على Postgres (خطأ حي سابق: ''::jsonb بحالة فاضية)."""
+        self.sql("DELETE FROM web.chat_messages; DELETE FROM web.chat_state; DELETE FROM web.actions"); self.enable()
+        self.run_sql(wa.SWEEP_SQL); self.run_sql(wa.CHAT_SWEEP_SQL); self.assertEqual(self.run_sql(wa.CHAT_CLAIM_SQL), "")
+        self.sql("SELECT web.chat_send('%s'::uuid,'ارفع حملة')" % self.ua, "web_rt")
+        row = json.loads(self.run_sql(wa.CHAT_CLAIM_SQL)); self.assertEqual((row["user_id"], row["text"]), (self.ua, "ارفع حملة")); self.assertEqual(self.run_sql(wa.CHAT_CLAIM_SQL), "")
+        ctx = json.loads(self.run_sql(wa.CHAT_CTX_SQL.format(u=self.ua))); self.assertTrue(ctx["enabled"]); self.assertEqual(sorted(a["id"] for a in ctx["accounts"]), ["111", "1111111", "act_1143673748321865"]); self.assertEqual(ctx["opts"]["countries"], ["IQ"]); self.assertIsNone(ctx["state"])
+        base = {"u": self.ua, "t": B.TA, "mid": str(row["msg_id"]), "st": "done", "body": "رد", "payload": "", "state": ""}
+        self.run_sql(wa.CHAT_REPLY_SQL, base)                                                                                                  # حالة فاضية + بدون payload (كان يفشل)
+        self.run_sql(wa.CHAT_REPLY_SQL, {**base, "mid": "0", "body": "رد ثاني", "payload": json.dumps({"confirm": {"action_id": "x"}}), "state": json.dumps({"form": {"codes": ["#a"]}})})
+        self.assertEqual(json.loads(self.run_sql(wa.CHAT_CTX_SQL.format(u=self.ua)))["state"], {"form": {"codes": ["#a"]}})
+        self.run_sql(wa.CHAT_REPLY_SQL, {**base, "mid": "0", "body": "ثالث"}); self.assertEqual(self.sql("SELECT count(*) FROM web.chat_state"), "0")      # state فاضي يمسح الحالة
+        l = json.loads(self.sql("SELECT web.chat_list('%s'::uuid, 30)" % self.ua, "web_rt")); self.assertEqual([m["body"] for m in l["messages"]], ["ارفع حملة", "رد", "رد ثاني", "ثالث"]); self.assertEqual(l["messages"][0]["status"], "done")
+        import hashlib; params = {"objective": "traffic", "budget": 25000, "budget_mode": "total", "days": 1, "spark_codes": ["#abcdefabcdef"], "campaign_name": "t", "activate_now": True, "landing_url": "https://a.com"}
+        c = {"u": self.ua, "acct": "1111111", "kind": "tiktok_launch", "params": json.dumps(params), "card": json.dumps([["a", "b"]]), "usd": "16.08", "cur": "IQD", "idem": "wa-" + "ab" * 15, "hash": hashlib.sha256(b"t").hexdigest()}
+        aid = json.loads(self.run_sql(wa.CREATE_SQL, c))["action_id"]; self.sql("SELECT web.action_confirm('%s'::uuid,'%s'::uuid,'%s')" % (self.ua, aid, c["hash"]), "web_rt")
+        got = json.loads(self.run_sql(wa.CLAIM_SQL)); self.assertEqual((got["action_id"], got["kind"], got["ad_account"], got["params"]["spark_codes"]), (aid, "tiktok_launch", "1111111", ["#abcdefabcdef"]))
+        self.run_sql(wa.FINISH_SQL, {"st": "done", "msg": "تمت", "res": json.dumps({"campaign_id": "1"}), "aid": aid}); self.assertEqual(self.sql("SELECT status || '|' || message FROM web.actions WHERE action_id = '%s'" % aid), "done|تمت")
+        self.sql("CREATE OR REPLACE FUNCTION api.job_contexts_for_status(p_status text[], p_n int) RETURNS TABLE (tenant_id uuid, ctx text) LANGUAGE sql AS $f$ SELECT t.tenant_id, 'ctx-' || t.slug FROM core.tenants t WHERE t.status = ANY(p_status) $f$")
+        try:
+            self.assertEqual(self.run_sql(wa.CTX_SQL.format(t=B.TA)), "ctx-acme|true")                                                         # READY + web_launch
+            self.enable(on=False); self.assertEqual(self.run_sql(wa.CTX_SQL.format(t=B.TA)), "ctx-acme|false")
+        finally: self.sql("DROP FUNCTION api.job_contexts_for_status(text[], int)")
 
     def test_22_idempotent_apply_changes_nothing_outside_web_and_down_cleans(self):
         self.assertEqual(self.sql(B.SNAP), self.base2); self.file("84_web_actions.sql"); self.assertEqual(self.sql(B.SNAP), self.base2)

@@ -113,7 +113,7 @@ class CDeps:
         if sql.startswith("SELECT web.action_create"):
             if self.create_err: raise RuntimeError(self.create_err)
             self.created.append(v); return json.dumps({"action_id": AID})
-        if sql.startswith("INSERT INTO web.chat_messages"): self.replies.append(v); return ""
+        if "INSERT INTO web.chat_messages" in sql: self.replies.append(v); return ""
         if sql.startswith("SELECT (SELECT ctx"): return "ctx-abc|true"
         return ""
     def broker(self, job):
