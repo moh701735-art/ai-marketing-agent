@@ -69,8 +69,13 @@ def _days(text):
     t = norm(text)
     m = re.search(r"(?<!\d)(\d{1,2})\s*(?:يوم|ايام)", t)
     if m: return int(m.group(1))
+    if re.search(r"اسبوعين", t): return 14
     for ph, v in DAY_PHRASES:
         if ph in t: return v
+    m = re.search(r"(?<!\d)(24|48|72)\s*ساع", t)                      # «24 ساعة» = يوم، 48 = يومين، 72 = 3 ايام
+    if m: return int(m.group(1)) // 24
+    if re.search(r"(?<![ء-ي])كل\s+يوم", t): return None               # «كل يوم» = تكرار، مو مدة: نسأل
+    if re.search(r"(?<![ء-ي])(?:ل|لمده\s+|مده\s+)?يوم(?:\s*(?:واحد|واحده|وحد|وحده|1))?(?![ء-ي0-9])", t): return 1    # «يوم» / «لمدة يوم» / «ليوم» / «يوم وحده»
     return None
 
 

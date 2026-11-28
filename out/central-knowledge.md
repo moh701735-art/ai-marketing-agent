@@ -478,3 +478,4 @@ Ingress intercepts the legacy callback `wz:ac:act_<digits>` (Meta account) and r
 - السبب (من `journalctl -u web-actions`: «assistant error IndexError» ×4): `assistant._budget` — البديل الثالث للـregex («25 الف» بدون كلمة ميزانية/عملة) فيه مجموعتين فقط وكود يقرأ `group(3)` → `no such group` → الرسالة تفشل كلها. أي رسالة رفع بميزانية «N الف» بلا كلمة «ميزانية» كانت تفشل.
 - الإصلاح: مجموعة ثالثة فاضية `()`؛ اختبار انحدار `BudgetWords`.
 - فحص `llm.chat` بالـBroker: يقبل `{text: 1..800}` فقط (service.py:1978) ونظام ثابت `CHAT_SYSTEM` وبدون تاريخ → للموظف الذكي الحقيقي (تاريخ + سياق) نحتاج إما حشر السياق داخل 800 حرف أو op جديد `llm.assist` (قرار موافقة).
+- v24c: `assistant._days` يفهم «يوم/لمدة يوم/ليوم/يوم وحده/24 ساعة/48 ساعة»، و«اسبوعين»=14 (كان يقرأها 7)؛ «كل يوم» و«اليوم» لا تُعتبر مدة (يسأل). اختبار `test_day_phrases`.

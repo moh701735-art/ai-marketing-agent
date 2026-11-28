@@ -85,6 +85,10 @@ MP, _ = L.build_meta_plan({"objective": "whatsapp", "post": "https://fb.watch/L9
 
 
 class BudgetWords(unittest.TestCase):
+    def test_day_phrases(self):
+        for s, d in (("يوم واحد", 1), ("لمدة يوم", 1), ("ليوم", 1), ("يوم", 1), ("يوم وحده", 1), ("ليوم وحد", 1), ("24 ساعة", 1), ("٤٨ ساعه", 2), ("يومين", 2), ("3 ايام", 3), ("اسبوع", 7), ("اسبوعين", 14), ("كل يوم", None), ("اليوم", None), ("ارفعها اليوم", None), ("بدون مدة", None)):
+            self.assertEqual(wa.assistant._days("حملة " + s), d, s)
+
     def test_bare_thousand_words_do_not_crash(self):
         """«25 الف» بدون كلمة ميزانية كان يرمي IndexError (no such group) ويفشّل رسالة الرفع كلها."""
         for s, want in (("25 الف", (25000.0, "IQD", False)), ("25الف", (25000.0, "IQD", False)), ("20 الف", (20000.0, "IQD", False)), ("10 دولار", (10.0, "USD", False)), ("ميزانية 5000", (5000.0, "IQD", True)), ("5", (5.0, "USD", True))):
