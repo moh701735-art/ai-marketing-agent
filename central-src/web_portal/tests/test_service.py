@@ -38,9 +38,25 @@ class FakeStore:
         if getattr(self, "busy", False): raise RuntimeError("request_in_progress")
         self.begun = (uid, code); self.last = {"status": "pending", "message": None, "result": None}
     def link_status(self, uid): return getattr(self, "last", None)
+    def launch_enabled(self, uid): self._chk(); return bool(getattr(self, "launch_on", False))
+    def action_create(self, uid, acct, params, card, usd, cur, idem, chash):
+        self._chk(); self.actions = getattr(self, "actions", {})
+        if getattr(self, "act_err", None): raise RuntimeError(self.act_err)
+        aid = "%08x-0000-0000-0000-%012x" % (len(self.actions) + 1, len(self.actions) + 1)
+        self.actions[aid] = {"user": uid, "acct": acct, "params": params, "card": card, "usd": usd, "cur": cur, "idem": idem, "hash": chash, "status": "draft", "message": None, "result": None}; return {"action_id": aid}
+    def action_confirm(self, uid, aid, chash):
+        self._chk(); a = getattr(self, "actions", {}).get(aid)
+        if getattr(self, "act_err", None): raise RuntimeError(self.act_err)
+        if not a or a["user"] != uid or a["status"] != "draft" or a["hash"] != chash: raise RuntimeError("action_invalid")
+        a["status"] = "confirmed"; return {"action_id": aid, "status": "confirmed"}
+    def action_get(self, uid, aid):
+        a = getattr(self, "actions", {}).get(aid)
+        return {"action_id": aid, "status": a["status"], "message": a["message"], "result": a["result"], "card": a["card"], "usd_total": a["usd"]} if a and a["user"] == uid else None
+    def actions_recent(self, uid, acct, n=8):
+        return [{"action_id": k, "status": v["status"], "name": v["params"]["campaign_name"], "usd_total": v["usd"], "created_at": "2026-11-28T10:00"} for k, v in getattr(self, "actions", {}).items() if v["user"] == uid and v["acct"] == acct and v["status"] != "draft"]
     def dashboard(self, uid):
         if self.down: raise RuntimeError("down")
-        return {"status": getattr(self, "tstatus", "READY"), "accounts": [{"platform": getattr(self, "dash_platform", "tiktok"), "external_id": "111", "name": "<script>alert(1)</script>", "currency": "USD", "enabled": True}], "campaigns": [{"name": "حملة \"x\"", "external_id": "9", "status": "ACTIVE", "created_at": "2026-11-28T10:00:00"}]}
+        return {"status": getattr(self, "tstatus", "READY"), "accounts": [{"platform": getattr(self, "dash_platform", "tiktok"), "external_id": "111", "name": "<script>alert(1)</script>", "currency": "USD", "enabled": True}] + getattr(self, "extra_accts", []), "campaigns": [{"name": "حملة \"x\"", "external_id": "9", "status": "ACTIVE", "created_at": "2026-11-28T10:00:00"}]}
 
 
 APPCFG = {"app_id": "7688235455380193301", "base_url": "https://app.example.test"}
@@ -198,6 +214,55 @@ class T(unittest.TestCase):
             q = urllib.parse.parse_qs(urllib.parse.urlsplit(h["location"]).query); self.assertEqual(q["redirect_uri"], ["https://agent.example.test/tiktok-code"]); self.assertTrue(q["state"][0].startswith("w-"))
             s, _, h = c2.req("GET", "/tiktok/callback?auth_code=AAAAAAAAAA&state=" + q["state"][0]); self.assertEqual((s, h["location"]), (302, "/link"))   # الحالة بالبادئة تُقبل بالـcallback
         finally: srv.shutdown(); srv.server_close()
+
+    ACCT = {"platform": "tiktok", "external_id": "7593807340588253185", "name": "boost<b>pro</b>13", "currency": "IQD", "enabled": True}
+    FORM = {"account": "7593807340588253185", "objective": "whatsapp", "codes": "AbCdEf123456", "budget": "25000", "currency": "IQD", "days": "1", "name": "تجربة", "whatsapp": "07701234567", "url": ""}
+
+    def launch_ready(self):
+        self.st.extra_accts = [self.ACCT]; self.st.launch_on = True; self.login(); return self.cl.csrf("/account/tiktok/" + self.ACCT["external_id"])
+
+    def test_11a_dashboard_links_only_enabled_tiktok_accounts_with_numeric_ids(self):
+        self.st.extra_accts = [self.ACCT, {**self.ACCT, "external_id": "7593807340588253999", "enabled": False}, {**self.ACCT, "platform": "meta", "external_id": "act_1"}]; self.login(); s, b, _ = self.cl.req("GET", "/")
+        self.assertIn('href="/account/tiktok/7593807340588253185"', b); self.assertNotIn("/account/tiktok/7593807340588253999", b); self.assertNotIn("/account/tiktok/act_1", b); self.assertNotIn('href="/account/tiktok/111"', b)   # 111 قصير: غير صالح
+
+    def test_11b_account_page_access_and_flag(self):
+        self.assertEqual(self.cl.req("GET", "/account/tiktok/7593807340588253185")[0], 302)                       # بدون جلسة
+        self.st.extra_accts = [self.ACCT]; self.login(); self.assertEqual(self.cl.req("GET", "/account/tiktok/7593807340588259999")[0], 404)   # مو من حساباته
+        self.assertEqual(self.cl.req("GET", "/account/tiktok/abc")[0], 404)
+        s, b, _ = self.cl.req("GET", "/account/tiktok/7593807340588253185"); self.assertEqual(s, 200); self.assertIn("غير مفعّل لحسابك", b); self.assertNotIn('action="/launch/preview"', b)
+        self.st.launch_on = True; s, b, _ = self.cl.req("GET", "/account/tiktok/7593807340588253185"); self.assertIn('action="/launch/preview"', b); self.assertNotIn("<b>pro</b>", b); self.assertIn("boost&lt;b&gt;pro&lt;/b&gt;13", b)
+
+    def test_11c_preview_validation_creates_nothing(self):
+        tok = self.launch_ready()
+        for bad in ({"budget": "5,000"}, {"currency": ""}, {"codes": ""}, {"days": "99"}, {"budget": "999999999"}, {"whatsapp": "123"}):
+            s, b, _ = self.cl.req("POST", "/launch/preview", {**self.FORM, **bad, "csrf": tok}); self.assertEqual(s, 400, bad); self.assertIn('class="e"', b)
+        self.assertEqual(getattr(self.st, "actions", {}), {})
+        self.assertEqual(self.cl.req("POST", "/launch/preview", {**self.FORM})[0], 403)                                  # بلا CSRF
+        self.assertEqual(self.cl.req("POST", "/launch/preview", {**self.FORM, "account": "7593807340588259999", "csrf": tok})[0], 404)
+
+    def test_11d_preview_then_confirm_flow_and_status_page(self):
+        tok = self.launch_ready(); s, b, _ = self.cl.req("POST", "/launch/preview", {**self.FORM, "csrf": tok}); self.assertEqual(s, 200)
+        for w in ("راجع الحملة", "25,000", "محادثات واتساب", "تأكيد وارفع", "تنفعّل مباشرة"): self.assertIn(w, b, w)
+        (aid, a), = self.st.actions.items(); self.assertEqual(a["status"], "draft"); self.assertEqual((a["params"]["budget"], a["params"]["activate_now"], a["params"]["budget_mode"]), (25000, True, "total")); self.assertEqual(a["params"]["whatsapp_number"], "07701234567")
+        self.assertRegex(a["idem"], r"^wa-[0-9a-f]{30}$"); token = re.search(r'name="token" value="([0-9a-f]{32})"', b).group(1); self.assertNotIn(token, str(a))      # التوكن ما ينخزن، هاشه فقط
+        self.assertEqual(a["hash"], sec.token_hash(token))
+        self.assertEqual(self.cl.req("POST", "/launch/confirm", {"action_id": aid, "token": token})[0], 403)                # بلا CSRF
+        s, b, _ = self.cl.req("POST", "/launch/confirm", {"csrf": tok, "action_id": aid, "token": "0" * 32}); self.assertEqual(s, 400); self.assertEqual(a["status"], "draft")
+        s, b, _ = self.cl.req("POST", "/launch/confirm", {"csrf": tok, "action_id": "bad", "token": token}); self.assertEqual(s, 400)
+        s, b, h = self.cl.req("POST", "/launch/confirm", {"csrf": tok, "action_id": aid, "token": token}); self.assertEqual((s, h["location"]), (302, "/action/" + aid)); self.assertEqual(a["status"], "confirmed")
+        s, b, _ = self.cl.req("POST", "/launch/confirm", {"csrf": tok, "action_id": aid, "token": token}); self.assertEqual(s, 400)         # مرة وحدة
+        s, b, _ = self.cl.req("GET", "/action/" + aid); self.assertEqual(s, 200); self.assertIn("بالانتظار", b); self.assertIn('http-equiv="refresh"', b)
+        a["status"] = "done"; a["result"] = {"campaign_id": "1883", "adgroup_id": "2", "ad_id": "3", "status": "ENABLE", "evil": "<script>"}; s, b, _ = self.cl.req("GET", "/action/" + aid)
+        self.assertIn("1883", b); self.assertIn("&lt;script&gt;", b); self.assertNotIn("<script>", b); self.assertNotIn('http-equiv="refresh"', b); self.assertIn("مو ضمان", b)
+        a["status"] = "failed"; a["message"] = "<b>رفض تيك توك</b>"; s, b, _ = self.cl.req("GET", "/action/" + aid); self.assertIn("فشلت", b); self.assertIn("&lt;b&gt;رفض", b)
+
+    def test_11e_actions_are_per_user_and_errors_mapped(self):
+        tok = self.launch_ready(); self.cl.req("POST", "/launch/preview", {**self.FORM, "csrf": tok}); (aid, a), = self.st.actions.items()
+        self.st.add_user("other@x.com", sec.hash_password("pw-pw-pw-1")); c2 = Client(self.port); self.login(c2, "other@x.com", "pw-pw-pw-1"); self.assertEqual(c2.req("GET", "/action/" + aid)[0], 404)
+        self.assertEqual(self.cl.req("GET", "/action/" + "0" * 8 + "-0000-0000-0000-" + "0" * 12)[0], 404); self.assertEqual(self.cl.req("GET", "/action/not-a-uuid")[0], 404)
+        for err, code in (("action_in_progress", 409), ("rate_limited", 429), ("launch_disabled", 403), ("account_invalid", 400), ("boom", 503)):
+            self.st.act_err = err; s, b, _ = self.cl.req("POST", "/launch/preview", {**self.FORM, "csrf": tok}); self.assertEqual(s, code, err)
+        self.st.act_err = None; self.st.launch_on = False; self.assertEqual(self.cl.req("POST", "/launch/preview", {**self.FORM, "csrf": tok})[0], 403)
 
     def test_10_body_limit_and_unknown_paths(self):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5); c.request("POST", "/login", "x" * 20000, {"Content-Type": "application/x-www-form-urlencoded", "Content-Length": "20000"}); self.assertEqual(c.getresponse().status, 413)

@@ -1,0 +1,118 @@
+"""اختبار الهجرة 84 (إجراءات الرفع من الموقع) على Postgres مؤقت. يعيد استعمال مختبر الهجرة 81 ويضيف features لـreadiness_facts مثل الحي."""
+import json, os, sys, unittest
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from tests import test_db as B
+
+PARAMS = {"objective": "traffic", "budget": 25000, "budget_mode": "total", "days": 1, "spark_codes": ["AbCdEf123456"], "campaign_name": "t", "activate_now": True, "landing_url": "https://example.com"}
+STUB2 = """
+ALTER TABLE core.tenants ADD COLUMN features jsonb NOT NULL DEFAULT '{}'::jsonb;
+UPDATE core.tenants SET status = 'READY' WHERE slug = 'beta';
+INSERT INTO core.ad_accounts VALUES ('%(a)s','tiktok','1111111','A1','IQD','ENABLE',true,NULL), ('%(a)s','tiktok','1111112','A2','USD','ENABLE',false,NULL), ('%(b)s','tiktok','2222222','B1','IQD','ENABLE',true,NULL);
+CREATE OR REPLACE FUNCTION api.readiness_facts(p_ctx text) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, core, private AS $f$
+BEGIN PERFORM private.enter_ctx(p_ctx, 'system', false); RETURN jsonb_build_object('status', (SELECT t.status FROM core.tenants t WHERE t.tenant_id = current_setting('t.tenant')::uuid),
+  'features', (SELECT t.features FROM core.tenants t WHERE t.tenant_id = current_setting('t.tenant')::uuid),
+  'accounts', coalesce((SELECT jsonb_agg(jsonb_build_object('platform', a.platform, 'external_id', a.external_id)) FROM core.ad_accounts a WHERE a.tenant_id = current_setting('t.tenant')::uuid), '[]'::jsonb)); END $f$;
+""" % {"a": B.TA, "b": B.TB}
+n = [0]
+
+
+class T84(B.WebDB):
+    @classmethod
+    def setUpClass(cls):
+        B.WebDB.setUpClass.__func__(cls)
+        cls.sql(STUB2); cls.base2 = cls.sql(B.SNAP); cls.file("84_web_actions.sql")
+        for slug, tag in (("acme", "a1"), ("beta", "b1")):
+            h = tag * 32; cls.sql("SELECT web.invite_create('%s','%s@x.co','%s',24)" % (slug, slug, h)); cls.sql("SELECT web.invite_accept('%s','%s')" % (h, B.PWD), "web_rt")
+        cls.ua = cls.sql("SELECT user_id FROM web.users WHERE email = 'acme@x.co'"); cls.ub = cls.sql("SELECT user_id FROM web.users WHERE email = 'beta@x.co'")
+
+    def setUp(self):
+        self.sql("DELETE FROM web.actions"); self.sql("UPDATE core.tenants SET features = '{}'::jsonb")
+
+    def enable(self, slug="acme", on=True): self.sql("UPDATE core.tenants SET features = features || '{\"web_launch\": %s}'::jsonb WHERE slug = '%s'" % ("true" if on else "false", slug))
+
+    def create(self, user=None, acct="1111111", usd=25, cur="IQD", token="x", role="web_rt"):
+        n[0] += 1; idem = "wa-%030x" % (n[0] + 0xabc000); h = __import__("hashlib").sha256(token.encode()).hexdigest()
+        r = self.sql("SELECT web.action_create('%s'::uuid,'%s','tiktok_launch','%s'::jsonb,'[[\"a\",\"b\"]]'::jsonb,%s,'%s','%s','%s')" % (user or self.ua, acct, json.dumps(PARAMS), usd, cur, idem, h), role)
+        return json.loads(r)["action_id"]
+
+    def confirm(self, aid, token="x", user=None):
+        return self.sql("SELECT web.action_confirm('%s'::uuid,'%s'::uuid,'%s')" % (user or self.ua, aid, __import__("hashlib").sha256(token.encode()).hexdigest()), "web_rt")
+
+    def st(self, aid): return self.sql("SELECT status FROM web.actions WHERE action_id = '%s'" % aid)
+
+    # ---- نتائج
+    def test_10_disabled_by_default_and_flag_needed(self):
+        self.assertEqual(self.sql("SELECT web.launch_enabled('%s'::uuid)" % self.ua, "web_rt"), "f")
+        self.raises("SELECT web.action_create('%s'::uuid,'1111111','tiktok_launch','{}'::jsonb,'[]'::jsonb,25,'IQD','wa-%s','%s')" % (self.ua, "0" * 30, "1" * 64), "launch_disabled")
+        self.enable(); self.assertEqual(self.sql("SELECT web.launch_enabled('%s'::uuid)" % self.ua, "web_rt"), "t"); self.assertTrue(self.create())
+        self.enable(on=False); self.assertEqual(self.sql("SELECT web.launch_enabled('%s'::uuid)" % self.ua, "web_rt"), "f")
+
+    def test_11_not_ready_tenant_cannot_launch(self):
+        self.enable(); self.sql("UPDATE core.tenants SET status = 'NEEDS_REVIEW' WHERE slug = 'acme'")
+        try: self.assertEqual(self.sql("SELECT web.launch_enabled('%s'::uuid)" % self.ua, "web_rt"), "f")
+        finally: self.sql("UPDATE core.tenants SET status = 'READY' WHERE slug = 'acme'")
+
+    def test_12_account_must_be_own_enabled_same_currency(self):
+        self.enable(); self.enable("beta")
+        for acct, cur in (("2222222", "IQD"), ("1111112", "USD"), ("1111111", "USD"), ("9999999", "IQD")):
+            self.raises("SELECT web.action_create('%s'::uuid,'%s','tiktok_launch','{}'::jsonb,'[]'::jsonb,25,'%s','wa-%s','%s')" % (self.ua, acct, cur, "1" * 30, "1" * 64), "account_invalid")
+        self.assertTrue(self.create(self.ub, "2222222"))
+
+    def test_13_confirm_once_with_right_token_only(self):
+        self.enable(); a = self.create(token="tok")
+        self.raises("SELECT web.action_confirm('%s'::uuid,'%s'::uuid,'%s')" % (self.ua, a, "0" * 64), "action_invalid"); self.assertEqual(self.st(a), "draft")
+        self.assertEqual(json.loads(self.confirm(a, "tok"))["status"], "confirmed"); self.assertEqual(self.st(a), "confirmed")
+        self.raises("SELECT web.action_confirm('%s'::uuid,'%s'::uuid,'%s')" % (self.ua, a, __import__("hashlib").sha256(b"tok").hexdigest()), "action_invalid")
+
+    def test_14_expired_draft_cannot_be_confirmed(self):
+        self.enable(); a = self.create(); self.sql("UPDATE web.actions SET expires_at = now() - interval '1 second'")
+        self.raises("SELECT web.action_confirm('%s'::uuid,'%s'::uuid,'%s')" % (self.ua, a, __import__("hashlib").sha256(b"x").hexdigest()), "action_invalid")
+
+    def test_15_one_launch_at_a_time(self):
+        self.enable(); a = self.create(); self.confirm(a)
+        self.raises("SELECT web.action_create('%s'::uuid,'1111111','tiktok_launch','{}'::jsonb,'[]'::jsonb,25,'IQD','wa-%s','%s')" % (self.ua, "2" * 30, "1" * 64), "action_in_progress")
+        self.sql("UPDATE web.actions SET status = 'done'"); self.assertTrue(self.create())
+
+    def test_16_daily_cap_500_usd_per_tenant(self):
+        self.enable(); self.sql("INSERT INTO web.actions (user_id, tenant_id, kind, ad_account, currency, params, card, usd_total, idem, confirm_hash, status, expires_at) VALUES "
+                               "('%s','%s','tiktok_launch','1111111','IQD','{}','[]',300,'wa-%s','%s','done', now()), ('%s','%s','tiktok_launch','1111111','IQD','{}','[]',150,'wa-%s','%s','done', now())" % (self.ua, B.TA, "a" * 30, "1" * 64, self.ua, B.TA, "b" * 30, "1" * 64))
+        a = self.create(usd=100); self.raises("SELECT web.action_confirm('%s'::uuid,'%s'::uuid,'%s')" % (self.ua, a, __import__("hashlib").sha256(b"x").hexdigest()), "daily_cap"); self.assertEqual(self.st(a), "draft")
+        self.sql("UPDATE web.actions SET updated_at = now() - interval '25 hours' WHERE status = 'done'"); self.assertEqual(json.loads(self.confirm(a))["status"], "confirmed")
+
+    def test_17_rate_limit_10_drafts_per_hour(self):
+        self.enable()
+        for _ in range(10): self.create()
+        self.raises("SELECT web.action_create('%s'::uuid,'1111111','tiktok_launch','{}'::jsonb,'[]'::jsonb,25,'IQD','wa-%s','%s')" % (self.ua, "3" * 30, "1" * 64), "rate_limited")
+
+    def test_18_users_are_isolated(self):
+        self.enable(); self.enable("beta"); a = self.create(token="t1")
+        self.assertEqual(self.sql("SELECT web.action_get('%s'::uuid,'%s'::uuid)" % (self.ub, a), "web_rt"), "")
+        self.raises("SELECT web.action_confirm('%s'::uuid,'%s'::uuid,'%s')" % (self.ub, a, __import__("hashlib").sha256(b"t1").hexdigest()), "action_invalid")
+        got = json.loads(self.sql("SELECT web.action_get('%s'::uuid,'%s'::uuid)" % (self.ua, a), "web_rt")); self.assertEqual(got["status"], "draft"); self.assertNotIn("confirm_hash", got); self.assertNotIn("params", got)
+        self.assertEqual(json.loads(self.sql("SELECT web.actions_recent('%s'::uuid, NULL, 10)" % self.ub, "web_rt")), [])
+
+    def test_19_disabled_user_loses_everything(self):
+        self.enable(); a = self.create(); self.sql("UPDATE web.users SET status = 'disabled' WHERE user_id = '%s'" % self.ua)
+        try:
+            self.assertEqual(self.sql("SELECT web.action_get('%s'::uuid,'%s'::uuid)" % (self.ua, a), "web_rt"), ""); self.assertEqual(self.sql("SELECT web.launch_enabled('%s'::uuid)" % self.ua, "web_rt"), "f")
+            self.raises("SELECT web.action_confirm('%s'::uuid,'%s'::uuid,'%s')" % (self.ua, a, __import__("hashlib").sha256(b"x").hexdigest()), "user_inactive")
+        finally: self.sql("UPDATE web.users SET status = 'active' WHERE user_id = '%s'" % self.ua)
+
+    def test_20_privileges_and_constraints(self):
+        for q in ("SELECT * FROM web.actions", "UPDATE web.actions SET status = 'done'", "DELETE FROM web.actions", "SELECT web.user_ctx('%s'::uuid)" % self.ua): self.raises(q, "permission denied")
+        self.raises("INSERT INTO web.actions (user_id, tenant_id, kind, ad_account, currency, params, card, usd_total, idem, confirm_hash, expires_at) VALUES ('%s','%s','tiktok_launch','1111111','IQD','{}','[]',301,'wa-%s','%s', now())" % (self.ua, B.TA, "c" * 30, "1" * 64), "violates check constraint", None)
+        self.raises("INSERT INTO web.actions (user_id, tenant_id, kind, ad_account, currency, params, card, usd_total, idem, confirm_hash, expires_at) VALUES ('%s','%s','tiktok_launch','1111111','IQD','{}','[]',10,'bad-idem','%s', now())" % (self.ua, B.TA, "1" * 64), "violates check constraint", None)
+
+    def test_21_recent_lists_only_non_draft_for_account(self):
+        self.enable(); a = self.create(); self.assertEqual(json.loads(self.sql("SELECT web.actions_recent('%s'::uuid,'1111111',10)" % self.ua, "web_rt")), [])
+        self.confirm(a); r = json.loads(self.sql("SELECT web.actions_recent('%s'::uuid,'1111111',10)" % self.ua, "web_rt")); self.assertEqual([x["status"] for x in r], ["confirmed"]); self.assertEqual(r[0]["name"], "t")
+        self.assertEqual(json.loads(self.sql("SELECT web.actions_recent('%s'::uuid,'9999999',10)" % self.ua, "web_rt")), [])
+
+    def test_22_idempotent_apply_changes_nothing_outside_web_and_down_cleans(self):
+        self.assertEqual(self.sql(B.SNAP), self.base2); self.file("84_web_actions.sql"); self.assertEqual(self.sql(B.SNAP), self.base2)
+        self.file("84_web_actions_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND p.proname LIKE 'action%'"), "0")
+        self.assertEqual(self.sql(B.SNAP), self.base2); self.file("84_web_actions.sql")
+
+
+for _n in [n for n in dir(B.WebDB) if n.startswith("test_")]: setattr(T84, _n, None)
+if __name__ == "__main__": unittest.main()

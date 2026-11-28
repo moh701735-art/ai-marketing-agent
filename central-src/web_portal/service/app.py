@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 """بوابة الزبائن (نسخة 1: دخول بدعوة + لوحة قراءة فقط). خادم HTTP صغير بدون مكتبات خارجية عدا psycopg.
 متغيرات البيئة: WEB_DB_DSN (إلزامي)، WEB_PORT (8090)، WEB_COOKIE_SECURE (1). يشتغل خلف Caddy فقط (HTTPS يُنهى هناك)."""
-import os, sys, time, urllib.parse
+import os, re, secrets, sys, time, urllib.parse
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import pages, security as sec
+from . import launch, pages, security as sec
 
 MAX_BODY = 8192
 BAD_INVITE = {
@@ -63,7 +63,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             except ValueError: return None
             if n < 0 or n > MAX_BODY: return None
             raw = self.rfile.read(n).decode("utf-8", "replace")
-            return {k: v[0] for k, v in urllib.parse.parse_qs(raw, keep_blank_values=True, max_num_fields=10).items()}
+            return {k: v[0] for k, v in urllib.parse.parse_qs(raw, keep_blank_values=True, max_num_fields=16).items()}
 
         def session(self):
             sid = self.cookies().get("sid")
@@ -143,6 +143,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 csrf, ck = self.csrf_cookie(); return self.send(200, pages.invite_page(csrf, tok, info.get("email"), ""), cookies=ck)
             if path in ("/link", "/link/tiktok", "/tiktok/callback"):
                 return self.link_routes(path)
+            if path.startswith("/account/") or path.startswith("/action/"): return self.web_pages(path)
             if path == "/":
                 who = self.session()
                 if not who: return self.send(302, "", location="/login")
@@ -170,8 +171,79 @@ def make_handler(store, cookie_secure=True, cfg=None):
                     try: store.session_delete(sec.token_hash(sid))
                     except Exception: pass
                 return self.send(302, "", location="/login", cookies=["sid=; Max-Age=0" + flags])
+            if path == "/launch/preview": return self.launch_preview(f)
+            if path == "/launch/confirm": return self.launch_confirm(f)
             if path.startswith("/invite/"): return self.invite(path[len("/invite/"):], f)
             return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
+
+        # ---- رفع حملات تيك توك من الموقع (هجرة 84) ----
+        ACT_ERR = {"launch_disabled": (403, "الرفع من الموقع غير مفعّل لحسابك."), "account_invalid": (400, "الحساب أو عملته تغيّرت. ارجع للوحة وحاول من جديد."),
+                   "rate_limited": (429, "طلبات كثيرة بالساعة. انتظر شوي وحاول."), "action_in_progress": (409, "عندك رفعة قيد التنفيذ. انتظر تخلص وبعدين ارفع ثانية."),
+                   "daily_cap": (403, "وصلت الحد اليومي للرفع من الموقع. كمّل من بوت تليجرام أو انتظر."), "action_invalid": (400, "انتهت صلاحية المراجعة أو انستعملت. ارجع وراجع الحملة من جديد."),
+                   "user_inactive": (403, "الحساب غير فعّال.")}
+
+        def act_error(self, e):
+            msg = str(e)
+            for k, (code, text) in self.ACT_ERR.items():
+                if k in msg: log("action_error %s" % k); return self.send(code, pages.message_page("ما تم", text))
+            log("action_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
+
+        def tiktok_account(self, who, acct_id):
+            dash = store.dashboard(who["user_id"])
+            for a in (dash or {}).get("accounts") or []:
+                if a.get("platform") == "tiktok" and str(a.get("external_id")) == acct_id and a.get("enabled"): return a
+            return None
+
+        def web_pages(self, path):
+            who = self.session()
+            if not who: return self.send(302, "", location="/login")
+            uid = who["user_id"]
+            m = re.fullmatch(r"/account/tiktok/([0-9]{5,25})", path)
+            if m:
+                try:
+                    acct = self.tiktok_account(who, m.group(1))
+                    if not acct: return self.send(404, pages.message_page("غير موجود", "هذا الحساب مو من حساباتك."))
+                    enabled = store.launch_enabled(uid); recent = store.actions_recent(uid, m.group(1), 8) if enabled else []
+                except Exception as e:
+                    log("account_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
+                csrf, ck = self.csrf_cookie(); return self.send(200, pages.account_page(csrf, who, acct, enabled, recent), cookies=ck)
+            m = re.fullmatch(r"/action/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", path)
+            if m:
+                try: a = store.action_get(uid, m.group(1))
+                except Exception as e:
+                    log("action_get_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
+                if not a: return self.send(404, pages.message_page("غير موجود", "ما لقيت هذي الرفعة."))
+                return self.send(200, pages.action_page(a))
+            return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
+
+        def launch_preview(self, f):
+            who = self.session()
+            if not who: return self.send(302, "", location="/login")
+            uid = who["user_id"]; acct_id = str(f.get("account", ""))
+            if not re.fullmatch(r"[0-9]{5,25}", acct_id): return self.send(404, pages.message_page("غير موجود", "هذا الحساب مو من حساباتك."))
+            try:
+                acct = self.tiktok_account(who, acct_id)
+                if not acct: return self.send(404, pages.message_page("غير موجود", "هذا الحساب مو من حساباتك."))
+                if not store.launch_enabled(uid): return self.send(403, pages.message_page("غير مفعّل", "الرفع من الموقع غير مفعّل لحسابك بعد."))
+            except Exception as e: return self.act_error(e)
+            plan, err = launch.build_plan(f, {"id": acct_id, "name": acct.get("name"), "currency": acct.get("currency")})
+            if err:
+                csrf, ck = self.csrf_cookie(); return self.send(400, pages.account_page(csrf, who, acct, True, [], err, f), cookies=ck)
+            token = secrets.token_hex(16); idem = "wa-" + secrets.token_hex(15)
+            try: r = store.action_create(uid, acct_id, plan["params"], plan["card"], plan["usd"], plan["currency"], idem, sec.token_hash(token))
+            except Exception as e: return self.act_error(e)
+            csrf, ck = self.csrf_cookie()
+            return self.send(200, pages.preview_page(csrf, acct, plan, r["action_id"], token), cookies=ck)
+
+        def launch_confirm(self, f):
+            who = self.session()
+            if not who: return self.send(302, "", location="/login")
+            aid, token = str(f.get("action_id", "")), str(f.get("token", ""))
+            if not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", aid) or not re.fullmatch(r"[0-9a-f]{32}", token):
+                return self.send(400, pages.message_page("ما تم", "طلب غير صالح. ارجع وراجع الحملة من جديد."))
+            try: store.action_confirm(who["user_id"], aid, sec.token_hash(token))
+            except Exception as e: return self.act_error(e)
+            log("launch_confirmed %s" % aid[:8]); return self.send(302, "", location="/action/" + aid)
 
         def login(self, f):
             email, pwd = str(f.get("email", ""))[:120], str(f.get("password", ""))[:sec.MAX_PWD]

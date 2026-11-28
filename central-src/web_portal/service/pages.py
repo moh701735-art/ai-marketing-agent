@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """صفحات HTML عربية (RTL) بسيطة. كل نص متغيّر يمر عبر esc()."""
-import html
+import html, re
 
 esc = lambda v: html.escape(str(v if v is not None else ""), quote=True)
 CSS = """
@@ -29,7 +29,7 @@ table{width:100%;border-collapse:collapse;font-size:.92rem}th,td{padding:9px 8px
 .m{color:var(--mut);font-size:.88rem}
 .t{display:inline-block;padding:3px 12px;border-radius:99px;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.2);font-size:.82rem}
 .top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
-.top .who{display:flex;align-items:center;gap:12px}
+.top .who{display:flex;align-items:center;gap:12px}.who>svg{width:46px;height:46px;flex:none}
 .av{width:46px;height:46px;border-radius:14px;display:grid;place-items:center;font-weight:700;font-size:1.2rem;background:linear-gradient(135deg,var(--pink),#7c3aed);box-shadow:0 8px 22px -8px var(--pink)}
 .hero{padding:6px 2px 2px;animation:rise 1s cubic-bezier(.2,.7,.2,1) both}
 .hero h1{font-size:1.7rem;margin:.1rem 0}
@@ -56,6 +56,22 @@ transition:transform .6s cubic-bezier(.2,.7,.2,1),background .6s,border-color .6
 .nm{flex:1;min-width:0}.nm b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.nm small{color:var(--mut);direction:ltr;display:block;unicode-bidi:plaintext;text-align:right}
 .chip{padding:3px 11px;border-radius:99px;font-size:.78rem;font-weight:600;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.18);white-space:nowrap}
 .chip.ok{background:#22c55e26;border-color:#22c55e77;color:#bbf7d0}.chip.off{background:#ff3d8b26;border-color:#ff3d8b77;color:#ffc2dc}
+a.row{color:inherit;text-decoration:none}.go{color:var(--pink2);font-weight:700;font-size:.85rem;white-space:nowrap}
+.fld{margin:.2rem 0}.cap{font-size:.84rem;color:var(--mut);margin:.1rem 0 .3rem}
+select,textarea{width:100%;padding:12px 14px;border:1px solid rgba(255,255,255,.28);border-radius:12px;font-size:1rem;color:#fff;background:rgba(5,11,46,.45);outline:0;font-family:inherit}
+select option{color:#111}textarea:focus,select:focus{border-color:var(--pink);box-shadow:0 0 0 4px #ff3d8b33}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.seg{display:flex;gap:8px;flex-wrap:wrap;margin:.2rem 0}.seg input{position:absolute;opacity:0;pointer-events:none}
+.seg label{margin:0;padding:10px 16px;border-radius:12px;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.07);cursor:pointer;font-weight:600;transition:all .5s}
+.seg input:checked+label{background:linear-gradient(90deg,#ff3d8b66,#7c3aed66);border-color:var(--pink2);box-shadow:0 8px 22px -10px var(--pink)}
+.seg input:focus-visible+label{outline:3px solid #fff}
+.only{display:none}
+#o-whatsapp:checked~.f-wa,#o-traffic:checked~.f-url{display:block}
+#o-whatsapp:checked~.seg label[for=o-whatsapp],#o-traffic:checked~.seg label[for=o-traffic],#o-leads:checked~.seg label[for=o-leads],#o-sales:checked~.seg label[for=o-sales]{background:linear-gradient(90deg,#ff3d8b66,#7c3aed66);border-color:var(--pink2);box-shadow:0 8px 22px -10px var(--pink)}
+#o-whatsapp:focus-visible~.seg label[for=o-whatsapp],#o-traffic:focus-visible~.seg label[for=o-traffic],#o-leads:focus-visible~.seg label[for=o-leads],#o-sales:focus-visible~.seg label[for=o-sales]{outline:3px solid #fff}
+.card dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:6px 16px}.card dt{color:var(--mut)}.card dd{margin:0;font-weight:600;overflow-wrap:anywhere}
+.warn{background:#ff3d8b1f;border:1px solid #ff3d8b66;color:#ffd3e6;padding:12px 14px;border-radius:12px;margin:12px 0}
+.btns{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 .empty{padding:26px;text-align:center;color:var(--mut)}
 .foot{color:var(--mut);font-size:.82rem;text-align:center;margin-top:26px}
 @keyframes drift{0%,100%{background-position:0% 40%}50%{background-position:100% 60%}}
@@ -64,7 +80,7 @@ transition:transform .6s cubic-bezier(.2,.7,.2,1),background .6s,border-color .6
 @keyframes swap{from{opacity:0;transform:translateY(12px) scale(.985)}to{opacity:1;transform:none}}
 @keyframes glow{0%,100%{box-shadow:0 0 0 1px #ff7ab6aa,0 20px 44px -16px #ff3d8bcc}50%{box-shadow:0 0 0 1px #ff7ab6,0 24px 56px -12px #4f7dff}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
-@media(max-width:560px){.hero h1{font-size:1.4rem}.row{flex-wrap:wrap}.nm{flex:1 1 calc(100% - 60px)}.row .chip:first-of-type{margin-right:48px}.tile b{font-size:1.6rem}}
+@media(max-width:560px){.two{grid-template-columns:1fr}.hero h1{font-size:1.4rem}.row{flex-wrap:wrap}.nm{flex:1 1 calc(100% - 60px)}.row .chip:first-of-type{margin-right:48px}.tile b{font-size:1.6rem}}
 """
 
 
@@ -143,9 +159,11 @@ def _acct_rows(accts):
     out = []
     for i, a in enumerate(accts):
         pl = a.get("platform")
-        out.append("<div class=\"row\" style=\"--i:%d\">%s<div class=\"nm\"><b>%s</b><small>%s</small></div><span class=\"chip\">%s</span><span class=\"chip %s\">%s</span></div>" % (
-            min(i, 14), LOGO.get(pl, LOGO["all"]), esc(a.get("name") or PLAT.get(pl, pl)), esc(a.get("external_id")), esc(a.get("currency") or "-"),
-            "ok" if a.get("enabled") else "off", "مفعّل" if a.get("enabled") else "موقوف"))
+        link = pl == "tiktok" and a.get("enabled") and re.fullmatch(r"[0-9]{5,25}", str(a.get("external_id") or ""))
+        tag, attr = ("a", " href=\"/account/tiktok/%s\"" % esc(a.get("external_id"))) if link else ("div", "")
+        out.append("<%s class=\"row%s\"%s style=\"--i:%d\">%s<div class=\"nm\"><b>%s</b><small>%s</small></div><span class=\"chip\">%s</span><span class=\"chip %s\">%s</span>%s</%s>" % (
+            tag, " lk" if link else "", attr, min(i, 14), LOGO.get(pl, LOGO["all"]), esc(a.get("name") or PLAT.get(pl, pl)), esc(a.get("external_id")), esc(a.get("currency") or "-"),
+            "ok" if a.get("enabled") else "off", "مفعّل" if a.get("enabled") else "موقوف", "<span class=\"go\">فتح ‹</span>" if link else "", tag))
     return "".join(out)
 
 
@@ -176,3 +194,63 @@ def dashboard_page(csrf, who, accounts, campaigns, note=""):
     body = (nav + hero + (("<div class=\"c\">%s</div>" % msg("e", note)) if note else "") + hint + lcard + radios + "<div class=\"tiles\">" + tiles + "</div>" + panels +
             "<p class=\"foot\">هذي نسخة تجريبية للعرض فقط. رفع الحملات وربط الحسابات يجي بالمراحل الجاية.</p>")
     return page("لوحة التحكم", body)
+
+
+# ---------- صفحة الحساب + رفع حملة تيك توك ----------
+OBJ_OPTS = (("whatsapp", "محادثات واتساب"), ("traffic", "زيارات للموقع"), ("leads", "عملاء محتملين"), ("sales", "مبيعات"))
+ACT_STAT = {"draft": "مسودة", "confirmed": "بالانتظار", "processing": "جاري التنفيذ", "done": "تمت", "failed": "فشلت", "expired": "انتهت"}
+
+
+def _recent_rows(recent):
+    if not recent: return "<div class=\"empty\">ما كو رفعات من الموقع على هذا الحساب بعد.</div>"
+    return "".join("<a class=\"row lk\" href=\"/action/%s\" style=\"--i:%d\">%s<div class=\"nm\"><b>%s</b><small>%s</small></div><span class=\"chip\">%s</span><span class=\"chip %s\">%s</span></a>" % (
+        esc(r.get("action_id")), min(i, 14), LOGO["camp"], esc(r.get("name") or "-"), esc(str(r.get("created_at") or "")[:16]), esc("%s$" % r.get("usd_total")),
+        "ok" if r.get("status") == "done" else "off" if r.get("status") == "failed" else "", esc(ACT_STAT.get(r.get("status"), r.get("status")))) for i, r in enumerate(recent))
+
+
+def account_page(csrf, who, acct, enabled, recent, note="", v=None):
+    v = v or {}
+    g = lambda k, d="": esc(v.get(k, d))
+    sel = v.get("objective") or "whatsapp"
+    head = ("<div class=\"c top\"><div class=\"who\">%s<div><b>%s</b><div class=\"m\" dir=\"ltr\">%s</div></div></div><div><span class=\"chip\">%s</span> <a href=\"/\">‹ رجوع</a></div></div>" % (
+        LOGO["tiktok"], esc(acct.get("name") or acct.get("external_id")), esc(acct.get("external_id")), esc(acct.get("currency") or "-")))
+    if not enabled:
+        form = "<div class=\"c\"><h2>رفع حملة</h2><p class=\"m\">الرفع من الموقع غير مفعّل لحسابك بعد. تواصل مع الإدارة.</p></div>"
+    else:
+        radios = "".join("<input class=\"r\" type=\"radio\" name=\"objective\" id=\"o-%s\" value=\"%s\"%s>" % (k, k, " checked" if k == sel else "") for k, _ in OBJ_OPTS)
+        seg = "<div class=\"seg\">" + "".join("<label for=\"o-%s\">%s</label>" % (k, l) for k, l in OBJ_OPTS) + "</div>"
+        cur = v.get("currency") or ("IQD" if acct.get("currency") == "IQD" else "USD")
+        curseg = "<div class=\"seg\">%s%s</div>" % ("<input type=\"radio\" name=\"currency\" id=\"c-iqd\" value=\"IQD\"%s><label for=\"c-iqd\">دينار</label>" % (" checked" if cur == "IQD" else ""),
+                                                  "<input type=\"radio\" name=\"currency\" id=\"c-usd\" value=\"USD\"%s><label for=\"c-usd\">دولار</label>" % (" checked" if cur == "USD" else ""))
+        form = ("<div class=\"c\"><h2>رفع حملة جديدة</h2>%s<form method=\"post\" action=\"/launch/preview\" autocomplete=\"off\">%s<input type=\"hidden\" name=\"csrf\" value=\"%s\"><input type=\"hidden\" name=\"account\" value=\"%s\">"
+                "<label>الهدف</label>%s"
+                "<label>أكواد Spark (كود بكل سطر)</label><textarea name=\"codes\" rows=\"3\" dir=\"ltr\" required placeholder=\"AbCdEf123456\">%s</textarea>"
+                "<div class=\"two\"><div><label>الميزانية الإجمالية (أرقام فقط)</label><input name=\"budget\" inputmode=\"decimal\" required dir=\"ltr\" value=\"%s\" placeholder=\"25000\"></div><div><label>العملة</label>%s</div></div>"
+                "<div class=\"two\"><div><label>عدد الأيام (1 إلى 30)</label><input name=\"days\" inputmode=\"numeric\" required dir=\"ltr\" value=\"%s\" placeholder=\"1\"></div><div><label>اسم الحملة (اختياري)</label><input name=\"name\" maxlength=\"120\" value=\"%s\"></div></div>"
+                "<div class=\"fld only f-wa\"><label>رقم واتساب (للمحادثات)</label><input name=\"whatsapp\" inputmode=\"tel\" dir=\"ltr\" value=\"%s\" placeholder=\"0770XXXXXXX\"><div class=\"cap\">لازم يكون مربوط بحساب الإعلان بتيك توك.</div></div>"
+                "<div class=\"fld only f-url\"><label>رابط الوجهة (للزيارات)</label><input name=\"url\" inputmode=\"url\" dir=\"ltr\" value=\"%s\" placeholder=\"https://...\"></div>"
+                "<p class=\"cap\">الميزانية إجمالية للحملة كلها (مو يومية). حد الموقع 300$ للرفعة. الاستهداف: العراق، العربية. راح تشوف بطاقة مراجعة قبل أي صرف.</p>"
+                "<button>مراجعة الحملة</button></form></div>" % (msg("e", note), radios, esc(csrf), esc(acct.get("external_id")), seg, g("codes"), g("budget"), curseg, g("days", "1"), g("name"), g("whatsapp"), g("url")))
+    body = head + form + "<div class=\"c\"><h2>آخر رفعات الموقع على هذا الحساب</h2>%s</div>" % _recent_rows(recent)
+    return page("حساب تيك توك", body)
+
+
+def preview_page(csrf, acct, plan, action_id, token):
+    rows = "".join("<dt>%s</dt><dd>%s</dd>" % (esc(k), esc(v)) for k, v in plan["card"])
+    body = ("<div class=\"c card\"><h1>راجع الحملة قبل الرفع</h1><dl>%s</dl><div class=\"warn\">⚠️ بعد «تأكيد وارفع» تنرفع الحملة وتنفعّل وتصرف من رصيد الحساب. تيك توك يوزّع الصرف على المدة وما يضمن صرف الميزانية كلها.</div>"
+            "<div class=\"btns\"><form method=\"post\" action=\"/launch/confirm\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><input type=\"hidden\" name=\"action_id\" value=\"%s\"><input type=\"hidden\" name=\"token\" value=\"%s\"><button>تأكيد وارفع</button></form>"
+            "<a href=\"/account/tiktok/%s\">إلغاء وتعديل</a></div><p class=\"m\">المراجعة صالحة 15 دقيقة.</p></div>" % (rows, esc(csrf), esc(action_id), esc(token), esc(acct.get("external_id"))))
+    return page("مراجعة الحملة", body)
+
+
+def action_page(a):
+    st = a.get("status"); res = a.get("result") or {}
+    refresh = "<meta http-equiv=\"refresh\" content=\"3\">" if st in ("confirmed", "processing") else ""
+    rows = "".join("<dt>%s</dt><dd>%s</dd>" % (esc(k), esc(v)) for k, v in (a.get("card") or []))
+    lab = {"campaign_id": "رقم الحملة", "adgroup_id": "رقم المجموعة", "ad_id": "رقم الإعلان", "status": "الحالة عند تيك توك", "readback": "قراءة راجعة", "interests_note": "ملاحظة الاستهداف", "activation_error": "خطأ التفعيل"}
+    det = "".join("<dt>%s</dt><dd dir=\"ltr\">%s</dd>" % (esc(lab.get(k, k)), esc(res[k] if not isinstance(res[k], (dict, list)) else str(res[k])[:300])) for k in list(lab) + sorted(x for x in res if x not in lab) if res.get(k) not in (None, ""))
+    kind = {"done": "o", "failed": "e"}.get(st, "m")
+    stline = "<p class=\"%s\"><b>%s</b>%s</p>" % (kind, esc(ACT_STAT.get(st, st)), (" — " + esc(a.get("message"))) if a.get("message") else "")
+    note = "<p class=\"m\">تأكد من الحالة الفعلية (تفعيل/صرف) من تيك توك Ads Manager أو بوت تليجرام: «تمت» تعني أن تيك توك قبل الإنشاء، مو ضمان وصول الصرف.</p>" if st == "done" else ""
+    body = ("<div class=\"c card\"><h1>رفع الحملة</h1>%s%s%s<dl>%s</dl><p><a href=\"/\">‹ رجوع للوحة</a></p></div>" % (stline, ("<dl>%s</dl>" % det) if det else "", note, rows))
+    return page("رفع الحملة", body).replace("<title>", refresh + "<title>", 1)

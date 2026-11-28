@@ -38,3 +38,15 @@ class Store:
             r = c.execute("SELECT web.overview(%s::uuid)", (uid,)).fetchone()[0]
             if r is None: return None
             return json.loads(r) if isinstance(r, str) else r
+
+    # ---- رفع الحملات من الموقع (هجرة 84): الموقع يكتب مسودة فقط؛ التنفيذ بعامل على المضيف
+    @staticmethod
+    def _js(r): return json.loads(r) if isinstance(r, str) else r
+
+    def launch_enabled(self, uid): return bool(self._one("SELECT web.launch_enabled(%s::uuid)", (uid,)))
+    def action_create(self, uid, acct, params, card, usd, cur, idem, chash):
+        return self._js(self._one("SELECT web.action_create(%s::uuid, %s, 'tiktok_launch', %s::jsonb, %s::jsonb, %s::numeric, %s, %s, %s)", (uid, acct, json.dumps(params), json.dumps(card), usd, cur, idem, chash)))
+    def action_confirm(self, uid, aid, chash): return self._js(self._one("SELECT web.action_confirm(%s::uuid, %s::uuid, %s)", (uid, aid, chash)))
+    def action_get(self, uid, aid): return self._js(self._one("SELECT web.action_get(%s::uuid, %s::uuid)", (uid, aid)))
+    def actions_recent(self, uid, acct, n=8): return self._js(self._one("SELECT web.actions_recent(%s::uuid, %s, %s)", (uid, acct, n))) or []
+
