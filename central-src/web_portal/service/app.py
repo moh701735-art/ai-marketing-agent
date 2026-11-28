@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """بوابة الزبائن (نسخة 1: دخول بدعوة + لوحة قراءة فقط). خادم HTTP صغير بدون مكتبات خارجية عدا psycopg.
 متغيرات البيئة: WEB_DB_DSN (إلزامي)، WEB_PORT (8090)، WEB_COOKIE_SECURE (1). يشتغل خلف Caddy فقط (HTTPS يُنهى هناك)."""
-import os, re, secrets, sys, time, urllib.parse
+import json, os, re, secrets, sys, time, urllib.parse
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -18,8 +18,10 @@ BAD_INVITE = {
 def log(msg):
     sys.stderr.write(msg + "\n"); sys.stderr.flush()   # بدون رموز ولا كلمات سر: فقط مرجع الهاش (أول 8 خانات) والحالة
 SESSION_HOURS = 72
+try: CHAT_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "chat.js"), encoding="utf-8").read()
+except OSError: CHAT_JS = ""      # بدون الملف: المحادثة تشتغل بالنموذج العادي (بدون رد فوري)
 HEADERS = {
-    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
     "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store", "X-Frame-Options": "DENY",
     "Strict-Transport-Security": "max-age=31536000",
 }
@@ -124,6 +126,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 try: ok = store.ping()
                 except Exception: ok = False
                 return self.send(200 if ok else 503, "ok" if ok else "db", "text/plain")
+            if path == "/static/chat.js": return self.send(200 if CHAT_JS else 404, CHAT_JS, "application/javascript; charset=utf-8")
+            if path == "/assistant/poll": return self.assistant_poll()
             if path == "/login":
                 csrf, ck = self.csrf_cookie(); return self.send(200, pages.login_page(csrf), cookies=ck)
             if path == "/invite":
@@ -165,6 +169,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             f = self.form()
             if f is None: return self.send(413, "too large", "text/plain")
             if not sec.csrf_ok(self.cookies().get("csrf"), f.get("csrf")):
+                if self.headers.get("X-Chat") == "1": return self.send(403, json.dumps({"error": "انتهت الجلسة. حدّث الصفحة وحاول من جديد."}, ensure_ascii=False), "application/json; charset=utf-8")
                 return self.send(403, pages.message_page("انتهت الجلسة", "حدّث الصفحة وحاول من جديد."))
             if path == "/login": return self.login(f)
             if path == "/logout":
@@ -208,13 +213,30 @@ def make_handler(store, cookie_secure=True, cfg=None):
         def assistant_send(self, f):
             who = self.session()
             if not who: return self.send(302, "", location="/login")
-            text = str(f.get("text", ""))[:3000]
-            try: store.chat_send(who["user_id"], text)
+            text = str(f.get("text", ""))[:3000]; js = self.headers.get("X-Chat") == "1"
+            try: sent = store.chat_send(who["user_id"], text)
             except Exception as e:
                 msg = str(e)
+                if js:
+                    for k, (code, why) in self.ACT_ERR.items():
+                        if k in msg: return self.send(code, json.dumps({"error": why}, ensure_ascii=False), "application/json; charset=utf-8")
+                    if "chat_busy" in msg: return self.send(409, json.dumps({"error": "لسا أرد على رسالتك السابقة. انتظر شوي."}, ensure_ascii=False), "application/json; charset=utf-8")
+                    log("chat_send_error %s" % type(e).__name__); return self.send(503, json.dumps({"error": "خطأ مؤقت. حاول بعد قليل."}, ensure_ascii=False), "application/json; charset=utf-8")
                 if "chat_busy" in msg or "rate_limited" in msg: log("chat_send %s" % ("busy" if "chat_busy" in msg else "rate_limited")); return self.send(302, "", location="/#assistant")
                 return self.act_error(e)
+            if js: return self.send(200, json.dumps({"id": int((sent or {}).get("msg_id") or 0)}), "application/json; charset=utf-8")
             return self.send(302, "", location="/#assistant")
+
+        def assistant_poll(self):
+            who = self.session()
+            if not who: return self.send(401, "{}", "application/json; charset=utf-8")
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query); a = (q.get("after") or ["0"])[0]
+            after = int(a) if a.isdigit() and len(a) < 15 else 0
+            csrf, ck = self.csrf_cookie()
+            chat = self.chat_of(who["user_id"])
+            if chat is None: return self.send(404, "{}", "application/json; charset=utf-8")
+            items = [{"id": int(m.get("msg_id") or 0), "html": pages.chat_bubble(m, csrf)} for m in chat.get("messages") or [] if int(m.get("msg_id") or 0) > after]
+            return self.send(200, json.dumps({"pending": bool(chat.get("pending")), "items": items}, ensure_ascii=False), "application/json; charset=utf-8", cookies=ck)
 
         def opts_of(self, uid):
             try: o = store.targeting_options(uid)

@@ -211,7 +211,7 @@ def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None):
     body = (nav + hero + (("<div class=\"c\">%s</div>" % msg("e", note)) if note else "") + hint + lcard + radios + "<div class=\"tiles\">" + tiles + "</div>" + panels +
             "<p class=\"foot\">هذي نسخة تجريبية للعرض فقط. رفع الحملات وربط الحسابات يجي بالمراحل الجاية.</p>")
     out = page("لوحة التحكم", body + assistant_widget(csrf, chat))
-    return out.replace("<title>", "<meta http-equiv=\"refresh\" content=\"3\">" + "<title>", 1) if chat and chat.get("pending") else out
+    return out.replace("<title>", "<noscript><meta http-equiv=\"refresh\" content=\"3\"></noscript>" + "<title>", 1) if chat and chat.get("pending") else out
 
 
 # ---------- صفحة الحساب + رفع حملة تيك توك ----------
@@ -263,7 +263,7 @@ def account_page(csrf, who, acct, enabled, recent, note="", v=None, opts=None, c
                 "<button>مراجعة الحملة</button></form></div>" % (msg("e", note), radios, esc(csrf), esc(acct.get("external_id")), seg, g("codes"), g("budget"), curseg, g("days", "1"), g("name"), g("whatsapp"), ages("age_min"), ages("age_max"), gseg, cseg, asel, g("url")))
     body = head + form + "<div class=\"c\"><h2>آخر رفعات الموقع على هذا الحساب</h2>%s</div>" % _recent_rows(recent)
     out = page("حساب تيك توك", body + assistant_widget(csrf, chat))
-    return out.replace("<title>", "<meta http-equiv=\"refresh\" content=\"3\">" + "<title>", 1) if chat and chat.get("pending") else out
+    return out.replace("<title>", "<noscript><meta http-equiv=\"refresh\" content=\"3\"></noscript>" + "<title>", 1) if chat and chat.get("pending") else out
 
 
 def preview_page(csrf, acct, plan, action_id, token):
@@ -292,23 +292,26 @@ BOT = ("<svg viewBox=\"0 0 24 24\" role=\"img\" aria-label=\"الموظف الذ
        "<rect x=\"11\" y=\"3.2\" width=\"2\" height=\"3.4\" rx=\"1\" fill=\"#fff\"/><circle cx=\"12\" cy=\"3\" r=\"1.4\" fill=\"#ff7ab6\"/><rect x=\"2\" y=\"11\" width=\"2\" height=\"4\" rx=\"1\" fill=\"#fff\"/><rect x=\"20\" y=\"11\" width=\"2\" height=\"4\" rx=\"1\" fill=\"#fff\"/></svg>")
 
 
+def chat_bubble(m, csrf):
+    """فقاعة رسالة واحدة (HTML مهروب). نفس الدالة لعرض الصفحة ولنقطة /assistant/poll."""
+    body = esc(m.get("body"))
+    if m.get("role") == "user":
+        return "<div class=\"bub u\" data-id=\"%s\">%s</div>" % (int(m.get("msg_id") or 0), body)
+    extra = ""; pay = m.get("payload") or {}
+    if pay.get("card"):
+        extra += "<dl>%s</dl>" % "".join("<dt>%s</dt><dd>%s</dd>" % (esc(k), esc(v)) for k, v in pay["card"] if k in ("الحساب", "الهدف", "الميزانية الإجمالية", "المدة", "الدول", "العمر", "الجنس", "الجمهور", "التفاصيل", "أكواد Spark"))
+    c = pay.get("confirm")
+    if c and re.fullmatch(r"[0-9a-f-]{36}", str(c.get("action_id"))) and re.fullmatch(r"[0-9a-f]{32}", str(c.get("token"))):
+        extra += "<form method=\"post\" action=\"/launch/confirm\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><input type=\"hidden\" name=\"action_id\" value=\"%s\"><input type=\"hidden\" name=\"token\" value=\"%s\"><button>تأكيد وارفع</button></form>" % (esc(csrf), esc(c["action_id"]), esc(c["token"]))
+    return "<div class=\"bub a\" data-id=\"%s\">%s%s</div>" % (int(m.get("msg_id") or 0), body, extra)
+
+
 def assistant_widget(csrf, chat):
     """chat = {'pending': bool, 'messages': [...]} (الأقدم أول). ما ينعرض إذا chat=None (الميزة مطفية)."""
     if chat is None: return ""
-    items = []
-    for m in chat.get("messages") or []:
-        body = esc(m.get("body"))
-        if m.get("role") == "user":
-            items.append("<div class=\"bub u\">%s</div>" % body); continue
-        extra = ""; pay = m.get("payload") or {}
-        if pay.get("card"):
-            extra += "<dl>%s</dl>" % "".join("<dt>%s</dt><dd>%s</dd>" % (esc(k), esc(v)) for k, v in pay["card"] if k in ("الحساب", "الهدف", "الميزانية الإجمالية", "المدة", "الدول", "العمر", "الجنس", "الجمهور", "التفاصيل", "أكواد Spark"))
-        c = pay.get("confirm")
-        if c and re.fullmatch(r"[0-9a-f-]{36}", str(c.get("action_id"))) and re.fullmatch(r"[0-9a-f]{32}", str(c.get("token"))):
-            extra += "<form method=\"post\" action=\"/launch/confirm\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><input type=\"hidden\" name=\"action_id\" value=\"%s\"><input type=\"hidden\" name=\"token\" value=\"%s\"><button>تأكيد وارفع</button></form>" % (esc(csrf), esc(c["action_id"]), esc(c["token"]))
-        items.append("<div class=\"bub a\">%s%s</div>" % (body, extra))
-    if chat.get("pending"): items.append("<div class=\"bub a\"><span class=\"dots\"><i></i><i></i><i></i></span></div>")
+    items = [chat_bubble(m, csrf) for m in chat.get("messages") or []]
+    if chat.get("pending"): items.append("<div class=\"bub a wait\"><span class=\"dots\"><i></i><i></i><i></i></span></div>")
     if not items: items.append("<div class=\"bub a\">%s</div>" % esc("أهلاً! أنا الموظف الذكي. اكتب لي مثلاً: «ارفع حملة على حساب boostpro13 محادثات واتساب…» أو «طفّي حملة زوز»."))
     return ("<a class=\"fab\" href=\"#assistant\" aria-label=\"الموظف الذكي\">%s<small>الموظف الذكي</small></a>"
             "<div id=\"assistant\" class=\"c chat\"><div class=\"hd\"><b>🤖 الموظف الذكي</b><a href=\"#\" aria-label=\"إغلاق\">×</a></div><div class=\"msgs\">%s</div>"
-            "<form class=\"send\" method=\"post\" action=\"/assistant/send\" autocomplete=\"off\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><textarea name=\"text\" rows=\"2\" maxlength=\"3000\" required placeholder=\"اكتب طلبك…\"></textarea><button>إرسال</button></form></div>" % (BOT, "".join(reversed(items)), esc(csrf)))
+            "<form class=\"send\" method=\"post\" action=\"/assistant/send\" autocomplete=\"off\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><textarea name=\"text\" rows=\"2\" maxlength=\"3000\" required placeholder=\"اكتب طلبك…\"></textarea><button>إرسال</button></form></div>" % (BOT, "".join(reversed(items)), esc(csrf)) + "<script src=\"/static/chat.js\" defer></script>")

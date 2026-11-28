@@ -1,0 +1,46 @@
+/* الموظف الذكي: رد فوري بدون إعادة تحميل الصفحة. سكربت خارجي من نفس الدومين (CSP: script-src 'self')، بدون inline. */
+(function () {
+  var f = document.querySelector('#assistant form.send'), box = document.querySelector('#assistant .msgs');
+  if (!f || !box || !window.fetch || !window.URLSearchParams) return;
+  var ta = f.querySelector('textarea'), btn = f.querySelector('button'), busy = false, t0 = 0;
+
+  function lastId() { var m = 0; box.querySelectorAll('[data-id]').forEach(function (e) { var v = parseInt(e.getAttribute('data-id'), 10); if (v > m) m = v; }); return m; }
+  function first(node) { box.insertBefore(node, box.firstChild); }                       // الأحدث أول عنصر (CSS column-reverse)
+  function dots(on) {
+    var d = box.querySelector('.bub.wait');
+    if (on && !d) { d = document.createElement('div'); d.className = 'bub a wait'; d.innerHTML = '<span class="dots"><i></i><i></i><i></i></span>'; first(d); }
+    if (!on && d) d.remove();
+  }
+  function note(t) { var e = document.createElement('div'); e.className = 'bub a'; e.textContent = t; first(e); }
+  function release() { busy = false; btn.disabled = false; dots(false); ta.focus(); }
+
+  function poll(n) {
+    if (Date.now() - t0 > 90000) { note('تأخر الرد. حدّث الصفحة وشوف المحادثة.'); return release(); }
+    fetch('/assistant/poll?after=' + lastId(), { credentials: 'same-origin', headers: { 'X-Chat': '1' } }).then(function (r) {
+      if (r.status === 401) { location.href = '/login'; return null; }
+      return r.ok ? r.json() : null;
+    }).then(function (j) {
+      if (j === null) return;
+      if (j && j.items) j.items.forEach(function (it) { dots(false); var d = document.createElement('div'); d.innerHTML = it.html; if (d.firstChild) first(d.firstChild); });
+      if (j && j.pending) { dots(true); setTimeout(function () { poll(n + 1); }, n < 5 ? 350 : n < 15 ? 700 : 1100); }
+      else release();
+    }).catch(function () { setTimeout(function () { poll(n + 1); }, 1500); });
+  }
+
+  f.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var t = ta.value.trim(); if (!t || busy) return;
+    busy = true; btn.disabled = true; t0 = Date.now();
+    fetch('/assistant/send', { method: 'POST', credentials: 'same-origin', headers: { 'X-Chat': '1', 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(new FormData(f)).toString() })
+      .then(function (r) { return r.json().then(function (j) { return { s: r.status, j: j || {} }; }); })
+      .then(function (x) {
+        if (x.s === 200 && x.j.id) {
+          var u = document.createElement('div'); u.className = 'bub u'; u.setAttribute('data-id', x.j.id); u.textContent = t; first(u);
+          ta.value = ''; dots(true); poll(0);
+        } else if (x.s === 401) { location.href = '/login'; }
+        else { note(x.j.error || 'ما تم الإرسال. حاول بعد شوي.'); release(); }
+      }).catch(function () { note('تعذّر الاتصال بالموقع.'); release(); });
+  });
+  ta.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); f.requestSubmit ? f.requestSubmit() : btn.click(); } });
+  if (box.querySelector('.bub.wait')) { busy = true; btn.disabled = true; t0 = Date.now(); poll(0); }   // صفحة انفتحت والرد لسا ما وصل
+})();

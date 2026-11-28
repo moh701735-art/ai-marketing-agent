@@ -258,12 +258,14 @@ def scrub_ctx(deps, tid):
 def main():
     deps = Deps(); print("web-actions started", flush=True); say = lambda m: print(m, flush=True)
 
-    def loop(step, name):
+    def loop(step, name, idle=1.5, hot=0.5):
+        warm = 0.0                                              # آخر وقت كان فيه شغل: بعدها نفحص أسرع لـ60 ثانية (رد فوري أثناء المحادثة)
         while True:
             try: busy = step(deps, say)
             except Exception as e: print("%s loop error: %s" % (name, scrub(e, 200)), flush=True); busy = False
-            time.sleep(0.5 if busy else 1.5)
-    threading.Thread(target=loop, args=(process_chat, "chat"), daemon=True).start()      # المحادثة بخيطها: ما تنتظر رفعة طويلة
+            if busy: warm = time.monotonic()
+            time.sleep(hot if busy or time.monotonic() - warm < 60 else idle)
+    threading.Thread(target=loop, args=(process_chat, "chat", 0.8, 0.25), daemon=True).start()      # المحادثة بخيطها: ما تنتظر رفعة طويلة
     loop(process_one, "actions")
 
 

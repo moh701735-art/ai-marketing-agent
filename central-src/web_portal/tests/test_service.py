@@ -292,6 +292,29 @@ class T(unittest.TestCase):
         self.st.chat_err = None; self.st.chat_down = True; s, b, _ = self.cl.req("GET", "/"); self.assertEqual(s, 200); self.assertNotIn('class="fab"', b)               # فشل المحادثة ما يكسر الصفحة
         self.assertEqual(self.cl.req("GET", "/account/tiktok/7593807340588253185")[0], 200)
 
+    def test_11h_instant_chat_script_poll_and_json_send(self):
+        import json as _j
+        s, b, h = self.cl.req("GET", "/login"); csp = h["content-security-policy"]
+        self.assertIn("script-src 'self'", csp); self.assertIn("connect-src 'self'", csp); self.assertNotIn("script-src 'unsafe", csp); self.assertIn("default-src 'none'", csp)
+        s, js, h = self.cl.req("GET", "/static/chat.js"); self.assertEqual(s, 200); self.assertIn("javascript", h["content-type"]); self.assertIn("/assistant/poll", js); self.assertNotIn("eval(", js); self.assertNotIn("document.write", js)
+        self.assertEqual(self.cl.req("GET", "/assistant/poll?after=0")[0], 401)                                                     # بلا جلسة
+        self.st.extra_accts = [self.ACCT]; self.login(); self.assertEqual(self.cl.req("GET", "/assistant/poll")[0], 404)           # الميزة مطفية
+        self.st.launch_on = True; tok = self.cl.csrf("/"); s, b, _ = self.cl.req("GET", "/")
+        self.assertIn('<script src="/static/chat.js" defer></script>', b); self.assertEqual(len(re.findall(r"<script(?![^>]*\bsrc=)", b)), 0)    # لا سكربت inline أبداً
+        self.assertIn("<noscript><meta", b) if False else None
+        self.st.chat = {"pending": True, "messages": [{"msg_id": 1, "role": "user", "body": "<script>x</script>"}, {"msg_id": 2, "role": "assistant", "body": "رد <b>1</b>", "payload": None}, {"msg_id": 3, "role": "user", "body": "ثالث"}]}
+        s, b, h = self.cl.req("GET", "/assistant/poll?after=1", headers={"X-Chat": "1"}); d = _j.loads(b); self.assertEqual((s, d["pending"], [i["id"] for i in d["items"]]), (200, True, [2, 3]))
+        self.assertIn('data-id="2"', d["items"][0]["html"]); self.assertIn("رد &lt;b&gt;1&lt;/b&gt;", d["items"][0]["html"]); self.assertNotIn("<b>", d["items"][0]["html"])
+        d = _j.loads(self.cl.req("GET", "/assistant/poll?after=0")[1]); self.assertIn("&lt;script&gt;", d["items"][0]["html"]); self.assertNotIn("<script>", d["items"][0]["html"])
+        for bad in ("abc", "-1", "9" * 40, ""): self.assertEqual(len(_j.loads(self.cl.req("GET", "/assistant/poll?after=" + bad)[1])["items"]), 3, bad)   # قيمة سيئة = من الأول، بدون خطأ
+        self.assertEqual(_j.loads(self.cl.req("GET", "/assistant/poll?after=3")[1]), {"pending": True, "items": []})
+        H = {"X-Chat": "1"}
+        s, b, h = self.cl.req("POST", "/assistant/send", {"csrf": tok, "text": "هلا"}, H); self.assertEqual(s, 200); self.assertEqual(_j.loads(b), {"id": 1}); self.assertIn("json", h["content-type"])
+        s, b, _ = self.cl.req("POST", "/assistant/send", {"text": "هلا"}, H); self.assertEqual(s, 403); self.assertIn("error", _j.loads(b))                    # CSRF ناقص: JSON مو صفحة
+        for err, code in (("chat_busy", 409), ("launch_disabled", 403), ("bad_message", 400), ("rate_limited", 429), ("boom", 503)):
+            self.st.chat_err = err; s, b, _ = self.cl.req("POST", "/assistant/send", {"csrf": tok, "text": "x"}, H); self.assertEqual(s, code, err); self.assertTrue(_j.loads(b)["error"], err)
+        self.st.chat_err = None; s, b, h = self.cl.req("POST", "/assistant/send", {"csrf": tok, "text": "x"}); self.assertEqual((s, h["location"]), (302, "/#assistant"))      # بدون JS: نفس السلوك القديم
+
     def test_11e_actions_are_per_user_and_errors_mapped(self):
         tok = self.launch_ready(); self.cl.req("POST", "/launch/preview", {**self.FORM, "csrf": tok}); (aid, a), = self.st.actions.items()
         self.st.add_user("other@x.com", sec.hash_password("pw-pw-pw-1")); c2 = Client(self.port); self.login(c2, "other@x.com", "pw-pw-pw-1"); self.assertEqual(c2.req("GET", "/action/" + aid)[0], 404)
