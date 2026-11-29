@@ -191,6 +191,18 @@ class TIN(unittest.TestCase):
         p, e = L.build_plan({**self.F, "interest_pick": "1001"}, self.ACC, {"picked": self.PK}); self.assertEqual(p["params"]["interest_ids"], ["1001"])                      # قيمة وحدة كنص
 
 
+class TVIEWS(unittest.TestCase):
+    ACC = {"id": "7593807340588253185", "name": "x", "currency": "IQD"}
+
+    def test_views_plan_no_extra_fields_and_validates(self):
+        F = {"objective": "views", "codes": "AbCdEf123456789", "budget": "25000", "currency": "IQD", "days": "1", "name": "مشاهدات", "whatsapp": "07701234567", "url": "https://evil.com", "page_name": "x"}
+        p, e = L.build_plan(F, self.ACC); self.assertIsNone(e, e); pr = p["params"]; self.assertEqual(pr["objective"], "views")
+        for k in ("whatsapp_number", "landing_url", "page_name", "smart"): self.assertNotIn(k, pr)                           # حقول الأهداف الثانية ما تروح مع المشاهدات
+        self.assertIn(("الهدف", "مشاهدات فيديو"), p["card"]); self.assertIn(("التفاصيل", "تحسين على مشاهدات الفيديو (بدون رابط)"), p["card"]); self.assertIsNone(L.validate_params(pr, p["usd"], "IQD"))
+        self.assertIsNotNone(L.validate_params({**pr, "landing_url": "https://a.com"}, p["usd"], "IQD")); self.assertIsNotNone(L.validate_params({**pr, "objective": "nope"}, p["usd"], "IQD"))
+        p, e = L.build_plan({**F, "mode": "smart"}, self.ACC); self.assertNotIn("smart", p["params"])                           # سمارت لواتساب فقط
+
+
 SA, MA, MB = "5a1b2c3d-1111-4222-8333-444455556666", "11111111-2222-4333-8444-555555555555", "22222222-3333-4444-8555-666666666666"
 
 

@@ -677,6 +677,13 @@ class T(unittest.TestCase):
         c2 = Client(self.port); t = c2.csrf(); self.assertEqual(c2.req("POST", "/login", {"csrf": t, "email": "client@acme.com", "password": "x"})[0], 503)
 
 
+    def test_11q_tiktok_views_radio_and_preview(self):
+        acct = self.ACCT["external_id"]; self.st.extra_accts = [self.ACCT]; self.st.launch_on = True; self.login(); path = "/account/tiktok/" + acct; b = self.cl.req("GET", path)[1]
+        self.assertIn('id="o-views" value="views"', b); self.assertIn("مشاهدات فيديو", b); self.assertIn("#o-views:checked~.seg label[for=o-views]", b); tok = self.cl.csrf(path)
+        s, b, _ = self.cl.req("POST", "/launch/preview", {"account": acct, "csrf": tok, "objective": "views", "codes": "AbCdEf123456789", "budget": "10", "currency": "USD", "days": "1"})
+        self.assertIn(s, (200, 400)); (aid, a), = list(self.st.actions.items())[-1:] if self.st.actions else [(None, {})]
+        if s == 200: self.assertEqual(a["params"]["objective"], "views")
+
     SNID = "5a1b2c3d-1111-4222-8333-444455556666"; SNMA, SNMB = "11111111-2222-4333-8444-555555555555", "22222222-3333-4444-8555-666666666666"
     SACCT = {"platform": "snapchat", "external_id": "5a1b2c3d-1111-4222-8333-444455556666", "name": "سناب <i>x</i>", "currency": "USD", "enabled": True}
     SFORM = {"platform": "snapchat", "account": "5a1b2c3d-1111-4222-8333-444455556666", "objective": "trf", "url": "https://wa.twasuliraq.com/w/abcd1234", "budget": "10", "currency": "USD", "days": "2", "name": "حملة", "headline": "اطلب", "brand_name": "متجر", "cta": "SHOP_NOW", "media_id": "11111111-2222-4333-8444-555555555555"}

@@ -9,7 +9,7 @@ FX = 1555
 CAP_USD = 300        # سقف الموقع لكل رفع (Broker سقفه 1000$؛ تليجرام يطلب تأكيداً فوق 300$)
 MIN_USD = 1
 MAX_CODES = 5            # حد Broker (spark.validate): 1..5 أكواد
-OBJECTIVES = {"whatsapp": "محادثات واتساب", "traffic": "زيارات للموقع", "leads": "عملاء محتملين", "sales": "مبيعات"}
+OBJECTIVES = {"whatsapp": "محادثات واتساب", "traffic": "زيارات للموقع", "leads": "عملاء محتملين", "sales": "مبيعات", "views": "مشاهدات فيديو"}
 ADV_RE = re.compile(r"^[0-9]{5,25}$")
 CTRL = re.compile(r"[\x00-\x1f\x7f‎‏‪-‮]+")
 CODE_RE = re.compile(r"[A-Za-z0-9+/=_\-#.]{12,300}")   # نفس CODE_RE الحي بـbroker/app/spark.py (كود Spark طويل ويحتوي + / =)
@@ -122,6 +122,8 @@ def build_plan(form, acct, opts=None):
     elif obj in ("sales", "leads"):
         pg = clean_text(form.get("page_name"), 80)       # صفحة الهبوط (Instant Page) من صفحات الحساب؛ الـBroker يختارها بالاسم ويرفض لو غير موجودة/متعددة بدون اسم
         if pg: params["page_name"] = pg; extra = "صفحة الهبوط: " + pg
+    elif obj == "views":
+        extra = "تحسين على مشاهدات الفيديو (بدون رابط)"
     elif form.get("whatsapp") or form.get("url"):
         pass   # حقول زائدة لهدف ما يستعملها: نتجاهلها (ما تروح للـBroker)
     # ---- الاستهداف (نفس معاملات بوتات تليجرام؛ Broker يفرض قفل الدول والباقي)
@@ -208,6 +210,7 @@ def validate_params(params, usd, acct_currency):
     if not isinstance(params.get("campaign_name"), str) or not 1 <= len(params["campaign_name"]) <= 120 or CTRL.search(params["campaign_name"]): return "campaign_name"
     if params["objective"] == "whatsapp" and not re.fullmatch(r"07[3-9][0-9]{8}", str(params.get("whatsapp_number") or "")): return "whatsapp_number"
     if params["objective"] == "traffic" and not URL_RE.fullmatch(str(params.get("landing_url") or "")): return "landing_url"
+    if params["objective"] != "traffic" and "landing_url" in params: return "landing_url"      # الرابط للزيارات فقط (Broker يرفضه لغيرها)
     if "smart" in params and (params["smart"] is not True or params["objective"] != "whatsapp"): return "smart"
     if "page_name" in params and (params["objective"] not in ("sales", "leads") or not isinstance(params["page_name"], str) or not 1 <= len(params["page_name"]) <= 80 or CTRL.search(params["page_name"])): return "page_name"
     cs = params.get("countries")

@@ -1,0 +1,22 @@
+import os, re, shutil, sys
+BASE = os.environ.get('P287_BASE', '/opt/central/')
+F = 'broker/app/spark.py'
+s = open(BASE + F, encoding='utf-8').read()
+if 'p287' in s: print('APPLY287_OK changed=0 (already applied)'); sys.exit(0)
+fails = []
+mo = list(re.finditer(r'(?m)^OBJECTIVES\s*=\s*\{[^\n]*\}[^\n]*$', s))
+if len(mo) != 1: fails.append('OBJECTIVES one-line dict anchor count=%d; lines: %s' % (len(mo), ' | '.join('%d: %s' % (i + 1, ascii(l.strip()[:200])) for i, l in enumerate(s.split('\n')) if 'OBJECTIVES' in l)[:600]))
+mt = list(re.finditer(r'(?m)^([ \t]*)elif\s+p\["objective"\]\s*==\s*"traffic"\s*:[^\n]*$', s))
+if len(mt) != 1: fails.append('traffic branch anchor count=%d; lines: %s' % (len(mt), ' | '.join('%d: %s' % (i + 1, ascii(l.strip()[:160])) for i, l in enumerate(s.split('\n')) if 'traffic' in l)[:600]))
+if fails: sys.exit('PATCH FAIL (nothing written): ' + ' || '.join(fails))
+t = mt[0]; ind = t.group(1)
+branch = ('%selif p["objective"] == "views":  # p287: video views (optimization on engaged views, no URL; values per TikTok API docs, NOT yet proven live: a refusal shows the real TikTok text)\n'
+          '%s    a.update(optimization_goal="ENGAGED_VIEW", promotion_type="WEBSITE_OR_DISPLAY", billing_event="OCPM",\n'
+          '%s             age_groups=["AGE_18_24", "AGE_25_34", "AGE_35_44", "AGE_45_54", "AGE_55_100"])\n') % (ind, ind, ind)
+o = mo[0]
+out = s[:o.end()] + '\nOBJECTIVES["views"] = "VIDEO_VIEWS"  # p287' + s[o.end():t.start()] + branch + s[t.start():]
+try: compile(out, F, 'exec')
+except SyntaxError as e: sys.exit('PATCH FAIL (nothing written): syntax %s' % e)
+shutil.copy(BASE + F, BASE + F + '.pre287')
+open(BASE + F, 'w', encoding='utf-8').write(out)
+print('APPLY287_OK spark.py: new objective "views" -> VIDEO_VIEWS (ENGAGED_VIEW/OCPM/WEBSITE_OR_DISPLAY); other objectives untouched; .pre287')

@@ -74,11 +74,11 @@ select option{color:#111}textarea:focus,select:focus{border-color:var(--pink);bo
 #cs-on:focus-visible~.seg label[for=cs-on],#cs-off:focus-visible~.seg label[for=cs-off]{outline:3px solid #fff}
 #o-traffic:checked~.f-nw,#o-awareness:checked~.f-nw,#o-engagement:checked~.f-nw{display:block}
 #o-whatsapp:checked~.f-wa,#o-whatsapp:checked~.f-sm,#o-traffic:checked~.f-url,#o-sales:checked~.f-pg,#o-leads:checked~.f-pg{display:block}
-#o-whatsapp:checked~.seg label[for=o-whatsapp],#o-traffic:checked~.seg label[for=o-traffic],#o-leads:checked~.seg label[for=o-leads],#o-sales:checked~.seg label[for=o-sales]{background:linear-gradient(90deg,#ff3d8b66,#7c3aed66);border-color:var(--pink2);box-shadow:0 8px 22px -10px var(--pink)}
+#o-whatsapp:checked~.seg label[for=o-whatsapp],#o-traffic:checked~.seg label[for=o-traffic],#o-leads:checked~.seg label[for=o-leads],#o-sales:checked~.seg label[for=o-sales],#o-views:checked~.seg label[for=o-views]{background:linear-gradient(90deg,#ff3d8b66,#7c3aed66);border-color:var(--pink2);box-shadow:0 8px 22px -10px var(--pink)}
 #o-video:checked~.seg label[for=o-video]{background:linear-gradient(90deg,#ff3d8b66,#7c3aed66);border-color:var(--pink2);box-shadow:0 8px 22px -10px var(--pink)}
 #o-video:focus-visible~.seg label[for=o-video]{outline:3px solid #fff}
 .scr{max-height:230px;overflow:auto;padding:6px;border:1px solid rgba(255,255,255,.18);border-radius:12px;margin:6px 0}
-#o-whatsapp:focus-visible~.seg label[for=o-whatsapp],#o-traffic:focus-visible~.seg label[for=o-traffic],#o-leads:focus-visible~.seg label[for=o-leads],#o-sales:focus-visible~.seg label[for=o-sales]{outline:3px solid #fff}
+#o-whatsapp:focus-visible~.seg label[for=o-whatsapp],#o-traffic:focus-visible~.seg label[for=o-traffic],#o-leads:focus-visible~.seg label[for=o-leads],#o-sales:focus-visible~.seg label[for=o-sales],#o-views:focus-visible~.seg label[for=o-views]{outline:3px solid #fff}
 .card dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:6px 16px}.card dt{color:var(--mut)}.card dd{margin:0;font-weight:600;overflow-wrap:anywhere}
 .warn{background:#ff3d8b1f;border:1px solid #ff3d8b66;color:#ffd3e6;padding:12px 14px;border-radius:12px;margin:12px 0}
 .btns{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
@@ -372,7 +372,7 @@ def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None, links=Non
 
 
 # ---------- صفحة الحساب + رفع حملة تيك توك ----------
-OBJ_OPTS = (("whatsapp", "محادثات واتساب"), ("traffic", "زيارات للموقع"), ("leads", "عملاء محتملين"), ("sales", "مبيعات"))
+OBJ_OPTS = (("whatsapp", "محادثات واتساب"), ("traffic", "زيارات للموقع"), ("leads", "عملاء محتملين"), ("sales", "مبيعات"), ("views", "مشاهدات فيديو"))
 COUNTRY_NAMES = {"IQ": "العراق", "SA": "السعودية", "KW": "الكويت", "AE": "الإمارات", "QA": "قطر", "BH": "البحرين", "OM": "عُمان", "JO": "الأردن", "EG": "مصر", "SY": "سوريا", "LB": "لبنان", "YE": "اليمن", "TR": "تركيا", "IR": "إيران", "PS": "فلسطين", "LY": "ليبيا", "TN": "تونس", "DZ": "الجزائر", "MA": "المغرب", "SD": "السودان", "MR": "موريتانيا", "SO": "الصومال", "DJ": "جيبوتي", "KM": "جزر القمر"}
 ACT_STAT = {"draft": "مسودة", "confirmed": "بالانتظار", "processing": "جاري التنفيذ", "done": "تمت", "failed": "فشلت", "expired": "انتهت"}
 
