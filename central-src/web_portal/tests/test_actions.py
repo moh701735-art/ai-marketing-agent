@@ -1,4 +1,4 @@
-import hashlib, importlib.util, json, os, subprocess, sys, unittest
+import hashlib, importlib.util, json, os, re, subprocess, sys, unittest
 H = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.join(H, "..")
 os.environ["WEB_ACTIONS_ROOT"] = ROOT; sys.path.insert(0, ROOT)
 spec = importlib.util.spec_from_file_location("wa", os.path.join(ROOT, "actions", "web_actions.py")); wa = importlib.util.module_from_spec(spec); spec.loader.exec_module(wa)
@@ -579,16 +579,42 @@ class TI(unittest.TestCase):
                 return b if "ok" in b else {"ok": True, "data": {"data": b}}
         return D(), calls
 
-    def test_read_interests_filters_language_fallback_and_errors(self):
+    def kw(self, by, fail=()):
+        """broker مزيّف يرد حسب كلمة البحث (آمن مع الخيوط)."""
+        calls = []
+        class D:
+            def psql(s, sql, v=None): return ""
+            def broker(s, job):
+                k = job["params"]["keywords"][0]; calls.append((job["op"], dict(job["params"]), job["acct"]))
+                if k in fail: return {"ok": False, "error": {"message": "Permission denied"}}
+                return {"ok": True, "data": {"data": {"recommended_keywords": by.get(k, [])}}}
+        return D(), calls
+
+    def test_expand_seeds_arabic_product_to_market_seeds(self):
+        label, seeds = wa.expand_seeds("كوزمتيك"); self.assertIn("مكياج", label); self.assertEqual(seeds[:3], ["makeup", "lipstick", "mascara"]); self.assertLessEqual(len(seeds), 12)
+        self.assertEqual(wa.expand_seeds("عبايات")[0] != "", True) if False else None
+        label, seeds = wa.expand_seeds("ملابس"); self.assertTrue(label); self.assertTrue(all(re.fullmatch(r"[a-z &'-]+", x) for x in seeds))                                          # كلمات بحث إنكليزية فقط
+        label, seeds = wa.expand_seeds("makeup"); self.assertEqual(seeds[0], "makeup"); self.assertTrue(label)                                                                  # إنكليزي: يبدأ بنفسه
+        for w in ("كوزمتك", "كوزماتيك", "ميكاب", "عبايات", "موبايلات"): self.assertTrue(wa.expand_seeds(w)[0], w)                                                              # مرادفات وكتابة مختلفة
+        self.assertTrue(wa.expand_seeds("fashionista")[0]); label, seeds = wa.expand_seeds("zzqqxx"); self.assertEqual((label, seeds), ("", ["zzqqxx"]))                                                                   # ما تطابق: الكلمة نفسها
+        label, seeds = wa.expand_seeds("شي غريب ما موجود"); self.assertEqual((label, seeds), ("", ["شي غريب ما موجود"]))
+        self.assertEqual(wa._norm_ar("كُوزمتِيك"), wa._norm_ar("كوزمتيك")); self.assertEqual(wa._norm_ar("أزياء"), wa._norm_ar("ازياء"))
+
+    def test_read_interests_merges_seeds_filters_dedupes_and_keeps_order(self):
         rk = lambda i, n, st="EFFECTIVE": {"keyword_id": i, "keyword": n, "status": st}
-        d, calls = self.deps([{"recommended_keywords": [rk("101", "Apparel"), rk("102", "Old", "INEFFECTIVE"), rk("101", "dup"), rk("x1", "bad"), {"keyword_id": "103", "keyword": "NoStatus"}, {"keyword_id": "104"}, "z"]}])
-        r = wa.read_interests(d, "ctx", "7593807340588253185", "fashion"); self.assertEqual([(x["id"], x["name"]) for x in r["items"]], [("101", "Apparel"), ("103", "NoStatus")]); self.assertEqual((r["lang"], r["total"]), ("en", 2)); self.assertEqual(calls[0], ("tiktok.recommend_interests", {"keywords": ["fashion"], "language": "en", "limit": 12}, "7593807340588253185"))
-        d, calls = self.deps([{"recommended_keywords": []}, {"recommended_keywords": [rk("201", "Abaya")]}]); r = wa.read_interests(d, "c", "7593807340588253185", "عبايات"); self.assertEqual([p["language"] for _, p, _ in calls], ["ar", "en"]); self.assertEqual((r["lang"], r["items"][0]["name"]), ("en", "Abaya"))      # عربي: ar ثم en
-        d, _ = self.deps([{"recommended_keywords": []}, {"recommended_keywords": []}]); r = wa.read_interests(d, "c", "7593807340588253185", "عبايات"); self.assertEqual((r["items"], r["total"]), ([], 0))
-        d, _ = self.deps([{"ok": False, "error": {"message": "Permission denied"}}])
-        with self.assertRaises(RuntimeError) as e: wa.read_interests(d, "c", "7593807340588253185", "fashion")
+        d, calls = self.kw({"makeup": [rk("101", "Makeup"), rk("102", "Old", "INEFFECTIVE"), rk("x1", "bad"), {"keyword_id": "104"}, "z"], "lipstick": [rk("101", "dup"), rk("201", "Lipstick")], "mascara": [rk("301", "Mascara"), {"keyword_id": "302", "keyword": "NoStatus"}]})
+        r = wa.read_interests(d, "ctx", "7593807340588253185", "كوزمتيك"); self.assertEqual([(x["id"], x["name"]) for x in r["items"]][:4], [("101", "Makeup"), ("201", "Lipstick"), ("301", "Mascara"), ("302", "NoStatus")])      # ترتيب الكلمات محفوظ
+        self.assertEqual((r["total"], "مكياج" in r["market"]), (4, True)); self.assertEqual(r["seeds"][:3], ["makeup", "lipstick", "mascara"]); self.assertTrue(all(o == "tiktok.recommend_interests" and p["language"] == "en" and p["limit"] == 12 for o, p, _ in calls)); self.assertEqual(len(calls), len(r["seeds"]))
+        many = {"makeup": [rk(str(1000 + i), "m%d" % i) for i in range(12)], "lipstick": [rk(str(2000 + i), "l%d" % i) for i in range(12)], "mascara": [rk(str(3000 + i), "s%d" % i) for i in range(12)], "skincare": [rk(str(4000 + i), "k%d" % i) for i in range(12)], "beauty": [rk(str(5000 + i), "b%d" % i) for i in range(12)], "cosmetics": [rk(str(6000 + i), "c%d" % i) for i in range(12)]}
+        d, _ = self.kw(many); r = wa.read_interests(d, "c", "7593807340588253185", "مكياج"); self.assertLessEqual(len(r["items"]), 60); self.assertEqual(len({x["id"] for x in r["items"]}), len(r["items"]))
+
+    def test_read_interests_partial_total_and_empty(self):
+        d, _ = self.kw({"makeup": [{"keyword_id": "101", "keyword": "Makeup"}]}, fail=("lipstick",)); r = wa.read_interests(d, "c", "7593807340588253185", "كوزمتيك"); self.assertEqual([x["id"] for x in r["items"]], ["101"])        # فشل كلمة ما يوقف الباقي
+        d, _ = self.kw({}, fail=("makeup", "lipstick", "mascara", "skincare", "beauty", "cosmetics", "foundation", "eyeshadow", "nails", "perfume", "hair", "salon"))
+        seeds = wa.expand_seeds("كوزمتيك")[1]; d, _ = self.kw({}, fail=tuple(seeds))
+        with self.assertRaises(RuntimeError) as e: wa.read_interests(d, "c", "7593807340588253185", "كوزمتيك")
         self.assertIn("Permission denied", str(e.exception))
-        d, _ = self.deps([{"ok": False, "error": {"message": "unsupported language"}}, {"recommended_keywords": [rk("301", "Fallback")]}]); self.assertEqual(wa.read_interests(d, "c", "7593807340588253185", "عبايات")["items"][0]["id"], "301")
+        d, _ = self.kw({}); r = wa.read_interests(d, "c", "7593807340588253185", "xyzzy"); self.assertEqual((r["items"], r["total"]), ([], 0))                                        # ما لقى: قائمة فاضية بدون خطأ
 
     def test_process_reads_interests_uses_account_from_claim(self):
         claim = json.dumps({"read_id": TR.RID, "tenant_id": TR.TID, "kind": "interests", "key": "fashion", "acct": "7593807340588253185"}); sq = []; seen = []
@@ -596,7 +622,7 @@ class TI(unittest.TestCase):
             def psql(s, sql, v=None):
                 sq.append((sql, v or {})); return claim if sql == wa.READ_CLAIM_SQL else "ctx-1|false" if sql.startswith("SELECT (SELECT ctx") else ""
             def broker(s, job): seen.append((job["op"], job["acct"])); return {"ok": True, "data": {"data": {"recommended_keywords": [{"keyword_id": "101", "keyword": "Apparel"}]}}}
-        self.assertTrue(wa.process_reads(D(), lambda m: None)); fin = [v for q, v in sq if q == wa.READ_FINISH_SQL][0]; self.assertEqual((fin["st"], json.loads(fin["res"])["items"]), ("done", [{"id": "101", "name": "Apparel"}])); self.assertEqual(seen, [("tiktok.recommend_interests", "7593807340588253185")])
+        self.assertTrue(wa.process_reads(D(), lambda m: None)); fin = [v for q, v in sq if q == wa.READ_FINISH_SQL][0]; self.assertEqual((fin["st"], json.loads(fin["res"])["items"]), ("done", [{"id": "101", "name": "Apparel"}])); self.assertEqual(set(seen), {("tiktok.recommend_interests", "7593807340588253185")})
         noacct = json.dumps({"read_id": TR.RID, "tenant_id": TR.TID, "kind": "interests", "key": "fashion", "acct": None}); sq.clear(); claim = noacct; wa.process_reads(D(), lambda m: None); self.assertEqual([v for q, v in sq if q == wa.READ_FINISH_SQL][0]["st"], "failed")      # بلا حساب تيك توك: فشل صريح
         self.assertEqual(wa.ALLOWED_OPS["tiktok.recommend_interests"], "tiktok")
 

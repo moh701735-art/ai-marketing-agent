@@ -19,47 +19,46 @@
   });
 })();
 
-/* بحث اهتمامات تيك توك بالنموذج: ابحث → نتائج من تيك توك (textContent فقط) → اختر حتى 50 → تنرسل كحقول interest_pick (السيرفر يقبل فقط اللي ظهر بنتائج بحثك). */
+/* بحث اهتمامات تيك توك بالنموذج: اكتب اسم المنتج (كوزمتيك، ملابس، عطور…) ← اقتراحات قريبة من تيك توك ← اضغط اهتمام يروح للمربع المختار ويطلع بمكانه اقتراح ثاني ← تنرسل كحقول interest_pick (السيرفر يقبل فقط اللي ظهر بنتائج بحثك). textContent فقط. */
 (function () {
   var q = document.getElementById('iq'), btn = document.getElementById('ib'), res = document.getElementById('ires'), sel = document.getElementById('isel'), msg = document.getElementById('imsg'), cnt = document.getElementById('icnt');
   if (!q || !btn || !res || !sel || !window.fetch) return;
-  var MAX = 50, picked = {}, busy = false;
-  function count() { var n = Object.keys(picked).length; cnt.textContent = n ? ('المختار: ' + n + ' من ' + MAX + ' (اضغط على اهتمام مختار لإزالته)') : ''; }
+  var MAX = 50, SHOW = 15, picked = {}, pool = [], busy = false;
+  function nPicked() { return Object.keys(picked).length; }
   function drawSel() {
     sel.textContent = '';
     Object.keys(picked).forEach(function (id) {
       var c = document.createElement('span'); c.className = 'chip'; c.textContent = picked[id] + ' ×'; c.title = 'إزالة';
-      c.addEventListener('click', function () { delete picked[id]; drawSel(); var cb = res.querySelector('input[data-id="' + id + '"]'); if (cb) cb.checked = false; });
+      c.addEventListener('click', function () { delete picked[id]; drawSel(); drawRes(); });
       var h = document.createElement('input'); h.type = 'hidden'; h.name = 'interest_pick'; h.value = id; c.appendChild(h); sel.appendChild(c);
     });
-    count();
   }
-  function drawRes(items) {
-    res.textContent = '';
-    items.forEach(function (it) {
-      var l = document.createElement('label'); l.className = 'ck'; var cb = document.createElement('input'); cb.type = 'checkbox'; cb.setAttribute('data-id', it.id); cb.checked = !!picked[it.id];
-      cb.addEventListener('change', function () {
-        if (cb.checked) { if (Object.keys(picked).length >= MAX) { cb.checked = false; msg.textContent = 'الحد الأقصى ' + MAX + ' اهتمام.'; return; } picked[it.id] = it.name; } else delete picked[it.id];
-        drawSel();
-      });
-      var t = document.createElement('span'); t.textContent = it.name; l.appendChild(cb); l.appendChild(t); res.appendChild(l);
+  function drawRes() {
+    res.textContent = ''; var free = pool.filter(function (it) { return !picked[it.id]; });
+    free.slice(0, SHOW).forEach(function (it) {
+      var c = document.createElement('span'); c.className = 'chip'; c.textContent = '+ ' + it.name;
+      c.addEventListener('click', function () { if (nPicked() >= MAX) { msg.textContent = 'الحد الأقصى ' + MAX + ' اهتمام.'; return; } picked[it.id] = it.name; drawSel(); drawRes(); });
+      res.appendChild(c);
     });
+    var n = nPicked(); cnt.textContent = (n ? ('المختار: ' + n + ' من ' + MAX + ' (اضغط على المختار لإزالته). ') : '') + (free.length > SHOW ? ('و' + (free.length - SHOW) + ' اقتراح ثاني يظهر بمكان اللي تختاره.') : '');
   }
   function poll(id, n, t0) {
-    if (Date.now() - t0 > 60000) { msg.textContent = 'تأخر البحث. جرّب من جديد.'; busy = false; btn.disabled = false; return; }
+    if (Date.now() - t0 > 90000) { msg.textContent = 'تأخر البحث. جرّب من جديد.'; busy = false; btn.disabled = false; return; }
     fetch('/read/status?id=' + encodeURIComponent(id), { credentials: 'same-origin', headers: { 'X-Chat': '1' } }).then(function (r) { if (r.status === 401) { location.href = '/login'; return null; } return r.ok ? r.json() : null; }).then(function (j) {
       if (j && (j.status === 'done' || j.status === 'failed')) {
         busy = false; btn.disabled = false;
         if (j.status === 'failed') { msg.textContent = 'ما قدرت أبحث: ' + (j.message || 'خطأ'); return; }
-        drawRes(j.items || []); msg.textContent = (j.items && j.items.length) ? ('لقيت ' + j.items.length + ' اهتمام. اختر منها:') : 'ما لقيت اهتمامات بهالكلمة. جرّب كلمة إنكليزية (مثل fashion أو abaya).'; return;
+        pool = j.items || []; drawRes();
+        msg.textContent = pool.length ? ('لقيت ' + pool.length + ' اهتمام' + (j.market ? (' قريب من «' + j.market + '»') : '') + '. اضغط على اللي تريده:') : 'ما لقيت اهتمامات. اكتب اسم المنتج (كوزمتيك، ملابس، عطور، سيارات…) أو كلمة إنكليزية.';
+        return;
       }
-      setTimeout(function () { poll(id, n + 1, t0); }, n < 5 ? 600 : 1200);
+      setTimeout(function () { poll(id, n + 1, t0); }, n < 5 ? 700 : 1300);
     }).catch(function () { setTimeout(function () { poll(id, n + 1, t0); }, 1500); });
   }
   function go() {
     var v = (q.value || '').trim(); if (busy) return;
-    if (v.length < 2) { msg.textContent = 'اكتب كلمة (حرفين أو أكثر).'; return; }
-    busy = true; btn.disabled = true; msg.textContent = 'جاري البحث بتيك توك…';
+    if (v.length < 2) { msg.textContent = 'اكتب اسم المنتج (حرفين أو أكثر).'; return; }
+    busy = true; btn.disabled = true; msg.textContent = 'جاري البحث بتيك توك (ياخذ بحدود 10 ثواني)…';
     fetch('/interests/search?q=' + encodeURIComponent(v), { credentials: 'same-origin', headers: { 'X-Chat': '1' } }).then(function (r) { if (r.status === 401) { location.href = '/login'; return null; } return r.json().then(function (j) { return { s: r.status, j: j || {} }; }); }).then(function (x) {
       if (!x) return; if (x.s === 200 && x.j.id) { poll(x.j.id, 0, Date.now()); return; }
       msg.textContent = x.j.error || 'ما تم البحث. حاول بعد شوي.'; busy = false; btn.disabled = false;

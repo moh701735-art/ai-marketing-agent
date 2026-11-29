@@ -450,23 +450,64 @@ def read_pages(deps, ctx, acct):
     return {"pages": names[:60], "raw_keys": sorted(keys)[:20], "total": len(names)}
 
 
-def read_interests(deps, ctx, acct, q):
-    """بحث اهتمامات تيك توك (tiktok.recommend_interests، قراءة فقط): نرجّع فقط اللي رجّعه تيك توك بحالة EFFECTIVE (أو بدون حالة) بمعرّفه. الاسم العربي يجرَّب بلغة ar ثم en. ما نخترع ولا نترجم."""
-    import unicodedata
-    arabic = bool(re.search(r"[\u0600-\u06FF]", q)); langs = ["ar", "en"] if arabic else ["en"]; items, seen, used, last = [], set(), "", None
-    for lang in langs:
-        try: body = _call(deps, ctx, "tiktok.recommend_interests", acct, {"keywords": [q], "language": lang, "limit": 12}); last = None
-        except Exception as e: last = e; continue
-        for x in body.get("recommended_keywords") or []:
+def _norm_ar(t):
+    t = str(t or "").lower().translate(AR_NORM)
+    return re.sub(r"[ً-ٟـ]", "", t).strip()
+
+
+AR_NORM = str.maketrans({"ة": "ه", "أ": "ا", "إ": "ا", "آ": "ا", "ى": "ي", "ؤ": "و", "ئ": "ي", "ٱ": "ا"})
+
+
+# كلمات عراقية/مكتوبة بالحروف العربية للمنتجات الشائعة ما موجودة بقاموس الأسواق (تضاف هنا بدون لمس القاموس المولَّد). مفتاح السوق → كلمات إضافية.
+EXTRA_WORDS = {"mkp": ["كوزمتيك", "كوزمتك", "كوزماتيك", "كوزمتكس", "كوسمتك", "ميكاب", "ميك اب", "بيوتي", "مكياجات"], "bty": ["سكن كير", "سكنكير", "كريمات", "كريم", "ترطيب"], "prf": ["برفيوم", "برفان", "ريحه", "بخور"],
+               "clo": ["فاشن", "فاشون", "تيشيرت", "بناطيل", "فساتين", "فستان"], "wom": ["عبايه", "عبايات", "عباءه", "عباءات", "حجاب", "ازياء"], "mob": ["موبايل", "هاتف", "تلفون", "تلفونات", "ايفون", "سامسونك"], "hair": ["شعر", "كيراتين", "شامبو", "صبغه"]}
+
+
+def expand_seeds(q):
+    """اسم المنتج → (اسم السوق، كلمات بحث إنكليزية لتيك توك). نطابق كلمات السوق (w) بعد توحيد العربي؛ لو ما تطابق نبحث بالكلمة نفسها (تنفع الإنكليزية). أقوى سوقين فقط."""
+    from actions import markets
+    nq = _norm_ar(q); scored = []
+    for key, m in markets.MARKETS.items():
+        best = 0
+        for w in list(m["w"]) + EXTRA_WORDS.get(key, []):
+            nw = _norm_ar(w)
+            if nw and (nw == nq or (len(nw) >= 3 and nw in nq) or (len(nq) >= 3 and nq in nw)): best = max(best, len(nw) + (5 if nw == nq else 0))
+        if best: scored.append((best, key))
+    if not scored and len(nq) >= 4:      # تشابه إملائي (كتابة مختلفة لنفس الكلمة)
+        import difflib
+        words = {_norm_ar(w): key for key, m in markets.MARKETS.items() for w in list(m["w"]) + EXTRA_WORDS.get(key, []) if len(_norm_ar(w)) >= 4}
+        near = difflib.get_close_matches(nq, list(words), n=1, cutoff=0.8)
+        if near: scored.append((len(near[0]), words[near[0]]))
+    scored.sort(reverse=True); seeds, labels = [], []
+    for _, key in scored[:2]:
+        m = markets.MARKETS[key]; labels.append(m["l"])
+        for sd in m["d"][:3] + m["r"][:2] + m["n"][:2] + m["a"][:1]:
+            if sd not in seeds: seeds.append(sd)
+    if not re.search(r"[\u0600-\u06FF]", q) and q.lower() not in seeds: seeds.insert(0, q.lower())      # كلمة إنكليزية: نبدأ بها
+    if not seeds: seeds = [q.lower()]
+    return " + ".join(labels), seeds[:12]
+
+
+def read_interests(deps, ctx, acct, q, workers=4):
+    """بحث اهتمامات تيك توك (tiktok.recommend_interests، قراءة فقط): اسم المنتج يتوسّع لكلمات بحث إنكليزية من قاموس الأسواق (مثل كوزمتيك ← makeup, lipstick, skincare…) وتنجمع النتائج (حتى 60) بترتيب الأقرب أول.
+    نرجّع فقط اللي رجّعه تيك توك بحالة EFFECTIVE (أو بدون حالة) بمعرّفه، بدون اختراع أو ترجمة. فشل كلمة وحدة ما يوقف الباقي؛ فشل الكل = خطأ صريح."""
+    from concurrent.futures import ThreadPoolExecutor
+    label, seeds = expand_seeds(q)
+
+    def one(sd):
+        try: return _call(deps, ctx, "tiktok.recommend_interests", acct, {"keywords": [sd], "language": "en", "limit": 12}), None
+        except Exception as e: return {}, e
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as ex: outs = list(ex.map(one, seeds))      # الترتيب محفوظ
+    items, seen, errs = [], set(), [e for _, e in outs if e is not None]
+    for body, _ in outs:
+        for x in (body.get("recommended_keywords") or []):
             if not isinstance(x, dict): continue
             i = str(x.get("keyword_id") or ""); st = str(x.get("status") or "")
             if not re.fullmatch(r"[0-9]{3,25}", i) or i in seen or (st and st != "EFFECTIVE"): continue
             nm = scrub(x.get("keyword") or "", 60).strip()
             if nm: seen.add(i); items.append({"id": i, "name": nm})
-        used = lang
-        if items: break
-    if not items and last is not None: raise last
-    return {"query": q[:40], "lang": used, "items": items[:40], "total": len(items)}
+    if not items and errs and len(errs) == len(outs): raise errs[0]
+    return {"query": q[:40], "market": label, "seeds": seeds, "items": items[:60], "total": len(items)}
 
 
 def process_reads(deps, out=print):

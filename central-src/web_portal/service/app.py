@@ -360,8 +360,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
             res = g.get("result"); cur = str(res.get("currency") or "") if isinstance(res, dict) else ""
             a = (q.get("a") or [""])[0]; a = a if re.fullmatch(r"[0-9]{5,25}", a) else ""
             if g.get("kind") == "interests":        # JSON بلا HTML: JS يرسمها بـtextContent
-                items = [{"id": str(x.get("id")), "name": str(x.get("name") or "")[:60]} for x in ((res or {}).get("items") or []) if isinstance(x, dict) and re.fullmatch(r"[0-9]{3,25}", str(x.get("id")))] if isinstance(res, dict) else []
-                return self.send(200, json.dumps({"status": g.get("status"), "items": items, "message": str(g.get("message") or "")[:200]}, ensure_ascii=False), "application/json; charset=utf-8")
+                items = [{"id": str(x.get("id")), "name": str(x.get("name") or "")[:60]} for x in ((res or {}).get("items") or []) if isinstance(x, dict) and re.fullmatch(r"[0-9]{3,25}", str(x.get("id")))][:60] if isinstance(res, dict) else []
+                return self.send(200, json.dumps({"status": g.get("status"), "items": items, "market": str((res or {}).get("market") or "")[:80] if isinstance(res, dict) else "", "message": str(g.get("message") or "")[:200]}, ensure_ascii=False), "application/json; charset=utf-8")
             html = pages.pages_field({**g, "read_id": rid}, a) if g.get("kind") == "pages" else pages.campaigns_card({**g, "read_id": rid}, cur, a)
             return self.send(200, json.dumps({"status": g.get("status"), "html": html}, ensure_ascii=False), "application/json; charset=utf-8")
 
