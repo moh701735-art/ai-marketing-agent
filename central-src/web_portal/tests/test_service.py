@@ -382,6 +382,14 @@ class T(unittest.TestCase):
         self.assertEqual(self.cl.req("GET", "/assistant/poll?after=3&seen=1")[0], 200)
         _, js, _ = self.cl.req("GET", "/static/chat.js"); self.assertIn("seen=1", js); self.assertIn("setInterval", js)
 
+    def test_11j_public_legal_pages_for_facebook_app_settings(self):
+        """سياسة الخصوصية/الشروط/حذف البيانات: عامة بلا دخول، بدون سكربت، فيها الأذونات والتواصل، وCSP نفسه."""
+        for path, key in (("/privacy", "ads_management"), ("/terms", "Terms of Service"), ("/data-deletion", "mnh09")):
+            s, b, h = self.cl.req("GET", path); self.assertEqual(s, 200, path); self.assertIn(key, b); self.assertIn("07811317191", b)
+            self.assertEqual(len(re.findall(r"<script(?![^>]*\bsrc=)", b)), 0); self.assertIn("default-src 'none'", h["content-security-policy"])
+        self.assertIn("pages_read_engagement", self.cl.req("GET", "/privacy")[1]); self.assertIn("/data-deletion", self.cl.req("GET", "/privacy")[1])
+        self.assertEqual(self.cl.req("GET", "/privacy/x")[0] in (404, 302, 200), True)
+
     def test_13_snapchat_and_facebook_login_buttons_and_oauth_roundtrip(self):
         cfg2 = {**APPCFG, "snap_client_id": "11111111-aaaa-bbbb-cccc-222222222222", "meta_app_id": "1234567890123"}
         srv = ThreadingHTTPServer(("127.0.0.1", 0), app.make_handler(self.st, cookie_secure=True, cfg=cfg2)); threading.Thread(target=srv.serve_forever, daemon=True).start()

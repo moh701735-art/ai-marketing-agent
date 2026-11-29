@@ -396,3 +396,38 @@ def assistant_widget(csrf, chat):
     return ("<a class=\"fab\" href=\"#assistant\" aria-label=\"الموظف الذكي\">%s%s<small>الموظف الذكي</small></a>"
             "<div id=\"assistant\" class=\"c chat\"><div class=\"hd\"><b>🤖 الموظف الذكي</b><a href=\"#\" aria-label=\"إغلاق\">×</a></div><div class=\"msgs\">%s</div>"
             "<form class=\"send\" method=\"post\" action=\"/assistant/send\" autocomplete=\"off\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><textarea name=\"text\" rows=\"2\" maxlength=\"3000\" required placeholder=\"اكتب طلبك…\"></textarea><button>إرسال</button></form></div>" % (BOT, dot, "".join(reversed(items)), esc(csrf)) + "<script src=\"/static/chat.js\" defer></script>")
+
+
+# ---------- صفحات قانونية عامة (بلا تسجيل دخول): مطلوبة بإعدادات تطبيق فيسبوك (سياسة الخصوصية، الشروط، تعليمات حذف البيانات) وقبل مراجعة التطبيق ----------
+LEGAL = {
+    "privacy": ("سياسة الخصوصية", "Privacy Policy", [
+        ("من نحن", "هذا الموقع (app.mohammedai.tech) أداة تساعد أصحاب الأعمال على ربط حساباتهم الإعلانية (تيك توك، فيسبوك/إنستغرام، سناب شات) ومتابعة حملاتهم ورفعها بإذنهم. للتواصل: واتساب 07811317191."),
+        ("شنو نقرأ من حساباتك", "عند ربط فيسبوك/إنستغرام بموافقتك فقط: أسماء وأرقام حساباتك الإعلانية وعملتها وحالتها، وأسماء وأرقام الصفحات المرتبطة، وإحصاءات الحملات (الصرف، النتائج، التكلفة). نستعمل أذونات ads_management وads_read وbusiness_management وpages_show_list وpages_read_engagement لهذا الغرض فقط. ما نقرأ رسائلك الشخصية ولا أصدقاءك ولا منشوراتك الخاصة."),
+        ("كيف نستعمل البيانات", "لعرض حساباتك وحملاتك لك، ولرفع أو إيقاف الحملات فقط بطلبك وتأكيدك، ولتنبيهك بحالة الصرف والنتائج. ما نبيع بياناتك ولا نشاركها مع أي طرف ثالث غير المنصات الإعلانية نفسها."),
+        ("التخزين والأمان", "رمز الوصول الذي تمنحه المنصة يُحفظ على خوادمنا في مخزن أسرار مقيّد، ولا يظهر بالموقع ولا بالمحادثات. الوصول للموقع بكلمة سر خاصة بك."),
+        ("مدة الاحتفاظ والحذف", "نحتفظ بالبيانات ما دام الربط فعّالاً. تقدر تفصل الربط وتطلب حذف بياناتك بأي وقت؛ التفاصيل بصفحة تعليمات حذف البيانات: /data-deletion."),
+        ("Summary (English)", "This site lets business owners connect their own advertising accounts (TikTok, Facebook/Instagram, Snapchat) with their consent, view campaign statistics, and create or pause campaigns only on their explicit request. We read ad account and page identifiers, names, currency, status and campaign metrics using the permissions ads_management, ads_read, business_management, pages_show_list and pages_read_engagement. We do not sell or share data with third parties. Access tokens are stored server-side in a restricted secret store. To request deletion, see /data-deletion or contact us on WhatsApp +964 781 131 7191."),
+    ]),
+    "terms": ("شروط الاستخدام", "Terms of Service", [
+        ("الخدمة", "الموقع يساعدك على إدارة ومتابعة حملاتك الإعلانية بحساباتك أنت. أنت المسؤول عن حساباتك الإعلانية وميزانياتك وما تنشره، وعن الالتزام بسياسات المنصات (تيك توك، ميتا، سناب)."),
+        ("الميزانيات والحملات", "أي حملة تُرفع من الموقع تتم بطلبك وتأكيدك. المنصة الإعلانية هي من تصرف وتفوتر، ولا نضمن نتائج أو مبيعات أو سعر معين للنتيجة. نحاول إيقاف الحملات تلقائياً عند حدود الحماية المعلنة لكن ذلك لا يغني عن مراقبتك."),
+        ("التجربة المجانية والاشتراك", "التجربة المجانية 3 أيام (ربط ومشاهدة وموظف ذكي بدون رفع حملات). بعدها يتوقف الحساب حتى تشترك عبر واتساب الدعم 07811317191."),
+        ("إنهاء الخدمة", "تقدر تفصل ربط حساباتك وتطلب حذف بياناتك بأي وقت (/data-deletion). نحتفظ بحق إيقاف الحسابات التي تسيء استعمال الخدمة."),
+        ("Summary (English)", "You are responsible for your advertising accounts, budgets and content and for complying with each platform's policies. Campaigns are created only on your request and confirmation; the ad platforms spend and bill, and we guarantee no results. The free trial lasts 3 days (connect, view, assistant; no campaign launching). You may disconnect and request deletion at any time. Contact: WhatsApp +964 781 131 7191."),
+    ]),
+    "data-deletion": ("تعليمات حذف البيانات", "Data Deletion Instructions", [
+        ("الطريقة الأولى: من فيسبوك مباشرة", "ادخل فيسبوك ← الإعدادات والخصوصية ← الإعدادات ← «التطبيقات والمواقع» (Apps and Websites)، اختر التطبيق (mnh09) واضغط «إزالة». هذا يلغي صلاحية الوصول فوراً."),
+        ("الطريقة الثانية: اطلب حذف بياناتك عندنا", "راسلنا على واتساب 07811317191 من رقمك أو من حسابك المسجّل بالموقع واكتب «حذف بياناتي» مع اسم حسابك بالموقع. نفصل ربط حساباتك ونحذف رموز الوصول المحفوظة وبيانات حسابك بمدة معقولة لا تتجاوز 30 يوماً، ونؤكد لك بالواتساب."),
+        ("شنو ينحذف", "رموز الوصول، قائمة حساباتك وصفحاتك المربوطة، سجل المحادثة مع الموظف الذكي، وحساب الدخول. قد نحتفظ بسجلات مالية/أمان ضرورية قانونياً بدون رموز وصول."),
+        ("Summary (English)", "To remove access immediately: Facebook → Settings → Apps and Websites → remove the app (mnh09). To delete your data from our systems: message us on WhatsApp +964 781 131 7191 with the text \"delete my data\" and your account name; we disconnect your accounts and delete stored access tokens, linked account lists, chat history and your login within 30 days and confirm to you."),
+    ]),
+}
+
+
+def legal_page(kind):
+    t = LEGAL.get(kind)
+    if not t: return message_page("غير موجود", "الصفحة غير موجودة.")
+    ar, en, secs = t
+    body = "<div class=\"c\"><h1>%s</h1><p class=\"m\" dir=\"ltr\">%s</p>%s<p class=\"m\"><a href=\"/privacy\">الخصوصية</a> · <a href=\"/terms\">الشروط</a> · <a href=\"/data-deletion\">حذف البيانات</a> · <a href=\"/login\">الدخول</a></p></div>" % (
+        esc(ar), esc(en), "".join("<h2>%s</h2><p%s>%s</p>" % (esc(h), " dir=\"ltr\"" if "English" in h else "", esc(x)) for h, x in secs))
+    return page(ar, body)
