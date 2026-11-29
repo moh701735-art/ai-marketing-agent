@@ -3,7 +3,7 @@
 """عامل رفع الحملات لبوابة الويب (مثبّت كـ ops/web-actions.py، خدمة systemd على السيرفر نفسه؛ مو مكشوف للإنترنت).
 يأخذ الإجراءات المؤكَّدة (web.actions.status='confirmed') ويرفعها عبر Broker بنفس عملية تيك توك المستعملة ببوتات تليجرام (tiktok.launch_spark) —
 نفس المصادقة (HMAC n8n-runtime داخل صورة Broker، ما يطلع المفتاح لأي حاوية ثانية) ونفس فحوصات Broker (قفل العراق، السقوف، idempotency).
-أمان إضافي: فحص ثاني للمعاملات قبل الإرسال (service/launch.py)، العميل لازم READY وميزة web_launch شغالة وقت التنفيذ، مفتاح idempotency ثابت
+أمان إضافي: فحص ثاني للمعاملات قبل الإرسال (service/launch.py)، العميل لازم READY وما يكون web_launch=false وقت التنفيذ، مفتاح idempotency ثابت
 لكل إجراء، وما في إعادة محاولة تلقائية أبداً (لو انقطع التنفيذ نخبرك تتأكد من تيك توك بدل ما نرفع مرتين). النتيجة صادقة: تمت ≠ تصرف."""
 import hashlib, json, os, re, secrets, subprocess, sys, threading, time
 
@@ -28,7 +28,7 @@ CLAIM_SQL = ("UPDATE web.actions a SET status = 'processing', updated_at = now()
              "RETURNING jsonb_build_object('action_id', a.action_id, 'kind', a.kind, 'tenant_id', a.tenant_id, 'ad_account', a.ad_account, 'currency', a.currency, 'usd', a.usd_total, 'idem', a.idem, 'params', a.params)::text;")
 FINISH_SQL = "UPDATE web.actions SET status = :'st', message = :'msg', result = :'res'::jsonb, updated_at = now() WHERE action_id = :'aid'::uuid AND status = 'processing';"
 CTX_SQL = ("SELECT (SELECT ctx FROM api.job_contexts_for_status(ARRAY['READY'], 200) j WHERE j.tenant_id = '{t}' LIMIT 1) || '|' || "
-           "coalesce((SELECT features->>'web_launch' FROM core.tenants WHERE tenant_id = '{t}'), '');")
+           "coalesce((SELECT CASE WHEN features->>'trial' = 'true' THEN 'false' ELSE features->>'web_launch' END FROM core.tenants WHERE tenant_id = '{t}'), '');")
 
 # مشغّل Broker: يشتغل داخل صورة Broker (المفتاح من ملف الأسرار المركّب للقراءة فقط، ما يطلع للمضيف).
 PY = r'''
@@ -173,7 +173,7 @@ def process_one(deps, out=print):
     except Exception as e: finish(deps, aid, "failed", "ما قدرت أجهّز سياق التنفيذ (%s). ما انرفع شي." % scrub(e, 100), {}); return True
     ctx, sep, flag = ctx_raw.rpartition("|")
     if not sep: ctx, flag = "", ""
-    if not ctx.strip() or flag != "true":
+    if not ctx.strip() or flag == "false":      # مفعّل تلقائياً للعميل READY؛ يوقفه فقط web_launch=false
         finish(deps, aid, "failed", "الحساب مو جاهز أو الرفع من الموقع انوقف وقت التنفيذ. ما انرفع شي.", {}); out("not ready %s" % aid[:8]); return True
     out("launching %s account=%s usd=%s" % (aid[:8], j["ad_account"], j["usd"]))
     try: resp = deps.broker({"ctx": ctx.strip(), "host": HOST, "acct": "" if snap else j["ad_account"], "params": j["params"], "idem": j["idem"], "platform": "snapchat" if snap else "meta" if meta else "tiktok", "op": "snapchat.launch_draft" if snap else "meta.launch_whatsapp" if meta else "tiktok.launch_spark"})
@@ -804,7 +804,7 @@ def process_chat(deps, out=print, spawn=_spawn):
 def scrub_ctx(deps, tid):
     """ctx من نوع job للعميل READY (نفس طريقة عامل الرفع). فارغ = ما نقدر ننفّذ."""
     raw = deps.psql(CTX_SQL.format(t=tid)); ctx, sep, flag = raw.rpartition("|")
-    if not sep or not ctx.strip() or flag != "true": raise RuntimeError("الحساب مو جاهز أو الرفع من الموقع انوقف")
+    if not sep or not ctx.strip() or flag == "false": raise RuntimeError("الحساب مو جاهز أو الرفع من الموقع انوقف")
     return ctx.strip()
 
 

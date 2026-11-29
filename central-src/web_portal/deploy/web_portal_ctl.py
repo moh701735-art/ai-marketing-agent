@@ -12,8 +12,8 @@
   install-snap [--client-id ID] : يفعّل زر «اربط سناب شات» (Client Secret مخفي بملف 600)؛ يطبع عنوان الرجوع اللي لازم تضيفه بتطبيق سناب
   install-meta [--app-id ID] : يفعّل زر «سجّل بفيسبوك» (App Secret مخفي بملف 600)؛ يطبع عنوان الرجوع والمتطلبات بتطبيق ميتا
   install-actions    : عامل رفع الحملات (خدمة systemd) للإجراءات المؤكّدة من الموقع. actions-status | actions-down
-  extend --email E [--days 30] [--plan standard] [--launch] : يحوّل حساب تجربة إلى مشترك (يلغي حد الـ3 أيام، يمدّد الاشتراك، ويفعّل الرفع لو --launch)
-  enable-web-launch --slug S [--off] : يفعّل/يطفّي ميزة الرفع من الموقع لعميل واحد (features.web_launch)
+  extend --email E [--days 30] [--plan standard] [--no-launch] : يحوّل حساب تجربة إلى مشترك (يلغي حد الـ3 أيام، يمدّد الاشتراك، ويفعّل الرفع تلقائياً إلا لو --no-launch)
+  enable-web-launch --slug S [--off] : الرفع من الموقع مفعّل تلقائياً لكل عميل READY؛ هذا الأمر يطفّيه (--off) أو يرجّعه لعميل واحد (features.web_launch)
   set-countries --slug S (--all | --list IQ,SA,...) : الدول المسموحة لعميل واحد (features.allowed_countries؛ --all = كل دول Broker الـ23)
   down               : يوقف ويحذف الحاوية ويشيل بلوك Caddy (البيانات تبقى؛ التراجع الكامل بـ81_web_portal_down.sql يدوياً)"""
 import argparse, getpass, hashlib, os, re, secrets, shutil, socket, subprocess, sys, time
@@ -450,9 +450,9 @@ def cmd_extend(a, out=print):
     sql = ("BEGIN;\nUPDATE web.users SET trial_ends_at = NULL WHERE tenant_id = :'tid'::uuid;\n"
            "SELECT api_admin.set_subscription(:'tid'::uuid, :'plan', 'active', now() + (:'days' || ' days')::interval, 3, '{}'::jsonb);\n"
            "UPDATE core.tenants SET features = (coalesce(features, '{}'::jsonb) - 'trial') || jsonb_build_object('web_chat', true, 'web_launch', :'launch'::boolean) WHERE tenant_id = :'tid'::uuid;\nCOMMIT;\n")
-    rc, o, e = psql(sql, {"tid": tid, "plan": a.plan, "days": str(a.days), "launch": "true" if a.launch else "false"}, check=False)
+    rc, o, e = psql(sql, {"tid": tid, "plan": a.plan, "days": str(a.days), "launch": "false" if getattr(a, "no_launch", False) else "true"}, check=False)
     if rc: raise Fail("FAIL (ما انكتب شي): " + " ".join((e or o).strip().splitlines()[:2])[:300])
-    out("✅ %s (%s) صار مشترك: %d يوم، الرفع من الموقع %s. التجربة انلغت." % (email, slug, a.days, "مفعّل" if a.launch else "مطفّى (فعّله بـ --launch أو enable-web-launch)"))
+    out("✅ %s (%s) صار مشترك: %d يوم، الرفع من الموقع %s. التجربة انلغت." % (email, slug, a.days, "مطفّى (--no-launch؛ فعّله بـ enable-web-launch)" if getattr(a, "no_launch", False) else "مفعّل"))
 
 
 GRAPH = "https://graph.facebook.com/v21.0"
@@ -684,7 +684,7 @@ def main(argv=None):
     sc = s.add_parser("set-countries"); sc.add_argument("--slug", required=True); sc.add_argument("--all", action="store_true"); sc.add_argument("--list")
     isn = s.add_parser("install-snap"); isn.add_argument("--client-id", default="")
     imt = s.add_parser("install-meta"); imt.add_argument("--app-id", default="")
-    ex = s.add_parser("extend"); ex.add_argument("--email", required=True); ex.add_argument("--days", type=int, default=30); ex.add_argument("--plan", default="standard"); ex.add_argument("--launch", action="store_true")
+    ex = s.add_parser("extend"); ex.add_argument("--email", required=True); ex.add_argument("--days", type=int, default=30); ex.add_argument("--plan", default="standard"); ex.add_argument("--launch", action="store_true"); ex.add_argument("--no-launch", dest="no_launch", action="store_true")
     s.add_parser("reviews"); ra = s.add_parser("review-approve"); ra.add_argument("--email", required=True); rh = s.add_parser("review-hide"); rh.add_argument("--email", required=True)
     ta = s.add_parser("testimonial-add"); ta.add_argument("--name", required=True); ta.add_argument("--text", required=True); ta.add_argument("--stars", type=int, default=None); ta.add_argument("--real", action="store_true")
     s.add_parser("testimonial-list"); th = s.add_parser("testimonial-hide"); th.add_argument("--id", required=True)

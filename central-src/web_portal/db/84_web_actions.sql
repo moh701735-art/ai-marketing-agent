@@ -43,14 +43,14 @@ BEGIN
   RETURN private.sign_ctx(jsonb_build_object('t', v_tid, 'r', 'system', 'e', extract(epoch FROM now())::bigint + 300, 'k', 'system'));
 END $$;
 
--- هل الرفع من الموقع مفعّل لعميل هذا المستخدم؟ (features.web_launch=true والعميل READY)
+-- هل الرفع من الموقع مفعّل لعميل هذا المستخدم؟ مفعّل تلقائياً لكل عميل READY (بدون موافقة إدارة)؛ يُطفّأ فقط بـ features.web_launch=false (enable-web-launch --off، وتجارب الموقع تبدأ false)
 CREATE OR REPLACE FUNCTION web.launch_enabled(p_user uuid) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, private, web AS $$
 DECLARE v_ctx text; v_facts jsonb;
 BEGIN
   v_ctx := web.user_ctx(p_user); IF v_ctx IS NULL THEN RETURN false; END IF;
   v_facts := api.readiness_facts(v_ctx);
-  RETURN coalesce(v_facts->>'status', '') = 'READY' AND coalesce(v_facts->'features'->>'web_launch', '') = 'true';
+  RETURN coalesce(v_facts->>'status', '') = 'READY' AND coalesce(v_facts->'features'->>'web_launch', '') <> 'false' AND coalesce(v_facts->'features'->>'trial', '') <> 'true';   -- حسابات التجربة ما ترفع أبداً
 END $$;
 
 CREATE OR REPLACE FUNCTION web.action_create(p_user uuid, p_account text, p_kind text, p_params jsonb, p_card jsonb, p_usd numeric, p_cur text, p_idem text, p_confirm_hash text) RETURNS jsonb

@@ -51,7 +51,7 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM web.users u WHERE u.user_id = p_user AND u.status = 'active' AND (u.trial_ends_at IS NULL OR u.trial_ends_at > now())) THEN RETURN false; END IF;
   v_ctx := web.user_ctx(p_user); IF v_ctx IS NULL THEN RETURN false; END IF;
   v_facts := api.readiness_facts(v_ctx);
-  RETURN (coalesce(v_facts->>'status', '') = 'READY' AND coalesce(v_facts->'features'->>'web_launch', '') = 'true') OR coalesce(v_facts->'features'->>'web_chat', '') = 'true';
+  RETURN (coalesce(v_facts->>'status', '') = 'READY' AND coalesce(v_facts->'features'->>'web_launch', '') <> 'false') OR coalesce(v_facts->'features'->>'web_chat', '') = 'true';
 END $$;
 
 CREATE OR REPLACE FUNCTION web.chat_send(p_user uuid, p_body text) RETURNS jsonb

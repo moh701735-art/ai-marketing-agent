@@ -51,7 +51,8 @@ class T(unittest.TestCase):
             d, _, _ = self.run1(claim=Deps().row(**ov)); self.assertEqual(d.jobs, [], ov); self.assertEqual(d.finished()[0][0], "failed")
 
     def test_04_not_ready_or_feature_off_or_no_ctx(self):
-        for ctx in ("ctx-abc|false", "ctx-abc|", "|true", ""):
+        d, _, _ = self.run1(ctx="ctx-abc|"); self.assertEqual(len(d.jobs), 1)      # بدون علم web_launch = مفعّل تلقائياً (قرار 29-11)
+        for ctx in ("ctx-abc|false", "|true", "|", ""):
             d, _, _ = self.run1(ctx=ctx); self.assertEqual(d.jobs, [], ctx); (st, msg, _), = d.finished(); self.assertEqual(st, "failed"); self.assertIn("ما انرفع شي", msg)
 
     def test_05_broker_failure_is_verbatim_and_flags_partial_creation(self):

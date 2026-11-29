@@ -29,7 +29,7 @@ class T84(B.WebDB):
         cls.ua = cls.sql("SELECT user_id FROM web.users WHERE email = 'acme@x.co'"); cls.ub = cls.sql("SELECT user_id FROM web.users WHERE email = 'beta@x.co'")
 
     def setUp(self):
-        self.sql("DELETE FROM web.actions"); self.sql("UPDATE core.tenants SET features = '{}'::jsonb")
+        self.sql("DELETE FROM web.actions"); self.sql("UPDATE core.tenants SET features = '{\"web_launch\": false}'::jsonb")      # الافتراضي بالإنتاج صار مفعّل لكل READY (هجرة 84 v35d)؛ الاختبارات القديمة تبدأ بمطفّى صراحة
 
     def enable(self, slug="acme", on=True): self.sql("UPDATE core.tenants SET features = features || '{\"web_launch\": %s}'::jsonb WHERE slug = '%s'" % ("true" if on else "false", slug))
 
@@ -49,6 +49,19 @@ class T84(B.WebDB):
         self.raises("SELECT web.action_create('%s'::uuid,'1111111','tiktok_launch','{}'::jsonb,'[]'::jsonb,25,'IQD','wa-%s','%s')" % (self.ua, "0" * 30, "1" * 64), "launch_disabled")
         self.enable(); self.assertEqual(self.sql("SELECT web.launch_enabled('%s'::uuid)" % self.ua, "web_rt"), "t"); self.assertTrue(self.create())
         self.enable(on=False); self.assertEqual(self.sql("SELECT web.launch_enabled('%s'::uuid)" % self.ua, "web_rt"), "f")
+
+    def test_10b_launch_on_by_default_for_ready_only_false_turns_it_off(self):
+        """قرار المالك (29-11): ما في موافقة إدارة؛ كل عميل READY يرفع من الموقع تلقائياً. يُطفّأ فقط بـ web_launch=false."""
+        lv = lambda: self.sql("SELECT web.launch_enabled('%s'::uuid)" % self.ua, "web_rt"); ce = lambda: self.sql("SELECT web.chat_enabled('%s'::uuid)" % self.ua, "web_rt")
+        self.sql("UPDATE core.tenants SET features = '{}'::jsonb"); self.assertEqual((lv(), ce()), ("t", "t"))
+        self.sql("UPDATE core.tenants SET features = '{\"tiktok\": true}'::jsonb"); self.assertEqual(lv(), "t")
+        self.enable(on=False); self.assertEqual((lv(), ce()), ("f", "f")); self.enable(on=True); self.assertEqual(lv(), "t")
+        self.sql("UPDATE core.tenants SET features = '{\"trial\": true}'::jsonb"); self.assertEqual(lv(), "f")                  # حساب تجربة ما يرفع أبداً حتى لو READY
+        self.sql("UPDATE core.tenants SET features = '{}'::jsonb, status = 'NEEDS_REVIEW' WHERE slug = 'acme'")
+        try: self.assertEqual(lv(), "f")                                                                  # مو READY = لا (حتى بدون العلم)
+        finally: self.sql("UPDATE core.tenants SET status = 'READY' WHERE slug = 'acme'")
+        self.sql("UPDATE core.tenants SET features = '{}'::jsonb"); self.assertTrue(self.create())          # يقدر يسوي مسودة
+        self.assertEqual(self.sql("SELECT web.launch_enabled('%s'::uuid)" % self.ub, "web_rt"), "t")         # عميل ثاني بدون علم = مفعّل أيضاً (لكن حساباته منفصلة)
 
     def test_11_not_ready_tenant_cannot_launch(self):
         self.enable(); self.sql("UPDATE core.tenants SET status = 'NEEDS_REVIEW' WHERE slug = 'acme'")
