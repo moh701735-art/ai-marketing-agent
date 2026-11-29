@@ -11,7 +11,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 NA = "N/A"
 NAME = "PROBE-LIVE-DELETE-ME"
 SENT = "PRB_BAD"
-OBJ_OK = ("ENGAGEMENT", "RF_ENGAGEMENT")
+OBJ_OK = ("ENGAGEMENT", "RF_ENGAGEMENT", "VIDEO_VIEWS", "WEB_CONVERSIONS")      # v7: + الأهداف الجديدة لقراءة قوائم قيم تيك توك (مشاهدات / تحويلات موقع) بدون صرف
 FIELDS = ("promotion_type", "optimization_goal", "billing_event", "bid_type", "promotion_target_type", "optimization_event", "schedule_type", "messaging_app_type", "promotion_website_type")
 AD_FIELDS = ("ad_format",)
 FAKE_AG = "1800000000000000001"      # مجموعة غير موجودة: حتى لو قبل تيك توك القيمة الغلط ما في مجموعة تُربط بها
@@ -244,6 +244,8 @@ def main():
     slug = os.environ.get("SA_SLUG", "mohm").strip(); acct = os.environ.get("SA_ACCT", "7593807340588253185").strip(); obj = os.environ.get("LB_OBJ", "ENGAGEMENT").strip(); cid = os.environ.get("LB_CID", "").strip() or None
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,48}", slug) or not re.fullmatch(r"[0-9]{6,25}", acct) or (cid and not re.fullmatch(r"[0-9]{6,25}", cid)): sys.exit("bad SA_SLUG / SA_ACCT / LB_CID")
     if obj not in OBJ_OK: sys.exit("LB_OBJ must be one of " + ", ".join(OBJ_OK))
+    global NAME
+    if obj not in ("ENGAGEMENT", "RF_ENGAGEMENT"): NAME = "PROBE-%s-DELETE-ME" % obj.replace("_", "-")      # حملة اختبار منفصلة لكل هدف (ما نعيد استعمال حملة ثانية بنفس الاسم)
     wad = load_wad(); env = wad.Env()
     tid = wad.psql(env, "select tenant_id from core.tenants where slug='%s'" % slug)
     ctxs = wad.psql(env, "select ctx from api.job_contexts_for_status(ARRAY['TESTING','NEEDS_REVIEW','READY'],100) where tenant_id='%s'" % tid[0]) if tid else []
