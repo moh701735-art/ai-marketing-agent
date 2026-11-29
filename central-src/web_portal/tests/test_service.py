@@ -495,6 +495,21 @@ class T(unittest.TestCase):
         wa = {**base, "objective": "whatsapp", "whatsapp": "07701234567", "mode": "smart"}; s, b, _ = self.cl.req("POST", "/launch/preview", wa); self.assertEqual(s, 200); self.assertIn("سمارت (هجين)", b); self.assertIs(list(self.st.actions.values())[-1]["params"]["smart"], True)
         s, b, _ = self.cl.req("POST", "/launch/preview", {**base, "mode": "smart"}); self.assertEqual(s, 200); self.assertNotIn("smart", list(self.st.actions.values())[-1]["params"])
 
+    def test_13b_repeated_oauth_callback_goes_to_status_page(self):
+        """رجوع ثاني من المنصة بعد ما الأول انحسب: يروح لصفحة الحالة (مو خطأ مضلّل). محاولة قديمة/منصة ثانية/غير موجودة: الخطأ الأصلي."""
+        import datetime
+        cfg2 = {**APPCFG, "meta_app_id": "1234567890123"}
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), app.make_handler(self.st, cookie_secure=True, cfg=cfg2)); threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            c = Client(srv.server_address[1]); self.login(c); st = sec.new_state(); iso = lambda m: (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=m)).isoformat()
+            cb = "/facebook/callback?code=AQABcdEFgh1234567890xyz&state=" + st
+            self.st.last = {"platform": "meta", "status": "failed", "message": "x", "result": None, "created_at": iso(1)}
+            s, _, h = c.req("GET", cb); self.assertEqual((s, h.get("location")), (302, "/link"))
+            self.st.last = {"platform": "meta", "status": "failed", "message": "x", "result": None, "created_at": iso(30)}; self.assertEqual(c.req("GET", cb)[0], 400)        # قديمة
+            self.st.last = {"platform": "tiktok", "status": "done", "message": "x", "result": None, "created_at": iso(1)}; self.assertEqual(c.req("GET", cb)[0], 400)        # منصة ثانية
+            self.st.last = None; self.assertEqual(c.req("GET", cb)[0], 400)
+        finally: srv.shutdown()
+
     def test_13_snapchat_and_facebook_login_buttons_and_oauth_roundtrip(self):
         cfg2 = {**APPCFG, "snap_client_id": "11111111-aaaa-bbbb-cccc-222222222222", "meta_app_id": "1234567890123"}
         srv = ThreadingHTTPServer(("127.0.0.1", 0), app.make_handler(self.st, cookie_secure=True, cfg=cfg2)); threading.Thread(target=srv.serve_forever, daemon=True).start()

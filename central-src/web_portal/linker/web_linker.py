@@ -370,7 +370,8 @@ def process_meta(deps, cfg, rid, tid, code, slug, cur, out, done, ex, lst):
             if sk_cur: why.append("%d حساب عملته غير %s" % (sk_cur, cur or "المطلوبة"))
             if sk_inactive: why.append("%d حساب غير نشط (غالباً الدفع/الفاتورة بميتا)" % sk_inactive)
             if sk_unsup: why.append("%d حساب بعملة غير مدعومة" % sk_unsup)
-            raise Stop("ما انربط ولا حساب (%s)." % "، ".join(why or ["لا حسابات صالحة"]))
+            hint = (" عملة حسابك بالموقع (%s) لازم تطابق عملة الحساب الإعلاني؛ للحسابات بعملة ثانية تواصل مع الدعم." % cur if sk_cur and cur else "") + (" الحساب غير النشط يحتاج تحديث طريقة الدفع بإدارة الأعمال بميتا." if sk_inactive else "") + (" سجّل بحساب فيسبوك ثاني أو اطلب من الدعم نقل الحساب." if sk_taken else "")
+            raise Stop("ما انربط ولا حساب (%s).%s" % ("، ".join(why or ["لا حسابات صالحة"]), hint))
         deps.save_meta(slug, tid, tok, uid, chosen, pages)
         import datetime
         until = datetime.datetime.fromtimestamp(exp, datetime.timezone.utc).strftime("%Y-%m-%d") if exp else ""

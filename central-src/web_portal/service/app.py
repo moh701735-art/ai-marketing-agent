@@ -133,8 +133,19 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 msg = str(e)
                 log("link_begin_error %s" % ("state" if "state_invalid" in msg else "busy" if "request_in_progress" in msg else type(e).__name__))
                 if "request_in_progress" in msg: return self.send(302, "", location="/link")
+                if "state_invalid" in msg and self.recent_link(uid, plat): return self.send(302, "", location="/link")      # رجوع ثاني من المنصة لنفس المحاولة (إعادة تحميل/الرجوع): نوديه لصفحة الحالة الفعلية بدل خطأ مضلّل
                 return self.send(400, pages.message_page("ما اكتمل الربط", "انتهت صلاحية المحاولة أو انستعملت. ارجع وابدأ الربط من جديد."))
             return self.send(302, "", location="/link")
+
+        def recent_link(self, uid, plat, minutes=15):
+            """True لو آخر طلب ربط لنفس المنصة انعمل قبل أقل من 15 دقيقة (يعني العودة الثانية من المنصة بعد ما الأولى انحسبت)."""
+            import datetime
+            try:
+                last = store.link_status(uid)
+                if not isinstance(last, dict) or last.get("platform") != plat: return False
+                t = datetime.datetime.fromisoformat(str(last.get("created_at")).replace("Z", "+00:00"))
+                return 0 <= (datetime.datetime.now(datetime.timezone.utc) - t).total_seconds() < minutes * 60
+            except Exception: return False
 
         def link_buttons(self):
             """أزرار الربط للوحة: المسار لو المنصة مفعّلة بالإعدادات، وإلا None (اللوحة تكتب «قريباً»)."""
