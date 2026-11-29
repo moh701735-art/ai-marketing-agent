@@ -30,6 +30,41 @@ class T(unittest.TestCase):
         ctl.psql = ps; ctl.cmd_users(self.A(), self.p); self.assertIn("07701234567 | a@b.co", self.out[-2]); self.assertTrue(calls[0].startswith("SELECT")); self.assertNotIn("UPDATE", calls[0]); self.assertIn("الهاتف", self.out[-3])
         self.assertIn('"users": cmd_users', open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read())
 
+    def test_92_make_admin_command_validates_and_toggles(self):
+        a = self.A(); a.email = "Owner@Acme.com"; a.off = False; calls = []
+        def ps(sql, v=None, check=True): calls.append((sql, dict(v or {}))); return 0, "owner@acme.com\n", ""
+        ctl.psql = ps; ctl.cmd_make_admin(a, self.p); self.assertEqual(calls[-1][1], {"on": "true", "em": "owner@acme.com"}); self.assertIn("/admin", self.out[-1]); self.assertIn("UPDATE web.users SET is_admin", calls[-1][0])
+        a.off = True; ctl.cmd_make_admin(a, self.p); self.assertEqual(calls[-1][1]["on"], "false"); self.assertIn("انسحبت", self.out[-1])
+        for bad in ("nope", "a'b@x.co", ""):
+            a.email = bad
+            with self.assertRaises(ctl.Fail): ctl.cmd_make_admin(a, self.p)
+        a.email = "x@y.co"; ctl.psql = lambda sql, v=None, check=True: (0, "", "")
+        with self.assertRaises(ctl.Fail): ctl.cmd_make_admin(a, self.p)                                                                  # مستخدم غير موجود: فشل صريح
+        self.assertIn('"make-admin": cmd_make_admin', open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read())
+
+    def test_93_self_check_reports_each_item_and_fails_loudly(self):
+        outp = []; a2 = self.A()
+        def run(cmd, input=None, check=True, timeout=300):
+            j = " ".join(cmd)
+            if cmd[:2] == ["docker", "inspect"]: return 0, "running\n", ""
+            if cmd[:3] == ["docker", "exec", ctl.NAME] and "healthz" in j: return 0, "", ""
+            if cmd[:3] == ["docker", "exec", ctl.NAME]: return 0, "/login 200\n/signup 200\n/privacy 200\n/terms 200\n/data-deletion 200\n/campaigns 302\n/admin 302\n", ""
+            if cmd[0] == "systemctl": return 0, self.units.get(cmd[2], "active") + "\n", ""
+            if cmd[0] == "bash": return 0, "/x/snapflow.py:3 /x/service.py:1 ", ""
+            return 0, "", ""
+        def ps(sql, v=None, check=True):
+            if "string_agg(p.proname" in sql: return 0, ",".join(f.split(".")[1] for f in ctl.SELF_CHECK_FUNCS if f.split(".")[1] not in self.missing) + "\n", ""
+            if "to_regclass" in sql: return 0, "t\n", ""
+            return 0, self.late + "\n", ""
+        old = ctl.run, ctl.psql; ctl.run, ctl.psql = run, ps
+        try:
+            self.units = {}; self.missing = set(); self.late = "0"; ctl.cmd_self_check(a2, outp.append); self.assertTrue(all(l.startswith("✅") for l in outp[:-2]), outp); self.assertIn("النتيجة", outp[-1]); self.assertNotIn("❌", "\n".join(outp))
+            outp.clear(); self.units = {"web-actions": "inactive"}; self.missing = {"my_campaigns"}; self.late = "3"
+            with self.assertRaises(ctl.Fail): ctl.cmd_self_check(a2, outp.append)
+            txt = "\n".join(outp); self.assertIn("❌ خدمة web-actions", txt); self.assertIn("my_campaigns", txt); self.assertIn("متأخرة: 3", txt); self.assertIn("فشل", outp[-1])
+        finally: ctl.run, ctl.psql = old
+        self.assertIn('"self-check": cmd_self_check', open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read())
+
     def test_90_review_moderation_commands(self):
         a = self.A(); a.email = "Client@Acme.com"; calls = []
         def ps(sql, v=None, check=True): calls.append((sql, dict(v or {}))); return 0, ("client@acme.com\n" if "UPDATE web.reviews" in sql else "pending | 5★ | client@acme.com | علي | ممتاز\n"), ""

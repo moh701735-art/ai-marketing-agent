@@ -756,7 +756,7 @@ class TSN(unittest.TestCase):
 
     def test_05_allowed_ops_are_pinned_to_snapchat(self):
         for op in ("snapchat.launch_draft", "snapchat.t_regions", "snapchat.t_interests", "snapchat.media_list"): self.assertEqual(wa.ALLOWED_OPS[op], "snapchat")
-        self.assertFalse([o for o in wa.ALLOWED_OPS if o.startswith("snapchat.") and o not in ("snapchat.launch_draft", "snapchat.t_regions", "snapchat.t_interests", "snapchat.media_list")])       # ما في أي عملية سناب ثانية (لا تفعيل)
+        self.assertFalse([o for o in wa.ALLOWED_OPS if o.startswith("snapchat.") and o not in ("snapchat.launch_draft", "snapchat.t_regions", "snapchat.t_interests", "snapchat.media_list", "snapchat.set_status", "snapchat.stats")])       # قراءة/إيقاف/تفعيل عبر set_status فقط (يتحقق منه Broker)
         d = Deps()
         with self.assertRaises(RuntimeError): wa.Deps.broker(wa.Deps(), {"op": "snapchat.launch_draft", "platform": "tiktok"})
 
@@ -940,6 +940,102 @@ class TGD(unittest.TestCase):
         self.assertFalse(wa.process_guard(D2(), lambda m: None, now=lambda: 1100.0)); self.assertEqual(calls, [])                                    # ضمن 5 دقايق: ما يشتغل
         self.assertIn("a.kind = 'meta_launch' AND a.status = 'done'", wa.GUARD_SEED_SQL); self.assertIn("ON CONFLICT DO NOTHING", wa.GUARD_SEED_SQL); self.assertNotIn("DELETE", wa.GUARD_UPD_SQL.upper())
         self.assertEqual(wa.ALLOWED_OPS["meta.set_status"], "meta"); self.assertEqual(wa.ALLOWED_OPS["meta.read_insights"], "meta")
+
+
+class TST(unittest.TestCase):
+    """v38: أوامر إيقاف/تشغيل حملة من «حملاتي» + حارس سناب."""
+    TT = "7000000000001"; META = "120249173007810534"; SNAP = "6a7427d7-65a2-4afa-b756-aae4224b3111"; CAMP = "11111111-aaaa-bbbb-cccc-222222222222"; T = "c0000000-0000-0000-0000-000000000009"
+
+    def job(self, plat, st, acct=None, cid=None, **ov):
+        acct = acct or {"tiktok": "7593807340588253185", "meta": "act_1419858500253406", "snapchat": self.SNAP}[plat]; cid = cid or {"tiktok": self.TT, "meta": self.META, "snapchat": self.CAMP}[plat]
+        d = {"action_id": AID, "kind": "campaign_status", "tenant_id": self.T, "ad_account": acct, "currency": "USD", "usd": 0, "idem": "wa-" + "cd" * 15, "params": {"platform": plat, "campaign_id": cid, "status": st, "name": "عبايه <b>"}}; d.update(ov); return d
+
+    def run_status(self, job, resp=None, ctx="ctx-1|", get=None):
+        sqls, jobs = [], []
+        class D:
+            def psql(s, sql, v=None):
+                sqls.append((sql, dict(v or {})))
+                if sql.startswith("UPDATE web.actions a SET status = 'processing'"): return json.dumps(job)
+                if sql.startswith("SELECT (SELECT ctx"): return ctx
+                return ""
+            def broker(s, j):
+                jobs.append(j)
+                if isinstance(resp, Exception): raise resp
+                if j["op"] == "meta.get_object": return {"ok": True, "data": {"effective_status": get or "PAUSED"}}
+                if j["op"] == "tiktok.read_campaigns": return {"ok": True, "data": {"data": {"list": [{"campaign_id": self.TT, "campaign_name": "x", "operation_status": get or "DISABLE", "secondary_status": ""}], "page_info": {"total_page": 1}}}}
+                if j["op"] == "tiktok.read_report": return {"ok": True, "data": {"data": {"list": []}}}
+                return resp if isinstance(resp, dict) else {"ok": True, "data": {"status": "PAUSED", "verified": True}}
+        wa.SWEEP_SQL; r = wa.process_one(D(), lambda m: None); fin = [(v["st"], v["msg"], json.loads(v["res"])) for q, v in sqls if q.startswith("UPDATE web.actions SET status = :'st'")]
+        return r, sqls, jobs, fin
+
+    def test_01_pause_each_platform_uses_exact_op_and_syncs_guard(self):
+        r, sq, jobs, fin = self.run_status(self.job("tiktok", "PAUSED")); self.assertTrue(r)
+        (op,) = [j for j in jobs if j["op"] == "tiktok.set_campaign_status"]; self.assertEqual((op["platform"], op["acct"], op["params"]), ("tiktok", "7593807340588253185", {"campaign_ids": [self.TT], "operation_status": "DISABLE"}))
+        self.assertEqual(fin[0][0], "done"); self.assertIn("متوقفة", fin[0][1]); self.assertIn("عبايه <b>", fin[0][1])
+        r, sq, jobs, fin = self.run_status(self.job("meta", "PAUSED")); (op,) = [j for j in jobs if j["op"] == "meta.set_status"]; self.assertEqual((op["params"], op["platform"]), ({"oid": self.META, "status": "PAUSED"}, "meta"))
+        (g,) = [v for q, v in sq if q == wa.GUARD_SYNC_SQL]; self.assertEqual((g["stopped"], g["p"], g["c"], g["t"]), ("true", "meta", self.META, self.T)); self.assertEqual(fin[0][0], "done")
+        r, sq, jobs, fin = self.run_status(self.job("snapchat", "PAUSED")); (op,) = [j for j in jobs if j["op"] == "snapchat.set_status"]
+        self.assertEqual((op["platform"], op["acct"], op["params"]), ("snapchat", "", {"account_id": self.SNAP, "campaign_id": self.CAMP, "status": "PAUSED"})); self.assertEqual(fin[0][0], "done")
+
+    def test_02_resume_enables_rewatches_and_unstops_guard(self):
+        r, sq, jobs, fin = self.run_status(self.job("tiktok", "ACTIVE"), get="ENABLE"); (op,) = [j for j in jobs if j["op"] == "tiktok.set_campaign_status"]; self.assertEqual(op["params"]["operation_status"], "ENABLE")
+        self.assertTrue([1 for q, v in sq if q == wa.WATCH_SQL and v["ext"] == self.TT]); self.assertIn("شغّالة", fin[0][1]); self.assertIn("تصرف", fin[0][1])
+        r, sq, jobs, fin = self.run_status(self.job("meta", "ACTIVE"), get="ACTIVE"); (g,) = [v for q, v in sq if q == wa.GUARD_SYNC_SQL]; self.assertEqual((g["stopped"], g["why"]), ("false", "")); self.assertIn("ACTIVE", fin[0][1])
+        r, sq, jobs, fin = self.run_status(self.job("snapchat", "ACTIVE"), resp={"ok": True, "data": {"status": "ACTIVE", "verified": True}}); self.assertEqual(fin[0][0], "done"); self.assertFalse([1 for q, v in sq if q == wa.WATCH_SQL])
+
+    def test_03_failures_are_loud_never_fake_success(self):
+        r, sq, jobs, fin = self.run_status(self.job("meta", "PAUSED"), resp={"ok": False, "error": {"message": "(#200) Permission denied"}}); self.assertEqual(fin[0][0], "failed"); self.assertIn("Permission denied", fin[0][1]); self.assertFalse([1 for q, v in sq if q == wa.GUARD_SYNC_SQL])
+        r, sq, jobs, fin = self.run_status(self.job("snapchat", "ACTIVE"), resp={"ok": False, "error": {"message": "E2001 bad status"}}); self.assertEqual(fin[0][0], "failed"); self.assertIn("E2001", fin[0][1])
+        r, sq, jobs, fin = self.run_status(self.job("tiktok", "PAUSED"), resp=subprocess.TimeoutExpired("x", 1)); self.assertEqual(fin[0][0], "failed"); self.assertIn("تأكد من حالة الحملة", fin[0][1])
+        r, sq, jobs, fin = self.run_status(self.job("meta", "PAUSED"), ctx="|"); self.assertEqual((fin[0][0], jobs), ("failed", []))                                  # مو جاهز: ما ننده Broker
+        r, sq, jobs, fin = self.run_status(self.job("meta", "ACTIVE"), ctx="ctx-1|false"); self.assertEqual((fin[0][0], jobs), ("failed", []))                   # التشغيل مغلق web_launch=false
+        r, sq, jobs, fin = self.run_status(self.job("meta", "PAUSED"), ctx="ctx-1|false"); self.assertEqual(fin[0][0], "done")                                      # الإيقاف يمر دائماً
+
+    def test_04_tampered_rows_are_rejected_before_any_call(self):
+        for bad in (self.job("meta", "ACTIVE", cid="12;drop"), self.job("snapchat", "PAUSED", cid="123456"), self.job("tiktok", "DELETE"), self.job("meta", "PAUSED", params={"platform": "whatsapp", "campaign_id": self.META, "status": "PAUSED"}), self.job("meta", "PAUSED", acct="1419858500253406"),
+                    self.job("tiktok", "PAUSED", idem="bad"), self.job("meta", "PAUSED", tenant_id="x")):
+            r, sq, jobs, fin = self.run_status(bad); self.assertEqual((jobs, fin[0][0]), ([], "failed"), bad)
+
+    def snap_guard(self, stats, obj="traffic", read_err=None, set_err=None, cur="USD", level=0):
+        sqls, jobs = [], []
+        lst = json.dumps({"plat": "snapchat", "tenant_id": self.T, "acct": self.SNAP, "cid": self.CAMP, "name": "فستان", "obj": obj, "cur": cur, "level": level, "stop_fails": 0, "read_fails": 0, "read_notified": False})
+        class D:
+            def psql(s, sql, v=None):
+                sqls.append((sql, dict(v or {})))
+                if sql == wa.GUARD_LIST_SQL: return lst
+                if sql.startswith("SELECT (SELECT ctx"): return "ctx-1|"
+                return ""
+            def broker(s, j):
+                jobs.append(j)
+                if j["op"] == "snapchat.stats":
+                    if read_err: raise read_err
+                    return {"ok": True, "data": stats}
+                if j["op"] == "snapchat.set_status": return {"ok": False, "error": {"message": set_err}} if set_err else {"ok": True, "data": {"status": "PAUSED", "verified": True}}
+                raise AssertionError(j["op"])
+        wa.process_guard.last = 0.0; busy = wa.process_guard(D(), lambda m: None); return busy, sqls, jobs
+
+    def stats(self, spend_micro, swipes=0, views=0): return {"request_status": "SUCCESS", "total_stats": [{"sub_request_status": "SUCCESS", "total_stat": {"id": self.CAMP, "type": "CAMPAIGN", "granularity": "TOTAL", "stats": {"impressions": 100, "swipes": swipes, "spend": spend_micro, "video_views": views}}}]}
+
+    def test_05_snap_guard_stops_zero_swipes_and_tells_user(self):
+        busy, sq, jobs = self.snap_guard(self.stats(700_000)); self.assertTrue(busy)
+        self.assertEqual([j["op"] for j in jobs], ["snapchat.stats", "snapchat.set_status"]); self.assertEqual(jobs[0]["params"]["oid"], self.CAMP); self.assertEqual(jobs[0]["acct"], "")
+        self.assertEqual(jobs[1]["params"], {"account_id": self.SNAP, "campaign_id": self.CAMP, "status": "PAUSED"}); (m,) = [v for q, v in sq if q == wa.GUARD_MSG_SQL]
+        self.assertIn("سناب شات", m["body"]); self.assertIn("توقفت حملتك", m["body"]); self.assertIn("فستان", m["body"]); self.assertIn("سحبات", m["body"]); (u,) = [v for q, v in sq if q == wa.GUARD_UPD_SQL]; self.assertEqual((u["stopped"], u["p"]), ("true", "snapchat"))
+        busy, sq, jobs = self.snap_guard(self.stats(700_000, swipes=4)); self.assertEqual([j["op"] for j in jobs], ["snapchat.stats"])                                  # عنده نتائج: لا إيقاف
+        busy, sq, jobs = self.snap_guard(self.stats(400_000)); self.assertEqual([j["op"] for j in jobs], ["snapchat.stats"])                                          # تحت 0.50$
+        busy, sq, jobs = self.snap_guard(self.stats(900_000_000), cur="IQD"); self.assertEqual([j["op"] for j in jobs], ["snapchat.stats", "snapchat.set_status"])    # 900 دينار ≈ 0.58$ بلا نتائج
+        busy, sq, jobs = self.snap_guard(self.stats(600_000, views=0), obj="engagement"); (m,) = [v for q, v in sq if q == wa.GUARD_MSG_SQL]; self.assertIn("مشاهدات فيديو", m["body"])
+
+    def test_06_snap_guard_failures_and_empty_stats(self):
+        busy, sq, jobs = self.snap_guard(self.stats(700_000), set_err="E1 denied"); (m,) = [v for q, v in sq if q == wa.GUARD_MSG_SQL]; self.assertIn("ما كدرت أطفيها", m["body"]); self.assertIn("E1 denied", m["body"]); self.assertIn("حملاتي", m["body"])
+        busy, sq, jobs = self.snap_guard({"request_status": "SUCCESS", "total_stats": []}); self.assertFalse([1 for q, v in sq if q == wa.GUARD_MSG_SQL]); self.assertEqual([j["op"] for j in jobs], ["snapchat.stats"])      # ما في صرف بعد (مسودة)
+        busy, sq, jobs = self.snap_guard({}, read_err=RuntimeError("snap 401")); self.assertEqual([v["rf"] for q, v in sq if q == wa.GUARD_UPD_SQL], ["1"])
+        self.assertEqual(wa.snap_row(self.stats(2_500_000, swipes=3, views=7)), {"spend": 2.5, "swipes": 3.0, "video_views": 7.0}); self.assertIsNone(wa.snap_row(None)); self.assertIsNone(wa.snap_row({"total_stats": [{"total_stat": {"stats": {}}}]}))
+        ts = {"timeseries_stats": [{"timeseries_stat": {"timeseries": [{"stats": {"spend": 1_000_000, "swipes": 2}}, {"stats": {"spend": 500_000, "swipes": 1}}]}}]}; self.assertEqual(wa.snap_row(ts)["spend"], 1.5); self.assertEqual(wa.snap_row(ts)["swipes"], 3.0)
+
+    def test_07_seed_covers_snap_and_meta_only_and_cap_per_cycle(self):
+        self.assertIn("a.kind = 'snap_launch'", wa.GUARD_SEED_SQL); self.assertIn("'snapchat'", wa.GUARD_SEED_SQL); self.assertIn("platform IN ('meta','snapchat')", wa.GUARD_LIST_SQL); self.assertEqual(wa.ALLOWED_OPS["snapchat.set_status"], "snapchat"); self.assertEqual(wa.ALLOWED_OPS["tiktok.set_campaign_status"], "tiktok")
+        self.assertLessEqual(wa.SNAP_PER_CYCLE, 60)
 
 
 if __name__ == "__main__": unittest.main()

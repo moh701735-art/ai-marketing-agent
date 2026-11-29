@@ -234,6 +234,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path in ("/link", "/link/tiktok", "/tiktok/callback", "/link/snapchat", "/snap/callback", "/link/facebook", "/facebook/callback"):
                 return self.link_routes(path)
             if path.startswith("/account/") or path.startswith("/action/"): return self.web_pages(path)
+            if path == "/campaigns": return self.campaigns_view()
+            if path == "/admin": return self.admin_view()
             if path == "/":
                 who = self.session()
                 if not who: return self.send(302, "", location="/login")
@@ -269,6 +271,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/link/facebook-share/cancel": return self.share_cancel_post()
             if path == "/launch/preview": return self.launch_preview(f)
             if path == "/launch/confirm": return self.launch_confirm(f)
+            if path == "/campaign/status": return self.campaign_status(f)
             if path.startswith("/invite/"): return self.invite(path[len("/invite/"):], f)
             return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
 
@@ -511,7 +514,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 except Exception as e:
                     log("action_get_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
                 if not a: return self.send(404, pages.message_page("غير موجود", "ما لقيت هذي الرفعة."))
-                return self.send(200, pages.action_page(a))
+                csrf, ck = self.csrf_cookie(); return self.send(200, pages.action_page(a, csrf), cookies=ck)
             return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
 
         def launch_preview(self, f):
@@ -552,6 +555,37 @@ def make_handler(store, cookie_secure=True, cfg=None):
             except Exception as e: return self.act_error(e)
             csrf, ck = self.csrf_cookie()
             return self.send(200, pages.preview_page(csrf, acct, plan, r["action_id"], token), cookies=ck)
+
+        def admin_view(self):
+            who = self.session()
+            if not who: return self.send(302, "", location="/login")
+            try: ov = store.admin_overview(who["user_id"])
+            except Exception as e: log("admin_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
+            if not ov: return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))      # غير المدير: نفس رد الصفحة غير الموجودة
+            return self.send(200, pages.admin_page(ov))
+
+        def campaigns_view(self):
+            who = self.session()
+            if not who: return self.send(302, "", location="/login")
+            try: items = store.my_campaigns(who["user_id"]); note = ""
+            except Exception as e: log("my_campaigns_error %s" % type(e).__name__); items, note = [], "تعذّر جلب حملاتك حالياً. حاول بعد قليل."
+            csrf, ck = self.csrf_cookie(); pages.CTX.who = who; pages.CTX.csrf = csrf
+            return self.send(200, pages.campaigns_page(csrf, who, items, note), cookies=ck)
+
+        def campaign_status(self, f):
+            """إيقاف (فوري) أو تشغيل (بتأكيد) لحملة رفعها المستخدم من الموقع. الحملة تُحدَّد برقم الرفعة (src) وتؤخذ بياناتها من قاعدة البيانات، مو من النموذج."""
+            who = self.session()
+            if not who: return self.send(302, "", location="/login")
+            src, to = str(f.get("src", "")), str(f.get("to", ""))
+            if not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", src) or to not in ("pause", "resume"):
+                return self.send(400, pages.message_page("ما تم", "طلب غير صالح."))
+            token = secrets.token_hex(16); idem = "wa-" + secrets.token_hex(15)
+            try: r = store.campaign_status_create(who["user_id"], src, "PAUSED" if to == "pause" else "ACTIVE", idem, sec.token_hash(token))
+            except Exception as e: return self.act_error(e)
+            log("campaign_status_%s %s" % (to, str(r.get("action_id"))[:8]))
+            if to == "pause": return self.send(302, "", location="/action/" + str(r["action_id"]))
+            csrf, ck = self.csrf_cookie()
+            return self.send(200, pages.status_confirm_page(csrf, r.get("name"), r.get("platform"), r["action_id"], token), cookies=ck)
 
         def launch_confirm(self, f):
             who = self.session()

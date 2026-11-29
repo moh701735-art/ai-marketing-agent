@@ -634,14 +634,56 @@ class T84(B.WebDB):
             self.run_sql(wa.GUARD_SEED_SQL); self.run_sql(wa.GUARD_SEED_SQL)                                                     # idempotent
             self.assertEqual(self.sql("SELECT count(*) FROM web.camp_guard"), "1"); self.assertEqual(self.sql("SELECT platform || '|' || campaign_id || '|' || objective || '|' || currency || '|' || name FROM web.camp_guard"), "meta|%s|traffic|USD|عبايه" % cid)   # فقط فيسبوك الناجح
             row = json.loads(self.run_sql(wa.GUARD_LIST_SQL)); self.assertEqual((row["tenant_id"], row["acct"], row["cid"], row["obj"], row["cur"], row["level"]), (B.TA, "act_1143673748321865", cid, "traffic", "USD", 0))
-            self.run_sql(wa.GUARD_UPD_SQL, {"lvl": "2", "stopped": "false", "why": "", "sf": "1", "rf": "0", "rn": "false", "sp": "0.45", "rs": "3", "t": B.TA, "c": cid}); self.assertEqual(self.sql("SELECT last_level || '|' || stop_fails || '|' || last_spend_usd || '|' || last_results FROM web.camp_guard"), "2|1|0.45|3.00")
-            self.run_sql(wa.GUARD_UPD_SQL, {"lvl": "2", "stopped": "true", "why": "صرف", "sf": "0", "rf": "0", "rn": "false", "sp": "0.6", "rs": "0", "t": B.TA, "c": cid}); self.assertEqual(self.run_sql(wa.GUARD_LIST_SQL), "")      # المتوقفة ما تنسحب
+            self.run_sql(wa.GUARD_UPD_SQL, {"lvl": "2", "stopped": "false", "why": "", "sf": "1", "rf": "0", "rn": "false", "sp": "0.45", "rs": "3", "t": B.TA, "c": cid, "p": "meta"}); self.assertEqual(self.sql("SELECT last_level || '|' || stop_fails || '|' || last_spend_usd || '|' || last_results FROM web.camp_guard"), "2|1|0.45|3.00")
+            self.run_sql(wa.GUARD_UPD_SQL, {"lvl": "2", "stopped": "true", "why": "صرف", "sf": "0", "rf": "0", "rn": "false", "sp": "0.6", "rs": "0", "t": B.TA, "c": cid, "p": "meta"}); self.assertEqual(self.run_sql(wa.GUARD_LIST_SQL), "")      # المتوقفة ما تنسحب
             self.run_sql(wa.GUARD_MSG_SQL, {"t": B.TA, "body": "⏸ توقفت", "payload": json.dumps({"kind": "stop", "campaigns": [cid]})}); self.assertEqual(self.sql("SELECT count(*) FROM web.chat_messages WHERE role = 'assistant' AND body = '⏸ توقفت' AND user_id = '%s'" % self.ua), "1")
             self.assertEqual(self.sql("SELECT count(*) FROM web.chat_messages WHERE body = '⏸ توقفت' AND tenant_id = '%s'" % B.TB), "0")                         # ما يوصل لعميل ثاني
             self.raises("INSERT INTO web.camp_guard (tenant_id, platform, ad_account, campaign_id, currency) VALUES ('%s','tiktok','x','12345','USD')" % B.TA, "violates check constraint", None)
             self.raises("INSERT INTO web.camp_guard (tenant_id, platform, ad_account, campaign_id, currency) VALUES ('%s','meta','x','bad id','USD')" % B.TA, "violates check constraint", None)
             r = self.psql("SELECT * FROM web.camp_guard", "web_rt"); self.assertNotEqual(r.returncode, 0)                                                   # الموقع ما يقرأ الجدول
         finally: self.sql("DELETE FROM web.camp_guard; DELETE FROM web.actions; DELETE FROM web.chat_messages")
+
+    def test_46_campaign_status_and_my_campaigns_real_sql(self):
+        self.sql("DELETE FROM web.camp_guard; DELETE FROM web.actions"); self.enable(); h = lambda x: __import__("hashlib").sha256(x.encode()).hexdigest(); n[0] += 1; base = 0xe0000 + n[0] * 16
+        ins = lambda user, ten, kind, acct, cur, res, idem, st="done", prm='{"name":"عبايه"}': self.sql("INSERT INTO web.actions (user_id, tenant_id, kind, ad_account, currency, params, card, usd_total, idem, confirm_hash, status, result, expires_at) VALUES ('%s','%s','%s','%s','%s','%s','[]',10,'wa-%030x','%s','%s','%s', now()) RETURNING action_id" % (user, ten, kind, acct, cur, prm, idem, h("t"), st, res))
+        tt = ins(self.ua, B.TA, "tiktok_launch", "1111111", "IQD", '{"campaign_id":"7000000000001"}', base + 1)
+        mt = ins(self.ua, B.TA, "meta_launch", "act_1143673748321865", "USD", '{"campaign_id":"120249173007810534"}', base + 2)
+        sn = ins(self.ua, B.TA, "snap_launch", "6a7427d7-65a2-4afa-b756-aae4224b3111", "USD", '{"campaign_id":"11111111-aaaa-4bbb-8ccc-222222222222"}', base + 3)
+        bad = ins(self.ua, B.TA, "meta_launch", "act_1143673748321865", "USD", '{"campaign_id":"120249173007810999"}', base + 4, "failed")
+        other = ins(self.ub, B.TB, "tiktok_launch", "2222222", "IQD", '{"campaign_id":"7000000000099"}', base + 5)
+        mk = lambda src, st, i, user=None: self.sql("SELECT web.campaign_status_create('%s'::uuid,'%s'::uuid,'%s','wa-%030x','%s')" % (user or self.ua, src, st, base + 8 + i, h("t%d" % i)), "web_rt")
+        r = json.loads(mk(tt, "PAUSED", 1)); self.assertEqual((r["status"], r["platform"], r["name"]), ("confirmed", "tiktok", "عبايه"))                         # الإيقاف ينفّذ فوراً
+        row = json.loads(self.sql("SELECT jsonb_build_object('k', kind, 'a', ad_account, 'u', usd_total, 'p', params, 's', status)::text FROM web.actions WHERE action_id = '%s'" % r["action_id"]))
+        self.assertEqual((row["k"], row["a"], row["u"], row["s"]), ("campaign_status", "1111111", 0, "confirmed")); self.assertEqual((row["p"]["campaign_id"], row["p"]["status"], row["p"]["platform"]), ("7000000000001", "PAUSED", "tiktok"))
+        r2 = json.loads(mk(mt, "ACTIVE", 2)); self.assertEqual(r2["status"], "draft")                                                                          # التشغيل مسودة تحتاج تأكيد
+        ok = self.sql("SELECT web.action_confirm('%s'::uuid,'%s'::uuid,'%s')" % (self.ua, r2["action_id"], h("t2")), "web_rt"); self.assertIn("confirmed", ok)
+        self.assertTrue(json.loads(mk(sn, "ACTIVE", 3))["action_id"])
+        for src, st, user, why in ((bad, "PAUSED", None, "failed launch"), (other, "PAUSED", None, "other tenant"), (tt, "DELETED", None, "bad status"), (tt, "PAUSED", self.ub, "other user"), ("00000000-0000-0000-0000-000000000000", "PAUSED", None, "unknown")):
+            r = self.psql("SELECT web.campaign_status_create('%s'::uuid,'%s'::uuid,'%s','wa-%030x','%s')" % (user or self.ua, src, st, base + 90, h("z")), "web_rt"); self.assertNotEqual(r.returncode, 0, why); self.assertIn("action_invalid", r.stderr, why)
+        self.enable(on=False); self.assertTrue(json.loads(mk(tt, "PAUSED", 4))["action_id"])                                                                       # الإيقاف مسموح حتى لو الرفع مطفّى
+        r = self.psql("SELECT web.campaign_status_create('%s'::uuid,'%s'::uuid,'ACTIVE','wa-%030x','%s')" % (self.ua, tt, base + 91, h("z")), "web_rt"); self.assertIn("launch_disabled", r.stderr); self.enable()          # التشغيل لا
+        # أوامر الحالة ما تحجب الرفع ولا تدخل بسقف الرفع/اليوم ولا تظهر بقائمة الرفعات
+        a = self.create(); self.assertTrue(a); self.assertEqual([x for x in json.loads(self.sql("SELECT web.actions_recent('%s'::uuid, NULL, 30)" % self.ua, "web_rt")) if x["status"] == "confirmed"], [])
+        self.sql("INSERT INTO web.camp_guard (tenant_id, platform, ad_account, campaign_id, name, currency, stopped, stop_reason, last_spend_usd, last_results) VALUES ('%s','meta','act_1143673748321865','120249173007810534','x','USD', true, 'صرف', 0.7, 0)" % B.TA)
+        mc = json.loads(self.sql("SELECT web.my_campaigns('%s'::uuid)" % self.ua, "web_rt")); ids = {x["campaign_id"] for x in mc}
+        self.assertEqual(ids, {"7000000000001", "120249173007810534", "11111111-aaaa-4bbb-8ccc-222222222222"})                                                      # لا الفاشلة ولا عميل ثاني
+        m = [x for x in mc if x["platform"] == "meta"][0]; self.assertEqual((m["guard"]["stopped"], m["guard"]["reason"], m["last_cmd"]["status"]), (True, "صرف", "ACTIVE")); self.assertEqual([x for x in mc if x["platform"] == "snapchat"][0]["guard"], None)
+        t = [x for x in mc if x["platform"] == "tiktok"][0]; self.assertEqual((t["last_cmd"]["status"], t["name"]), ("PAUSED", "عبايه"))
+        self.assertEqual(json.loads(self.sql("SELECT web.my_campaigns('%s'::uuid)" % self.ub, "web_rt")), json.loads(self.sql("SELECT web.my_campaigns('%s'::uuid)" % self.ub, "web_rt"))); self.assertEqual({x["campaign_id"] for x in json.loads(self.sql("SELECT web.my_campaigns('%s'::uuid)" % self.ub, "web_rt"))}, {"7000000000099"})
+        r = self.psql("SELECT * FROM web.actions", "web_rt"); self.assertNotEqual(r.returncode, 0)
+        self.sql("DELETE FROM web.camp_guard; DELETE FROM web.actions")
+
+    def test_47_admin_overview_only_for_admin_and_counts(self):
+        self.sql("DELETE FROM web.camp_guard; DELETE FROM web.actions; UPDATE web.users SET is_admin = false"); h = lambda x: __import__("hashlib").sha256(x.encode()).hexdigest(); n[0] += 1
+        self.assertEqual(self.sql("SELECT web.admin_overview('%s'::uuid)" % self.ua, "web_rt"), "")                                         # مو مدير: NULL
+        self.sql("INSERT INTO web.actions (user_id, tenant_id, kind, ad_account, currency, params, card, usd_total, idem, confirm_hash, status, result, expires_at) VALUES ('%s','%s','tiktok_launch','1111111','IQD','{}','[]',10,'wa-%030x','%s','done','{\"campaign_id\":\"7000000000001\"}', now()), ('%s','%s','meta_launch','act_1143673748321865','USD','{}','[]',10,'wa-%030x','%s','failed','{}', now())" % (self.ua, B.TA, 0xf1000 + n[0], h("t"), self.ua, B.TA, 0xf2000 + n[0], h("t")))
+        self.sql("INSERT INTO web.camp_guard (tenant_id, platform, ad_account, campaign_id, currency, stopped, stop_reason) VALUES ('%s','meta','act_1','120249173007810534','USD', true, 'صرف'), ('%s','meta','act_1','120249173007810535','USD', true, 'أوقفتها أنت')" % (B.TA, B.TA))
+        self.sql("UPDATE web.users SET is_admin = true WHERE user_id = '%s'" % self.ua); ov = json.loads(self.sql("SELECT web.admin_overview('%s'::uuid)" % self.ua, "web_rt"))
+        self.assertEqual((ov["totals"]["launches_7d"], ov["totals"]["failed_7d"]), (1, 1)); me = [u for u in ov["users"] if u["email"].startswith("acme")][0]; self.assertEqual((me["launches"], me["failed"], me["guard_stops"]), (1, 1, 1))     # إيقاف يدوي ما يُحسب
+        self.assertEqual(self.sql("SELECT web.admin_overview('%s'::uuid)" % self.ub, "web_rt"), "")                                            # المستخدم الثاني ما يشوف شي
+        self.sql("UPDATE web.users SET status = 'disabled' WHERE user_id = '%s'" % self.ua)
+        try: self.assertEqual(self.sql("SELECT web.admin_overview('%s'::uuid)" % self.ua, "web_rt"), "")
+        finally: self.sql("UPDATE web.users SET status = 'active', is_admin = false WHERE user_id = '%s'; DELETE FROM web.camp_guard; DELETE FROM web.actions" % self.ua)
 
     def test_22_idempotent_apply_changes_nothing_outside_web_and_down_cleans(self):
         self.assertEqual(self.sql(B.SNAP), self.base2); self.file("84_web_actions.sql"); self.assertEqual(self.sql(B.SNAP), self.base2)

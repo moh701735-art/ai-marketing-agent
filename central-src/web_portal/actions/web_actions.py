@@ -9,7 +9,7 @@ import hashlib, json, os, re, secrets, subprocess, sys, threading, time
 
 ROOT = os.environ.get("WEB_ACTIONS_ROOT", "/opt/central")
 sys.path.insert(0, os.path.join(ROOT, "web_portal"))
-ALLOWED_OPS = {"tiktok.read_bc_balance": "tiktok", "meta.read_account": "meta", "tiktok.read_advertiser": "tiktok", "tiktok.launch_spark": "tiktok", "tiktok.pause_by_name": "tiktok", "meta.launch_whatsapp": "meta", "llm.assist": "llm", "tiktok.read_campaigns": "tiktok", "tiktok.read_report": "tiktok", "tiktok.read_instant_pages": "tiktok", "tiktok.recommend_interests": "tiktok", "meta.read_insights": "meta", "meta.read_campaigns": "meta", "meta.get_object": "meta", "meta.set_status": "meta", "snapchat.launch_draft": "snapchat", "snapchat.t_regions": "snapchat", "snapchat.t_interests": "snapchat", "snapchat.media_list": "snapchat"}   # العملية → المنصة (قائمة بيضاء بالكود فقط)
+ALLOWED_OPS = {"tiktok.read_bc_balance": "tiktok", "meta.read_account": "meta", "tiktok.read_advertiser": "tiktok", "tiktok.launch_spark": "tiktok", "tiktok.pause_by_name": "tiktok", "meta.launch_whatsapp": "meta", "llm.assist": "llm", "tiktok.read_campaigns": "tiktok", "tiktok.read_report": "tiktok", "tiktok.read_instant_pages": "tiktok", "tiktok.recommend_interests": "tiktok", "meta.read_insights": "meta", "meta.read_campaigns": "meta", "meta.get_object": "meta", "meta.set_status": "meta", "snapchat.launch_draft": "snapchat", "snapchat.t_regions": "snapchat", "snapchat.t_interests": "snapchat", "snapchat.media_list": "snapchat", "snapchat.set_status": "snapchat", "snapchat.stats": "snapchat", "tiktok.set_campaign_status": "tiktok"}   # العملية → المنصة (قائمة بيضاء بالكود فقط)
 from service import launch   # noqa: E402  (وحدة نقية بدون شبكة)
 from actions import assistant   # noqa: E402
 
@@ -163,6 +163,7 @@ def process_one(deps, out=print):
     if not UUID_RE.fullmatch(aid): out("bad action id"); return True
     tid = str(j.get("tenant_id") or "")
     if not UUID_RE.fullmatch(tid): finish(deps, aid, "failed", "بيانات الإجراء تالفة. ما انرفع شي.", {}); return True
+    if j.get("kind") == "campaign_status": return process_status(deps, j, out)
     meta = j.get("kind") == "meta_launch"; snap = j.get("kind") == "snap_launch"
     if j.get("kind") not in ("tiktok_launch", "meta_launch", "snap_launch"): finish(deps, aid, "failed", "نوع الإجراء غير معروف. ما انرفع شي.", {}); return True
     bad = (launch.validate_snap_params if snap else launch.validate_meta_params if meta else launch.validate_params)(j.get("params"), j.get("usd"), j.get("currency"))
@@ -184,6 +185,60 @@ def process_one(deps, out=print):
         try: msg, res = register_guard(deps, ctx.strip(), j, meta, res, msg, out)
         except Exception as e: msg += " ⚠️ تعذّر تسجيلها بالحارس (%s): راقبها يدوياً." % scrub(e, 80)
     finish(deps, aid, st, msg, res); out("%s %s" % (st, aid[:8])); return True
+
+
+# ---- إيقاف/تشغيل حملة من «حملاتي» (v38). المنصة/الحساب/رقم الحملة تجي من رفعة المستخدم نفسه (قاعدة البيانات)، والعامل يفحصها ثانية. الإيقاف أمر PAUSED فقط؛ التشغيل ACTIVE بتأكيد المستخدم.
+STATUS_CID = {"tiktok": r"[0-9]{5,25}", "meta": r"[0-9]{5,25}", "snapchat": r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"}
+STATUS_ACCT = {"tiktok": r"[0-9]{5,25}", "meta": r"act_[0-9]{5,25}", "snapchat": r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"}
+GUARD_SYNC_SQL = ("UPDATE web.camp_guard SET stopped = :'stopped'::boolean, stop_reason = nullif(:'why', ''), last_level = 0, stop_fails = 0, read_fails = 0, read_notified = false, updated_at = now() "
+                  "WHERE tenant_id = :'t'::uuid AND platform = :'p' AND campaign_id = :'c';")
+
+
+def set_platform_status(deps, ctx, plat, acct, cid, status):
+    """ينفّذ الأمر بالمنصة ويرجع (نص الحالة الفعلية أو '', ملاحظة). أي فشل يرفع استثناء (ما في نجاح وهمي)."""
+    on = status == "ACTIVE"
+    if plat == "tiktok":
+        _call(deps, ctx, "tiktok.set_campaign_status", acct, {"campaign_ids": [cid], "operation_status": "ENABLE" if on else "DISABLE"})
+        try:
+            rc = read_campaigns(deps, ctx, acct, "")
+            it = next((x for x in rc.get("items") or [] if x.get("id") == cid), None)
+            if it: return it.get("label") or "", ""
+        except Exception: pass
+        return "", "ما كدرت أقرأ الحالة بعد الأمر، تأكد منها بتيك توك."
+    if plat == "meta":
+        _call(deps, ctx, "meta.set_status", acct, {"oid": cid, "status": status})
+        try:
+            eff = str(_call(deps, ctx, "meta.get_object", acct, {"oid": cid, "fields": "effective_status"}).get("effective_status") or "")
+            if eff: return scrub(eff, 30), ""
+        except Exception: pass
+        return "", "ما كدرت أقرأ الحالة بعد الأمر، تأكد منها بفيسبوك."
+    body = _call(deps, ctx, "snapchat.set_status", "", {"account_id": acct, "campaign_id": cid, "status": status})
+    return scrub(body.get("status") or status, 30), ("" if body.get("verified") in (True, "true") else "سناب قبل الأمر، تأكد من الحالة من Snap Ads Manager.")
+
+
+def process_status(deps, j, out=print):
+    aid = str(j.get("action_id") or ""); tid = str(j.get("tenant_id") or ""); p = j.get("params") if isinstance(j.get("params"), dict) else {}
+    plat, cid, st, acct = str(p.get("platform") or ""), str(p.get("campaign_id") or ""), str(p.get("status") or ""), str(j.get("ad_account") or "")
+    nm = scrub(p.get("name") or "الحملة", 60)
+    if plat not in STATUS_CID or st not in ("PAUSED", "ACTIVE") or not re.fullmatch(STATUS_CID[plat], cid) or not re.fullmatch(STATUS_ACCT[plat], acct) or not UUID_RE.fullmatch(tid) or not re.fullmatch(r"wa-[0-9a-f]{30}", str(j.get("idem") or "")):
+        finish(deps, aid, "failed", "فحص الأمان رفض الأمر. ما تغيّر شي.", {}); out("status rejected %s" % aid[:8]); return True
+    try: ctx_raw = deps.psql(CTX_SQL.format(t=tid))
+    except Exception as e: finish(deps, aid, "failed", "ما قدرت أجهّز سياق التنفيذ (%s). ما تغيّر شي." % scrub(e, 100), {}); return True
+    ctx, sep, flag = ctx_raw.rpartition("|")
+    if not sep or not ctx.strip(): finish(deps, aid, "failed", "حسابك مو جاهز حالياً (يتجهّز تلقائياً). جرّب بعد شوي، أو أوقف الحملة من المنصة مباشرة إذا مستعجل.", {}); return True
+    if st == "ACTIVE" and flag == "false": finish(deps, aid, "failed", "تشغيل الحملات من الموقع موقوف لحسابك. ما تغيّر شي.", {}); return True
+    lab = "إيقاف" if st == "PAUSED" else "تشغيل"
+    out("status %s %s %s" % (lab, plat, cid[-6:]))
+    try: real, note = set_platform_status(deps, ctx.strip(), plat, acct, cid, st)
+    except subprocess.TimeoutExpired: finish(deps, aid, "failed", "انتهت مهلة الانتظار قبل ما نعرف النتيجة. تأكد من حالة الحملة من المنصة.", {"campaign_id": cid}); return True
+    except Exception as e: finish(deps, aid, "failed", "ما كدرت أنفّذ %s «%s»: %s. تأكد من حالتها من المنصة." % (lab, nm, scrub(e, 140)), {"campaign_id": cid}); return True
+    try:
+        if plat in ("meta", "snapchat"): deps.psql(GUARD_SYNC_SQL, {"stopped": "true" if st == "PAUSED" else "false", "why": "أوقفتها أنت" if st == "PAUSED" else "", "t": tid, "p": plat, "c": cid})
+        elif st == "ACTIVE": deps.psql(WATCH_SQL, {"ctx": ctx.strip(), "ext": cid})
+    except Exception as e: note = (note + " " if note else "") + "⚠️ تعذّر تحديث الحارس (%s): راقبها يدوياً." % scrub(e, 60)
+    msg = ("تم %s حملة «%s»%s." % (lab, nm, (" — الحالة عند المنصة: " + real) if real else "")) + ((" " + note) if note else "")
+    if st == "ACTIVE": msg += " الحملة تصرف الحين من رصيدك" + (" وحارس الصرف يراقبها." if plat != "snapchat" or True else ".")
+    finish(deps, aid, "done", msg, {"campaign_id": cid, "status": real or st}); out("status done %s" % aid[:8]); return True
 
 
 # ---------- الموظف الذكي (محادثة الموقع) ----------
@@ -463,13 +518,17 @@ def read_balance(deps, ctx, acct):
 GUARD_ALERTS = (0.30, 0.40); GUARD_STOP = 0.50; GUARD_MSG_ACTION = "onsite_conversion.messaging_conversation_started_7d"
 GUARD_SEED_SQL = ("INSERT INTO web.camp_guard (tenant_id, platform, ad_account, campaign_id, name, objective, currency) "
                   "SELECT a.tenant_id, 'meta', a.ad_account, a.result->>'campaign_id', left(coalesce(a.params->>'name', ''), 80), coalesce(a.params->>'objective_key', 'whatsapp'), a.currency FROM web.actions a "
-                  "WHERE a.kind = 'meta_launch' AND a.status = 'done' AND a.result->>'campaign_id' ~ '^[0-9]{5,25}$' AND a.created_at > now() - interval '30 days' ON CONFLICT DO NOTHING;")
-GUARD_LIST_SQL = ("SELECT jsonb_build_object('tenant_id', tenant_id, 'acct', ad_account, 'cid', campaign_id, 'name', name, 'obj', objective, 'cur', currency, 'level', last_level, 'stop_fails', stop_fails, 'read_fails', read_fails, 'read_notified', read_notified)::text "
-                  "FROM web.camp_guard WHERE platform = 'meta' AND NOT stopped AND created_at > now() - interval '30 days' ORDER BY tenant_id, ad_account, campaign_id LIMIT 300;")
+                  "WHERE a.kind = 'meta_launch' AND a.status = 'done' AND a.result->>'campaign_id' ~ '^[0-9]{5,25}$' AND a.created_at > now() - interval '30 days' ON CONFLICT DO NOTHING;\n"
+                  "INSERT INTO web.camp_guard (tenant_id, platform, ad_account, campaign_id, name, objective, currency) "
+                  "SELECT a.tenant_id, 'snapchat', a.ad_account, a.result->>'campaign_id', left(coalesce(a.params->>'name', ''), 80), CASE a.params->>'objective' WHEN 'vid' THEN 'engagement' ELSE 'traffic' END, a.currency FROM web.actions a "
+                  "WHERE a.kind = 'snap_launch' AND a.status = 'done' AND a.result->>'campaign_id' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' AND a.created_at > now() - interval '30 days' ON CONFLICT DO NOTHING;")
+GUARD_LIST_SQL = ("SELECT jsonb_build_object('plat', platform, 'tenant_id', tenant_id, 'acct', ad_account, 'cid', campaign_id, 'name', name, 'obj', objective, 'cur', currency, 'level', last_level, 'stop_fails', stop_fails, 'read_fails', read_fails, 'read_notified', read_notified)::text "
+                  "FROM web.camp_guard WHERE platform IN ('meta','snapchat') AND NOT stopped AND created_at > now() - interval '30 days' ORDER BY coalesce(checked_at, 'epoch'::timestamptz), campaign_id LIMIT 300;")
 GUARD_UPD_SQL = ("UPDATE web.camp_guard SET last_level = :'lvl'::int, stopped = :'stopped'::boolean, stop_reason = nullif(:'why', ''), stop_fails = :'sf'::int, read_fails = :'rf'::int, read_notified = :'rn'::boolean, "
-                 "last_spend_usd = nullif(:'sp', '')::numeric, last_results = nullif(:'rs', '')::numeric, checked_at = now(), updated_at = now() WHERE tenant_id = :'t'::uuid AND platform = 'meta' AND campaign_id = :'c';")
+                 "last_spend_usd = nullif(:'sp', '')::numeric, last_results = nullif(:'rs', '')::numeric, checked_at = now(), updated_at = now() WHERE tenant_id = :'t'::uuid AND platform = :'p' AND campaign_id = :'c';")
 GUARD_MSG_SQL = ("INSERT INTO web.chat_messages (user_id, tenant_id, role, body, payload) SELECT u.user_id, u.tenant_id, 'assistant', :'body', :'payload'::jsonb FROM web.users u WHERE u.tenant_id = :'t'::uuid AND u.status = 'active' AND web.chat_enabled(u.user_id);")
 GUARD_OBJ_LABEL = {"whatsapp": "رسائل", "traffic": "نقرات", "engagement": "تفاعلات", "awareness": "—"}
+GUARD_SNAP_LABEL = {"traffic": "سحبات", "engagement": "مشاهدات فيديو"}
 
 
 def guard_usd(spend, cur):
@@ -506,12 +565,13 @@ def guard_decide(obj, spend_usd, results, level):
 
 def guard_text(kind, c, d, spend_usd, results, extra=""):
     """رسالة الموظف الذكي: اسم الحملة، السبب، الصرف، النتائج، سعر النتيجة. صادقة: ما تدّعي إيقاف ما صار."""
-    nm = scrub(c.get("name") or "حملة", 60); lab = GUARD_OBJ_LABEL.get(c.get("obj"), "نتائج"); tail = "حساب …%s · حملة …%s" % (str(c.get("acct"))[-6:], str(c.get("cid"))[-6:])
+    nm = scrub(c.get("name") or "حملة", 60); snap = c.get("plat") == "snapchat"; plat = "سناب شات" if snap else "فيسبوك/إنستغرام"
+    lab = (GUARD_SNAP_LABEL if snap else GUARD_OBJ_LABEL).get(c.get("obj"), "نتائج"); own = "من صفحة «حملاتي» أو Snap Ads Manager" if snap else "من صفحة «حملاتي» أو من Ads Manager"; tail = "حساب …%s · حملة …%s" % (str(c.get("acct"))[-6:], str(c.get("cid"))[-6:])
     nums = "الصرف: %s$ · النتائج: %s (%s) · سعر النتيجة: %s" % (_usd(spend_usd), _usd(results) if results is not None else "؟", lab, ("%s$" % _usd(d.get("cost"))) if d.get("cost") else "—")
-    if kind == "stop": return "⏸ توقفت حملتك «%s» (فيسبوك/إنستغرام) تلقائياً.\nالسبب: %s.\n%s\n%s\nما أشغّلها ثانية تلقائياً؛ إذا تريدها شغّالة فعّلها بنفسك من حسابك." % (nm, d.get("why"), nums, tail)
-    if kind == "alert": return "⚠️ حملتك «%s» (فيسبوك/إنستغرام): %s.\n%s\n%s\nأتابعها، وإذا وصلت %s$ أوقفها تلقائياً." % (nm, d.get("why"), nums, tail, _usd(GUARD_STOP))
-    if kind == "stop_failed": return "⛔ حملتك «%s» (فيسبوك/إنستغرام) وصلت حد الإيقاف (%s) لكن ما كدرت أطفيها%s.\n%s\nافتح Ads Manager وأطفيها بنفسك حالاً.\n%s" % (nm, d.get("why"), (": " + extra) if extra else "", nums, tail)
-    return "ℹ️ ما كدرت أقرأ نتائج حملتك «%s» (فيسبوك/إنستغرام)%s. أنا أراقبها وأحاول من جديد؛ راقبها من Ads Manager بالوقت هذا.\n%s" % (nm, (": " + extra) if extra else "", tail)
+    if kind == "stop": return "⏸ توقفت حملتك «%s» (%s) تلقائياً.\nالسبب: %s.\n%s\n%s\nما أشغّلها ثانية تلقائياً؛ إذا تريدها شغّالة فعّلها بنفسك %s." % (nm, plat, d.get("why"), nums, tail, own)
+    if kind == "alert": return "⚠️ حملتك «%s» (%s): %s.\n%s\n%s\nأتابعها، وإذا وصلت %s$ أوقفها تلقائياً." % (nm, plat, d.get("why"), nums, tail, _usd(GUARD_STOP))
+    if kind == "stop_failed": return "⛔ حملتك «%s» (%s) وصلت حد الإيقاف (%s) لكن ما كدرت أطفيها%s.\n%s\nأطفيها بنفسك حالاً %s.\n%s" % (nm, plat, d.get("why"), (": " + extra) if extra else "", nums, own, tail)
+    return "ℹ️ ما كدرت أقرأ نتائج حملتك «%s» (%s)%s. أنا أراقبها وأحاول من جديد؛ راقبها من المنصة بالوقت هذا.\n%s" % (nm, plat, (": " + extra) if extra else "", tail)
 
 
 def _guard_rows(body):
@@ -527,31 +587,67 @@ def process_guard(deps, out=print, now=time.time, every=300):
     except Exception as e: out("guard seed failed: %s" % scrub(e, 120)); return False
     try: rows = [json.loads(x) for x in deps.psql(GUARD_LIST_SQL).splitlines() if x.strip()]
     except Exception as e: out("guard list failed: %s" % scrub(e, 120)); return False
-    by = {}
+    by = {}; snap_n = 0
     for r in rows:
-        if UUID_RE.fullmatch(str(r.get("tenant_id") or "")) and re.fullmatch(r"act_[0-9]{5,25}", str(r.get("acct") or "")) and re.fullmatch(r"[0-9]{5,25}", str(r.get("cid") or "")): by.setdefault((r["tenant_id"], r["acct"]), []).append(r)
+        plat = r.get("plat") if r.get("plat") in ("meta", "snapchat") else "meta"; r["plat"] = plat
+        if not UUID_RE.fullmatch(str(r.get("tenant_id") or "")): continue
+        if plat == "meta" and not (re.fullmatch(r"act_[0-9]{5,25}", str(r.get("acct") or "")) and re.fullmatch(r"[0-9]{5,25}", str(r.get("cid") or ""))): continue
+        if plat == "snapchat":
+            if not (UUID_RE.fullmatch(str(r.get("acct") or "")) and UUID_RE.fullmatch(str(r.get("cid") or ""))) or snap_n >= SNAP_PER_CYCLE: continue
+            snap_n += 1
+        by.setdefault((r["tenant_id"], plat, r["acct"]), []).append(r)
     did = False
-    for (tid, acct), cs in by.items():
-        err = ""; ins = {}
+    for (tid, plat, acct), cs in by.items():
+        err = ""; ins = {}; ctx = ""
         try:
             ctx = read_ctx(deps, tid)
-            body = _call(deps, ctx, "meta.read_insights", acct, {"fields": "campaign_id,campaign_name,spend,actions,inline_link_clicks", "date_preset": "last_30d", "level": "campaign", "limit": 500})
-            ins = {str(x.get("campaign_id")): x for x in _guard_rows(body)}
+            if plat == "meta":
+                body = _call(deps, ctx, "meta.read_insights", acct, {"fields": "campaign_id,campaign_name,spend,actions,inline_link_clicks", "date_preset": "last_30d", "level": "campaign", "limit": 500})
+                ins = {str(x.get("campaign_id")): x for x in _guard_rows(body)}
         except Exception as e: err = scrub(e, 120)
         for c in cs:
-            try: did = _guard_one(deps, ctx if not err else "", c, ins.get(c["cid"]), err, out) or did
+            row, cerr = ins.get(c["cid"]), err
+            if plat == "snapchat" and not err:
+                try: row = snap_row(_call(deps, ctx, "snapchat.stats", "", {"oid": c["cid"], "granularity": "TOTAL", "fields": "impressions,swipes,spend,video_views"}))
+                except Exception as e: cerr = scrub(e, 120)
+            try: did = _guard_one(deps, ctx if not cerr else "", c, row, cerr, out) or did
             except Exception as e: out("guard error %s: %s" % (c["cid"][-6:], scrub(e, 120)))
     return did
 
 
 process_guard.last = 0.0
+SNAP_PER_CYCLE = 40      # أقصى عدد حملات سناب تنقرأ بالدورة الواحدة (كل قراءة نداء Broker)
+
+
+def snap_row(body):
+    """صف الحارس من رد snapchat.stats (TOTAL): spend بالميكرو → وحدة العملة، results حسب الهدف. ما رجع صرف = None (ما في صرف بعد)."""
+    st = None
+    if isinstance(body, dict):
+        for key, it in (("total_stats", "total_stat"), ("timeseries_stats", "timeseries_stat")):
+            for x in body.get(key) or []:
+                v = (x or {}).get(it) or {}
+                if isinstance(v.get("stats"), dict): st = v["stats"]
+                elif isinstance(v.get("timeseries"), list):
+                    acc = {}
+                    for t in v["timeseries"]:
+                        for k, val in ((t or {}).get("stats") or {}).items():
+                            try: acc[k] = acc.get(k, 0) + float(val)
+                            except Exception: pass
+                    st = acc or None
+                if st: break
+            if st: break
+    if not st: return None
+    try: spend = float(st.get("spend") or 0) / 1_000_000.0
+    except Exception: return None
+    num = lambda k: float(st.get(k) or 0)
+    return {"spend": spend, "swipes": num("swipes"), "video_views": num("video_views")}
 
 
 def _guard_one(deps, ctx, c, row, err, out):
-    tid, cid = c["tenant_id"], c["cid"]; lvl = int(c.get("level") or 0); sf = int(c.get("stop_fails") or 0); rf = int(c.get("read_fails") or 0); rn = bool(c.get("read_notified"))
+    tid, cid = c["tenant_id"], c["cid"]; plat = c.get("plat") if c.get("plat") in ("meta", "snapchat") else "meta"; lvl = int(c.get("level") or 0); sf = int(c.get("stop_fails") or 0); rf = int(c.get("read_fails") or 0); rn = bool(c.get("read_notified"))
     def save(level, stopped, why="", sp=None, rs=None, sfn=None, rfn=None, rnn=None):
         deps.psql(GUARD_UPD_SQL, {"lvl": str(level), "stopped": "true" if stopped else "false", "why": why, "sf": str(sf if sfn is None else sfn), "rf": str(rf if rfn is None else rfn), "rn": "true" if (rn if rnn is None else rnn) else "false",
-                                  "sp": "" if sp is None else str(sp), "rs": "" if rs is None else str(rs), "t": tid, "c": cid})
+                                  "sp": "" if sp is None else str(sp), "rs": "" if rs is None else str(rs), "t": tid, "c": cid, "p": plat})
     def say(kind, d, sp, rs, extra=""):
         deps.psql(GUARD_MSG_SQL, {"t": tid, "body": guard_text(kind, c, d, sp, rs, extra), "payload": json.dumps({"kind": "stop" if kind in ("stop", "stop_failed") else "alert", "campaigns": [cid]}, ensure_ascii=False)})
     if row is None:       # ما رجع صف: إما ما في صرف بعد (طبيعي بأول دقايق) أو فشلت القراءة
@@ -560,7 +656,8 @@ def _guard_one(deps, ctx, c, row, err, out):
             if rf >= 3 and not rn: say("unreadable", {}, None, None, err); save(lvl, False, rfn=rf, rnn=True); return True
             save(lvl, False, rfn=rf); return False
         save(lvl, False, rfn=0); return False
-    sp = guard_usd(row.get("spend"), c.get("cur")); rs = guard_results(c.get("obj"), row)
+    if plat == "snapchat": sp = guard_usd(row.get("spend"), c.get("cur")); rs = row.get("video_views") if c.get("obj") == "engagement" else row.get("swipes")
+    else: sp = guard_usd(row.get("spend"), c.get("cur")); rs = guard_results(c.get("obj"), row)
     d = guard_decide(c.get("obj"), sp, rs, lvl)
     if d["act"] == "stop":
         ok, why = guard_pause(deps, ctx, c)
@@ -575,6 +672,10 @@ def _guard_one(deps, ctx, c, row, err, out):
 def guard_pause(deps, ctx, c):
     """يوقف حملة فيسبوك (PAUSED فقط) ثم يقرأ حالتها. يرجع (نجح، سبب الفشل). ما نثق برد الإيقاف وحده: نقرأ effective_status."""
     cid, acct = c["cid"], c["acct"]
+    if c.get("plat") == "snapchat":
+        try: _call(deps, ctx, "snapchat.set_status", "", {"account_id": acct, "campaign_id": cid, "status": "PAUSED"})
+        except Exception as e: return False, scrub(e, 100)
+        return True, ""
     try: _call(deps, ctx, "meta.set_status", acct, {"oid": cid, "status": "PAUSED"})
     except Exception as e: return False, scrub(e, 100)
     try:

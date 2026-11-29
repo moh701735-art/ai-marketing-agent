@@ -53,6 +53,9 @@ class Store:
     def action_confirm(self, uid, aid, chash): return self._js(self._one("SELECT web.action_confirm(%s::uuid, %s::uuid, %s)", (uid, aid, chash)))
     def action_get(self, uid, aid): return self._js(self._one("SELECT web.action_get(%s::uuid, %s::uuid)", (uid, aid)))
     def actions_recent(self, uid, acct, n=8): return self._js(self._one("SELECT web.actions_recent(%s::uuid, %s, %s)", (uid, acct, n))) or []
+    def campaign_status_create(self, uid, src, status, idem, chash): return self._js(self._one("SELECT web.campaign_status_create(%s::uuid, %s::uuid, %s, %s, %s)", (uid, src, status, idem, chash)))
+    def admin_overview(self, uid): return self._js(self._one("SELECT web.admin_overview(%s::uuid)", (uid,)))      # None = مو مدير
+    def my_campaigns(self, uid): return self._js(self._one("SELECT web.my_campaigns(%s::uuid)", (uid,))) or []
     def targeting_options(self, uid): return self._js(self._one("SELECT web.targeting_options(%s::uuid)", (uid,))) or {"countries": ["IQ"], "audiences": []}
 
     # ---- ربط فيسبوك بالمشاركة (هجرة 93)

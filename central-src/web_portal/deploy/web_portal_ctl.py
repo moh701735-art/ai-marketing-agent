@@ -620,6 +620,43 @@ def cmd_users(a, out=print):
     out("الهاتف | الإيميل | الاسم | العميل | الحالة | نهاية التجربة"); out(o.strip() or "ما في مستخدمين."); out("للتواصل: واتساب على الرقم (07…). حساب تجربة تحوّله: python3 ops/web-portal.py extend --email <الإيميل>")
 
 
+def cmd_make_admin(a, out=print):
+    """يعطي/يسحب صلاحية صفحة /admin (نظرة المالك) لمستخدم موقع واحد. الإيميل لازم يكون مستخدم موجود."""
+    email = (a.email or "").strip().lower()
+    if not re.fullmatch(r"[^@\s'\";]+@[^@\s'\";]+\.[^@\s'\";]{2,20}", email): raise Fail("FAIL: bad email")
+    rc, o, e = psql("UPDATE web.users SET is_admin = :'on'::boolean WHERE lower(email) = :'em' RETURNING email;", {"on": "false" if a.off else "true", "em": email}, check=False)
+    if rc or email not in o.lower(): raise Fail("FAIL: ما لقيت مستخدم بهذا الإيميل (%s)" % (e or o).strip()[-120:])
+    out("✅ %s: %s" % (email, "انسحبت صلاحية /admin." if a.off else "صار مدير: افتح https://<موقعك>/admin"))
+
+
+SELF_CHECK_FUNCS = ("web.action_create", "web.action_confirm", "web.campaign_status_create", "web.my_campaigns", "web.admin_overview", "web.launch_state", "web.read_request", "web.signup_create", "web.chat_poll")
+SELF_CHECK_PAGES = ("/login", "/signup", "/privacy", "/terms", "/data-deletion", "/campaigns", "/admin")
+
+
+def cmd_self_check(a, out=print):
+    """فحص ذاتي للموقع (قراءة فقط): الحاوية والصفحات والعاملين والهجرات والـBroker (عمليات سناب). يطبع ✅/❌ لكل بند وآخر سطر النتيجة. ما يغيّر شي."""
+    res = []
+    add = lambda ok, name, note="": (res.append(bool(ok)), out("%s %s%s" % ("✅" if ok else "❌", name, (" — " + note) if note else "")))
+    rc, o, _ = run(["docker", "inspect", NAME, "--format", "{{.State.Status}}"], check=False); add(rc == 0 and o.strip() == "running", "الحاوية %s" % NAME, o.strip() if rc == 0 else "غير موجودة")
+    add(rc == 0 and healthy(6), "/healthz")
+    code = ("import urllib.request,urllib.error,sys\nfor p in %r:\n    try: c = urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:%d' + p), timeout=4).status\n    except urllib.error.HTTPError as e: c = e.code\n"
+            "    except Exception as e: c = 0\n    print(p, c)") % (SELF_CHECK_PAGES, PORT)
+    rc, o, _ = run(["docker", "exec", NAME, "python", "-c", code], check=False); got = {l.split()[0]: l.split()[1] for l in o.splitlines() if len(l.split()) == 2}
+    for p in SELF_CHECK_PAGES:
+        want = ("302", "404") if p in ("/campaigns", "/admin") else ("200",); add(got.get(p) in want, "صفحة " + p, "رد %s" % got.get(p, "؟"))
+    for unit in ("web-linker", "web-actions"):
+        rc, o, _ = run(["systemctl", "is-active", unit], check=False); add(o.strip() == "active", "خدمة %s" % unit, o.strip() or "؟")
+    rc, o, _ = psql("SELECT string_agg(p.proname, ',') FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web';", check=False); have = set((o or "").strip().split(","))
+    miss = [f.split(".")[1] for f in SELF_CHECK_FUNCS if f.split(".")[1] not in have]; add(rc == 0 and not miss, "دوال قاعدة البيانات (هجرات 81-100)", ("ناقصة: " + ",".join(miss) + " ← شغّل install") if miss else "")
+    rc, o, _ = psql("SELECT to_regclass('web.camp_guard') IS NOT NULL;", check=False); add(rc == 0 and o.strip() == "t", "جدول حارس الصرف web.camp_guard")
+    rc, o, _ = psql("SELECT count(*) FROM web.camp_guard WHERE NOT stopped AND (checked_at IS NULL OR checked_at < now() - interval '30 minutes') AND created_at < now() - interval '1 hour';", check=False)
+    add(rc == 0 and (o.strip() or "0") == "0", "الحارس يفحص حملاته (ما في حملة متأخرة >30 دقيقة)", ("متأخرة: %s ← journalctl -u web-actions -n 30" % o.strip()) if o.strip() not in ("", "0") else "")
+    rc, o, _ = run(["bash", "-c", "grep -c 'snapchat.set_status' %s/../broker/app/snapflow.py %s/../broker/app/service.py 2>/dev/null | tr '\\n' ' '" % (ROOT, ROOT)], check=False)
+    add(all(x.split(":")[-1] not in ("", "0") for x in o.split()) and bool(o.strip()), "Broker فيه تفعيل/إيقاف سناب (p288)", o.strip() or "ما لقيت ملفات Broker")
+    bad = res.count(False); out("-" * 30); out("النتيجة: %d/%d ✅%s" % (len(res) - bad, len(res), "" if not bad else " | %d فشل: صحّح اللي فوق وأعد الأمر" % bad))
+    if bad: raise Fail("FAIL: self-check %d/%d" % (len(res) - bad, len(res)))
+
+
 def cmd_reviews(a, out=print):
     """يعرض آراء العملاء (بانتظار الموافقة أول). القراءة فقط."""
     rc, o, e = psql("SELECT r.status || ' | ' || r.stars || '★ | ' || u.email || ' | ' || r.name || ' | ' || replace(coalesce(r.body, ''), E'\\n', ' ') FROM web.reviews r JOIN web.users u ON u.user_id = r.user_id ORDER BY (r.status = 'pending') DESC, r.updated_at DESC LIMIT 40;", check=False)
@@ -694,6 +731,8 @@ def main(argv=None):
     isn = s.add_parser("install-snap"); isn.add_argument("--client-id", default="")
     imt = s.add_parser("install-meta"); imt.add_argument("--app-id", default="")
     ex = s.add_parser("extend"); ex.add_argument("--email", required=True); ex.add_argument("--days", type=int, default=30); ex.add_argument("--plan", default="standard"); ex.add_argument("--launch", action="store_true"); ex.add_argument("--no-launch", dest="no_launch", action="store_true")
+    s.add_parser("self-check")
+    ma = s.add_parser("make-admin"); ma.add_argument("--email", required=True); ma.add_argument("--off", action="store_true")
     s.add_parser("reviews"); s.add_parser("users"); ra = s.add_parser("review-approve"); ra.add_argument("--email", required=True); rh = s.add_parser("review-hide"); rh.add_argument("--email", required=True)
     ta = s.add_parser("testimonial-add"); ta.add_argument("--name", required=True); ta.add_argument("--text", required=True); ta.add_argument("--stars", type=int, default=None); ta.add_argument("--real", action="store_true")
     s.add_parser("testimonial-list"); th = s.add_parser("testimonial-hide"); th.add_argument("--id", required=True)
@@ -705,7 +744,7 @@ def main(argv=None):
     ct = s.add_parser("create-tenant"); ct.add_argument("--slug", required=True); ct.add_argument("--name", required=True); ct.add_argument("--currency", default="IQD"); ct.add_argument("--days", type=int, default=30)
     ct.add_argument("--tz", default="Asia/Baghdad"); ct.add_argument("--plan", default="standard")
     i = s.add_parser("invite"); i.add_argument("--slug", required=True); i.add_argument("--email", required=True); i.add_argument("--hours", type=int, default=72)
-    a = p.parse_args(argv); {"install": cmd_install, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "reviews": cmd_reviews, "users": cmd_users, "install-fb-agency": cmd_install_fb_agency, "fb-agency-email": cmd_fb_agency_email, "fb-agency-probe": cmd_fb_agency_probe, "fb-agency-status": cmd_fb_agency_status, "fb-shares": cmd_fb_shares, "fb-approve": cmd_fb_approve, "fb-reject": cmd_fb_reject, "fb-auto": cmd_fb_auto, "testimonial-add": cmd_testimonial_add, "testimonial-list": cmd_testimonial_list, "testimonial-hide": cmd_testimonial_hide, "review-approve": cmd_review_approve, "review-hide": cmd_review_hide, "set-countries": cmd_set_countries}[a.cmd](a)
+    a = p.parse_args(argv); {"install": cmd_install, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "reviews": cmd_reviews, "self-check": cmd_self_check, "make-admin": cmd_make_admin, "users": cmd_users, "install-fb-agency": cmd_install_fb_agency, "fb-agency-email": cmd_fb_agency_email, "fb-agency-probe": cmd_fb_agency_probe, "fb-agency-status": cmd_fb_agency_status, "fb-shares": cmd_fb_shares, "fb-approve": cmd_fb_approve, "fb-reject": cmd_fb_reject, "fb-auto": cmd_fb_auto, "testimonial-add": cmd_testimonial_add, "testimonial-list": cmd_testimonial_list, "testimonial-hide": cmd_testimonial_hide, "review-approve": cmd_review_approve, "review-hide": cmd_review_hide, "set-countries": cmd_set_countries}[a.cmd](a)
 
 
 if __name__ == "__main__":

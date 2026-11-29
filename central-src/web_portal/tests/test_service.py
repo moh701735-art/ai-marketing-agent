@@ -99,7 +99,19 @@ class FakeStore:
         a["status"] = "confirmed"; return {"action_id": aid, "status": "confirmed"}
     def action_get(self, uid, aid):
         a = getattr(self, "actions", {}).get(aid)
-        return {"action_id": aid, "status": a["status"], "message": a["message"], "result": a["result"], "card": a["card"], "usd_total": a["usd"]} if a and a["user"] == uid else None
+        return {"action_id": aid, "kind": a["kind"], "status": a["status"], "message": a["message"], "result": a["result"], "card": a["card"], "usd_total": a["usd"]} if a and a["user"] == uid else None
+    def campaign_status_create(self, uid, src, status, idem, chash):
+        self._chk(); self.actions = getattr(self, "actions", {}); a = self.actions.get(src)
+        if getattr(self, "act_err", None): raise RuntimeError(self.act_err)
+        if not a or a["user"] != uid or a["status"] != "done" or not (a.get("result") or {}).get("campaign_id"): raise RuntimeError("action_invalid")
+        if status == "ACTIVE" and not getattr(self, "launch_on", False): raise RuntimeError("launch_disabled")
+        aid = "%08x-0000-0000-0000-%012x" % (len(self.actions) + 1, len(self.actions) + 1); pl = {"meta_launch": "meta", "snap_launch": "snapchat"}.get(a["kind"], "tiktok")
+        self.actions[aid] = {"kind": "campaign_status", "user": uid, "acct": a["acct"], "params": {"platform": pl, "campaign_id": a["result"]["campaign_id"], "status": status}, "card": [], "usd": 0, "cur": a["cur"], "idem": idem, "hash": chash, "status": "confirmed" if status == "PAUSED" else "draft", "message": None, "result": None, "src": src}
+        return {"action_id": aid, "status": self.actions[aid]["status"], "platform": pl, "name": a["params"].get("name") or a["params"].get("campaign_name") or ""}
+    def admin_overview(self, uid): self._chk(); return getattr(self, "admin", None)
+    def my_campaigns(self, uid):
+        self._chk(); return [{"action_id": k, "platform": {"meta_launch": "meta", "snap_launch": "snapchat"}.get(v["kind"], "tiktok"), "ad_account": v["acct"], "currency": v["cur"], "name": v["params"].get("name") or v["params"].get("campaign_name"), "campaign_id": v["result"]["campaign_id"],
+                                                  "created_at": "2026-11-28T10:00:00Z", "last_cmd": getattr(self, "last_cmd", None), "guard": getattr(self, "guard", None)} for k, v in getattr(self, "actions", {}).items() if v["user"] == uid and v["kind"] != "campaign_status" and v["status"] == "done" and (v.get("result") or {}).get("campaign_id")]
     def actions_recent(self, uid, acct, n=8):
         return [{"action_id": k, "status": v["status"], "name": v["params"].get("campaign_name") or v["params"].get("name"), "usd_total": v["usd"], "created_at": "2026-11-28T10:00"} for k, v in getattr(self, "actions", {}).items() if v["user"] == uid and v["acct"] == acct and v["status"] != "draft"]
     def dashboard(self, uid):
@@ -671,7 +683,7 @@ class T(unittest.TestCase):
 
     def test_10_body_limit_and_unknown_paths(self):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5); c.request("POST", "/login", "x" * 20000, {"Content-Type": "application/x-www-form-urlencoded", "Content-Length": "20000"}); self.assertEqual(c.getresponse().status, 413)
-        self.assertEqual(self.cl.req("GET", "/admin")[0], 404); self.assertEqual(self.cl.req("GET", "/etc/passwd")[0], 404)
+        self.assertEqual(self.cl.req("GET", "/administrator")[0], 404); self.assertEqual(self.cl.req("GET", "/etc/passwd")[0], 404)
 
     def test_11_db_down_is_graceful(self):
         self.login(); self.st.down = True; s, b, _ = self.cl.req("GET", "/"); self.assertIn(s, (200, 302)); self.assertNotIn("Traceback", b)
@@ -684,6 +696,49 @@ class T(unittest.TestCase):
         s, b, _ = self.cl.req("POST", "/launch/preview", {"account": acct, "csrf": tok, "objective": "views", "codes": "AbCdEf123456789", "budget": "10", "currency": "USD", "days": "1"})
         self.assertIn(s, (200, 400)); (aid, a), = list(self.st.actions.items())[-1:] if self.st.actions else [(None, {})]
         if s == 200: self.assertEqual(a["params"]["objective"], "views")
+
+    def done_launch(self, kind="tiktok_launch", cid="7000000000001", name="عبايه <b>x</b>", user=None):
+        self.st.launch_on = True; self.login(); uid = user or [x for x in self.st.users.values()][0]["user_id"]; self.st.actions = getattr(self.st, "actions", {}); aid = "%08x-0000-0000-0000-%012x" % (len(self.st.actions) + 1, len(self.st.actions) + 1)
+        self.st.actions[aid] = {"kind": kind, "user": uid, "acct": "111", "params": {"name": name}, "card": [], "usd": 10, "cur": "USD", "idem": "i", "hash": "h", "status": "done", "message": "تم", "result": {"campaign_id": cid}}; return aid
+
+    def test_11r_campaigns_page_lists_escapes_and_has_controls(self):
+        aid = self.done_launch(); s, b, _ = self.cl.req("GET", "/campaigns"); self.assertEqual(s, 200)
+        for frag in ("حملاتي", "عبايه &lt;b&gt;x&lt;/b&gt;", "/campaign/status", 'name="src" value="%s"' % aid, "⏸ إيقاف", "▶ تشغيل", "تيك توك", "الصرف الحي بصفحة الحساب"): self.assertIn(frag, b, frag)
+        self.assertNotIn("<b>x</b>", b); self.st.last_cmd = {"status": "PAUSED", "state": "done"}; self.st.guard = {"stopped": True, "reason": "سعر <i>", "spend_usd": 0.7, "results": 0}
+        b = self.cl.req("GET", "/campaigns")[1]; self.assertIn("آخر أمر: إيقاف (تم)", b); self.assertIn("أوقفها الحارس: سعر &lt;i&gt;", b)
+        s, b, h = self.cl.req("GET", "/"); self.assertIn('href="/campaigns"', b); self.assertEqual(Client(self.port).req("GET", "/campaigns")[0], 302)
+
+    def test_11s_pause_is_immediate_resume_needs_confirm_and_tamper_blocked(self):
+        aid = self.done_launch("meta_launch", "120249173007810534"); tok = self.cl.csrf("/campaigns")
+        s, b, h = self.cl.req("POST", "/campaign/status", {"src": aid, "to": "pause", "csrf": tok}); self.assertEqual(s, 302); (nid,) = [k for k, v in self.st.actions.items() if v["kind"] == "campaign_status"]; self.assertIn(nid, h.get("location", ""))
+        self.assertEqual((self.st.actions[nid]["status"], self.st.actions[nid]["params"]["status"], self.st.actions[nid]["params"]["platform"]), ("confirmed", "PAUSED", "meta"))           # ينفّذ فوراً بدون شاشة تأكيد
+        s, b, _ = self.cl.req("POST", "/campaign/status", {"src": aid, "to": "resume", "csrf": tok}); self.assertEqual(s, 200); self.assertIn("تأكيد تشغيل الحملة", b); self.assertIn("/launch/confirm", b); self.assertIn("تصرف من رصيد حسابك", b)
+        (rid,) = [k for k, v in self.st.actions.items() if v["kind"] == "campaign_status" and v["status"] == "draft"]; self.assertRegex(b, r'name="token" value="[0-9a-f]{32}"')
+        tk = re.search(r'name="token" value="([0-9a-f]{32})"', b).group(1); s, _, h = self.cl.req("POST", "/launch/confirm", {"action_id": rid, "token": tk, "csrf": tok}); self.assertEqual(s, 302); self.assertEqual(self.st.actions[rid]["status"], "confirmed")
+        for bad in ({"src": "not-a-uuid", "to": "pause"}, {"src": aid, "to": "delete"}, {"src": "00000000-0000-0000-0000-000000000000", "to": "pause"}, {"src": aid, "to": ""}):
+            s, b, _ = self.cl.req("POST", "/campaign/status", {**bad, "csrf": tok}); self.assertIn(s, (400, 503)); self.assertEqual(len([1 for v in self.st.actions.values() if v["kind"] == "campaign_status"]), 2)
+        self.assertEqual(self.cl.req("POST", "/campaign/status", {"src": aid, "to": "pause"})[0], 403)                                                                                                  # بدون CSRF
+        self.st.launch_on = False; s, b, _ = self.cl.req("POST", "/campaign/status", {"src": aid, "to": "resume", "csrf": tok}); self.assertEqual(s, 403); self.assertIn("غير مفعّل", b)                      # التشغيل يتطلب تفعيل الرفع
+
+    def test_11t_action_page_shows_stop_start_buttons_only_on_done_launch(self):
+        aid = self.done_launch("snap_launch", "11111111-aaaa-4bbb-8ccc-222222222222"); s, b, _ = self.cl.req("GET", "/action/" + aid); self.assertEqual(s, 200)
+        for frag in ("▶ تشغيل الحملة", "⏸ إيقاف الحملة", 'name="src" value="%s"' % aid, "/campaigns"): self.assertIn(frag, b, frag)
+        self.st.actions[aid]["status"] = "failed"; self.assertNotIn("تشغيل الحملة", self.cl.req("GET", "/action/" + aid)[1])
+        self.st.actions[aid]["status"] = "done"; self.st.actions[aid]["result"] = {}; self.assertNotIn("تشغيل الحملة", self.cl.req("GET", "/action/" + aid)[1])
+
+    def test_11v_public_pages_are_indexable_with_seo_and_private_pages_are_not(self):
+        for p in ("/login", "/signup", "/privacy", "/terms", "/data-deletion"):
+            b = Client(self.port).req("GET", p)[1]; self.assertIn('content="index,follow"', b, p); self.assertIn('name="description"', b); self.assertIn('property="og:title"', b); self.assertNotIn("noindex", b, p)
+        b = Client(self.port).req("GET", "/login")[1]; self.assertIn("كيف يشتغل؟", b); self.assertIn("حارس الصرف", b); self.assertIn("كيف يشتغل؟", Client(self.port).req("GET", "/signup")[1])
+        self.login(); self.assertIn("noindex,nofollow", self.cl.req("GET", "/campaigns")[1]); self.assertIn("noindex,nofollow", self.cl.req("GET", "/")[1])
+
+    def test_11u_admin_page_only_for_admin_and_escaped(self):
+        self.login(); self.assertEqual(self.cl.req("GET", "/admin")[0], 404); self.assertEqual(Client(self.port).req("GET", "/admin")[0], 302)
+        self.st.admin = {"totals": {"users": 3, "active": 2, "signups_7d": 1, "launches_7d": 4, "failed_7d": 1}, "users": [{"email": "a<b>@x.co", "name": "علي <i>", "phone": "07701234567", "status": "active", "trial_ends_at": "2026-12-02T00:00:00Z", "launches": 2, "failed": 1, "guard_stops": 1, "last_login_at": "2026-11-29T10:00:00Z"},
+                                                                                                                {"email": "b@x.co", "phone": "bad<x>", "status": "invited"}]}
+        s, b, h = self.cl.req("GET", "/admin"); self.assertEqual(s, 200)
+        for frag in ("لوحة المالك", "https://wa.me/9647701234567", "07701234567", "2026-12-02", "2/1", "علي &lt;i&gt;", "a&lt;b&gt;@x.co", "bad&lt;x&gt;"): self.assertIn(frag, b, frag)
+        self.assertNotIn("علي <i>", b); self.assertNotIn("wa.me/bad", b)
 
     SNID = "5a1b2c3d-1111-4222-8333-444455556666"; SNMA, SNMB = "11111111-2222-4333-8444-555555555555", "22222222-3333-4444-8555-666666666666"
     SACCT = {"platform": "snapchat", "external_id": "5a1b2c3d-1111-4222-8333-444455556666", "name": "سناب <i>x</i>", "currency": "USD", "enabled": True}

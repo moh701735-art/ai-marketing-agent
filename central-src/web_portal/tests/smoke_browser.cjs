@@ -1,0 +1,14 @@
+// يُشغَّل من smoke_browser.py: node smoke_browser.js <base> <outdir> <snap-account-uuid>
+const { chromium } = require('playwright'); const [base, out, snid] = process.argv.slice(2); const errs = []; const steps = [];
+(async () => {
+  const b = await chromium.launch(); const pg = await b.newPage({ viewport: { width: 390, height: 844 } });
+  pg.on('console', m => { if (m.type() === 'error') errs.push(m.text()); }); pg.on('pageerror', e => errs.push(String(e)));
+  const go = async (path, name, expect) => { const r = await pg.goto(base + path, { waitUntil: 'load' }); const ok = r.status() === 200 && (await pg.content()).includes(expect); await pg.waitForTimeout(1200); await pg.screenshot({ path: `${out}/${name}.png` }); steps.push([path, ok, r.status()]); };
+  await go('/login', 'login', 'كيف يشتغل؟'); await go('/signup', 'signup', 'رقم الهاتف');
+  await pg.goto(base + '/login'); await pg.fill('input[name=email]', 'client@acme.com'); await pg.fill('input[name=password]', 'correct-horse-9'); await Promise.all([pg.waitForNavigation(), pg.click('button')]);
+  steps.push(['login', new URL(pg.url()).pathname === '/', 200]); await pg.screenshot({ path: `${out}/dashboard.png` });
+  await go('/campaigns', 'campaigns', 'حملاتي'); await go('/account/tiktok/7593807340588253185', 'tiktok', 'تيك توك'); await go('/account/meta/act_1419858500253406', 'meta', 'فيسبوك'); await go('/account/snapchat/' + snid, 'snapchat', 'سناب'); await go('/privacy', 'privacy', 'الخصوصية');
+  await b.close();
+  for (const s of steps) console.log((s[1] ? 'OK  ' : 'BAD ') + s[0] + ' ' + s[2]); console.log('console errors:', errs.slice(0, 5).length ? errs.slice(0, 5) : 'none');
+  process.exit(steps.some(s => !s[1]) || errs.length ? 1 : 0);
+})().catch(e => { console.error(e); process.exit(2); });

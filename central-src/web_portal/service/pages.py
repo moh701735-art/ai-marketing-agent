@@ -183,10 +183,23 @@ def menu_html():
 
 
 
-def page(title, body, nav=""):
+PUBLIC_DESC = "رفع ومتابعة وإيقاف حملاتك الإعلانية على تيك توك وفيسبوك وإنستغرام وسناب شات من مكان واحد، بمساعد ذكي وحارس صرف يوقف الحملة تلقائياً. جرّب مجاناً 3 أيام."
+
+
+def page(title, body, nav="", public=False):
+    """public=True: صفحات عامة (دخول/تسجيل/قانونية): قابلة للفهرسة مع وصف وOpen Graph. بقية الصفحات (لوحة العميل) noindex."""
+    meta = ("<meta name=\"robots\" content=\"index,follow\"><meta name=\"description\" content=\"%s\"><meta property=\"og:type\" content=\"website\"><meta property=\"og:locale\" content=\"ar_AR\"><meta property=\"og:title\" content=\"%s\"><meta property=\"og:description\" content=\"%s\">"
+            % (esc(PUBLIC_DESC), esc(title), esc(PUBLIC_DESC))) if public else "<meta name=\"robots\" content=\"noindex,nofollow\">"
     return ("<!doctype html><html lang=\"ar\" dir=\"rtl\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
-            "<meta name=\"robots\" content=\"noindex,nofollow\"><title>%s</title><style>%s</style></head><body><div class=\"bg\"><span></span><span></span><span></span></div>%s<div class=\"w\">%s%s</div>%s</body></html>"
-            % (esc(title), CSS, SUPPORT, nav, body, menu_html()))
+            "%s<title>%s</title><style>%s</style></head><body><div class=\"bg\"><span></span><span></span><span></span></div>%s<div class=\"w\">%s%s</div>%s</body></html>"
+            % (meta, esc(title), CSS, SUPPORT, nav, body, menu_html()))
+
+
+def how_block():
+    """«كيف يشتغل؟»: قيمة بثلاث خطوات + وعود صادقة (تظهر بصفحتي الدخول والتسجيل)."""
+    return ("<div class=\"c\"><h2>كيف يشتغل؟</h2><ol class=\"m\" style=\"padding-inline-start:1.2rem;line-height:1.9\"><li><b>اربط حسابك</b> الإعلاني (تيك توك، فيسبوك/إنستغرام، سناب) بدقايق، بدون ما تراسل أحد.</li>"
+            "<li><b>ارفع حملتك</b> من نموذج بسيط أو اكتب للموظف الذكي، وتراجع البطاقة قبل أي صرف.</li><li><b>تابع وأوقف</b> من «حملاتي»؛ وحارس الصرف يوقف الحملة تلقائياً إذا صرفت بدون نتائج أو سعر الرسالة ارتفع، ويبلّغك بالموقع.</li></ol>"
+            "<p class=\"m\">سقوف أمان على كل رفعة، وكل حملة تبدأ بمراجعتك. التجربة المجانية 3 أيام.</p></div>")
 
 
 def msg(kind, text):
@@ -197,7 +210,7 @@ def login_page(csrf, error="", ok="", rev=None):
     return page("تسجيل الدخول", "<div class=\"c\"><h1>تسجيل الدخول</h1>%s%s<form method=\"post\" action=\"/login\" autocomplete=\"on\">"
                 "<input type=\"hidden\" name=\"csrf\" value=\"%s\"><label>البريد الإلكتروني</label><input name=\"email\" type=\"email\" required autocomplete=\"username\">"
                 "<label>كلمة السر</label><input name=\"password\" type=\"password\" required autocomplete=\"current-password\"><button>دخول</button></form>"
-                "<p class=\"m\">ما عندك حساب؟ <a href=\"/signup\">جرّب مجاناً 3 أيام</a></p></div>" % (msg("e", error), msg("o", ok), esc(csrf)) + site_blocks(rev, csrf, False))
+                "<p class=\"m\">ما عندك حساب؟ <a href=\"/signup\">جرّب مجاناً 3 أيام</a></p></div>" % (msg("e", error), msg("o", ok), esc(csrf)) + how_block() + site_blocks(rev, csrf, False), public=True)
 
 
 def signup_page(csrf, error="", name="", email="", rev=None, phone=""):
@@ -209,7 +222,7 @@ def signup_page(csrf, error="", name="", email="", rev=None, phone=""):
                 "<label>كلمة السر (6 خانات فأكثر، أرقام وحروف إنكليزية، لازم فيها حرف ورقم)</label><input name=\"password\" type=\"password\" required autocomplete=\"new-password\">"
                 "<label>أعد كتابة كلمة السر</label><input name=\"confirm\" type=\"password\" required autocomplete=\"new-password\">"
                 "<div class=\"hp\" aria-hidden=\"true\"><input name=\"hp_field\" tabindex=\"-1\" autocomplete=\"off\"></div>"
-                "<button>ابدأ التجربة المجانية</button></form><p class=\"m\">عندك حساب؟ <a href=\"/login\">سجّل دخول</a></p></div>" % (msg("e", error), esc(csrf), esc(name), esc(email), esc(phone)) + site_blocks(rev, csrf, False))
+                "<button>ابدأ التجربة المجانية</button></form><p class=\"m\">عندك حساب؟ <a href=\"/login\">سجّل دخول</a></p></div>" % (msg("e", error), esc(csrf), esc(name), esc(email), esc(phone)) + how_block() + site_blocks(rev, csrf, False), public=True)
 
 
 def signup_wait_page(failed=False):
@@ -380,7 +393,7 @@ def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None, links=Non
               "<div class=\"panel p-meta c\"><h2>فيسبوك</h2>%s%s</div>"
               "<div class=\"panel p-tt c\"><h2>تيك توك</h2>%s</div>"
               "<div class=\"panel p-sn c\"><h2>سناب شات</h2>%s%s</div>"
-              "<div class=\"panel p-camp c\"><h2>الحملات</h2>%s</div></div>" % (
+              "<div class=\"panel p-camp c\"><h2>الحملات</h2><p><a class=\"b\" href=\"/campaigns\">حملاتي: إيقاف وتشغيل ومتابعة ‹</a></p>%s</div></div>" % (
                   _acct_rows(accounts), _acct_rows(fb), fb_btn(bool(fb)), _acct_rows(fb), fb_btn(bool(fb)),
                   _acct_rows(tt), _acct_rows(sn), sn_btn(bool(sn)), camp))
     radios = "".join("<input class=\"r\" type=\"radio\" name=\"tab\" id=\"%s\">" % i for i in ("t-all", "t-ig", "t-meta", "t-tt", "t-sn", "t-camp"))      # ولا وحدة محددة: الحسابات تنخفي لحد ما العميل يضغط أيقونة
@@ -616,7 +629,7 @@ def preview_page(csrf, acct, plan, action_id, token):
     return page("مراجعة الحملة", body)
 
 
-def action_page(a):
+def action_page(a, csrf=""):
     st = a.get("status"); res = a.get("result") or {}
     refresh = "<meta http-equiv=\"refresh\" content=\"3\">" if st in ("confirmed", "processing") else ""
     rows = "".join("<dt>%s</dt><dd>%s</dd>" % (esc(k), esc(v)) for k, v in (a.get("card") or []))
@@ -626,8 +639,64 @@ def action_page(a):
     stline = "<p class=\"%s\"><b>%s</b>%s</p>" % (kind, esc(ACT_STAT.get(st, st)), (" — " + esc(a.get("message"))) if a.get("message") else "")
     snap = a.get("kind") == "snap_launch"
     note = ("<p class=\"m\">سناب: الحملة والمجموعة والإعلان انرفعوا كمسودة «متوقفة». افتح Snap Ads Manager، راجع الإعلان، وفعّلها بنفسك. ما في صرف قبل التفعيل.</p>" if snap else "<p class=\"m\">تأكد من الحالة الفعلية (تفعيل/صرف) من تيك توك Ads Manager أو بوت تليجرام: «تمت» تعني أن تيك توك قبل الإنشاء، مو ضمان وصول الصرف.</p>") if st == "done" else ""
-    body = ("<div class=\"c card\"><h1>رفع الحملة</h1>%s%s%s<dl>%s</dl><p><a href=\"/\">‹ رجوع للوحة</a></p></div>" % (stline, ("<dl>%s</dl>" % det) if det else "", note, rows))
-    return page("رفع الحملة", body).replace("<title>", refresh + "<title>", 1)
+    ctl = ""
+    if a.get("kind") in ("tiktok_launch", "meta_launch", "snap_launch") and st == "done" and res.get("campaign_id") and csrf and re.fullmatch(r"[0-9a-f-]{36}", str(a.get("action_id") or "")):
+        ctl = "<div class=\"btns\">%s%s</div><p class=\"m\">الإيقاف ينفّذ فوراً. التشغيل يطلب منك تأكيد، وبعده تصرف الحملة من رصيدك. <a href=\"/campaigns\">كل حملاتي ‹</a></p>" % (status_form(csrf, a["action_id"], "resume", "▶ تشغيل الحملة"), status_form(csrf, a["action_id"], "pause", "⏸ إيقاف الحملة"))
+    ttl = "إيقاف/تشغيل حملة" if a.get("kind") == "campaign_status" else "رفع الحملة"
+    body = ("<div class=\"c card\"><h1>%s</h1>%s%s%s<dl>%s</dl>%s<p><a href=\"/campaigns\">حملاتي</a> · <a href=\"/\">‹ رجوع للوحة</a></p></div>" % (ttl, stline, ("<dl>%s</dl>" % det) if det else "", note, rows, ctl))
+    return page(ttl, body).replace("<title>", refresh + "<title>", 1)
+
+
+def status_form(csrf, src, to, label):
+    return "<form method=\"post\" action=\"/campaign/status\" class=\"inl\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><input type=\"hidden\" name=\"src\" value=\"%s\"><input type=\"hidden\" name=\"to\" value=\"%s\"><button>%s</button></form>" % (esc(csrf), esc(src), esc(to), esc(label))
+
+
+PLAT_AR = {"tiktok": "تيك توك", "meta": "فيسبوك/إنستغرام", "snapchat": "سناب شات"}
+
+
+def campaigns_page(csrf, who, items, note=""):
+    """«حملاتي»: كل حملات المستخدم المرفوعة من الموقع (آخر 90 يوم). الحالة الفعلية والصرف الحي عند المنصة؛ هنا آخر ما قرأه الحارس/آخر أمر. إيقاف فوري، تشغيل بتأكيد."""
+    rows = []
+    for c in items or []:
+        if not isinstance(c, dict) or not re.fullmatch(r"[0-9a-f-]{36}", str(c.get("action_id") or "")): continue
+        g = c.get("guard") or {}; lc = c.get("last_cmd") or {}; info = []
+        if g.get("stopped"): info.append("⏸ أوقفها الحارس: %s" % (g.get("reason") or "حد الصرف"))
+        elif g.get("spend_usd") is not None: info.append("آخر قراءة للحارس: صرف %s$ · نتائج %s" % (g.get("spend_usd"), g.get("results") if g.get("results") is not None else "؟"))
+        if lc.get("status"):
+            lab = "إيقاف" if lc.get("status") == "PAUSED" else "تشغيل"; stt = {"done": "تم", "failed": "فشل", "confirmed": "بالانتظار", "processing": "جاري"}.get(lc.get("state"), lc.get("state"))
+            info.append("آخر أمر: %s (%s)" % (lab, stt))
+        plat = c.get("platform"); extra = "" if plat != "tiktok" else " · الصرف الحي بصفحة الحساب"
+        rows.append("<div class=\"c\"><h2>%s</h2><p class=\"m\">%s · حساب %s · %s%s</p>%s<div class=\"btns\">%s%s<a href=\"/action/%s\">تفاصيل الرفعة</a></div></div>" % (
+            esc(c.get("name") or "حملة بلا اسم"), esc(PLAT_AR.get(plat, plat)), esc(c.get("ad_account")), esc(str(c.get("created_at") or "")[:10]), esc(extra),
+            ("<p>%s</p>" % esc(" — ".join(info))) if info else "", status_form(csrf, c["action_id"], "pause", "⏸ إيقاف"), status_form(csrf, c["action_id"], "resume", "▶ تشغيل"), esc(c["action_id"])))
+    empty = "<div class=\"c\"><h2>ما عندك حملات مرفوعة من الموقع بعد</h2><p class=\"m\">أول ما ترفع حملة من حسابك تظهر هنا مع أزرار الإيقاف والتشغيل. <a href=\"/\">ارجع للوحة</a></p></div>"
+    body = ("<div class=\"c\"><h1>حملاتي</h1><p class=\"m\">الحملات اللي رفعتها من الموقع. «إيقاف» ينفّذ فوراً. «تشغيل» يطلب تأكيدك لأن الحملة بعدها تصرف. حارس الصرف يراقب حملات فيسبوك وسناب (وتيك توك) ويوقفها تلقائياً ويبلّغك بالمحادثة.</p>%s<p><a href=\"/\">‹ رجوع للوحة</a></p></div>%s"
+            % (("<p class=\"e\">%s</p>" % esc(note)) if note else "", "".join(rows) or empty))
+    return page("حملاتي", body)
+
+
+def admin_page(ov):
+    """نظرة المالك (مدير فقط): أرقام عامة + جدول المستخدمين (هاتف/إيميل/نشاط). كل القيم مهروبة. للقراءة فقط."""
+    t = (ov or {}).get("totals") or {}
+    box = lambda lab, v: "<div class=\"c\"><h2>%s</h2><p><b>%s</b></p></div>" % (esc(lab), esc(v if v is not None else "؟"))
+    head = "<div class=\"two\">%s%s</div><div class=\"two\">%s%s</div>%s" % (box("مستخدمين", t.get("users")), box("فعّالين", t.get("active")), box("تسجيلات آخر 7 أيام", t.get("signups_7d")), box("رفعات ناجحة آخر 7 أيام", t.get("launches_7d")), box("رفعات فاشلة آخر 7 أيام", t.get("failed_7d")))
+    rows = []
+    for u in (ov or {}).get("users") or []:
+        if not isinstance(u, dict): continue
+        ph = str(u.get("phone") or ""); wa = re.sub(r"\D", "", ph); wa = ("964" + wa[1:]) if wa.startswith("07") and len(wa) == 11 else ""
+        phl = ("<a href=\"https://wa.me/%s\" dir=\"ltr\">%s</a>" % (esc(wa), esc(ph))) if wa else esc(ph or "-")
+        rows.append("<tr><td>%s</td><td dir=\"ltr\">%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s/%s</td><td>%s</td><td>%s</td></tr>" % (
+            esc(u.get("name") or "-"), esc(u.get("email")), phl, esc(u.get("status")), esc(str(u.get("trial_ends_at") or "مشترك")[:10]), esc(u.get("launches") or 0), esc(u.get("failed") or 0), esc(u.get("guard_stops") or 0), esc(str(u.get("last_login_at") or "-")[:16])))
+    tbl = ("<div class=\"c\"><h2>المستخدمين</h2><div style=\"overflow-x:auto\"><table style=\"width:100%%;border-collapse:collapse;font-size:.85rem\"><thead><tr><th>الاسم</th><th>الإيميل</th><th>الهاتف</th><th>الحالة</th><th>نهاية التجربة</th><th>رفعات (نجح/فشل)</th><th>إيقافات الحارس</th><th>آخر دخول</th></tr></thead><tbody>%s</tbody></table></div></div>" % "".join(rows)) if rows else "<div class=\"c\"><p class=\"m\">ما في مستخدمين.</p></div>"
+    return page("لوحة المالك", "<div class=\"c\"><h1>لوحة المالك</h1><p class=\"m\">للقراءة فقط. الأرقام للتواصل والمتابعة، ما تظهر لأي عميل ثاني. <a href=\"/\">‹ رجوع</a></p></div>" + head + tbl)
+
+
+def status_confirm_page(csrf, name, plat, action_id, token):
+    body = ("<div class=\"c card\"><h1>تأكيد تشغيل الحملة</h1><dl><dt>الحملة</dt><dd>%s</dd><dt>المنصة</dt><dd>%s</dd></dl>"
+            "<div class=\"warn\">⚠️ بعد «تأكيد التشغيل» تشتغل الحملة وتصرف من رصيد حسابك ضمن ميزانيتها. %s</div>"
+            "<div class=\"btns\"><form method=\"post\" action=\"/launch/confirm\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><input type=\"hidden\" name=\"action_id\" value=\"%s\"><input type=\"hidden\" name=\"token\" value=\"%s\"><button>تأكيد التشغيل</button></form><a href=\"/campaigns\">إلغاء</a></div>"
+            "<p class=\"m\">المراجعة صالحة 15 دقيقة.</p></div>" % (esc(name or "حملة"), esc(PLAT_AR.get(plat, plat)), esc("سناب: يفعّل الحملة والمجموعة والإعلان." if plat == "snapchat" else "حارس الصرف يراقبها من جديد."), esc(csrf), esc(action_id), esc(token)))
+    return page("تأكيد التشغيل", body)
 
 
 # ---------- الموظف الذكي: زر دائري عائم + لوحة محادثة (CSS فقط: الفتح بـ#assistant) ----------
@@ -762,4 +831,4 @@ def legal_page(kind):
     ar, en, secs = t
     body = "<div class=\"c\"><h1>%s</h1><p class=\"m\" dir=\"ltr\">%s</p>%s<p class=\"m\"><a href=\"/privacy\">الخصوصية</a> · <a href=\"/terms\">الشروط</a> · <a href=\"/data-deletion\">حذف البيانات</a> · <a href=\"/login\">الدخول</a></p></div>" % (
         esc(ar), esc(en), "".join("<h2>%s</h2><p%s>%s</p>" % (esc(h), " dir=\"ltr\"" if "English" in h else "", esc(x)) for h, x in secs))
-    return page(ar, body)
+    return page(ar, body, public=True)

@@ -159,3 +159,54 @@ class V(unittest.TestCase):
         b = sf.body("snapchat.create_ad", {"payload_json": json.dumps({"name": "a", "status": "ACTIVE"})}); self.assertEqual(b["ads"][0]["status"], "PAUSED")
         b = sf.body("snapchat.create_adsquad", {"name": "x", "start_time": "t", "campaign_id": "c1", "targeting_json": "{}", "budget_micro": 5_000_000, "pixel_id": "px"}); self.assertEqual(b["adsquads"][0]["pixel_id"], "px")
 if __name__ == "__main__": unittest.main(verbosity=1)
+
+class SS(unittest.TestCase):
+    """p288: snapchat.set_status (تفعيل/إيقاف) بحالة محاكاة فيها كيانات سناب."""
+    A, C = "acc-1111-aaaa", "6a7427d7-65a2-4afa-b756-aae4224b3111"
+    class Snap:
+        def __init__(self, acct="acc-1111-aaaa", cstatus="PAUSED", fail=None, stuck=False):
+            self.calls = []; self.fail = fail or {}; self.stuck = stuck
+            self.camp = {"id": "6a7427d7-65a2-4afa-b756-aae4224b3111", "name": "حملة", "ad_account_id": acct, "status": cstatus, "start_time": "2026-11-30T10:00:00.000+03:00", "created_at": "x", "updated_at": "y", "delivery_status": ["PAUSED"]}
+            self.sq = [{"id": "sq-%d" % i, "name": "g%d" % i, "campaign_id": self.camp["id"], "status": "PAUSED", "type": "SNAP_ADS", "targeting": {"geos": [{"country_code": "iq"}]}, "created_at": "x"} for i in (1, 2)]
+            self.ads = {"sq-1": [{"id": "ad-1", "ad_squad_id": "sq-1", "status": "PAUSED", "name": "a", "updated_at": "z"}], "sq-2": [{"id": "ad-2", "ad_squad_id": "sq-2", "status": "PAUSED", "name": "b"}, {"id": "ad-3", "ad_squad_id": "sq-2", "status": "PAUSED", "name": "c"}]}
+        def ok(self, key, item, obj): return (200, {"ok": True, "data": {"request_status": "SUCCESS", key: [{"sub_request_status": "SUCCESS", item: obj}]}})
+        async def call(self, ctx, platform, op, acct, prm, key, internal=False):
+            self.calls.append((op, dict(prm), key)); assert platform == "snapchat" and internal and acct == ""
+            if op in self.fail: return (200, {"ok": False, "error": {"class": "bad_request", "message": self.fail[op]}})
+            if op == "snapchat.campaign_get": return self.ok("campaigns", "campaign", self.camp)
+            if op == "snapchat.adsquads_of": return (200, {"ok": True, "data": {"adsquads": [{"sub_request_status": "SUCCESS", "adsquad": x} for x in self.sq]}})
+            if op == "snapchat.ads_of": return (200, {"ok": True, "data": {"ads": [{"sub_request_status": "SUCCESS", "ad": x} for x in self.ads[prm["oid"]]]}})
+            b = sf.body(op, prm); k, it = sf.UPDATE_OPS[op]; obj = b[k][0]
+            if op == "snapchat.update_campaign" and not self.stuck: self.camp = {**self.camp, **obj}
+            return self.ok(k, it, obj)
+    go = staticmethod(lambda svc, p, idem=IDEM, acct="": asyncio.run(sf.set_status(svc, "CTX", acct, p, idem)))
+
+    def test_pause_updates_campaign_only_and_reads_back(self):
+        s = self.Snap(cstatus="ACTIVE"); st, env = self.go(s, {"account_id": self.A, "campaign_id": self.C, "status": "PAUSED"}); self.assertEqual(st, 200); d = env["data"]
+        self.assertEqual((d["status"], d["verified"], d["updated_children"]), ("PAUSED", True, 0)); self.assertEqual([c[0] for c in s.calls], ["snapchat.campaign_get", "snapchat.update_campaign", "snapchat.campaign_get"])
+        up = s.calls[1]; self.assertEqual((up[1]["oid"], up[1]["status"]), (self.A, "PAUSED")); o = json.loads(up[1]["payload_json"]); self.assertEqual(o["id"], self.C)         # الجسم = الحملة الأصلية (الحقول المقروءة فقط تُحذف بـbody)
+        b = sf.body("snapchat.update_campaign", up[1]); self.assertEqual(set(b), {"campaigns"}); self.assertEqual(b["campaigns"][0]["status"], "PAUSED"); self.assertEqual(b["campaigns"][0]["name"], "حملة")
+        for k in ("created_at", "updated_at", "delivery_status"): self.assertNotIn(k, b["campaigns"][0])
+
+    def test_activate_children_first_campaign_last_and_all_updated(self):
+        s = self.Snap(); st, env = self.go(s, {"account_id": self.A, "campaign_id": self.C, "status": "ACTIVE"}); self.assertEqual(st, 200); d = env["data"]; self.assertEqual((d["status"], d["verified"], d["updated_children"]), ("ACTIVE", True, 5))
+        ops = [c[0] for c in s.calls]; self.assertEqual(ops[-2], "snapchat.update_campaign"); self.assertEqual(ops.count("snapchat.update_ad"), 3); self.assertEqual(ops.count("snapchat.update_adsquad"), 2)
+        self.assertLess(max(i for i, o in enumerate(ops) if o in ("snapchat.update_ad", "snapchat.update_adsquad")), ops.index("snapchat.update_campaign"))                    # الحملة آخر شي
+        paths = {c[0]: c[1]["oid"] for c in s.calls if c[0] in ("snapchat.update_adsquad", "snapchat.update_campaign")}; self.assertEqual(paths["snapchat.update_campaign"], self.A)
+        keys = [c[2] for c in s.calls if c[0].startswith("snapchat.update_")]; self.assertEqual(len(keys), len(set(keys))); self.assertTrue(all(16 <= len(k) <= 100 for k in keys))
+
+    def test_failures_keep_ids_and_stop_before_campaign(self):
+        s = self.Snap(fail={"snapchat.update_adsquad": "E2002 bad squad"}); st, env = self.go(s, {"account_id": self.A, "campaign_id": self.C, "status": "ACTIVE"}); self.assertFalse(env["ok"]); self.assertEqual(env["data"]["stage"], "adsquad"); self.assertIn("E2002", env["error"]["message"])
+        self.assertNotIn("snapchat.update_campaign", [c[0] for c in s.calls]); self.assertEqual(env["data"]["campaign_id"], self.C)                                           # فشل المجموعة: الحملة ما تتفعّل أبداً
+        st, env = self.go(self.Snap(fail={"snapchat.update_campaign": "E1 nope"}), {"account_id": self.A, "campaign_id": self.C, "status": "PAUSED"}); self.assertFalse(env["ok"]); self.assertEqual(env["data"]["stage"], "campaign")
+        st, env = self.go(self.Snap(fail={"snapchat.campaign_get": "401"}), {"account_id": self.A, "campaign_id": self.C, "status": "PAUSED"}); self.assertEqual(env["data"]["stage"], "read")
+        st, env = self.go(self.Snap(stuck=True, cstatus="ACTIVE"), {"account_id": self.A, "campaign_id": self.C, "status": "PAUSED"}); self.assertFalse(env["ok"]); self.assertEqual(env["data"]["stage"], "verify"); self.assertIn("ACTIVE", env["error"]["message"])     # سناب قبل بس ما تغيّرت
+
+    def test_validation_and_foreign_campaign(self):
+        for p in ({"account_id": self.A, "campaign_id": self.C, "status": "DELETED"}, {"account_id": self.A, "campaign_id": "x", "status": "PAUSED"}, {"campaign_id": self.C, "status": "PAUSED"}, {"account_id": self.A, "campaign_id": self.C, "status": "PAUSED", "extra": 1}, {"account_id": "bad id!", "campaign_id": self.C, "status": "PAUSED"}):
+            s = self.Snap(); st, env = self.go(s, p); self.assertEqual(st, 400); self.assertEqual(s.calls, [], p)
+        st, env = self.go(self.Snap(), {"account_id": self.A, "campaign_id": self.C, "status": "PAUSED"}, idem="short"); self.assertEqual(st, 400)
+        s = self.Snap(acct="other-acct-0000"); st, env = self.go(s, {"account_id": self.A, "campaign_id": self.C, "status": "ACTIVE"}); self.assertFalse(env["ok"]); self.assertIn("مو من هذا الحساب", env["error"]["message"]); self.assertEqual([c[0] for c in s.calls], ["snapchat.campaign_get"])
+        st, env = asyncio.run(sf.run(self.Snap(), "snapchat.set_status", "CTX", self.A, {"campaign_id": self.C, "status": "PAUSED"}, IDEM)); self.assertEqual(st, 200)       # ad_account من المعامل الرئيسي يكفي
+        self.assertEqual(sf.UPDATE_OPS["snapchat.update_ad"], ("ads", "ad")); self.assertEqual(sf.STATUSES, ("ACTIVE", "PAUSED"))
+
