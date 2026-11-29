@@ -177,6 +177,10 @@ class TFB(unittest.TestCase):
         before = open(ctl.LINKER_ENV()).read()
         for kw in (dict(valid=False), dict(app="999999"), dict(exp=1.7e9 + 5 * 86400), dict(scopes=["ads_read"]), dict(uid="x")):
             with self.assertRaises(ctl.Fail, msg=str(kw)): self.run_install(label="L", profile="https://facebook.com/x", **kw)
+        with self.assertRaises(ctl.Fail) as c: self.run_install(label="L", profile="https://facebook.com/x", exp=1.7e9 + 3600 * 2 + 600)
+        self.assertIn("2 ساعة و10 دقيقة", str(c.exception)); self.assertNotIn(FBTOK, str(c.exception))
+        with self.assertRaises(ctl.Fail) as c: self.run_install(label="L", profile="https://facebook.com/x", exp=1.7e9 + 5 * 86400 + 100)
+        self.assertIn("5 يوم", str(c.exception))
         for prof in ("http://facebook.com/x", "https://evil.com/x", "javascript:alert(1)", "https://facebook.com/x y"):
             with self.assertRaises(ctl.Fail, msg=prof): self.run_install(label="L", profile=prof)
         self.assertEqual(open(ctl.LINKER_ENV()).read(), before); self.assertNotIn("FB_SHARE", open(ctl.ENV).read()); self.assertEqual(self.vault, [])

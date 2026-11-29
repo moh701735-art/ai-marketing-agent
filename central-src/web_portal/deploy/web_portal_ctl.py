@@ -484,7 +484,9 @@ def cmd_install_fb_agency(a, out=print, hidden=getpass.getpass, ask=input, graph
     if st != 200 or not dd.get("is_valid"): raise Fail("FAIL: فيسبوك ما أكّد صلاحية التوكن (منتهي أو مو من تطبيقنا). ما انكتب شي.")
     if str(dd.get("app_id") or "") != aid: raise Fail("FAIL: هذا التوكن من تطبيق ثاني (مو mnh09). ما انكتب شي.")
     exp = int(dd.get("expires_at") or 0)
-    if exp and exp < now() + 14 * 86400: raise Fail("FAIL: التوكن قصير العمر (أقل من 14 يوم). مدّده بأداة Access Token Debugger (Extend Access Token) وجرّب.")
+    if exp and exp < now() + 14 * 86400:
+        left = max(0, int(exp - now())); lt = ("%d يوم" % (left // 86400)) if left >= 86400 else ("%d ساعة و%d دقيقة" % (left // 3600, left % 3600 // 60))
+        raise Fail("FAIL: التوكن قصير العمر: باقي له %s فقط (لازم ≥14 يوم، الممدّد يطلع ~60 يوم). غالباً الصقت التوكن القديم مو الجديد بعد Extend Access Token: انسخ التوكن اللي يظهر تحت زر Extend (يبدأ بـEAA وأطول)، وتأكد إن Expires بالـDebugger بعد ~شهرين. ما انكتب شي." % lt)
     miss = [s for s in FB_NEED if s not in set(dd.get("scopes") or [])]
     if miss: raise Fail("FAIL: ناقصة صلاحيات بالتوكن: %s. ولّده من Graph API Explorer مع الخمس صلاحيات." % "، ".join(miss))
     uid = str(dd.get("user_id") or "")
