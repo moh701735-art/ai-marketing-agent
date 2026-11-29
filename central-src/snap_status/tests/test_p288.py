@@ -19,6 +19,24 @@ SERVICE = '''class S:
 '''
 
 
+LIVE_SERVICE = '''class S:
+    @staticmethod
+    def _build(op, ad_account, params):
+        if op.method == "GET":
+            q = {}
+            return op.method, op.path, q, None
+        return op.method, op.path, None, params
+    async def call(self, ctx, platform, op_name, ad_account, params, idem=None, internal=False):
+        if plat == "snapchat" and opn in ("snapchat.launch_draft",):   # p195a
+            from . import snapflow
+            return await snapflow.run(self, op_name, ctx, ad_account, params, idem)
+        method, url, q, body = self._build(op, ad_account, params)
+        r = await self.client.request(method, url, headers=headers, params=q, json=body, timeout=self.s.request_timeout)
+        return r
+'''
+HARD_SERVICE = LIVE_SERVICE.replace("return op.method, op.path, q, None", 'return "GET", op.path, q, None').replace("return op.method, op.path, None, params", 'return "POST", op.path, None, params')
+
+
 def tree(sf=None, ct=None, sv=None):
     d = tempfile.mkdtemp(); os.makedirs(d + "/broker/app")
     for n, t in (("snapflow.py", sf if sf is not None else BASE_SF), ("catalog.py", ct if ct is not None else CATALOG), ("service.py", sv if sv is not None else SERVICE)): open(d + "/broker/app/" + n, "w", encoding="utf-8").write(t)
@@ -50,6 +68,10 @@ class T(unittest.TestCase):
             d = tree(**kw); before = {n: open(d + "/broker/app/" + n, encoding="utf-8").read() for n in ("snapflow.py", "catalog.py", "service.py")}; r = ap(d)
             self.assertNotEqual(r.returncode, 0, why); self.assertIn("PATCH FAIL (nothing written)", r.stderr + r.stdout, why)
             for n, t in before.items(): self.assertEqual(open(d + "/broker/app/" + n, encoding="utf-8").read(), t, why); self.assertFalse(os.path.exists(d + "/broker/app/%s.pre288" % n))
+
+    def test_02b_live_layout_variable_method_is_accepted_and_hardcoded_is_refused(self):
+        d = tree(sv=LIVE_SERVICE); r = ap(d); self.assertIn("APPLY288_OK changed=3", r.stdout, r.stdout + r.stderr); self.assertIn('("snapchat.launch_draft", "snapchat.set_status")', open(d + "/broker/app/service.py", encoding="utf-8").read())
+        d = tree(sv=HARD_SERVICE); r = ap(d); self.assertNotEqual(r.returncode, 0); self.assertIn("PATCH FAIL (nothing written)", r.stderr + r.stdout); self.assertIn("PUT unsupported", r.stderr + r.stdout); self.assertFalse(os.path.exists(d + "/broker/app/service.py.pre288"))
 
     def test_03_one_liner_matches_patch_and_has_marker_check(self):
         line = open(LINE).read().strip(); m = re.match(r"echo '([A-Za-z0-9+/=]+)' \| base64 -d \| xz -d \| python3 && cd /opt/central && bash deploy/update.sh && echo ", line); self.assertTrue(m)

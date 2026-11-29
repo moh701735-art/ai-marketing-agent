@@ -88,7 +88,9 @@ if re.search(r'method\s+(not\s+)?in\s*[\(\[\{]', ct) or re.search(r'method\s*[!=
 # ---- service.py: composite dispatch + PUT must reach the HTTP call through op.method
 md = list(re.finditer(r'in \(\s*"snapchat\.launch_draft",\s*\)', sv))
 if len(md) != 1: fails.append('service dispatch tuple anchor count=%d; lines: %s' % (len(md), lw(sv, 'launch_draft')))
-if not re.search(r'(?m)^[^#\n]*(?:\.request\(\s*op\.method|method\s*=\s*op\.method)', sv): fails.append('service HTTP call does not pass op.method (PUT unsupported?); lines: %s' % lw(sv, 'client.'))
+direct = re.search(r'(?m)^[^#\n]*\.request\(\s*op\.method', sv)
+via_var = re.search(r'(?m)^[^#\n]*\.request\(\s*method\b', sv) and re.search(r'(?m)^[^#\n]*(?:return\s+op\.method\b|\bmethod\s*=\s*op\.method\b)', sv)      # الحي: _build يرجّع op.method ثم client.request(method, ...)
+if not (direct or via_var): fails.append('service HTTP call does not take its method from op.method (PUT unsupported?); lines: %s' % lw(sv, 'method'))
 if fails: sys.exit('PATCH FAIL (nothing written): ' + ' || '.join(fails))
 if 'p288' not in sf:
     sf = sf.replace(A_BODY, BODY + A_BODY).replace(A_RUN_DEF, FUNCS + A_RUN_DEF).replace(A_RUN_LINE, A_RUN_LINE + RUNL)
