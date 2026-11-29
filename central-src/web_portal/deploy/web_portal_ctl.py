@@ -484,6 +484,14 @@ def cmd_install_fb_agency(a, out=print, hidden=getpass.getpass, ask=input, graph
     if st != 200 or not dd.get("is_valid"): raise Fail("FAIL: فيسبوك ما أكّد صلاحية التوكن (منتهي أو مو من تطبيقنا). ما انكتب شي.")
     if str(dd.get("app_id") or "") != aid: raise Fail("FAIL: هذا التوكن من تطبيق ثاني (مو mnh09). ما انكتب شي.")
     exp = int(dd.get("expires_at") or 0)
+    if exp and exp < now() + 14 * 86400 and exp > now():
+        # توكن قصير (Explorer): نمدّده بنفسنا بـApp Secret (fb_exchange_token) ثم نتحقق منه من جديد. أي فشل ← نرجع للرفض الواضح تحت.
+        try:
+            st2, d2 = graph("/oauth/access_token", {"grant_type": "fb_exchange_token", "client_id": aid, "client_secret": sec, "fb_exchange_token": tok}); t2 = str((d2 or {}).get("access_token") or "")
+            if st2 == 200 and re.fullmatch(r"[A-Za-z0-9._-]{20,600}", t2):
+                st3, d3 = graph("/debug_token", {"input_token": t2, "access_token": "%s|%s" % (aid, sec)}); dd3 = (d3 or {}).get("data") or {}
+                if st3 == 200 and dd3.get("is_valid") and str(dd3.get("app_id") or "") == aid and set(FB_NEED) <= set(dd3.get("scopes") or []): tok, dd, exp = t2, dd3, int(dd3.get("expires_at") or 0)
+        except Exception: pass
     if exp and exp < now() + 14 * 86400:
         left = max(0, int(exp - now())); lt = ("%d يوم" % (left // 86400)) if left >= 86400 else ("%d ساعة و%d دقيقة" % (left // 3600, left % 3600 // 60))
         raise Fail("FAIL: التوكن قصير العمر: باقي له %s فقط (لازم ≥14 يوم، الممدّد يطلع ~60 يوم). غالباً الصقت التوكن القديم مو الجديد بعد Extend Access Token: انسخ التوكن اللي يظهر تحت زر Extend (يبدأ بـEAA وأطول)، وتأكد إن Expires بالـDebugger بعد ~شهرين. ما انكتب شي." % lt)

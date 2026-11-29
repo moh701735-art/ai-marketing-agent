@@ -192,6 +192,31 @@ class TFB(unittest.TestCase):
         open(ctl.LINKER_ENV(), "w").write("TIKTOK_APP_ID=1\n")
         with self.assertRaises(ctl.Fail): self.run_install(label="L", profile="https://facebook.com/x")                                                       # بلا install-meta
 
+    def test_02b_short_token_is_extended_automatically_or_refused_with_time_left(self):
+        LONG = "EAALONG" + "y" * 40; calls = []
+        def g(path, q, timeout=20):
+            calls.append(path)
+            if path == "/oauth/access_token":
+                assert q["grant_type"] == "fb_exchange_token" and q["fb_exchange_token"] == FBTOK and q["client_secret"] == "0123456789abcdef0123456789abcdef"; return 200, {"access_token": LONG, "expires_in": 5183944}
+            if path == "/debug_token": return 200, {"data": {"is_valid": True, "app_id": "1960985577901430", "expires_at": (1.7e9 + 60 * 86400) if q["input_token"] == LONG else (1.7e9 + 7200), "scopes": list(ctl.FB_NEED), "user_id": "10000123456789"}}
+            return 200, {"id": "10000123456789", "name": "Mohammed"}
+        a = self.A(); a.label = "L"; a.profile = "https://facebook.com/x"
+        ctl.cmd_install_fb_agency(a, self.p, hidden=lambda m: FBTOK, ask=lambda m: "x", graph=g, now=self.now)
+        le = open(ctl.LINKER_ENV()).read(); self.assertIn("FB_AGENCY_TOKEN=" + LONG, le); self.assertNotIn("FB_AGENCY_TOKEN=" + FBTOK, le); self.assertIn("FB_AGENCY_EXPIRES=%d" % int(1.7e9 + 60 * 86400), le)
+        self.assertNotIn(LONG, "\n".join(self.out)); self.assertNotIn(FBTOK, "\n".join(self.out))
+        for bad in ((400, {"error": {"message": "x"}}), (200, {"access_token": "short"}), (200, {})):                                          # فشل التمديد ← رفض واضح بالوقت المتبقي، ولا يكتب شي
+            os.remove(ctl.LINKER_ENV()); open(ctl.LINKER_ENV(), "w").write("META_APP_ID=1960985577901430\nMETA_APP_SECRET=0123456789abcdef0123456789abcdef\n")
+            def g2(path, q, timeout=20, bad=bad):
+                if path == "/oauth/access_token": return bad
+                return g(path, q)
+            with self.assertRaises(ctl.Fail) as c: ctl.cmd_install_fb_agency(a, self.p, hidden=lambda m: FBTOK, ask=lambda m: "x", graph=g2, now=self.now)
+            self.assertIn("2 ساعة", str(c.exception)); self.assertNotIn("FB_AGENCY_TOKEN", open(ctl.LINKER_ENV()).read())
+        def g3(path, q, timeout=20):                                                                                                            # التمديد رجّع توكن بنفس القصر ← رفض
+            if path == "/oauth/access_token": return 200, {"access_token": LONG}
+            if path == "/debug_token": return 200, {"data": {"is_valid": True, "app_id": "1960985577901430", "expires_at": 1.7e9 + 7200, "scopes": list(ctl.FB_NEED), "user_id": "10000123456789"}}
+            return 200, {}
+        with self.assertRaises(ctl.Fail): ctl.cmd_install_fb_agency(a, self.p, hidden=lambda m: FBTOK, ask=lambda m: "x", graph=g3, now=self.now)
+
     def test_03_rotation_refreshes_vault_copies_of_existing_clients(self):
         t1, t2 = "11111111-2222-3333-4444-555555555555", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"; self.rows = "%s|ref-one_1\n%s|ref-two_2\nbad|row\n" % (t1, t2)
         self.run_install(label="L", profile="https://facebook.com/x")
