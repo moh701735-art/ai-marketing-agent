@@ -9,7 +9,7 @@ import hashlib, json, os, re, secrets, subprocess, sys, threading, time
 
 ROOT = os.environ.get("WEB_ACTIONS_ROOT", "/opt/central")
 sys.path.insert(0, os.path.join(ROOT, "web_portal"))
-ALLOWED_OPS = {"tiktok.read_advertiser": "tiktok", "tiktok.launch_spark": "tiktok", "tiktok.pause_by_name": "tiktok", "meta.launch_whatsapp": "meta", "llm.assist": "llm", "tiktok.read_campaigns": "tiktok", "tiktok.read_report": "tiktok", "tiktok.read_instant_pages": "tiktok", "tiktok.recommend_interests": "tiktok"}   # العملية → المنصة (قائمة بيضاء بالكود فقط)
+ALLOWED_OPS = {"meta.read_account": "meta", "tiktok.read_advertiser": "tiktok", "tiktok.launch_spark": "tiktok", "tiktok.pause_by_name": "tiktok", "meta.launch_whatsapp": "meta", "llm.assist": "llm", "tiktok.read_campaigns": "tiktok", "tiktok.read_report": "tiktok", "tiktok.read_instant_pages": "tiktok", "tiktok.recommend_interests": "tiktok"}   # العملية → المنصة (قائمة بيضاء بالكود فقط)
 from service import launch   # noqa: E402  (وحدة نقية بدون شبكة)
 from actions import assistant   # noqa: E402
 
@@ -389,7 +389,7 @@ def read_ctx(deps, tid):
 
 
 def _call(deps, ctx, op, acct, params):
-    resp = deps.broker({"ctx": ctx, "host": HOST, "acct": acct, "params": params, "idem": "wr-" + secrets.token_hex(15), "platform": "tiktok", "op": op})
+    resp = deps.broker({"ctx": ctx, "host": HOST, "acct": acct, "params": params, "idem": "wr-" + secrets.token_hex(15), "platform": "meta" if op.startswith("meta.") else "tiktok", "op": op})
     if not isinstance(resp, dict) or resp.get("ok") is not True:
         e = (resp or {}).get("error") if isinstance(resp, dict) else None
         raise RuntimeError(scrub((e or {}).get("message") or (e or {}).get("class") or "رد غير مفهوم من Broker", 160))
@@ -451,6 +451,20 @@ def read_balance(deps, ctx, acct):
     body = _call(deps, ctx, "tiktok.read_advertiser", acct, {})
     info = _find_adv(body) or {}
     return {"balance": _num(info.get("balance")), "currency": scrub(info.get("currency") or "", 5)[:3].upper(), "status": scrub(info.get("status") or "", 30)}
+
+
+META_ACCT_STATUS = {1: "نشط", 2: "معطّل", 3: "غير مسدّد (مشكلة دفع)", 7: "قيد المراجعة", 9: "فترة سماح", 100: "إغلاق مؤقت", 101: "مغلق"}
+
+
+def read_balance_meta(deps, ctx, acct):
+    """حساب فيسبوك (قراءة فقط عبر meta.read_account): «balance» = المستحق (مو رصيد مسبق) و«amount_spent» = الصرف الكلي، بأصغر وحدة. نحوّلها للدولار فقط (÷100)؛ عملة ثانية = None لأن وحدتها غير مؤكدة (ما نعرض رقماً ممكن يكون غلط 100 مرة)."""
+    body = _call(deps, ctx, "meta.read_account", acct, {"fields": "name,currency,account_status,balance,amount_spent"})
+    info = body if isinstance(body, dict) and ("currency" in body or "balance" in body or "account_status" in body) else (_find_adv({"x": body}) or {})
+    cur = scrub(info.get("currency") or "", 5)[:3].upper(); st = _num(info.get("account_status"))
+    def major(v):
+        v = _num(v)
+        return round(v / 100.0, 2) if v is not None and cur == "USD" else None
+    return {"kind": "meta", "due": major(info.get("balance")), "spent": major(info.get("amount_spent")), "currency": cur, "status": META_ACCT_STATUS.get(int(st)) if st is not None and int(st) in META_ACCT_STATUS else (("حالة %d" % int(st)) if st is not None else "")}
 
 
 def read_pages(deps, ctx, acct):
@@ -551,6 +565,8 @@ def process_reads(deps, out=print):
             res = read_campaigns(deps, ctx, key, j.get("currency")); fin("done", "", res); out("read campaigns %s n=%d" % (rid[:8], res["total"]))
         elif kind == "interests" and re.fullmatch(r"[0-9]{5,25}", str(j.get("acct") or "")) and 2 <= len(key) <= 40:
             res = read_interests(deps, ctx, str(j["acct"]), key); fin("done", "", res); out("read interests %s n=%d" % (rid[:8], res["total"]))
+        elif kind == "balance" and re.fullmatch(r"act_[0-9]{5,25}", key):
+            res = read_balance_meta(deps, ctx, key); fin("done", "", res); out("read balance meta %s ok=%s" % (rid[:8], res["due"] is not None or bool(res["status"])))
         elif kind == "balance" and re.fullmatch(r"[0-9]{5,25}", key):
             res = read_balance(deps, ctx, key); fin("done", "", res); out("read balance %s ok=%s" % (rid[:8], res["balance"] is not None))
         elif kind == "pages" and re.fullmatch(r"[0-9]{5,25}", key):

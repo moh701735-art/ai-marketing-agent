@@ -632,13 +632,20 @@ class T(unittest.TestCase):
         s, b, _ = self.cl.req("GET", "/")
         for frag in ('class="burger"', 'href="#menu"', 'id="menu"', "https://wa.me/9647811317191", 'href="tel:07811317191"', "07811317191", "من نحن", "الأرصدة", "حسابي", "client@acme.com", "الخصوصية", 'action="/logout"', '<script src="/static/menu.js" defer>'): self.assertIn(frag, b, frag)
         self.assertEqual(b.count("<i></i>"), 3)                                                                                               # ثلاث خطوط
-        self.assertIn("حساب &lt;b&gt;تيك&lt;/b&gt;", b); self.assertNotIn("<b>تيك</b>", b); self.assertIn('data-read="44444444-2222-3333-4444-555555555555"', b); self.assertIn("جاري القراءة", b); self.assertIn("الرصيد: من Ads Manager", b)   # فيسبوك: ما نخمّن رصيد
-        self.assertEqual([c for c in self.st.read_calls if c[1] == "balance"][0][2:], ("7593807340588999", 300) if False else ("111", 300)) if False else None
-        kinds = [(c[1], c[2]) for c in self.st.read_calls if c[1] == "balance"]; self.assertTrue(all(k == "balance" for k, _ in kinds)); self.assertIn("7593807340588999", [k for _, k in kinds])
+        self.assertIn("حساب &lt;b&gt;تيك&lt;/b&gt;", b); self.assertNotIn("<b>تيك</b>", b); self.assertIn('data-read="44444444-2222-3333-4444-555555555555"', b); self.assertIn("جاري القراءة", b); self.assertIn("سيمو &lt;i&gt;x&lt;/i&gt;", b); self.assertIn("act_1419858500253406", b)
+        kinds = [(c[1], c[2]) for c in self.st.read_calls if c[1] == "balance"]; self.assertTrue(all(k == "balance" for k, _ in kinds)); self.assertIn("7593807340588999", [k for _, k in kinds]); self.assertIn("act_1419858500253406", [k for _, k in kinds])
         s, b2, _ = self.cl.req("GET", "/link/facebook-share"); self.assertEqual(s, 503)                                                         # غير مفعّل بالإعدادات: الصفحة نفسها ما تغيّرت
         s, b3, _ = self.cl.req("GET", "/account/tiktok/7593807340588999"); self.assertEqual(s, 200); self.assertIn('class="burger"', b3); self.assertIn("/#menu", b3); self.assertNotIn("menu.js", b3)   # الصفحات الثانية: قائمة بلا أرصدة حية
         s, js, h = self.cl.req("GET", "/static/menu.js"); self.assertEqual(s, 200); self.assertIn("textContent", js); self.assertNotIn("innerHTML", js)
         self.assertIn("script-src 'self'", self.cl.req("GET", "/")[2]["content-security-policy"])
+
+    def test_11k_meta_balance_text_status_due_spent(self):
+        self.st.extra_accts = [self.MACCT]; self.login(); rid = "44444444-2222-3333-4444-555555555555"; me = ("u-Client@Acme.com", rid)
+        self.st.reads = {me: {"status": "done", "message": None, "result": {"kind": "meta", "due": 12.5, "spent": 300.0, "currency": "USD", "status": "نشط"}}}
+        t = lambda: json.loads(self.cl.req("GET", "/read/status?id=" + rid)[1])["text"]
+        self.assertEqual(t(), "نشط · مستحق 12.50 USD · صرف كلي 300.00 USD")
+        self.st.reads[me] = {"status": "done", "message": None, "result": {"kind": "meta", "due": None, "spent": None, "currency": "IQD", "status": "غير مسدّد (مشكلة دفع)"}}; self.assertEqual(t(), "غير مسدّد (مشكلة دفع)")     # عملة غير دولار: ما نعرض رقم
+        self.st.reads[me] = {"status": "done", "message": None, "result": {"kind": "meta", "due": None, "spent": None, "currency": "", "status": ""}}; self.assertEqual(t(), "غير متاح")
 
     def test_11j_balance_status_json_and_failed_reads_degrade(self):
         self.st.extra_accts = [self.ACCT]; self.login(); rid = "44444444-2222-3333-4444-555555555555"

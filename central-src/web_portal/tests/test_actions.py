@@ -540,6 +540,22 @@ class TR(unittest.TestCase):
         busy, sq, _ = self.run_loop(claim(), broker=lambda j: {"ok": False, "error": {"message": "no permission"}}); fin = [v for q, v in sq if q == wa.READ_FINISH_SQL][0]; self.assertEqual(fin["st"], "failed"); self.assertIn("no permission", fin["msg"])
         busy, sq, _ = self.run_loop(claim("abc"), broker=mk({})); self.assertEqual([v for q, v in sq if q == wa.READ_FINISH_SQL][0]["st"], "failed")     # مفتاح غير رقمي: ما يُنفَّذ
 
+    def test_meta_balance_read_usd_only_minor_units_and_status(self):
+        claim = json.dumps({"read_id": self.RID, "user_id": self.TID, "tenant_id": self.TID, "kind": "balance", "key": "act_1419858500253406"})
+        seen = []
+        def mk(body):
+            def b(job): seen.append((job["platform"], job["op"], dict(job["params"]))); return {"ok": True, "data": body}
+            return b
+        for body, exp in (({"id": "act_1", "currency": "USD", "account_status": 1, "balance": "1250", "amount_spent": "30000"}, (12.5, 300.0, "USD", "نشط")),
+                          ({"currency": "USD", "account_status": 3, "balance": "0", "amount_spent": "5"}, (0.0, 0.05, "USD", "غير مسدّد (مشكلة دفع)")),
+                          ({"currency": "IQD", "account_status": 1, "balance": "1500000", "amount_spent": "9000000"}, (None, None, "IQD", "نشط")),       # وحدة الدينار غير مؤكدة: ما نعرض رقم
+                          ({"currency": "USD", "account_status": 42}, (None, None, "USD", "حالة 42"))):
+            busy, sq, _ = self.run_loop(claim, broker=mk(body)); fin = [v for q, v in sq if q == wa.READ_FINISH_SQL][0]; r = json.loads(fin["res"])
+            self.assertEqual((fin["st"], r["kind"], r["due"], r["spent"], r["currency"], r["status"]), ("done", "meta", *exp), body)
+        self.assertTrue(all(pl == "meta" and op == "meta.read_account" and "balance" in prm["fields"] for pl, op, prm in seen)); self.assertEqual(wa.ALLOWED_OPS["meta.read_account"], "meta")
+        busy, sq, _ = self.run_loop(claim, broker=lambda j: {"ok": False, "error": {"message": "(#200) no permission"}}); fin = [v for q, v in sq if q == wa.READ_FINISH_SQL][0]; self.assertEqual(fin["st"], "failed"); self.assertIn("no permission", fin["msg"])
+        busy, sq, _ = self.run_loop(json.dumps({"read_id": self.RID, "user_id": self.TID, "tenant_id": self.TID, "kind": "balance", "key": "act_12"}), broker=mk({})); self.assertEqual([v for q, v in sq if q == wa.READ_FINISH_SQL][0]["st"], "failed")
+
     def test_only_read_ops_for_reads(self):
         self.assertEqual(wa.ALLOWED_OPS["tiktok.read_campaigns"], "tiktok"); self.assertEqual(wa.ALLOWED_OPS["tiktok.read_report"], "tiktok")
         for q in (wa.READ_CLAIM_SQL, wa.READ_FINISH_SQL, wa.READ_SWEEP_SQL): self.assertNotRegex(q, r"(?i)core\.campaigns|api\.|set_campaign_status")

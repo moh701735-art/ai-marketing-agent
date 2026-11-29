@@ -244,7 +244,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 else: note = "" if dash else "حسابك غير متاح حالياً."
                 accts, camps, status = (dash.get("accounts") or [], dash.get("campaigns") or [], dash.get("status")) if dash else ([], [], None)
                 who = {**who, "status": status}; pages.CTX.who = who; pages.CTX.csrf = csrf
-                pages.CTX.bal = self.bal_state(who["user_id"], accts); pages.CTX.fb = [a for a in accts if a.get("platform") == "meta" and a.get("enabled")]
+                pages.CTX.bal = self.bal_state(who["user_id"], accts)
                 return self.send(200, pages.dashboard_page(csrf, who, accts, camps, note, self.chat_of(who["user_id"]), self.link_buttons(), self.rev_of(who["user_id"])), cookies=ck)
             return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
 
@@ -293,8 +293,10 @@ def make_handler(store, cookie_secure=True, cfg=None):
         def bal_state(self, uid, accts):
             """أرصدة أول 8 حسابات تيك توك مفعّلة (قراءة حية بالطابور؛ تنعاد 5 دقايق). أي فشل = الحساب يظهر «غير متاح» والموقع يشتغل."""
             out = []
-            for a in [x for x in (accts or []) if x.get("platform") == "tiktok" and x.get("enabled") and re.fullmatch(r"[0-9]{5,25}", str(x.get("external_id") or ""))][:8]:
-                row = {"id": str(a["external_id"]), "name": a.get("name"), "read_id": "", "text": None}
+            tt = [x for x in (accts or []) if x.get("platform") == "tiktok" and x.get("enabled") and re.fullmatch(r"[0-9]{5,25}", str(x.get("external_id") or ""))][:8]
+            fb = [x for x in (accts or []) if x.get("platform") == "meta" and x.get("enabled") and re.fullmatch(r"act_[0-9]{5,25}", str(x.get("external_id") or ""))][:8]
+            for a in tt + fb:
+                row = {"id": str(a["external_id"]), "name": a.get("name"), "read_id": "", "text": None, "meta": a in fb}
                 try:
                     r = store.read_request(uid, "balance", row["id"], 300); rid = str((r or {}).get("read_id") or ""); g = store.read_get(uid, rid) if re.fullmatch(r"[0-9a-f-]{36}", rid) else None
                     if isinstance(g, dict) and g.get("status") == "done": row["text"] = self.bal_text(g.get("result")) or "غير متاح"
@@ -307,7 +309,11 @@ def make_handler(store, cookie_secure=True, cfg=None):
 
         @staticmethod
         def bal_text(res):
-            if not isinstance(res, dict) or res.get("balance") is None: return ""
+            if not isinstance(res, dict): return ""
+            if res.get("kind") == "meta":
+                parts = ([res["status"]] if res.get("status") else []) + (["مستحق " + pages.fmt_money(res["due"], res.get("currency"))] if res.get("due") is not None else []) + (["صرف كلي " + pages.fmt_money(res["spent"], res.get("currency"))] if res.get("spent") is not None else [])
+                return " · ".join(parts)
+            if res.get("balance") is None: return ""
             return pages.fmt_money(res.get("balance"), res.get("currency"))
 
         def chat_of(self, uid):

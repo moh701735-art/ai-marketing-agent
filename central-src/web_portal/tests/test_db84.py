@@ -23,7 +23,7 @@ class T84(B.WebDB):
     @classmethod
     def setUpClass(cls):
         B.WebDB.setUpClass.__func__(cls)
-        cls.sql(STUB2); cls.base2 = cls.sql(B.SNAP); cls.file("83_web_links.sql"); cls.file("84_web_actions.sql"); cls.file("85_web_chat.sql"); cls.file("86_web_signup.sql"); cls.file("87_web_platform_links.sql"); cls.file("88_web_notify.sql"); cls.file("89_web_reviews.sql"); cls.file("90_web_testimonials.sql"); cls.file("91_web_reads.sql"); cls.file("92_web_interests.sql"); cls.file("93_web_fb_shares.sql"); cls.file("94_web_fb_pages.sql"); cls.file("95_web_read_balance.sql")
+        cls.sql(STUB2); cls.base2 = cls.sql(B.SNAP); cls.file("83_web_links.sql"); cls.file("84_web_actions.sql"); cls.file("85_web_chat.sql"); cls.file("86_web_signup.sql"); cls.file("87_web_platform_links.sql"); cls.file("88_web_notify.sql"); cls.file("89_web_reviews.sql"); cls.file("90_web_testimonials.sql"); cls.file("91_web_reads.sql"); cls.file("92_web_interests.sql"); cls.file("93_web_fb_shares.sql"); cls.file("94_web_fb_pages.sql"); cls.file("95_web_read_balance.sql"); cls.file("96_web_read_balance_meta.sql")
         for slug, tag in (("acme", "a1"), ("beta", "b1")):
             h = tag * 32; cls.sql("SELECT web.invite_create('%s','%s@x.co','%s',24)" % (slug, slug, h)); cls.sql("SELECT web.invite_accept('%s','%s')" % (h, B.PWD), "web_rt")
         cls.ua = cls.sql("SELECT user_id FROM web.users WHERE email = 'acme@x.co'"); cls.ub = cls.sql("SELECT user_id FROM web.users WHERE email = 'beta@x.co'")
@@ -500,17 +500,26 @@ class T84(B.WebDB):
         self.sql("DELETE FROM web.reads")
         rq = lambda u, key, ttl=300: json.loads(self.sql("SELECT web.read_request('%s'::uuid,'balance','%s',%d)" % (u, key, ttl), "web_rt"))
         r1 = rq(self.ua, "1111111"); self.assertFalse(r1["reused"]); r2 = rq(self.ua, "1111111"); self.assertTrue(r2["reused"]); self.assertEqual(r1["read_id"], r2["read_id"])
-        for u, key in ((self.ua, "2222222"), (self.ua, "1111112"), (self.ua, "act_1143673748321865"), (self.ua, "abc"), (self.ub, "1111111")):
+        for u, key in ((self.ua, "2222222"), (self.ua, "1111112"), (self.ua, "act_999999999"), (self.ua, "abc"), (self.ub, "1111111")):
             self.raises("SELECT web.read_request('%s'::uuid,'balance','%s',300)" % (u, key), "account_invalid")
         self.assertEqual(rq(self.ub, "2222222")["reused"], False)
         self.raises("SELECT web.read_request('%s'::uuid,'nonsense','1111111',300)" % self.ua, "bad_read")
         self.assertEqual(json.loads(self.sql("SELECT web.read_request('%s'::uuid,'campaigns','1111111',120)" % self.ua, "web_rt"))["reused"], False)                          # الأنواع القديمة تشتغل
         self.sql("DELETE FROM web.reads")
 
+    def test_39_balance_read_meta_accounts_only_own_enabled_and_only_for_balance(self):
+        self.sql("DELETE FROM web.reads")
+        rq = lambda kind, u, key: json.loads(self.sql("SELECT web.read_request('%s'::uuid,'%s','%s',300)" % (u, kind, key), "web_rt"))
+        r = rq("balance", self.ua, "act_1143673748321865"); self.assertFalse(r["reused"]); self.assertTrue(rq("balance", self.ua, "act_1143673748321865")["reused"])
+        for kind, u, key in (("balance", self.ua, "act_1143673748321866"), ("balance", self.ub, "act_1143673748321865"), ("balance", self.ua, "act_999"), ("campaigns", self.ua, "act_1143673748321865"), ("pages", self.ua, "act_1143673748321865")):
+            self.raises("SELECT web.read_request('%s'::uuid,'%s','%s',300)" % (u, kind, key), "account_invalid")                  # غير مفعّل / عميل ثاني / رقم قصير / نوع ثاني ما ياخذ حساب ميتا
+        self.assertFalse(rq("balance", self.ua, "1111111")["reused"])                                                                # تيك توك يبقى يشتغل
+        self.sql("DELETE FROM web.reads")
+
     def test_22_idempotent_apply_changes_nothing_outside_web_and_down_cleans(self):
         self.assertEqual(self.sql(B.SNAP), self.base2); self.file("84_web_actions.sql"); self.assertEqual(self.sql(B.SNAP), self.base2)
-        self.file("95_web_read_balance_down.sql"); self.file("94_web_fb_pages_down.sql"); self.file("93_web_fb_shares_down.sql"); self.file("92_web_interests_down.sql"); self.file("91_web_reads_down.sql"); self.file("90_web_testimonials_down.sql"); self.file("89_web_reviews_down.sql"); self.file("88_web_notify_down.sql"); self.file("87_web_platform_links_down.sql"); self.file("86_web_signup_down.sql"); self.file("85_web_chat_down.sql"); self.file("84_web_actions_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND (p.proname LIKE 'action%' OR p.proname LIKE 'chat%')"), "0")
-        self.assertEqual(self.sql(B.SNAP), self.base2); self.file("81_web_portal.sql"); self.file("83_web_links.sql"); self.file("84_web_actions.sql"); self.file("85_web_chat.sql"); self.file("86_web_signup.sql"); self.file("87_web_platform_links.sql"); self.file("88_web_notify.sql"); self.file("89_web_reviews.sql"); self.file("90_web_testimonials.sql"); self.file("91_web_reads.sql"); self.file("92_web_interests.sql"); self.file("93_web_fb_shares.sql"); self.file("94_web_fb_pages.sql"); self.file("95_web_read_balance.sql")
+        self.file("96_web_read_balance_meta_down.sql"); self.file("95_web_read_balance_down.sql"); self.file("94_web_fb_pages_down.sql"); self.file("93_web_fb_shares_down.sql"); self.file("92_web_interests_down.sql"); self.file("91_web_reads_down.sql"); self.file("90_web_testimonials_down.sql"); self.file("89_web_reviews_down.sql"); self.file("88_web_notify_down.sql"); self.file("87_web_platform_links_down.sql"); self.file("86_web_signup_down.sql"); self.file("85_web_chat_down.sql"); self.file("84_web_actions_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND (p.proname LIKE 'action%' OR p.proname LIKE 'chat%')"), "0")
+        self.assertEqual(self.sql(B.SNAP), self.base2); self.file("81_web_portal.sql"); self.file("83_web_links.sql"); self.file("84_web_actions.sql"); self.file("85_web_chat.sql"); self.file("86_web_signup.sql"); self.file("87_web_platform_links.sql"); self.file("88_web_notify.sql"); self.file("89_web_reviews.sql"); self.file("90_web_testimonials.sql"); self.file("91_web_reads.sql"); self.file("92_web_interests.sql"); self.file("93_web_fb_shares.sql"); self.file("94_web_fb_pages.sql"); self.file("95_web_read_balance.sql"); self.file("96_web_read_balance_meta.sql")
 
 
 for _n in [n for n in dir(B.WebDB) if n.startswith("test_")]: setattr(T84, _n, None)
