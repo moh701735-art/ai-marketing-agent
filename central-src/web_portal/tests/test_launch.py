@@ -109,6 +109,35 @@ class T(unittest.TestCase):
 
 
 
+class TMP2(T):
+    """صفحة فيسبوك + محافظات (نموذج الموقع)."""
+    PGS = [{"id": "109876543210", "name": "صفحة أ"}, {"id": "209876543210", "name": "صفحة ب"}]
+    test_13_meta_plan_shapes_and_validation = test_14_meta_validate_params_tamper = None
+
+    def test_15_page_required_and_server_side_list(self):
+        for pgs, form, frag in (([], {}, "ما في صفحة"), (self.PGS, {}, "اختار الصفحة"), (self.PGS, {"page_id": "555555555"}, "اختار الصفحة"), (self.PGS, {"page_id": "109876543210; drop"}, "اختار الصفحة")):
+            p, e = L.build_meta_plan(self.FM(**form), self.FB, {"pages": pgs}); self.assertIsNone(p, form); self.assertIn(frag, e)
+        p, e = L.build_meta_plan(self.FM(page_id="209876543210"), self.FB, {"pages": self.PGS}); self.assertIsNone(e); self.assertEqual(p["params"]["page_id"], "209876543210"); self.assertIn(("الصفحة", "صفحة ب"), p["card"]); self.assertIsNone(L.validate_meta_params(p["params"], p["usd"], "USD"))
+        p, e = L.build_meta_plan(self.FM(), self.FB, {"pages": self.PGS[:1]}); self.assertEqual(p["params"]["page_id"], "109876543210")                 # صفحة وحدة ← تلقائي
+        p, e = L.build_meta_plan(self.FM(), self.FB); self.assertNotIn("page_id", p["params"])                                                          # مسار الموظف الذكي (بدون opts) ما تغيّر
+
+    def test_16_provinces_only_for_whatsapp_validated_and_in_card(self):
+        o = {"pages": self.PGS[:1]}
+        p, e = L.build_meta_plan(self.FM(provinces=["بغداد", "البصرة", "بغداد"]), self.FB, o); self.assertEqual(p["params"]["provinces"], ["بغداد", "البصرة"]); self.assertIn(("الدول", "العراق — بغداد، البصرة"), p["card"]); self.assertIsNone(L.validate_meta_params(p["params"], p["usd"], "USD"))
+        p, e = L.build_meta_plan(self.FM(provinces="واسط"), self.FB, o); self.assertEqual(p["params"]["provinces"], ["واسط"])
+        for bad in (["Baghdad"], ["بغداد", "x"], ["' OR 1=1"]):
+            p, e = L.build_meta_plan(self.FM(provinces=bad), self.FB, o); self.assertIsNone(p); self.assertIn("محافظة", e)
+        p, e = L.build_meta_plan(self.FM(objective="traffic", url="https://a.com", provinces=["بغداد"]), self.FB, o); self.assertNotIn("provinces", p["params"])
+        p, e = L.build_meta_plan(self.FM(), self.FB, o); self.assertNotIn("provinces", p["params"])
+
+    def test_17_worker_validator_rejects_tampered_page_and_provinces(self):
+        p, e = L.build_meta_plan(self.FM(provinces=["بغداد"], page_id="109876543210"), self.FB, {"pages": self.PGS}); base = p["params"]; usd = p["usd"]
+        self.assertIsNone(L.validate_meta_params(base, usd, "USD"))
+        for k, v in (("page_id", "abc"), ("page_id", "1"), ("provinces", []), ("provinces", "بغداد"), ("provinces", ["x"]), ("provinces", ["بغداد", "بغداد"]), ("provinces", ["بغداد"] * 19)):
+            self.assertIsNotNone(L.validate_meta_params({**base, k: v}, usd, "USD"), (k, v))
+        q, _ = L.build_meta_plan(self.FM(objective="awareness"), self.FB); self.assertIsNotNone(L.validate_meta_params({**q["params"], "provinces": ["بغداد"]}, q["usd"], "USD"))   # محافظات مع هدف غير الرسائل مرفوضة
+
+
 class TPG(unittest.TestCase):
     ACC = {"id": "7593807340588253185", "name": "x", "currency": "IQD"}
     F = {"codes": "AbCdEf123456789", "budget": "40000", "currency": "IQD", "days": "1"}

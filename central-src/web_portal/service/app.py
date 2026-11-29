@@ -69,7 +69,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if n < 0 or n > MAX_BODY: return None
             raw = self.rfile.read(n).decode("utf-8", "replace")
             q = urllib.parse.parse_qs(raw, keep_blank_values=True, max_num_fields=130)
-            d = {k: v[0] for k, v in q.items()}; d["countries"] = q.get("countries", []); d["interest_pick"] = q.get("interest_pick", [])      # الدول والاهتمامات المختارة متعددة القيم
+            d = {k: v[0] for k, v in q.items()}; d["countries"] = q.get("countries", []); d["interest_pick"] = q.get("interest_pick", []); d["provinces"] = q.get("provinces", [])      # الدول والاهتمامات المختارة متعددة القيم
             return d
 
         def session(self):
@@ -428,9 +428,10 @@ def make_handler(store, cookie_secure=True, cfg=None):
                     acct = self.tiktok_account(who, m.group(1), "meta")
                     if not acct: return self.send(404, pages.message_page("غير موجود", "هذا الحساب مو من حساباتك."))
                     enabled = store.launch_enabled(uid); recent = store.actions_recent(uid, m.group(1), 8) if enabled else []
+                    pgs = store.fb_pages(uid) if enabled else []
                 except Exception as e:
                     log("account_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
-                csrf, ck = self.csrf_cookie(); return self.send(200, pages.meta_account_page(csrf, who, acct, enabled, recent, "", None, self.chat_of(uid) if enabled else None), cookies=ck)
+                csrf, ck = self.csrf_cookie(); return self.send(200, pages.meta_account_page(csrf, who, acct, enabled, recent, "", None, self.chat_of(uid) if enabled else None, pgs), cookies=ck)
             m = re.fullmatch(r"/account/tiktok/([0-9]{5,25})", path)
             if m:
                 try:
@@ -461,6 +462,9 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 if not store.launch_enabled(uid): return self.send(403, pages.message_page("غير مفعّل", "الرفع من الموقع غير مفعّل لحسابك بعد."))
             except Exception as e: return self.act_error(e)
             opts = self.opts_of(uid)
+            if meta:
+                try: opts = {**opts, "pages": store.fb_pages(uid)}
+                except Exception as e: log("fb_pages_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "تعذّر قراءة صفحاتك. حاول بعد قليل."))
             ids = [str(x).strip() for x in (f.get("interest_pick") or []) if str(x).strip()][:60]
             if ids and all(re.fullmatch(r"[0-9]{1,20}", i) for i in ids):
                 try: opts = {**opts, "picked": store.interest_valid(uid, ids)}
@@ -469,7 +473,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             plan, err = launch.build_meta_plan(f, acct_in, opts) if meta else launch.build_plan(f, acct_in, opts)
             if err:
                 csrf, ck = self.csrf_cookie()
-                return self.send(400, pages.meta_account_page(csrf, who, acct, True, [], err, f, None) if meta else pages.account_page(csrf, who, acct, True, [], err, f, opts), cookies=ck)
+                return self.send(400, pages.meta_account_page(csrf, who, acct, True, [], err, f, None, opts.get("pages")) if meta else pages.account_page(csrf, who, acct, True, [], err, f, opts), cookies=ck)
             token = secrets.token_hex(16); idem = "wa-" + secrets.token_hex(15)
             try: r = store.action_create(uid, acct_id, plan["params"], plan["card"], plan["usd"], plan["currency"], idem, sec.token_hash(token), plan.get("kind", "tiktok_launch"))
             except Exception as e: return self.act_error(e)

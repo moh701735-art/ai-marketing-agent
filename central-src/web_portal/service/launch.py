@@ -227,7 +227,8 @@ def validate_params(params, usd, acct_currency):
 META_OBJECTIVES = {"whatsapp": "رسائل واتساب", "traffic": "زيارات للموقع", "awareness": "وعي (وصول)", "engagement": "تفاعل مع المنشور"}
 ACT_RE = re.compile(r"^act_[0-9]{5,25}$")
 POST_RE = re.compile(r"^https://(?:www\.|m\.|web\.|mbasic\.)?(?:facebook\.com|fb\.watch|fb\.com)/\S{3,800}$")
-META_ALLOWED = {"objective_key", "post_url", "budget_usd", "days", "name", "budget_mode", "countries", "activate_now", "whatsapp", "link_url", "age_min", "age_max", "genders"}
+META_ALLOWED = {"objective_key", "post_url", "budget_usd", "days", "name", "budget_mode", "countries", "activate_now", "whatsapp", "link_url", "age_min", "age_max", "genders", "page_id", "provinces"}
+IQ_PROVINCES = ("بغداد", "البصرة", "نينوى", "أربيل", "السليمانية", "دهوك", "كركوك", "الأنبار", "ديالى", "صلاح الدين", "بابل", "كربلاء", "النجف", "القادسية", "ذي قار", "ميسان", "المثنى", "واسط")
 GENDER_META = {"male": ["1"], "female": ["2"]}
 
 
@@ -251,11 +252,23 @@ def build_meta_plan(form, acct, opts=None):
     if not 1 <= days <= 30: return None, "عدد الأيام لازم بين 1 و 30."
     name = clean_text(form.get("name"), 120) or "حملة موقع"
     params = {"post_url": post, "budget_usd": usd, "days": days, "name": name, "budget_mode": "total", "countries": ["IQ"], "activate_now": True}
-    extra = ""
+    extra = ""; page_name = ""; provs = []
+    pgs = (opts or {}).get("pages")
+    if pgs is not None:                                                    # نموذج الموقع: الصفحة إلزامية ومن صفحات العميل المربوطة فقط (المنشور لازم يكون منها)
+        known = {str(p.get("id")): str(p.get("name") or p.get("id")) for p in pgs if isinstance(p, dict) and re.fullmatch(r"[0-9]{5,25}", str(p.get("id") or ""))}
+        if not known: return None, "ما في صفحة فيسبوك مربوطة بحسابك. اربط صفحة أول (صفحة «ربط فيسبوك بالمشاركة»: اكتب رقم الصفحة)."
+        pid = str(form.get("page_id") or "").strip() or (next(iter(known)) if len(known) == 1 else "")
+        if pid not in known: return None, "اختار الصفحة اللي منها المنشور."
+        params["page_id"] = pid; page_name = clean_text(known[pid], 60)
     if obj == "whatsapp":
         wa = wa_local(form.get("whatsapp"))
         if not wa: return None, "اكتب رقم واتساب عراقي صحيح (مثل 0770XXXXXXX) لحملة الرسائل."
         params["whatsapp"] = wa; extra = "الرقم: " + wa
+        if pgs is not None:
+            raw = form.get("provinces") or []; raw = [raw] if isinstance(raw, str) else list(raw)
+            provs = [x for x in dict.fromkeys(str(r).strip() for r in raw) if x]
+            if any(x not in IQ_PROVINCES for x in provs): return None, "محافظة غير صالحة."
+            if provs: params["provinces"] = provs
     else:
         params["objective_key"] = obj
         if obj == "traffic":
@@ -271,11 +284,11 @@ def build_meta_plan(form, acct, opts=None):
         if len(ages) == 2 and ages["age_min"] > ages["age_max"]: return None, "العمر «من» لازم يكون أصغر أو يساوي «إلى»."
         params.update(ages)
         if form.get("gender") in GENDER_META: params["genders"] = GENDER_META[form["gender"]]
-    card = [("الحساب", "%s (%s)" % (clean_text(acct.get("name"), 60) or acct["id"], acur)), ("المنصة", "فيسبوك/إنستغرام"), ("الهدف", META_OBJECTIVES[obj]),
+    card = [("الحساب", "%s (%s)" % (clean_text(acct.get("name"), 60) or acct["id"], acur)), ("المنصة", "فيسبوك/إنستغرام"), ("الهدف", META_OBJECTIVES[obj])] + ([("الصفحة", page_name)] if page_name else []) + [
             ("الميزانية الإجمالية", "%s %s ≈ %.2f$ (إجمالي، مو يومي)" % (("{:,}".format(int(round(v))) if ucur == "IQD" else "%.2f" % v), "دينار" if ucur == "IQD" else "دولار", usd)),
             ("المدة", "%d يوم" % days), ("المنشور", post[:80]), ("الاسم", name)]
     if extra: card.append(("التفاصيل", extra))
-    card.append(("الدول", "العراق"))
+    card.append(("الدول", "العراق" + ((" — " + "، ".join(provs)) if provs else "")))
     card.append(("بعد التأكيد", "تنرفع الحملة وتنفعّل مباشرة وتبدأ تصرف (فيسبوك ما عنده إيقاف تلقائي للصرف: راقبها). المنشور لازم من صفحة مربوطة بالحساب."))
     return {"kind": "meta_launch", "params": params, "usd": usd, "currency": acur, "card": card}, None
 
@@ -297,6 +310,11 @@ def validate_meta_params(params, usd, acct_currency):
     if not POST_RE.fullmatch(str(params.get("post_url") or "")): return "post_url"
     if not isinstance(params.get("name"), str) or not 1 <= len(params["name"]) <= 120 or CTRL.search(params["name"]): return "name"
     if params.get("countries") != ["IQ"]: return "countries"
+    if "page_id" in params and not re.fullmatch(r"[0-9]{5,25}", str(params["page_id"])): return "page_id"
+    if "provinces" in params:
+        pv = params["provinces"]
+        if not isinstance(pv, list) or not 1 <= len(pv) <= 18 or any(not isinstance(x, str) or x not in IQ_PROVINCES for x in pv) or len(set(pv)) != len(pv): return "provinces"
+        if params.get("objective_key") is not None: return "provinces"
     key = params.get("objective_key")
     if key is None:
         if not re.fullmatch(r"07[3-9][0-9]{8}", str(params.get("whatsapp") or "")): return "whatsapp"

@@ -23,7 +23,7 @@ class T84(B.WebDB):
     @classmethod
     def setUpClass(cls):
         B.WebDB.setUpClass.__func__(cls)
-        cls.sql(STUB2); cls.base2 = cls.sql(B.SNAP); cls.file("83_web_links.sql"); cls.file("84_web_actions.sql"); cls.file("85_web_chat.sql"); cls.file("86_web_signup.sql"); cls.file("87_web_platform_links.sql"); cls.file("88_web_notify.sql"); cls.file("89_web_reviews.sql"); cls.file("90_web_testimonials.sql"); cls.file("91_web_reads.sql"); cls.file("92_web_interests.sql"); cls.file("93_web_fb_shares.sql")
+        cls.sql(STUB2); cls.base2 = cls.sql(B.SNAP); cls.file("83_web_links.sql"); cls.file("84_web_actions.sql"); cls.file("85_web_chat.sql"); cls.file("86_web_signup.sql"); cls.file("87_web_platform_links.sql"); cls.file("88_web_notify.sql"); cls.file("89_web_reviews.sql"); cls.file("90_web_testimonials.sql"); cls.file("91_web_reads.sql"); cls.file("92_web_interests.sql"); cls.file("93_web_fb_shares.sql"); cls.file("94_web_fb_pages.sql")
         for slug, tag in (("acme", "a1"), ("beta", "b1")):
             h = tag * 32; cls.sql("SELECT web.invite_create('%s','%s@x.co','%s',24)" % (slug, slug, h)); cls.sql("SELECT web.invite_accept('%s','%s')" % (h, B.PWD), "web_rt")
         cls.ua = cls.sql("SELECT user_id FROM web.users WHERE email = 'acme@x.co'"); cls.ub = cls.sql("SELECT user_id FROM web.users WHERE email = 'beta@x.co'")
@@ -479,10 +479,26 @@ class T84(B.WebDB):
         self.run_sql(wl.SHARE_ALERT_SQL, {"slug": "acme", "body": "🔗 طلب"}); self.assertEqual(self.sql("SELECT count(*) FROM web.chat_messages"), "0"); self.enable(); self.run_sql(wl.SHARE_ALERT_SQL, {"slug": "acme", "body": "🔗 طلب"});   # بدون محادثة مفعّلة ما ينرسل شي self.assertEqual(self.sql("SELECT count(*) FROM web.chat_messages WHERE user_id = '%s' AND role = 'assistant' AND payload->>'kind' = 'alert'" % self.ua), "1")
         self.sql("DELETE FROM web.fb_shares; DELETE FROM web.chat_messages; UPDATE core.tenants SET features = '{}'::jsonb")
 
+    def test_37_fb_pages_listing_isolated_filtered_and_privileged(self):
+        """هجرة 94: web.fb_pages يرجع صفحات المستخدم نفسه فقط (من api.list_pages)، يصفّي الأرقام الغريبة، ما يعرض شي لمستخدم موقوف."""
+        self.sql("DROP FUNCTION api.list_pages(text); CREATE TABLE IF NOT EXISTS core.pages_stub (tenant_id uuid, page_id text, name text); DELETE FROM core.pages_stub;"
+                 "CREATE FUNCTION api.list_pages(p_ctx text) RETURNS TABLE (page_id text, name text) LANGUAGE plpgsql SECURITY DEFINER AS $f$ BEGIN PERFORM private.enter_ctx(p_ctx, 'viewer'); RETURN QUERY SELECT s.page_id, s.name FROM core.pages_stub s WHERE s.tenant_id = current_setting('t.tenant')::uuid; END $f$;"
+                 "GRANT EXECUTE ON FUNCTION api.list_pages(text) TO app_owner; GRANT SELECT ON core.pages_stub TO app_owner")
+        self.sql("INSERT INTO core.pages_stub VALUES ('%s','109876543210','Zeta'), ('%s','209876543210','Alpha'), ('%s','bad-id','Evil'), ('%s','309876543210','Other tenant')" % (B.TA, B.TA, B.TA, B.TB))
+        fp = lambda u: json.loads(self.sql("SELECT web.fb_pages('%s'::uuid)" % u, "web_rt"))
+        self.assertEqual(fp(self.ua), [{"id": "209876543210", "name": "Alpha"}, {"id": "109876543210", "name": "Zeta"}])                                      # مرتّبة بالاسم، بلا id غريب
+        self.assertEqual(fp(self.ub), [{"id": "309876543210", "name": "Other tenant"}])                                                                    # عزل
+        self.assertEqual(fp("00000000-0000-0000-0000-000000000000"), [])
+        self.sql("UPDATE web.users SET status = 'disabled' WHERE user_id = '%s'" % self.ua)
+        try: self.assertEqual(fp(self.ua), [])
+        finally: self.sql("UPDATE web.users SET status = 'active' WHERE user_id = '%s'" % self.ua)
+        self.raises("SELECT * FROM core.pages_stub", "permission denied")
+        self.sql("DELETE FROM core.pages_stub")
+
     def test_22_idempotent_apply_changes_nothing_outside_web_and_down_cleans(self):
         self.assertEqual(self.sql(B.SNAP), self.base2); self.file("84_web_actions.sql"); self.assertEqual(self.sql(B.SNAP), self.base2)
-        self.file("93_web_fb_shares_down.sql"); self.file("92_web_interests_down.sql"); self.file("91_web_reads_down.sql"); self.file("90_web_testimonials_down.sql"); self.file("89_web_reviews_down.sql"); self.file("88_web_notify_down.sql"); self.file("87_web_platform_links_down.sql"); self.file("86_web_signup_down.sql"); self.file("85_web_chat_down.sql"); self.file("84_web_actions_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND (p.proname LIKE 'action%' OR p.proname LIKE 'chat%')"), "0")
-        self.assertEqual(self.sql(B.SNAP), self.base2); self.file("81_web_portal.sql"); self.file("83_web_links.sql"); self.file("84_web_actions.sql"); self.file("85_web_chat.sql"); self.file("86_web_signup.sql"); self.file("87_web_platform_links.sql"); self.file("88_web_notify.sql"); self.file("89_web_reviews.sql"); self.file("90_web_testimonials.sql"); self.file("91_web_reads.sql"); self.file("92_web_interests.sql"); self.file("93_web_fb_shares.sql")
+        self.file("94_web_fb_pages_down.sql"); self.file("93_web_fb_shares_down.sql"); self.file("92_web_interests_down.sql"); self.file("91_web_reads_down.sql"); self.file("90_web_testimonials_down.sql"); self.file("89_web_reviews_down.sql"); self.file("88_web_notify_down.sql"); self.file("87_web_platform_links_down.sql"); self.file("86_web_signup_down.sql"); self.file("85_web_chat_down.sql"); self.file("84_web_actions_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND (p.proname LIKE 'action%' OR p.proname LIKE 'chat%')"), "0")
+        self.assertEqual(self.sql(B.SNAP), self.base2); self.file("81_web_portal.sql"); self.file("83_web_links.sql"); self.file("84_web_actions.sql"); self.file("85_web_chat.sql"); self.file("86_web_signup.sql"); self.file("87_web_platform_links.sql"); self.file("88_web_notify.sql"); self.file("89_web_reviews.sql"); self.file("90_web_testimonials.sql"); self.file("91_web_reads.sql"); self.file("92_web_interests.sql"); self.file("93_web_fb_shares.sql"); self.file("94_web_fb_pages.sql")
 
 
 for _n in [n for n in dir(B.WebDB) if n.startswith("test_")]: setattr(T84, _n, None)

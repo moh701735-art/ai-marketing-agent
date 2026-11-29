@@ -407,7 +407,10 @@ def account_page(csrf, who, acct, enabled, recent, note="", v=None, opts=None, c
     return out.replace("<title>", "<noscript><meta http-equiv=\"refresh\" content=\"3\"></noscript>" + "<title>", 1) if chat and chat.get("pending") else out
 
 
-def meta_account_page(csrf, who, acct, enabled, recent, note="", v=None, chat=None):
+IQ_PROVINCES_UI = ("بغداد", "البصرة", "نينوى", "أربيل", "السليمانية", "دهوك", "كركوك", "الأنبار", "ديالى", "صلاح الدين", "بابل", "كربلاء", "النجف", "القادسية", "ذي قار", "ميسان", "المثنى", "واسط")
+
+
+def meta_account_page(csrf, who, acct, enabled, recent, note="", v=None, chat=None, pgs=None):
     """صفحة حساب فيسبوك/إنستغرام: نموذج رفع حملة من منشور فيديو/ريل (نفس شكل صفحة تيك توك) ← بطاقة مراجعة ← تأكيد. نفس build_meta_plan اللي يستعمله الموظف الذكي."""
     v = v or {}; g = lambda k, d="": esc(v.get(k, d)); sel = v.get("objective") or "whatsapp"
     head = ("<div class=\"c top\"><div class=\"who\">%s<div><b>%s</b><div class=\"m\" dir=\"ltr\">%s</div></div></div><div><span class=\"chip\">%s</span> <a href=\"/\">‹ رجوع</a></div></div>" % (
@@ -424,16 +427,21 @@ def meta_account_page(csrf, who, acct, enabled, recent, note="", v=None, chat=No
         ages = lambda name: "<select name=\"%s\"><option value=\"\">الكل</option>%s</select>" % (name, "".join("<option value=\"%d\"%s>%d</option>" % (n, " selected" if str(v.get(name, "")) == str(n) else "", n) for n in range(18, 66)))
         gsel = v.get("gender") or "all"
         gseg = "<div class=\"seg\">%s</div>" % "".join("<input type=\"radio\" name=\"gender\" id=\"g-%s\" value=\"%s\"%s><label for=\"g-%s\">%s</label>" % (k, k, " checked" if k == gsel else "", k, l) for k, l in (("all", "الكل"), ("male", "ذكور"), ("female", "إناث")))
+        pgs = [p for p in (pgs or []) if isinstance(p, dict) and re.fullmatch(r"[0-9]{5,25}", str(p.get("id") or ""))]
+        psel = (("<label>الصفحة (المنشور لازم يكون منها)</label><select name=\"page_id\" required>%s</select>" % "".join("<option value=\"%s\"%s>%s</option>" % (esc(p["id"]), " selected" if str(v.get("page_id", "")) == str(p["id"]) or len(pgs) == 1 else "", esc(p.get("name") or p["id"])) for p in pgs))
+                if pgs else "<div class=\"warn\">ما في صفحة فيسبوك مربوطة بحسابك. اربط صفحة من «ربط فيسبوك بالمشاركة» (اكتب رقم الصفحة) قبل ما ترفع.</div>")
+        picked = v.get("provinces") or []; picked = [picked] if isinstance(picked, str) else picked
+        prov = ("<div class=\"fld only f-wa\"><label>المحافظات (إذا ما اخترت شي: كل العراق)</label><div class=\"seg\">%s</div></div>" % "".join("<input type=\"checkbox\" name=\"provinces\" id=\"pv-%d\" value=\"%s\"%s><label for=\"pv-%d\">%s</label>" % (i, esc(n), " checked" if n in picked else "", i, esc(n)) for i, n in enumerate(IQ_PROVINCES_UI)))
         form = ("<div class=\"c\"><h2>رفع حملة جديدة (فيسبوك/إنستغرام)</h2>%s<form method=\"post\" action=\"/launch/preview\" autocomplete=\"off\">%s<input type=\"hidden\" name=\"csrf\" value=\"%s\"><input type=\"hidden\" name=\"platform\" value=\"meta\"><input type=\"hidden\" name=\"account\" value=\"%s\">"
-                "<label>الهدف</label>%s"
+                "<label>الهدف</label>%s%s"
                 "<label>رابط منشور الفيديو/الريل من صفحتك (فيسبوك)</label><input name=\"post\" inputmode=\"url\" dir=\"ltr\" required maxlength=\"800\" value=\"%s\" placeholder=\"https://fb.watch/xxxx أو https://www.facebook.com/...\"><div class=\"cap\">لازم المنشور من صفحة مربوطة بهذا الحساب. إنستغرام يشتغل تلقائياً بنفس الحملة.</div>"
                 "<div class=\"two\"><div><label>الميزانية الإجمالية (أرقام فقط)</label><input name=\"budget\" inputmode=\"decimal\" required dir=\"ltr\" value=\"%s\" placeholder=\"10\"></div><div><label>العملة</label>%s</div></div>"
                 "<div class=\"two\"><div><label>عدد الأيام (1 إلى 30)</label><input name=\"days\" inputmode=\"numeric\" required dir=\"ltr\" value=\"%s\" placeholder=\"1\"></div><div><label>اسم الحملة (اختياري)</label><input name=\"name\" maxlength=\"120\" value=\"%s\"></div></div>"
-                "<div class=\"fld only f-wa\"><label>رقم واتساب (للرسائل)</label><input name=\"whatsapp\" inputmode=\"tel\" dir=\"ltr\" value=\"%s\" placeholder=\"0770XXXXXXX\"></div>"
+                "<div class=\"fld only f-wa\"><label>رقم واتساب (للرسائل)</label><input name=\"whatsapp\" inputmode=\"tel\" dir=\"ltr\" value=\"%s\" placeholder=\"0770XXXXXXX\"></div>%s"
                 "<div class=\"fld only f-url\"><label>رابط الموقع (للزيارات)</label><input name=\"url\" inputmode=\"url\" dir=\"ltr\" value=\"%s\" placeholder=\"https://...\"></div>"
                 "<div class=\"fld only f-nw\"><div class=\"two\"><div><label>العمر من</label>%s</div><div><label>إلى</label>%s</div></div><label>الجنس</label>%s</div>"
                 "<p class=\"cap\">الميزانية إجمالية للحملة كلها (مو يومية). حد الموقع 300$ للرفعة. الدولة: العراق. العمر والجنس يطبّقون على الزيارات والوعي والتفاعل (مو رسائل واتساب). ⚠️ فيسبوك ما عنده إيقاف تلقائي للصرف: بعد التأكيد تنفعّل الحملة مباشرة وتصرف، فراقبها من Ads Manager. راح تشوف بطاقة مراجعة قبل أي صرف.</p>"
-                "<button>مراجعة الحملة</button></form></div>" % (msg("e", note), radios, esc(csrf), esc(acct.get("external_id")), seg, g("post"), g("budget"), curseg, g("days", "1"), g("name"), g("whatsapp"), g("url"), ages("age_min"), ages("age_max"), gseg))
+                "<button>مراجعة الحملة</button></form></div>" % (msg("e", note), radios, esc(csrf), esc(acct.get("external_id")), seg, psel, g("post"), g("budget"), curseg, g("days", "1"), g("name"), g("whatsapp"), prov, g("url"), ages("age_min"), ages("age_max"), gseg))
     body = head + form + "<div class=\"c\"><h2>آخر رفعات الموقع على هذا الحساب</h2>%s</div>" % _recent_rows(recent)
     out = page("حساب فيسبوك", body + assistant_widget(csrf, chat) + "<script src=\"/static/chat.js\" defer></script>")
     return out.replace("<title>", "<noscript><meta http-equiv=\"refresh\" content=\"3\"></noscript>" + "<title>", 1) if chat and chat.get("pending") else out

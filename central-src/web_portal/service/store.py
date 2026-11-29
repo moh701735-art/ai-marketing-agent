@@ -55,6 +55,7 @@ class Store:
     def targeting_options(self, uid): return self._js(self._one("SELECT web.targeting_options(%s::uuid)", (uid,))) or {"countries": ["IQ"], "audiences": []}
 
     # ---- ربط فيسبوك بالمشاركة (هجرة 93)
+    def fb_pages(self, uid): return self._js(self._one("SELECT web.fb_pages(%s::uuid)", (uid,))) or []
     def share_begin(self, uid, acct, pages): return self._js(self._one("SELECT web.share_begin(%s::uuid, %s, %s::text[])", (uid, acct, list(pages))))
     def share_status(self, uid): return self._js(self._one("SELECT web.share_status(%s::uuid)", (uid,)))
     def share_cancel(self, uid): return self._one("SELECT web.share_cancel(%s::uuid)", (uid,))

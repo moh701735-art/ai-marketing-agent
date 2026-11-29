@@ -216,7 +216,7 @@ def cmd_install(a, out=print):
         if not os.path.exists(os.path.join(ROOT, f)): raise Fail("FAIL: missing %s (install the package first)" % f)
     try: out("DNS: %s -> %s" % (HOST, socket.gethostbyname(HOST)))
     except Exception: out("⚠️ DNS: %s ما ينحل بعد (سجل A لازم يشير للسيرفر)" % HOST)
-    out("1) الهجرة 81 + 83 + 84 + 85 + 86 + 87 + 88 + 89 + 91 + 92 + 93 ..."); psql(open(os.path.join(ROOT, "db/81_web_portal.sql"), encoding="utf-8").read())
+    out("1) الهجرة 81 + 83 + 84 + 85 + 86 + 87 + 88 + 89 + 91 + 92 + 93 + 94 ..."); psql(open(os.path.join(ROOT, "db/81_web_portal.sql"), encoding="utf-8").read())
     if os.path.exists(os.path.join(ROOT, "db/83_web_links.sql")): psql(open(os.path.join(ROOT, "db/83_web_links.sql"), encoding="utf-8").read())
     if os.path.exists(os.path.join(ROOT, "db/84_web_actions.sql")): psql(open(os.path.join(ROOT, "db/84_web_actions.sql"), encoding="utf-8").read())
     if os.path.exists(os.path.join(ROOT, "db/85_web_chat.sql")): psql(open(os.path.join(ROOT, "db/85_web_chat.sql"), encoding="utf-8").read())
@@ -227,6 +227,7 @@ def cmd_install(a, out=print):
     if os.path.exists(os.path.join(ROOT, "db/90_web_testimonials.sql")): psql(open(os.path.join(ROOT, "db/90_web_testimonials.sql"), encoding="utf-8").read())      # آراء عملاء حقيقية يدخلها المالك (تستبدل review_summary؛ بعد 89)
     if os.path.exists(os.path.join(ROOT, "db/91_web_reads.sql")): psql(open(os.path.join(ROOT, "db/91_web_reads.sql"), encoding="utf-8").read())      # قراءات حية لصفحة الحساب
     if os.path.exists(os.path.join(ROOT, "db/93_web_fb_shares.sql")): psql(open(os.path.join(ROOT, "db/93_web_fb_shares.sql"), encoding="utf-8").read())      # ربط فيسبوك بالمشاركة
+    if os.path.exists(os.path.join(ROOT, "db/94_web_fb_pages.sql")): psql(open(os.path.join(ROOT, "db/94_web_fb_pages.sql"), encoding="utf-8").read())      # صفحات فيسبوك لنموذج الرفع
     if os.path.exists(os.path.join(ROOT, "db/92_web_interests.sql")): psql(open(os.path.join(ROOT, "db/92_web_interests.sql"), encoding="utf-8").read())      # بحث اهتمامات تيك توك
     env = read_env()
     if not env.get("WEB_DB_DSN"):

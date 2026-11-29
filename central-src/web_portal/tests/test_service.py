@@ -42,6 +42,7 @@ class FakeStore:
         self._chk(); self.share_calls = getattr(self, "share_calls", []) + [(uid, acct, list(pages))]
         if getattr(self, "share_err", None): raise RuntimeError(self.share_err)
         self.share = {"status": "pending", "account": "act_" + acct, "pages": list(pages), "message": None, "result": None}; return {"share_id": "s1"}
+    def fb_pages(self, uid): self._chk(); return getattr(self, "pages_list", [{"id": "109876543210", "name": "صفحتي <b>X</b>"}])
     def share_status(self, uid): self._chk(); return getattr(self, "share", None)
     def share_cancel(self, uid): self._chk(); self.share_cancelled = getattr(self, "share_cancelled", 0) + 1; self.share = {**(getattr(self, "share", None) or {}), "status": "expired", "message": "انلغى منك."}; return 1
     def launch_enabled(self, uid): self._chk(); return bool(getattr(self, "launch_on", False))
@@ -607,6 +608,22 @@ class T(unittest.TestCase):
         self.st.launch_on = False; self.assertEqual(self.cl.req("POST", "/launch/preview", {**self.MFORM, "csrf": tok})[0], 403); self.st.launch_on = True
         tt = self.cl.req("POST", "/launch/preview", {"account": "111", "csrf": tok, "objective": "whatsapp"})                                                   # تيك توك ما تغيّر
         self.assertIn(tt[0], (200, 400, 404))
+
+    def test_11h_facebook_form_page_choice_provinces_and_server_side_validation(self):
+        self.st.extra_accts = [self.MACCT]; self.st.launch_on = True; self.login(); path = "/account/meta/act_1419858500253406"
+        self.st.pages_list = [{"id": "109876543210", "name": "صفحة <b>أ</b>"}, {"id": "209876543210", "name": "صفحة ب"}]
+        s, b, _ = self.cl.req("GET", path); self.assertIn('name="page_id"', b); self.assertIn("صفحة &lt;b&gt;أ&lt;/b&gt;", b); self.assertNotIn("<b>أ</b>", b); self.assertIn('name="provinces"', b); self.assertIn("بغداد", b); self.assertIn("واسط", b)
+        tok = self.cl.csrf(path); base = {**self.MFORM, "csrf": tok}
+        s, b, _ = self.cl.req("POST", "/launch/preview", base); self.assertEqual(s, 400); self.assertIn("اختار الصفحة", b)                                                 # صفحتين: لازم اختيار
+        s, b, _ = self.cl.req("POST", "/launch/preview", {**base, "page_id": "999999999"}); self.assertEqual(s, 400); self.assertIn("اختار الصفحة", b)                       # صفحة مو من صفحاته
+        s, b, _ = self.cl.req("POST", "/launch/preview", {**base, "page_id": "209876543210", "provinces": ["بغداد", "البصرة"]}); self.assertEqual(s, 200); self.assertIn("صفحة ب", b); self.assertIn("بغداد، البصرة", b)
+        a = list(self.st.actions.values())[-1]; self.assertEqual((a["params"]["page_id"], a["params"]["provinces"]), ("209876543210", ["بغداد", "البصرة"]))
+        s, b, _ = self.cl.req("POST", "/launch/preview", {**base, "page_id": "209876543210", "provinces": ["غير موجودة"]}); self.assertEqual(s, 400); self.assertIn("محافظة غير صالحة", b)
+        s, b, _ = self.cl.req("POST", "/launch/preview", {**base, "objective": "awareness", "page_id": "209876543210", "provinces": ["بغداد"]}); self.assertEqual(s, 200)    # المحافظات للرسائل فقط: تُتجاهل لغيرها
+        self.assertNotIn("provinces", list(self.st.actions.values())[-1]["params"])
+        self.st.pages_list = [{"id": "109876543210", "name": "وحدة"}]; s, b, _ = self.cl.req("POST", "/launch/preview", base); self.assertEqual(s, 200); self.assertEqual(list(self.st.actions.values())[-1]["params"]["page_id"], "109876543210")   # صفحة وحدة تنختار تلقائي
+        self.st.pages_list = []; s, b, _ = self.cl.req("GET", path); self.assertIn("ما في صفحة فيسبوك مربوطة", b); s, b, _ = self.cl.req("POST", "/launch/preview", base); self.assertEqual(s, 400); self.assertIn("ما في صفحة فيسبوك مربوطة", b)
+        self.st.pages_list = [{"id": "109876543210", "name": "x"}]
 
     def test_11e_actions_are_per_user_and_errors_mapped(self):
         tok = self.launch_ready(); self.cl.req("POST", "/launch/preview", {**self.FORM, "csrf": tok}); (aid, a), = self.st.actions.items()
