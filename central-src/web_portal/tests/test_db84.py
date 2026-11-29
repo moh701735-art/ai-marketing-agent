@@ -23,7 +23,7 @@ class T84(B.WebDB):
     @classmethod
     def setUpClass(cls):
         B.WebDB.setUpClass.__func__(cls)
-        cls.sql(STUB2); cls.base2 = cls.sql(B.SNAP); cls.file("84_web_actions.sql"); cls.file("85_web_chat.sql")
+        cls.sql(STUB2); cls.base2 = cls.sql(B.SNAP); cls.file("84_web_actions.sql"); cls.file("85_web_chat.sql"); cls.file("86_web_signup.sql")
         for slug, tag in (("acme", "a1"), ("beta", "b1")):
             h = tag * 32; cls.sql("SELECT web.invite_create('%s','%s@x.co','%s',24)" % (slug, slug, h)); cls.sql("SELECT web.invite_accept('%s','%s')" % (h, B.PWD), "web_rt")
         cls.ua = cls.sql("SELECT user_id FROM web.users WHERE email = 'acme@x.co'"); cls.ub = cls.sql("SELECT user_id FROM web.users WHERE email = 'beta@x.co'")
@@ -124,7 +124,7 @@ class T84(B.WebDB):
 
     def test_23_chat_lifecycle_limits_and_isolation(self):
         self.sql("DELETE FROM web.chat_messages")
-        self.raises("SELECT web.chat_send('%s'::uuid,'ارفع حملة')" % self.ua, "launch_disabled")
+        self.raises("SELECT web.chat_send('%s'::uuid,'ارفع حملة')" % self.ua, "chat_disabled")
         self.enable(); self.enable("beta"); r = json.loads(self.sql("SELECT web.chat_send('%s'::uuid,'  ارفع حملة  ')" % self.ua, "web_rt")); self.assertTrue(r["msg_id"])
         self.raises("SELECT web.chat_send('%s'::uuid,'ثاني')" % self.ua, "chat_busy")
         self.raises("SELECT web.chat_send('%s'::uuid,'')" % self.ub, "bad_message"); self.raises("SELECT web.chat_send('%s'::uuid,'%s')" % (self.ub, "x" * 3001), "bad_message")
@@ -213,10 +213,70 @@ class T84(B.WebDB):
         self.assertEqual(json.loads(self.run_sql(wa.CHAT_HIST_SQL.format(u=self.ua, mid=ids[0]))), [])
         self.sql("DELETE FROM web.chat_messages")
 
+    def sg(self, name="Ali", email="ali@x.co", ip=None, tok=None, pwd=None):
+        n[0] += 1; ip = ip or ("%064x" % (n[0] + 0x1000)); tok = tok or ("%064x" % (n[0] + 0x2000))
+        return self.sql("SELECT web.signup_create('%s','%s','%s','%s','%s')" % (name, email, pwd or B.PWD, ip, tok), "web_rt"), ip, tok
+
+    def test_27_signup_functions_limits_and_privileges(self):
+        self.sql("DELETE FROM web.signup_requests"); self.sql("DELETE FROM web.users WHERE email LIKE '%@sg.co'")
+        _, ip, tok = self.sg("Ali", "ali@sg.co"); self.assertEqual(json.loads(self.sql("SELECT web.signup_state('%s')" % tok, "web_rt")), {"status": "pending", "user_id": None})
+        self.assertEqual(json.loads(self.sql("SELECT web.signup_state('%s')" % ("f" * 64), "web_rt")), {"status": "none"})                              # رمز مجهول
+        self.raises("SELECT web.signup_create('Bob','ALI@sg.co','%s','%s','%s')" % (B.PWD, "1" * 64, "e" * 64), "email_taken", "web_rt")                 # نفس الإيميل (حروف كبيرة)
+        self.raises("SELECT web.signup_create('Bob','b@sg.co','%s','%s','%s')" % (B.PWD, "1" * 64, "z" * 64), "bad_request", "web_rt")
+        self.raises("SELECT web.signup_create('B','b@sg.co','%s','%s','%s')" % (B.PWD, "1" * 64, "e" * 64), "bad_name", "web_rt")
+        self.raises("SELECT web.signup_create('Bob','nope','%s','%s','%s')" % (B.PWD, "1" * 64, "e" * 64), "bad_email", "web_rt")
+        self.raises("SELECT web.signup_create('Bob','b2@sg.co','plain','%s','%s')" % ("1" * 64, "e" * 64), "pwd_check", "web_rt")                              # كلمة سر غير مشفّرة مرفوضة
+        self.raises("SELECT web.signup_create('Bob','acme@x.co','%s','%s','%s')" % (B.PWD, "1" * 64, "d" * 64), "email_taken", "web_rt")               # مستخدم موجود
+        for i in range(2): self.sg("U%d" % i, "u%d@sg.co" % i, ip=ip)
+        self.raises("SELECT web.signup_create('Eve','eve@sg.co','%s','%s','%s')" % (B.PWD, ip, "c" * 64), "signup_rate_limited", "web_rt")              # 3/ساعة للجهاز
+        self.sql("DELETE FROM web.signup_requests")
+        for i in range(40): self.sql("INSERT INTO web.signup_requests (token_hash, name, email, pwd, ip_hash) VALUES ('%064x','N%d','g%d@sg.co','%s','%064x')" % (0x9000 + i, i, i, B.PWD, 0xA000 + i))
+        self.raises("SELECT web.signup_create('Eve','eve@sg.co','%s','%s','%s')" % (B.PWD, "7" * 64, "c" * 64), "signup_busy", "web_rt")                  # 40 عالمياً
+        self.sql("UPDATE web.signup_requests SET created_at = now() - interval '2 hours'")
+        self.sql("INSERT INTO web.users (tenant_id, email, pwd, status, trial_ends_at) SELECT '%s', 'tr' || g || '@sg.co', '%s', 'active', now() + interval '1 day' FROM generate_series(1, 100) g" % (B.TA, B.PWD))
+        self.raises("SELECT web.signup_create('Eve','eve@sg.co','%s','%s','%s')" % (B.PWD, "7" * 64, "c" * 64), "signup_closed", "web_rt")                 # سقف 100 تجربة
+        self.sql("DELETE FROM web.users WHERE email LIKE '%@sg.co'"); self.sql("DELETE FROM web.signup_requests")
+        r = self.psql("SELECT * FROM web.signup_requests", "web_rt"); self.assertNotEqual(r.returncode, 0)                                                 # web_rt ما يقرأ الجدول مباشرة
+        r = self.psql("INSERT INTO web.signup_requests (token_hash, name, email, pwd, ip_hash) VALUES ('%s','x','x@y.co','%s','%s')" % ("a" * 64, B.PWD, "b" * 64), "web_rt"); self.assertNotEqual(r.returncode, 0)
+
+    def test_28_provision_sql_runs_for_real_and_trial_gates(self):
+        self.sql("ALTER TABLE core.tenants ADD COLUMN IF NOT EXISTS timezone text, ADD COLUMN IF NOT EXISTS currency text, ADD COLUMN IF NOT EXISTS active_config_version int;"
+                 "CREATE TABLE IF NOT EXISTS core.config_versions (tenant_id uuid, version int, config jsonb, author text, reason text);"
+                 "CREATE SCHEMA IF NOT EXISTS api_admin; CREATE TABLE IF NOT EXISTS core.subs_stub (tenant_id uuid, plan text, status text, ends timestamptz, grace int);"
+                 "CREATE OR REPLACE FUNCTION api_admin.set_subscription(t uuid, p text, s text, e timestamptz, g int, j jsonb) RETURNS void LANGUAGE sql AS $f$ INSERT INTO core.subs_stub VALUES (t, p, s, e, g) $f$;")
+        self.sql("DELETE FROM web.signup_requests; DELETE FROM web.users WHERE email = 'new@sg.co'")
+        _, ip, tok = self.sg("Sara Ali", "new@sg.co"); self.assertEqual(self.run_sql(wa.SIGNUP_CLAIM_SQL + "\n", {}).count("req_id"), 1)
+        rid = self.sql("SELECT req_id FROM web.signup_requests WHERE token_hash = '%s'" % tok); self.assertEqual(self.sql("SELECT status FROM web.signup_requests WHERE req_id = '%s'" % rid), "processing")
+        self.assertEqual(self.run_sql(wa.SIGNUP_CLAIM_SQL), "")                                                                                           # ما ينعاد
+        self.run_sql(wa.PROVISION_SQL, {"rid": rid})
+        slug = self.sql("SELECT tenant_slug FROM web.users WHERE email = 'new@sg.co'"); self.assertRegex(slug, r"^t-[0-9a-f]{10}$")
+        f = json.loads(self.sql("SELECT features FROM core.tenants WHERE slug = '%s'" % slug)); self.assertEqual(f, {"web_only": True, "telegram": False, "tiktok": True, "schedule": True, "trial": True, "web_chat": True}); self.assertNotIn("web_launch", f)
+        self.assertEqual(self.sql("SELECT status || '|' || display_name || '|' || currency || '|' || active_config_version FROM core.tenants WHERE slug = '%s'" % slug), "TESTING|Sara Ali|USD|1")
+        self.assertEqual(self.sql("SELECT s.plan || '|' || s.status || '|' || s.grace || '|' || (s.ends > now() + interval '71 hours' AND s.ends < now() + interval '73 hours') FROM core.subs_stub s JOIN core.tenants t ON t.tenant_id = s.tenant_id WHERE t.slug = '%s'" % slug), "standard|active|3|true")
+        self.assertEqual(self.sql("SELECT status || '|' || (user_id IS NOT NULL) FROM web.signup_requests WHERE req_id = '%s'" % rid), "done|true")
+        uid = self.sql("SELECT user_id FROM web.users WHERE email = 'new@sg.co'"); self.assertEqual(json.loads(self.sql("SELECT web.signup_state('%s')" % tok, "web_rt")), {"status": "done", "user_id": uid})
+        self.assertEqual(self.sql("SELECT status FROM web.users WHERE user_id = '%s'" % uid), "active"); self.assertTrue(self.sql("SELECT trial_ends_at > now() + interval '71 hours' FROM web.users WHERE user_id = '%s'" % uid) == "t")
+        # التجربة: المحادثة مفعّلة بلا رفع؛ الرفع مطفّى؛ session_get يرجع حالة التجربة؛ بعد الانتهاء كل شي يقفل
+        self.sql("UPDATE core.tenants SET status = 'READY' WHERE slug = '%s'" % slug)
+        self.assertEqual(self.sql("SELECT web.chat_enabled('%s')" % uid), "t"); self.assertEqual(self.sql("SELECT web.launch_enabled('%s')" % uid), "f")
+        self.sql("SELECT web.chat_send('%s'::uuid, 'سؤال')" % uid, "web_rt")
+        sh = "9" * 64; self.sql("SELECT web.session_create('%s'::uuid, '%s', 24)" % (uid, sh), "web_rt"); s = json.loads(self.sql("SELECT web.session_get('%s')" % sh, "web_rt")); self.assertIs(s["trial_expired"], False); self.assertTrue(s["trial_ends_at"])
+        self.sql("UPDATE web.users SET trial_ends_at = now() - interval '1 minute' WHERE user_id = '%s'" % uid)
+        self.assertEqual(self.sql("SELECT web.chat_enabled('%s')" % uid), "f"); self.raises("SELECT web.chat_send('%s'::uuid, 'سؤال')" % uid, "chat_disabled", "web_rt"); self.assertIs(json.loads(self.sql("SELECT web.session_get('%s')" % sh, "web_rt"))["trial_expired"], True)
+        self.sql("UPDATE web.users SET trial_ends_at = NULL WHERE user_id = '%s'" % uid); self.assertEqual(self.sql("SELECT web.chat_enabled('%s')" % uid), "t")                  # extend: يرجع
+        # فشل التجهيز = لا أثر (transaction واحدة) والطلب يصير failed
+        _, ip2, tok2 = self.sg("Bad", "bad@sg.co"); rid2 = self.sql("SELECT req_id FROM web.signup_requests WHERE token_hash = '%s'" % tok2)
+        r = self.psql("SELECT 1"); n0 = self.sql("SELECT count(*) FROM core.tenants")
+        f2 = self.dir + "/w2.sql"; open(f2, "w").write(wa.PROVISION_SQL); cmd = [B.PGBIN + "/psql", "-h", self.sock, "-p", "54331", "-U", "postgres", "-X", "-q", "-At", "-v", "ON_ERROR_STOP=1", "-v", "rid=" + rid2, "-d", "postgres", "-f", f2]
+        r = self.run_pg(cmd, check=False); self.assertNotEqual(r.returncode, 0)                                                                            # الطلب بحالة pending مو processing → INSERT ما يدخل شي → فشل
+        self.assertEqual(self.sql("SELECT count(*) FROM core.tenants"), n0); self.assertEqual(self.sql("SELECT count(*) FROM web.users WHERE email = 'bad@sg.co'"), "0")
+        self.run_sql(wa.SIGNUP_FAIL_SQL, {"rid": rid2, "msg": "x"}); self.assertEqual(self.sql("SELECT status FROM web.signup_requests WHERE req_id = '%s'" % rid2), "pending")   # fail يخص processing فقط
+        self.sql("DELETE FROM web.signup_requests; DELETE FROM web.users WHERE email LIKE '%@sg.co'")
+
     def test_22_idempotent_apply_changes_nothing_outside_web_and_down_cleans(self):
         self.assertEqual(self.sql(B.SNAP), self.base2); self.file("84_web_actions.sql"); self.assertEqual(self.sql(B.SNAP), self.base2)
-        self.file("85_web_chat_down.sql"); self.file("84_web_actions_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND (p.proname LIKE 'action%' OR p.proname LIKE 'chat%')"), "0")
-        self.assertEqual(self.sql(B.SNAP), self.base2); self.file("84_web_actions.sql"); self.file("85_web_chat.sql")
+        self.file("86_web_signup_down.sql"); self.file("85_web_chat_down.sql"); self.file("84_web_actions_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND (p.proname LIKE 'action%' OR p.proname LIKE 'chat%')"), "0")
+        self.assertEqual(self.sql(B.SNAP), self.base2); self.file("81_web_portal.sql"); self.file("84_web_actions.sql"); self.file("85_web_chat.sql"); self.file("86_web_signup.sql")
 
 
 for _n in [n for n in dir(B.WebDB) if n.startswith("test_")]: setattr(T84, _n, None)

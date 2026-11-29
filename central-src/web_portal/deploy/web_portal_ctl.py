@@ -10,6 +10,7 @@
   install-linker     : عامل ربط تيك توك (خدمة systemd): يطلب App Secret بنافذة مخفية، يكتبه بملف 600، ويشغّل الخدمة. linker-status | linker-down
   install-bridge     : جسر Caddy: يخلي رابط تيك توك المسجّل (agent…/tiktok-code) يحوّل طلبات البوابة (state يبدأ w-) لـ app…/tiktok/callback، وغيرها يبقى للصفحة القديمة. يجرّب صيغ Caddy بالترتيب ويتحقق بطلبين اختباريين وإلا يرجّع الملف. bridge-down يشيله
   install-actions    : عامل رفع الحملات (خدمة systemd) للإجراءات المؤكّدة من الموقع. actions-status | actions-down
+  extend --email E [--days 30] [--plan standard] [--launch] : يحوّل حساب تجربة إلى مشترك (يلغي حد الـ3 أيام، يمدّد الاشتراك، ويفعّل الرفع لو --launch)
   enable-web-launch --slug S [--off] : يفعّل/يطفّي ميزة الرفع من الموقع لعميل واحد (features.web_launch)
   set-countries --slug S (--all | --list IQ,SA,...) : الدول المسموحة لعميل واحد (features.allowed_countries؛ --all = كل دول Broker الـ23)
   down               : يوقف ويحذف الحاوية ويشيل بلوك Caddy (البيانات تبقى؛ التراجع الكامل بـ81_web_portal_down.sql يدوياً)"""
@@ -213,10 +214,11 @@ def cmd_install(a, out=print):
         if not os.path.exists(os.path.join(ROOT, f)): raise Fail("FAIL: missing %s (install the package first)" % f)
     try: out("DNS: %s -> %s" % (HOST, socket.gethostbyname(HOST)))
     except Exception: out("⚠️ DNS: %s ما ينحل بعد (سجل A لازم يشير للسيرفر)" % HOST)
-    out("1) الهجرة 81 + 83 + 84 + 85 ..."); psql(open(os.path.join(ROOT, "db/81_web_portal.sql"), encoding="utf-8").read())
+    out("1) الهجرة 81 + 83 + 84 + 85 + 86 ..."); psql(open(os.path.join(ROOT, "db/81_web_portal.sql"), encoding="utf-8").read())
     if os.path.exists(os.path.join(ROOT, "db/83_web_links.sql")): psql(open(os.path.join(ROOT, "db/83_web_links.sql"), encoding="utf-8").read())
     if os.path.exists(os.path.join(ROOT, "db/84_web_actions.sql")): psql(open(os.path.join(ROOT, "db/84_web_actions.sql"), encoding="utf-8").read())
     if os.path.exists(os.path.join(ROOT, "db/85_web_chat.sql")): psql(open(os.path.join(ROOT, "db/85_web_chat.sql"), encoding="utf-8").read())
+    if os.path.exists(os.path.join(ROOT, "db/86_web_signup.sql")): psql(open(os.path.join(ROOT, "db/86_web_signup.sql"), encoding="utf-8").read())      # آخر واحدة دائماً (تستبدل chat_send وsession_get)
     env = read_env()
     if not env.get("WEB_DB_DSN"):
         pw = secrets.token_urlsafe(32)
@@ -379,6 +381,24 @@ def cmd_actions_down(a, out=print):
     sysctl("disable", "--now", "web-actions.service", check=False); out("انوقف عامل الرفع (الإجراءات المؤكدة تبقى بالانتظار وتنتهي صلاحيتها).")
 
 
+def cmd_extend(a, out=print):
+    """يحوّل حساب تجربة إلى مشترك: يلغي trial_ends_at ويمدّد الاشتراك N يوم (ويفعّل الرفع لو --launch). ما يلمس أي عميل ثاني."""
+    email = (a.email or "").strip().lower()
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email): raise Fail("FAIL: bad email")
+    if not 1 <= a.days <= 366: raise Fail("FAIL: days must be 1..366")
+    rc, o, e = psql("SELECT tenant_id || '|' || coalesce(tenant_slug, '') FROM web.users WHERE lower(email) = :'em';", {"em": email}, check=False)
+    row = o.strip().splitlines()[0] if (o or "").strip() else ""
+    m = re.fullmatch(r"([0-9a-f-]{36})\|([a-z0-9_-]{2,40})", row)
+    if rc or not m: raise Fail("FAIL: ما لقيت مستخدم بهذا الإيميل (%s)" % (e or o).strip()[-120:])
+    tid, slug = m.group(1), m.group(2)
+    sql = ("BEGIN;\nUPDATE web.users SET trial_ends_at = NULL WHERE tenant_id = :'tid'::uuid;\n"
+           "SELECT api_admin.set_subscription(:'tid'::uuid, :'plan', 'active', now() + (:'days' || ' days')::interval, 3, '{}'::jsonb);\n"
+           "UPDATE core.tenants SET features = (coalesce(features, '{}'::jsonb) - 'trial') || jsonb_build_object('web_chat', true, 'web_launch', :'launch'::boolean) WHERE tenant_id = :'tid'::uuid;\nCOMMIT;\n")
+    rc, o, e = psql(sql, {"tid": tid, "plan": a.plan, "days": str(a.days), "launch": "true" if a.launch else "false"}, check=False)
+    if rc: raise Fail("FAIL (ما انكتب شي): " + " ".join((e or o).strip().splitlines()[:2])[:300])
+    out("✅ %s (%s) صار مشترك: %d يوم، الرفع من الموقع %s. التجربة انلغت." % (email, slug, a.days, "مفعّل" if a.launch else "مطفّى (فعّله بـ --launch أو enable-web-launch)"))
+
+
 def cmd_enable_launch(a, out=print):
     if not SLUG_RE.fullmatch(a.slug or ""): raise Fail("FAIL: bad slug")
     val = "false" if a.off else "true"
@@ -405,12 +425,13 @@ def main(argv=None):
     s.add_parser("install"); s.add_parser("status"); s.add_parser("down")
     s.add_parser("install-linker"); s.add_parser("linker-status"); s.add_parser("linker-down"); s.add_parser("install-bridge"); s.add_parser("bridge-down"); s.add_parser("install-actions"); s.add_parser("actions-status"); s.add_parser("actions-down")
     sc = s.add_parser("set-countries"); sc.add_argument("--slug", required=True); sc.add_argument("--all", action="store_true"); sc.add_argument("--list")
+    ex = s.add_parser("extend"); ex.add_argument("--email", required=True); ex.add_argument("--days", type=int, default=30); ex.add_argument("--plan", default="standard"); ex.add_argument("--launch", action="store_true")
     el = s.add_parser("enable-web-launch"); el.add_argument("--slug", required=True); el.add_argument("--off", action="store_true")
     e = s.add_parser("enable-web-tenants"); e.add_argument("--yes", action="store_true")
     ct = s.add_parser("create-tenant"); ct.add_argument("--slug", required=True); ct.add_argument("--name", required=True); ct.add_argument("--currency", default="IQD"); ct.add_argument("--days", type=int, default=30)
     ct.add_argument("--tz", default="Asia/Baghdad"); ct.add_argument("--plan", default="standard")
     i = s.add_parser("invite"); i.add_argument("--slug", required=True); i.add_argument("--email", required=True); i.add_argument("--hours", type=int, default=72)
-    a = p.parse_args(argv); {"install": cmd_install, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "set-countries": cmd_set_countries}[a.cmd](a)
+    a = p.parse_args(argv); {"install": cmd_install, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "set-countries": cmd_set_countries}[a.cmd](a)
 
 
 if __name__ == "__main__":

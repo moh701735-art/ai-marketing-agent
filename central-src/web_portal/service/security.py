@@ -102,3 +102,8 @@ def invite_hash(raw):
 
 def fmt_invite(code: str) -> str:
     return "-".join(code[i:i + 4] for i in range(0, len(code), 4))
+
+
+def ip_hash(ip) -> str:
+    """هاش IP للحدود ضد السبام (ما نخزّن الـIP نفسه)."""
+    return hashlib.sha256(("ip:" + str(ip or "")).encode()).hexdigest()

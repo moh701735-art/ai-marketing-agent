@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import launch, pages, security as sec
 
 MAX_BODY = 8192
+EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 BAD_INVITE = {
     "used": ("الرابط انستعمل", "هذا الرابط انستعمل قبل. إذا نسيت كلمة السر اطلب دعوة جديدة."),
     "expired": ("الرابط انتهت صلاحيته", "اطلب دعوة جديدة من الإدارة."),
@@ -130,6 +131,9 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/assistant/poll": return self.assistant_poll()
             if path == "/login":
                 csrf, ck = self.csrf_cookie(); return self.send(200, pages.login_page(csrf), cookies=ck)
+            if path == "/signup":
+                csrf, ck = self.csrf_cookie(); return self.send(200, pages.signup_page(csrf), cookies=ck)
+            if path == "/signup/wait": return self.signup_wait()
             if path == "/invite":
                 qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
                 if "code" not in qs: return self.send(200, pages.invite_code_page())
@@ -147,6 +151,9 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 except Exception: return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
                 if not info: return self.bad_invite(h)
                 csrf, ck = self.csrf_cookie(); return self.send(200, pages.invite_page(csrf, tok, info.get("email"), ""), cookies=ck)
+            w0 = self.session()
+            if w0 and w0.get("trial_expired"):                       # التجربة انتهت: كل الصفحات تقفل ما عدا الخروج (POST) وصفحة الاشتراك
+                csrf, ck = self.csrf_cookie(); return self.send(403, pages.trial_expired_page(csrf, w0.get("name")), cookies=ck)
             if path in ("/link", "/link/tiktok", "/tiktok/callback"):
                 return self.link_routes(path)
             if path.startswith("/account/") or path.startswith("/action/"): return self.web_pages(path)
@@ -178,6 +185,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                     try: store.session_delete(sec.token_hash(sid))
                     except Exception: pass
                 return self.send(302, "", location="/login", cookies=["sid=; Max-Age=0" + flags])
+            if path == "/signup": return self.signup(f)
             if path == "/assistant/send": return self.assistant_send(f)
             if path == "/launch/preview": return self.launch_preview(f)
             if path == "/launch/confirm": return self.launch_confirm(f)
@@ -185,7 +193,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
 
         # ---- رفع حملات تيك توك من الموقع (هجرة 84) ----
-        ACT_ERR = {"launch_disabled": (403, "الرفع من الموقع غير مفعّل لحسابك."), "account_invalid": (400, "الحساب أو عملته تغيّرت. ارجع للوحة وحاول من جديد."),
+        ACT_ERR = {"launch_disabled": (403, "الرفع من الموقع غير مفعّل لحسابك."), "chat_disabled": (403, "المحادثة غير مفعّلة لحسابك (أو انتهت تجربتك)."), "account_invalid": (400, "الحساب أو عملته تغيّرت. ارجع للوحة وحاول من جديد."),
                    "rate_limited": (429, "طلبات كثيرة بالساعة. انتظر شوي وحاول."), "action_in_progress": (409, "عندك رفعة قيد التنفيذ. انتظر تخلص وبعدين ارفع ثانية."),
                    "daily_cap": (403, "وصلت الحد اليومي للرفع من الموقع. كمّل من بوت تليجرام أو انتظر."), "action_invalid": (400, "انتهت صلاحية المراجعة أو انستعملت. ارجع وراجع الحملة من جديد."),
                    "user_inactive": (403, "الحساب غير فعّال."), "bad_message": (400, "الرسالة فاضية أو طويلة (الحد 3000 حرف).")}
@@ -205,10 +213,53 @@ def make_handler(store, cookie_secure=True, cfg=None):
         def chat_of(self, uid):
             """المحادثة لو الميزة مفعّلة (وإلا None فما يظهر الزر). أي فشل = ما يظهر الزر (الموقع يشتغل بدونه)."""
             try:
-                if not store.launch_enabled(uid): return None
+                if not store.chat_enabled(uid): return None
                 return store.chat_list(uid, 30)
             except Exception as e:
                 log("chat_list_error %s" % type(e).__name__); return None
+
+        def client_ip(self):
+            xff = self.headers.get("X-Forwarded-For", "")           # Caddy يضع IP الزائر (آخر قيمة)؛ بدونه نستعمل عنوان الاتصال
+            return (xff.split(",")[-1].strip() if xff else self.client_address[0])[:64]
+
+        SIGNUP_ERR = {"email_taken": (409, "هذا الإيميل مسجّل من قبل. سجّل دخولك."), "signup_rate_limited": (429, "سجّلت أكثر من مرة بوقت قصير. حاول بعد ساعة أو تواصل مع الدعم."),
+                      "signup_busy": (429, "الضغط عالي هسه. حاول بعد شوي."), "signup_closed": (503, "التسجيل المجاني مغلق مؤقتاً (امتلأت الأماكن). تواصل مع الدعم عبر واتساب."),
+                      "bad_name": (400, "الاسم غير صالح (2 إلى 60 حرف)."), "bad_email": (400, "الإيميل غير صالح.")}
+
+        def signup(self, f):
+            csrf = self.cookies().get("csrf")
+            name = " ".join(str(f.get("name", "")).split())[:60]; email = str(f.get("email", "")).strip().lower()[:120]
+            pwd, conf = str(f.get("password", ""))[:sec.MAX_PWD], str(f.get("confirm", ""))[:sec.MAX_PWD]
+            if str(f.get("hp_field", "")).strip(): log("signup_honeypot"); return self.send(200, pages.signup_wait_page())          # روبوت: نتصرف كأنه نجح ولا ننشئ شي
+            again = lambda m, code=400: self.send(code, pages.signup_page(csrf, m, name, email))
+            if len(name) < 2: return again("اكتب اسمك (حرفين فأكثر).")
+            if not EMAIL_RE.fullmatch(email): return again("الإيميل غير صالح.")
+            problem = sec.password_problem(pwd, conf)
+            if problem: return again(problem)
+            tok = sec.new_token()
+            try: store.signup_create(name, email, sec.hash_password(pwd), sec.ip_hash(self.client_ip()), sec.token_hash(tok))
+            except Exception as e:
+                msg = str(e)
+                for k, (code, why) in self.SIGNUP_ERR.items():
+                    if k in msg: log("signup_refused %s" % k); return again(why, code)
+                log("signup_error %s" % type(e).__name__); return again("خطأ مؤقت. حاول بعد قليل.", 503)
+            log("signup_requested"); return self.send(302, "", location="/signup/wait", cookies=["sg=%s%s; Max-Age=1800" % (tok, flags)])
+
+        def signup_wait(self):
+            tok = self.cookies().get("sg"); clear = "sg=; Max-Age=0" + flags
+            if not sec.valid_token(tok): return self.send(302, "", location="/signup")
+            try: st = store.signup_state(sec.token_hash(tok))
+            except Exception: return self.send(200, pages.signup_wait_page())
+            s = st.get("status")
+            if s in ("pending", "processing"): return self.send(200, pages.signup_wait_page())
+            if s == "failed": return self.send(200, pages.signup_wait_page(True), cookies=[clear])
+            uid = st.get("user_id")
+            if s == "done" and uid:
+                sid = sec.new_token()
+                try: store.login_ok(uid); store.session_create(uid, sec.token_hash(sid), SESSION_HOURS)
+                except Exception: return self.send(200, pages.signup_wait_page())
+                return self.send(302, "", location="/", cookies=["sid=%s%s; Max-Age=%d" % (sid, flags, SESSION_HOURS * 3600), clear])
+            return self.send(302, "", location="/signup", cookies=[clear])
 
         def assistant_send(self, f):
             who = self.session()

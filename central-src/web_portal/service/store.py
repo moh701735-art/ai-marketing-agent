@@ -44,6 +44,9 @@ class Store:
     def _js(r): return json.loads(r) if isinstance(r, str) else r
 
     def launch_enabled(self, uid): return bool(self._one("SELECT web.launch_enabled(%s::uuid)", (uid,)))
+    def chat_enabled(self, uid): return bool(self._one("SELECT web.chat_enabled(%s::uuid)", (uid,)))
+    def signup_create(self, name, email, pwd, ip_hash, token_hash): self._one("SELECT web.signup_create(%s, %s, %s, %s, %s)", (name, email, pwd, ip_hash, token_hash))
+    def signup_state(self, token_hash): return self._js(self._one("SELECT web.signup_state(%s)", (token_hash,))) or {"status": "none"}
     def action_create(self, uid, acct, params, card, usd, cur, idem, chash):
         return self._js(self._one("SELECT web.action_create(%s::uuid, %s, 'tiktok_launch', %s::jsonb, %s::jsonb, %s::numeric, %s, %s, %s)", (uid, acct, json.dumps(params), json.dumps(card), usd, cur, idem, chash)))
     def action_confirm(self, uid, aid, chash): return self._js(self._one("SELECT web.action_confirm(%s::uuid, %s::uuid, %s)", (uid, aid, chash)))

@@ -97,6 +97,12 @@ select option{color:#111}textarea:focus,select:focus{border-color:var(--pink);bo
 @keyframes drift{0%,100%{background-position:0% 40%}50%{background-position:100% 60%}}
 @keyframes float{0%,100%{transform:translate(0,0) scale(1)}33%{transform:translate(-50px,40px) scale(1.12)}66%{transform:translate(40px,-30px) scale(.94)}}
 @keyframes rise{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}
+.support{position:fixed;top:10px;left:10px;z-index:70;display:flex;align-items:center;gap:8px;padding:6px 12px 6px 8px;border-radius:999px;background:#0b1a3acc;border:1px solid #25D36688;color:#fff;text-decoration:none;font-weight:600;font-size:.9rem;backdrop-filter:blur(8px);box-shadow:0 8px 24px -10px #25D366aa;transition:transform .5s cubic-bezier(.2,.7,.2,1)}
+.support:hover{transform:translateY(-2px) scale(1.04)}.support svg{width:30px;height:30px}
+.w{padding-top:56px}
+.hp{position:absolute;opacity:0;pointer-events:none;width:1px;height:1px;overflow:hidden}
+.trial{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:14px 0}
+.trial b{color:#ffd86b}
 @keyframes swap{from{opacity:0;transform:translateY(12px) scale(.985)}to{opacity:1;transform:none}}
 @keyframes glow{0%,100%{box-shadow:0 0 0 1px #ff7ab6aa,0 20px 44px -16px #ff3d8bcc}50%{box-shadow:0 0 0 1px #ff7ab6,0 24px 56px -12px #4f7dff}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
@@ -104,9 +110,15 @@ select option{color:#111}textarea:focus,select:focus{border-color:var(--pink);bo
 """
 
 
+SUPPORT_WA = "9647811317191"      # دعم واتساب (07811317191)
+SUPPORT_ICON = ("<svg viewBox=\"0 0 32 32\" role=\"img\" aria-label=\"WhatsApp\"><circle cx=\"16\" cy=\"16\" r=\"16\" fill=\"#25D366\"/><path fill=\"#fff\" d=\"M16.04 6.4a9.57 9.57 0 0 0-8.2 14.5L6.4 25.6l4.83-1.4a9.57 9.57 0 1 0 4.8-17.8zm0 17.5c-1.5 0-2.97-.4-4.25-1.17l-.3-.18-2.87.83.85-2.8-.2-.3a7.96 7.96 0 1 1 6.77 3.62zm4.37-5.95c-.24-.12-1.4-.7-1.62-.78-.22-.08-.38-.12-.54.12s-.62.78-.76.94c-.14.16-.28.18-.52.06-.24-.12-1-.37-1.9-1.17-.7-.63-1.18-1.4-1.32-1.64-.14-.24-.02-.37.1-.49.1-.1.24-.28.36-.42.12-.14.16-.24.24-.4.08-.16.04-.3-.02-.42-.06-.12-.54-1.3-.74-1.78-.2-.46-.4-.4-.54-.4h-.46c-.16 0-.42.06-.64.3-.22.24-.84.82-.84 2s.86 2.32.98 2.48c.12.16 1.7 2.6 4.12 3.64.58.25 1.03.4 1.38.5.58.18 1.1.16 1.52.1.46-.07 1.4-.57 1.6-1.12.2-.55.2-1.02.14-1.12-.06-.1-.22-.16-.46-.28z\"/></svg>")
+SUPPORT = ("<a class=\"support\" href=\"https://wa.me/%s?text=%%D8%%A3%%D8%%AD%%D8%%AA%%D8%%A7%%D8%%AC%%20%%D8%%AF%%D8%%B9%%D9%%85\" target=\"_blank\" rel=\"noopener noreferrer\" aria-label=\"الدعم عبر واتساب\">%s<span>الدعم</span></a>" % (SUPPORT_WA, SUPPORT_ICON))
+
+
 def page(title, body, nav=""):
     return ("<!doctype html><html lang=\"ar\" dir=\"rtl\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
-            "<meta name=\"robots\" content=\"noindex,nofollow\"><title>%s</title><style>%s</style></head><body><div class=\"bg\"><span></span><span></span><span></span></div><div class=\"w\">%s%s</div></body></html>" % (esc(title), CSS, nav, body))
+            "<meta name=\"robots\" content=\"noindex,nofollow\"><title>%s</title><style>%s</style></head><body><div class=\"bg\"><span></span><span></span><span></span></div>%s<div class=\"w\">%s%s</div></body></html>"
+            % (esc(title), CSS, SUPPORT, nav, body))
 
 
 def msg(kind, text):
@@ -117,7 +129,43 @@ def login_page(csrf, error="", ok=""):
     return page("تسجيل الدخول", "<div class=\"c\"><h1>تسجيل الدخول</h1>%s%s<form method=\"post\" action=\"/login\" autocomplete=\"on\">"
                 "<input type=\"hidden\" name=\"csrf\" value=\"%s\"><label>البريد الإلكتروني</label><input name=\"email\" type=\"email\" required autocomplete=\"username\">"
                 "<label>كلمة السر</label><input name=\"password\" type=\"password\" required autocomplete=\"current-password\"><button>دخول</button></form>"
-                "<p class=\"m\">الدخول بدعوة من الإدارة فقط. إذا ما عندك دعوة تواصل معنا.</p></div>" % (msg("e", error), msg("o", ok), esc(csrf)))
+                "<p class=\"m\">ما عندك حساب؟ <a href=\"/signup\">جرّب مجاناً 3 أيام</a></p></div>" % (msg("e", error), msg("o", ok), esc(csrf)))
+
+
+def signup_page(csrf, error="", name="", email=""):
+    return page("حساب جديد", "<div class=\"c\"><h1>جرّب مجاناً 3 أيام</h1><p class=\"m\">سجّل بالاسم والإيميل وكلمة السر، واربط حساباتك وشوف حملاتك واسأل الموظف الذكي. بعد 3 أيام يتوقف الحساب لحد ما تشترك.</p>%s"
+                "<form method=\"post\" action=\"/signup\" autocomplete=\"on\"><input type=\"hidden\" name=\"csrf\" value=\"%s\">"
+                "<label>الاسم</label><input name=\"name\" value=\"%s\" maxlength=\"60\" required autocomplete=\"name\">"
+                "<label>البريد الإلكتروني</label><input name=\"email\" type=\"email\" value=\"%s\" maxlength=\"120\" required autocomplete=\"username\">"
+                "<label>كلمة السر (6 خانات فأكثر، أرقام وحروف إنكليزية، لازم فيها حرف ورقم)</label><input name=\"password\" type=\"password\" required autocomplete=\"new-password\">"
+                "<label>أعد كتابة كلمة السر</label><input name=\"confirm\" type=\"password\" required autocomplete=\"new-password\">"
+                "<div class=\"hp\" aria-hidden=\"true\"><input name=\"hp_field\" tabindex=\"-1\" autocomplete=\"off\"></div>"
+                "<button>ابدأ التجربة المجانية</button></form><p class=\"m\">عندك حساب؟ <a href=\"/login\">سجّل دخول</a></p></div>" % (msg("e", error), esc(csrf), esc(name), esc(email)))
+
+
+def signup_wait_page(failed=False):
+    if failed: return page("تعذّر التجهيز", "<div class=\"c\"><h1>تعذّر تجهيز حسابك</h1><p class=\"m\">صار خلل مؤقت. حاول من جديد بعد شوي أو تواصل مع الدعم.</p><a class=\"b\" href=\"/signup\">رجوع</a></div>")
+    return page("جاري التجهيز", "<div class=\"c\"><h1>جاري تجهيز حسابك…</h1><p class=\"m\">ثواني وتدخل لوحة التحكم.</p><span class=\"dots\"><i></i><i></i><i></i></span></div>").replace("<title>", "<meta http-equiv=\"refresh\" content=\"2\"><title>", 1)
+
+
+def trial_expired_page(csrf, name=""):
+    return page("انتهت التجربة", "<div class=\"c\"><h1>انتهت تجربتك المجانية</h1><p>أهلاً <b>%s</b>، مرّت 3 أيام على تجربتك. للاستمرار تحتاج اشتراك: تواصل معنا واتساب ونفعّل حسابك بنفس اللحظة. بياناتك محفوظة.</p>"
+                "<p><a class=\"b\" href=\"https://wa.me/%s\" target=\"_blank\" rel=\"noopener noreferrer\">اشترك عبر واتساب</a></p>"
+                "<form method=\"post\" action=\"/logout\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><button class=\"g\">خروج</button></form></div>" % (esc(name), SUPPORT_WA, esc(csrf)))
+
+
+def trial_banner(ends_at):
+    """ends_at: نص ISO من القاعدة. يرجع شريط «باقي X» أو ''."""
+    import datetime
+    try:
+        e = datetime.datetime.fromisoformat(str(ends_at).replace("Z", "+00:00")); left = e - datetime.datetime.now(datetime.timezone.utc)
+    except Exception:
+        return ""
+    s = left.total_seconds()
+    if s <= 0: return ""
+    d, h = int(s // 86400), int((s % 86400) // 3600)
+    txt = ("باقي %d يوم و%d ساعة" % (d, h)) if d else ("باقي %d ساعة" % max(h, 1))
+    return ("<div class=\"c trial\"><span>🎁 تجربتك المجانية: <b>%s</b>. الرفع من الموقع يتفعّل بعد الاشتراك.</span><a class=\"b\" href=\"https://wa.me/%s\" target=\"_blank\" rel=\"noopener noreferrer\">اشترك</a></div>" % (esc(txt), SUPPORT_WA))
 
 
 def invite_page(csrf, token, email, error=""):
@@ -225,7 +273,7 @@ def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None):
     start = "" if accounts else ("<div class=\"c\"><h2>ابدأ بربط حساباتك</h2><p class=\"m\">اربط منصاتك حتى يقدر الموظف الذكي يرفع ويتابع حملاتك.</p>"
                                    "<div class=\"two\"><div>%s <b>تيك توك</b><br><a class=\"b\" href=\"/link\">اربط تيك توك</a></div><div>%s <b>فيسبوك وإنستغرام</b><br>%s</div><div>%s <b>سناب شات</b><br>%s</div></div></div>" % (
                                        LOGO["tiktok"], LOGO["meta"], soon("ربط فيسبوك"), LOGO["snapchat"], soon("ربط سناب شات")))
-    body = (nav + hero + (("<div class=\"c\">%s</div>" % msg("e", note)) if note else "") + hint + (start if not accounts and st == "READY" else lcard) + radios + "<div class=\"tiles\">" + tiles + "</div>" + panels)
+    body = (nav + hero + trial_banner(who.get("trial_ends_at")) + (("<div class=\"c\">%s</div>" % msg("e", note)) if note else "") + hint + (start if not accounts and st == "READY" else lcard) + radios + "<div class=\"tiles\">" + tiles + "</div>" + panels)
     out = page("لوحة التحكم", body + assistant_widget(csrf, chat))
     return out.replace("<title>", "<noscript><meta http-equiv=\"refresh\" content=\"3\"></noscript>" + "<title>", 1) if chat and chat.get("pending") else out
 

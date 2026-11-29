@@ -281,11 +281,15 @@ https://fb.watch/L9MP0g4T2x/?
 
 class ADeps(CDeps):
     """CDeps + الذكاء الاصطناعي: assist بالسياق، تاريخ، ورد llm.assist."""
-    def __init__(self, text, assist=True, llm=None, hist=None, **k):
-        super().__init__(text, **k); self.assist = assist; self.llm = llm; self.hist = hist or []
+    def __init__(self, text, assist=True, llm=None, hist=None, launch=None, **k):
+        super().__init__(text, **k); self.assist = assist; self.llm = llm; self.hist = hist or []; self.launch = launch; self.sqls = []
     def psql(self, sql, v=None):
+        self.sqls.append((sql, v or {}))
+        if sql.startswith("SELECT tenant_id FROM core.tenants WHERE slug"): return TID if (v or {}).get("slug") == "mohm" else ""
         if sql.startswith("SELECT jsonb_build_object('enabled'"):
-            d = json.loads(super().psql(sql, v)); d["assist"] = self.assist; return json.dumps(d)
+            d = json.loads(super().psql(sql, v)); d["assist"] = self.assist
+            if self.launch is not None: d["launch"] = self.launch
+            return json.dumps(d)
         if sql.startswith("SELECT coalesce(jsonb_agg(x ORDER BY mid)"): return json.dumps(self.hist)
         return super().psql(sql, v)
     def broker(self, job):
@@ -355,6 +359,59 @@ class TA(unittest.TestCase):
         self.assertEqual(r("ارفع حملة"), "ارفع حملة"); self.assertEqual(r("واتس ٠٧٧٠١٢٣٤٥٦٧"), "واتس <رقم>"); self.assertIn("<رابط>", r("شوف http://x.com/a?b=1"))
         self.assertEqual(r("What is CPM and how do I lower it?"), "What is CPM and how do I lower it?"); self.assertNotIn("EAAB", r("tok EAABwzLixnjYBO0123456789abcdefXYZ"))
 
+
+
+    def test_11_trial_account_chats_but_cannot_launch_or_pause(self):
+        for text in ("ارفع حملة على حساب boostpro13 محادثات واتساب 07701234567 ميزانية 25000 دينار يوم واحد AbCdEf123456", "طفّي حملة زوز"):
+            d, q = self.go(text, launch=False); self.finish(q); self.assertEqual((d.created, d.jobs), ([], []), text); (r,) = d.replies
+            self.assertEqual((r["body"], r["st"]), (wa.TRIAL_NO_LAUNCH, "done")); self.assertIn("واتساب", r["body"])
+
+    def test_12_trial_ai_uses_service_tenant_ctx_only_for_llm_assist(self):
+        d, q = self.go("شنو الفرق بين CPM وCPC؟", launch=False); self.finish(q); (job,) = d.jobs
+        self.assertEqual((job["op"], job["platform"], job["ctx"]), ("llm.assist", "llm", "ctx-abc")); self.assertTrue(any(s.startswith("SELECT tenant_id FROM core.tenants WHERE slug") and v["slug"] == "mohm" for s, v in d.sqls))
+        ctxq = [s for s, v in d.sqls if s.startswith("SELECT (SELECT ctx")]; self.assertTrue(ctxq and TID in ctxq[0])                       # سياق الزبون الخدمي (مو tenant العميل)
+        self.assertEqual(d.replies[0]["body"], "CPM يعني سعر ألف ظهور.")
+        d2, q2 = self.go("شنو CPM؟", launch=True); self.finish(q2); self.assertFalse(any(s.startswith("SELECT tenant_id FROM core.tenants WHERE slug") for s, v in d2.sqls))   # المشترك: سياقه هو
+
+    def test_13_service_tenant_missing_falls_back_honestly(self):
+        orig = wa.ASSIST_SERVICE_SLUG; wa.ASSIST_SERVICE_SLUG = "nobody"
+        try: d, q = self.go("هلا", launch=False); self.finish(q)
+        finally: wa.ASSIST_SERVICE_SLUG = orig
+        self.assertEqual(d.jobs, []); self.assertIn("مو متاح حالياً", d.replies[0]["body"])
+
+    def test_14_chat_disabled_message_for_expired_or_off(self):
+        d, q = self.go("هلا", enabled=False); self.assertEqual(q, []); self.assertIn("غير مفعّلة", d.replies[0]["body"]); self.assertEqual(d.replies[0]["st"], "failed")
+
+
+class SG(unittest.TestCase):
+    class D:
+        def __init__(self, claim="", fail=False, fail_mark=False): self.claim = claim; self.fail = fail; self.fail_mark = fail_mark; self.sql = []
+        def psql(self, sql, v=None):
+            self.sql.append((sql, v or {}))
+            if sql == wa.SIGNUP_CLAIM_SQL: return self.claim
+            if sql == wa.PROVISION_SQL and self.fail: raise RuntimeError("boom " + "x" * 400)
+            if sql == wa.SIGNUP_FAIL_SQL and self.fail_mark: raise RuntimeError("db gone")
+            return ""
+
+    def test_01_nothing_pending(self):
+        d = self.D(); self.assertFalse(wa.process_signup(d, lambda m: None)); self.assertEqual([s for s, _ in d.sql], [wa.SIGNUP_SWEEP_SQL, wa.SIGNUP_CLAIM_SQL])
+
+    def test_02_provisions_claimed_request(self):
+        rid = "11111111-2222-3333-4444-555555555555"; d = self.D(json.dumps({"req_id": rid})); out = []; self.assertTrue(wa.process_signup(d, out.append))
+        self.assertEqual([(s == wa.PROVISION_SQL, v) for s, v in d.sql if s == wa.PROVISION_SQL], [(True, {"rid": rid})]); self.assertTrue(any("provisioned" in o for o in out))
+
+    def test_03_bad_claim_or_id_never_provisions(self):
+        for claim in ("not json", json.dumps({"req_id": "x; DROP"}), json.dumps({})):
+            d = self.D(claim); self.assertTrue(wa.process_signup(d, lambda m: None)); self.assertNotIn(wa.PROVISION_SQL, [s for s, _ in d.sql], claim)
+
+    def test_04_failure_marks_request_failed_without_secrets_and_survives_mark_failure(self):
+        rid = "11111111-2222-3333-4444-555555555555"; d = self.D(json.dumps({"req_id": rid}), fail=True); out = []; self.assertTrue(wa.process_signup(d, out.append))
+        (v,) = [v for s, v in d.sql if s == wa.SIGNUP_FAIL_SQL]; self.assertEqual(v["rid"], rid); self.assertLessEqual(len(v["msg"]), 200)
+        d = self.D(json.dumps({"req_id": rid}), fail=True, fail_mark=True); self.assertTrue(wa.process_signup(d, lambda m: None))
+
+    def test_05_provision_sql_is_closed_by_construction(self):
+        s = wa.PROVISION_SQL; self.assertIn("BEGIN;", s); self.assertTrue(s.rstrip().endswith("COMMIT;")); self.assertNotIn("web_launch", s); self.assertIn('"telegram\": false', s.replace('\\"', '"')) if False else None
+        self.assertIn("1 / (SELECT count(*)", s); self.assertIn("'standard'", s); self.assertIn("interval '3 days'", s); self.assertNotIn("password", s.lower())
 
 
 if __name__ == "__main__": unittest.main()

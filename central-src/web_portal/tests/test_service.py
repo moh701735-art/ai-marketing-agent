@@ -28,7 +28,7 @@ class FakeStore:
     def session_get(self, h):
         uid = self.sessions.get(h)
         if not uid: return None
-        u = [x for x in self.users.values() if x["user_id"] == uid][0]; return {"user_id": uid, "email": u["email"], "name": u["name"], "status": u["status"], "slug": "acme", "tenant_id": "t"}
+        u = [x for x in self.users.values() if x["user_id"] == uid][0]; return {"user_id": uid, "email": u["email"], "name": u["name"], "status": u["status"], "slug": "acme", "tenant_id": "t", "trial_ends_at": u.get("trial_ends_at"), "trial_expired": bool(u.get("trial_expired"))}
     def session_delete(self, h): self.sessions.pop(h, None)
     def link_state_new(self, uid, h): self._chk(); self.states = getattr(self, "states", {}); self.states[h] = uid
     def link_begin(self, uid, h, code):
@@ -39,6 +39,12 @@ class FakeStore:
         self.begun = (uid, code); self.last = {"status": "pending", "message": None, "result": None}
     def link_status(self, uid): return getattr(self, "last", None)
     def launch_enabled(self, uid): self._chk(); return bool(getattr(self, "launch_on", False))
+    def chat_enabled(self, uid): self._chk(); return bool(getattr(self, "launch_on", False) or getattr(self, "chat_on", False))
+    def signup_create(self, name, email, pwd, ip_hash, token_hash):
+        self._chk(); self.signups = getattr(self, "signups", {})
+        if getattr(self, "signup_err", None): raise RuntimeError(self.signup_err)
+        self.signups[token_hash] = {"name": name, "email": email, "pwd": pwd, "ip": ip_hash, "status": "pending", "user_id": None}
+    def signup_state(self, token_hash): return {"status": self.signups[token_hash]["status"], "user_id": self.signups[token_hash]["user_id"]} if token_hash in getattr(self, "signups", {}) else {"status": "none"}
     def chat_send(self, uid, body):
         self._chk(); self.chat = getattr(self, "chat", {"pending": False, "messages": []})
         if getattr(self, "chat_err", None): raise RuntimeError(self.chat_err)
@@ -328,6 +334,36 @@ class T(unittest.TestCase):
         self.assertNotIn("SnapAcc", b.split('panel p-tt c')[1].split('panel p-sn')[0])                                                                     # كل منصة بلوحتها بس
         self.st.dashboard = lambda uid: {"status": "READY", "accounts": [], "campaigns": []}; s, b, _ = self.cl.req("GET", "/")
         self.assertIn("ابدأ بربط حساباتك", b); self.assertIn('href="/link"', b)                                                                            # عميل جديد: بطاقة بداية
+
+    def test_12_open_signup_trial_flow_limits_and_gate(self):
+        s, b, h = self.cl.req("GET", "/signup"); self.assertEqual(s, 200); self.assertIn('action="/signup"', b); self.assertIn('name="hp_field"', b); self.assertNotIn('left:-9999px', b); self.assertIn('class="hp"', b); self.assertIn("جرّب مجاناً 3 أيام", b)
+        self.assertIn("/signup", self.cl.req("GET", "/login")[1]); tok = self.cl.csrf("/signup")
+        good = {"csrf": tok, "name": "  أحمد   علي ", "email": "New.User@Mail.com", "password": "abc123x", "confirm": "abc123x", "hp_field": ""}
+        self.assertEqual(self.cl.req("POST", "/signup", {k: v for k, v in good.items() if k != "csrf"})[0], 403)                                              # بلا CSRF
+        for bad, frag in (({"name": "x"}, "اسمك"), ({"email": "nope"}, "الإيميل"), ({"password": "abc"}, ""), ({"confirm": "zzz999"}, "")):
+            s, b, _ = self.cl.req("POST", "/signup", {**good, **bad}); self.assertEqual(s, 400, bad); self.assertIn(frag, b); self.assertNotIn("abc123x", b); self.assertEqual(len(getattr(self.st, "signups", {})), 0)
+        s, b, _ = self.cl.req("POST", "/signup", {**good, "hp_field": "http://spam"}); self.assertEqual(s, 200); self.assertEqual(len(getattr(self.st, "signups", {})), 0)   # honeypot: ما يُنشأ شي
+        s, b, h = self.cl.req("POST", "/signup", good, {"X-Forwarded-For": "9.9.9.9, 1.2.3.4"}); self.assertEqual((s, h["location"]), (302, "/signup/wait")); self.assertIn("sg", self.cl.jar)
+        (th, rec), = self.st.signups.items(); self.assertEqual((rec["name"], rec["email"]), ("أحمد علي", "new.user@mail.com")); self.assertTrue(rec["pwd"].startswith("scrypt$")); self.assertNotIn("abc123x", rec["pwd"]); self.assertEqual(rec["ip"], sec.ip_hash("1.2.3.4"))
+        s, b, _ = self.cl.req("GET", "/signup/wait"); self.assertEqual(s, 200); self.assertIn("جاري تجهيز", b); self.assertIn('http-equiv="refresh"', b)
+        self.st.add_user("new.user@mail.com", sec.hash_password("abc123x")); rec["status"] = "done"; rec["user_id"] = "u-new.user@mail.com"                   # العامل جهّز الحساب
+        s, b, h = self.cl.req("GET", "/signup/wait"); self.assertEqual((s, h["location"]), (302, "/")); self.assertIn("sid", self.cl.jar); self.assertNotIn("sg", self.cl.jar)   # دخول تلقائي
+        self.assertEqual(self.cl.req("GET", "/")[0], 200)
+        c2 = Client(self.port); self.assertEqual(c2.req("GET", "/signup/wait")[:1], (302,))                                                                      # بدون الرمز: يرجع للتسجيل
+        c3 = Client(self.port); c3.jar["sg"] = sec.new_token(); self.assertEqual(c3.req("GET", "/signup/wait")[1:2][0][:0], ""); s, b, h = c3.req("GET", "/signup/wait"); self.assertEqual((s, h["location"]), (302, "/signup"))   # رمز مجهول
+        rec["status"] = "failed"; rec["user_id"] = None; c4 = Client(self.port); c4.jar["sg"] = "x"
+        for err, code in (("email_taken", 409), ("signup_rate_limited", 429), ("signup_busy", 429), ("signup_closed", 503), ("bad_email", 400), ("boom", 503)):
+            self.st.signup_err = err; c = Client(self.port); t2 = c.csrf("/signup"); s, b, _ = c.req("POST", "/signup", {**good, "csrf": t2, "email": "x%s@y.com" % code}); self.assertEqual(s, code, err); self.assertIn("<form", b)
+
+    def test_12b_trial_expired_gate_banner_and_support_icon(self):
+        s, b, _ = self.cl.req("GET", "/login"); self.assertIn("wa.me/9647811317191", b); self.assertIn('class="support"', b); self.assertIn('rel="noopener noreferrer"', b)      # أيقونة الدعم بكل الصفحات
+        self.st.users["client@acme.com"]["trial_ends_at"] = "2099-01-01T00:00:00+00:00"; self.login(); s, b, _ = self.cl.req("GET", "/"); self.assertEqual(s, 200); self.assertIn("تجربتك المجانية", b); self.assertIn("باقي", b); self.assertIn("wa.me/9647811317191", b)
+        self.st.users["client@acme.com"]["trial_ends_at"] = None; s, b, _ = self.cl.req("GET", "/"); self.assertNotIn("تجربتك المجانية", b)                         # مشترك: بدون شريط
+        self.st.users["client@acme.com"].update({"trial_ends_at": "2020-01-01T00:00:00+00:00", "trial_expired": True}); tok = self.cl.csrf("/")
+        for path in ("/", "/link", "/account/tiktok/111", "/action/%s" % ("0" * 8 + "-0000-0000-0000-000000000001")):
+            s, b, _ = self.cl.req("GET", path); self.assertEqual(s, 403, path); self.assertIn("انتهت تجربتك المجانية", b); self.assertIn("https://wa.me/9647811317191", b); self.assertNotIn("assistant", b)
+        s, b, _ = self.cl.req("POST", "/logout", {"csrf": tok}); self.assertEqual(s, 302)                                                                         # الخروج شغال
+        self.assertEqual(self.cl.req("GET", "/signup")[0], 200)
 
     def test_11e_actions_are_per_user_and_errors_mapped(self):
         tok = self.launch_ready(); self.cl.req("POST", "/launch/preview", {**self.FORM, "csrf": tok}); (aid, a), = self.st.actions.items()

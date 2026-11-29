@@ -160,7 +160,7 @@ def process_one(deps, out=print):
 CHAT_SWEEP_SQL = ("UPDATE web.chat_messages SET status = 'failed' WHERE role = 'user' AND status IN ('pending','processing') AND created_at < now() - interval '10 minutes';")
 CHAT_CLAIM_SQL = ("UPDATE web.chat_messages m SET status = 'processing' WHERE m.msg_id = (SELECT q.msg_id FROM web.chat_messages q WHERE q.role = 'user' AND q.status = 'pending' ORDER BY q.msg_id LIMIT 1 FOR UPDATE SKIP LOCKED) "
                   "RETURNING jsonb_build_object('msg_id', m.msg_id, 'user_id', m.user_id, 'tenant_id', m.tenant_id, 'text', m.body)::text;")
-CHAT_CTX_SQL = ("SELECT jsonb_build_object('enabled', web.launch_enabled('{u}'::uuid), "
+CHAT_CTX_SQL = ("SELECT jsonb_build_object('enabled', web.chat_enabled('{u}'::uuid), 'launch', web.launch_enabled('{u}'::uuid), "
                 "'accounts', coalesce((SELECT jsonb_agg(jsonb_build_object('id', a.external_id, 'name', a.name, 'currency', a.currency, 'platform', a.platform::text)) FROM api.list_ad_accounts(web.user_ctx('{u}'::uuid)) a WHERE a.platform::text IN ('tiktok','meta') AND a.enabled), '[]'::jsonb), "
                 "'opts', web.targeting_options('{u}'::uuid), 'state', (SELECT s.state FROM web.chat_state s WHERE s.user_id = '{u}'::uuid), "
                 "'assist', coalesce((SELECT t.features->>'web_assist' FROM core.tenants t JOIN web.users w ON w.tenant_id = t.tenant_id WHERE w.user_id = '{u}'::uuid), '') <> 'false')::text;")
@@ -205,6 +205,52 @@ def format_pause(resp, name):
     return (t or "ما صار أي إيقاف للحملة «%s»." % nm) + note
 
 
+TRIAL_NO_LAUNCH = ("الرفع وإيقاف الحملات من الموقع غير متاح بالتجربة المجانية. تقدر تربط حساباتك وتشوف حملاتك وتسألني أي سؤال. "
+                   "للاشتراك وفتح الرفع، تواصل مع الدعم عبر أيقونة واتساب بالزاوية العليا.")
+ASSIST_SERVICE_SLUG = os.environ.get("WEB_ASSIST_TENANT", "mohm")      # عملاء التجربة (بلا تليجرام/رفع): نداء الذكاء الاصطناعي يمر بسياق هذا الزبون الخدمي، ومحصور بعملية llm.assist فقط
+
+
+def service_ctx(deps):
+    tid = deps.psql("SELECT tenant_id FROM core.tenants WHERE slug = :'slug';", {"slug": ASSIST_SERVICE_SLUG})
+    if not UUID_RE.fullmatch(tid or ""): raise RuntimeError("assist service tenant not found")
+    return scrub_ctx(deps, tid)
+
+
+# ---- تسجيل ذاتي (هجرة 86): العامل ينشئ زبون web_only + مستخدم بتجربة 3 أيام. ما يفعّل web_launch ولا تليجرام. أي فشل = الطلب يصير failed بدون أثر (transaction واحدة).
+SIGNUP_SWEEP_SQL = "UPDATE web.signup_requests SET status = 'failed', message = 'انقطع التجهيز', updated_at = now() WHERE status = 'processing' AND updated_at < now() - interval '10 minutes';"
+SIGNUP_CLAIM_SQL = ("UPDATE web.signup_requests r SET status = 'processing', updated_at = now() WHERE r.req_id = (SELECT q.req_id FROM web.signup_requests q WHERE q.status = 'pending' ORDER BY q.created_at LIMIT 1 FOR UPDATE SKIP LOCKED) "
+                    "RETURNING jsonb_build_object('req_id', r.req_id)::text;")
+SIGNUP_FAIL_SQL = "UPDATE web.signup_requests SET status = 'failed', message = :'msg', updated_at = now() WHERE req_id = :'rid'::uuid AND status = 'processing';"
+PROVISION_SQL = ("SELECT gen_random_uuid()::text AS tid \\gset\n"
+                 "SELECT 't-' || substr(md5(random()::text || clock_timestamp()::text), 1, 10) AS slug \\gset\n"
+                 "BEGIN;\n"
+                 "SELECT 1 / (SELECT count(*) FROM web.signup_requests WHERE req_id = :'rid'::uuid AND status = 'processing');\n"      # الطلب لازم يكون محجوز (processing) وإلا خطأ فوري (قسمة على صفر) = rollback بدون أثر
+                 "INSERT INTO core.tenants (tenant_id, slug, display_name, status, timezone, currency, features) SELECT :'tid', :'slug', r.name, 'CONFIGURATION_REQUIRED', 'Asia/Baghdad', 'USD', "
+                 "'{\"web_only\": true, \"telegram\": false, \"tiktok\": true, \"schedule\": true, \"trial\": true, \"web_chat\": true}'::jsonb FROM web.signup_requests r WHERE r.req_id = :'rid'::uuid AND r.status = 'processing';\n"
+                 "INSERT INTO core.config_versions (tenant_id, version, config, author, reason) VALUES (:'tid', 1, jsonb_build_object('lang', 'ar'), 'web-signup', 'initial');\n"
+                 "UPDATE core.tenants SET active_config_version = 1, status = 'TESTING' WHERE tenant_id = :'tid';\n"
+                 "SELECT api_admin.set_subscription(:'tid'::uuid, 'standard', 'active', now() + interval '3 days', 3, '{}'::jsonb);\n"
+                 "INSERT INTO web.users (tenant_id, email, tenant_slug, tenant_name, pwd, status, trial_ends_at) SELECT :'tid', r.email, :'slug', r.name, r.pwd, 'active', now() + interval '3 days' FROM web.signup_requests r WHERE r.req_id = :'rid'::uuid AND r.status = 'processing' RETURNING user_id AS uid \\gset\n"
+                 "UPDATE web.signup_requests SET status = 'done', user_id = :'uid'::uuid, updated_at = now() WHERE req_id = :'rid'::uuid;\n"
+                 "COMMIT;\n")
+
+
+def process_signup(deps, out=print):
+    """يجهّز طلب تسجيل واحد. يرجع True لو لقى شي."""
+    deps.psql(SIGNUP_SWEEP_SQL)
+    row = deps.psql(SIGNUP_CLAIM_SQL)
+    if not row: return False
+    try: rid = str(json.loads(row.splitlines()[0]).get("req_id") or "")
+    except Exception: out("signup claim parse failed"); return True
+    if not UUID_RE.fullmatch(rid): out("bad signup id"); return True
+    try: deps.psql(PROVISION_SQL, {"rid": rid}); out("signup provisioned %s" % rid[:8])
+    except Exception as e:
+        out("signup failed %s: %s" % (rid[:8], scrub(e, 160)))
+        try: deps.psql(SIGNUP_FAIL_SQL, {"rid": rid, "msg": scrub(e, 200)})
+        except Exception as e2: out("signup fail-mark failed: %s" % scrub(e2, 120))
+    return True
+
+
 ASSIST_DOWN = "\n\n(الذكاء الاصطناعي مو متاح حالياً. حاول بعد شوي، وبقية الأوامر شغالة.)"
 
 
@@ -245,7 +291,7 @@ def ask_assist(deps, uid, tid, mid, text, ctx):
     c = assist_context(ctx)
     if c: params["context"] = c
     if h: params["history"] = h
-    try: resp = deps.broker({"ctx": scrub_ctx(deps, tid), "host": HOST, "acct": "", "params": params, "idem": "wl-" + secrets.token_hex(15), "platform": "llm", "op": "llm.assist"})
+    try: resp = deps.broker({"ctx": scrub_ctx(deps, tid) if ctx.get("launch", True) else service_ctx(deps), "host": HOST, "acct": "", "params": params, "idem": "wl-" + secrets.token_hex(15), "platform": "llm", "op": "llm.assist"})
     except Exception as e: return "ما قدرت أوصل للذكاء الاصطناعي (%s)." % scrub(e, 60), False
     if isinstance(resp, dict) and resp.get("ok") is True and isinstance((resp.get("data") or {}).get("reply"), str) and resp["data"]["reply"].strip():
         return resp["data"]["reply"].strip()[:2800], True
@@ -271,9 +317,12 @@ def process_chat(deps, out=print, spawn=_spawn):
         except Exception as e: out("reply write failed: %s" % scrub(e, 160))
     try: ctx = json.loads(deps.psql(CHAT_CTX_SQL.format(u=uid)) or "{}")
     except Exception as e: reply("ما قدرت أجهّز سياق المحادثة (%s). حاول بعد شوي." % scrub(e, 80), st="failed"); return True
-    if not ctx.get("enabled"): reply("الرفع من الموقع غير مفعّل لحسابك.", st="failed"); return True
+    if not ctx.get("enabled"): reply("المحادثة غير مفعّلة لحسابك (أو انتهت تجربتك).", st="failed"); return True
+    can_launch = bool(ctx.get("launch", ctx.get("enabled")))
     try: r = assistant.handle(j.get("text"), ctx.get("accounts") or [], ctx.get("opts") or {}, ctx.get("state"))
     except Exception as e: out("assistant error %s" % type(e).__name__); reply("صار خطأ بفهم الرسالة. اكتبها من جديد أو اكتب «إلغاء».", st="failed"); return True
+    if (r.get("launch") or r.get("pause")) and not can_launch:
+        reply(TRIAL_NO_LAUNCH, None, None); return True
     if r.get("launch"):
         pl, acct = r["launch"]["plan"], r["launch"]["account"]
         token = secrets.token_hex(16); idem = "wa-" + secrets.token_hex(15)
@@ -323,6 +372,7 @@ def main():
             if busy: warm = time.monotonic()
             time.sleep(hot if busy or time.monotonic() - warm < 60 else idle)
     threading.Thread(target=loop, args=(process_chat, "chat", 0.8, 0.25), daemon=True).start()      # المحادثة بخيطها: ما تنتظر رفعة طويلة
+    threading.Thread(target=loop, args=(process_signup, "signup", 1.5, 0.3), daemon=True).start()
     loop(process_one, "actions")
 
 
