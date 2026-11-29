@@ -293,6 +293,18 @@ def make_handler(store, cookie_secure=True, cfg=None):
         def bal_state(self, uid, accts):
             """أرصدة أول 8 حسابات تيك توك مفعّلة (قراءة حية بالطابور؛ تنعاد 5 دقايق). أي فشل = الحساب يظهر «غير متاح» والموقع يشتغل."""
             out = []
+            try: bc = store.bc_configured(uid)
+            except Exception as e: log("bc_configured_error %s" % type(e).__name__); bc = False
+            if bc:                                          # عميل عنده Business Center (الوكالة): نعرض رصيده فقط، مو كل الحسابات
+                row = {"id": "Business Center", "name": "رصيد الوكالة", "read_id": "", "text": None, "bc": True}
+                try:
+                    r = store.read_request(uid, "bcbalance", "bc", 300); rid = str((r or {}).get("read_id") or ""); g = store.read_get(uid, rid) if re.fullmatch(r"[0-9a-f-]{36}", rid) else None
+                    if isinstance(g, dict) and g.get("status") == "done": row["text"] = self.bal_text(g.get("result")) or "غير متاح"
+                    elif isinstance(g, dict) and g.get("status") == "failed": row["text"] = "غير متاح"
+                    else: row["read_id"] = rid
+                except Exception as e:
+                    log("bc_bal_error %s" % ("rate" if "rate_limited" in str(e) else type(e).__name__)); row["text"] = "غير متاح"
+                return [row]
             tt = [x for x in (accts or []) if x.get("platform") == "tiktok" and x.get("enabled") and re.fullmatch(r"[0-9]{5,25}", str(x.get("external_id") or ""))][:8]
             fb = [x for x in (accts or []) if x.get("platform") == "meta" and x.get("enabled") and re.fullmatch(r"act_[0-9]{5,25}", str(x.get("external_id") or ""))][:8]
             for a in tt + fb:
@@ -314,7 +326,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 parts = ([res["status"]] if res.get("status") else []) + (["مستحق " + pages.fmt_money(res["due"], res.get("currency"))] if res.get("due") is not None else []) + (["صرف كلي " + pages.fmt_money(res["spent"], res.get("currency"))] if res.get("spent") is not None else [])
                 return " · ".join(parts)
             if res.get("balance") is None: return ""
-            return pages.fmt_money(res.get("balance"), res.get("currency"))
+            t = pages.fmt_money(res.get("balance"), res.get("currency"))
+            return t + ((" · مجمّد " + pages.fmt_money(res["frozen"], res.get("currency"))) if res.get("kind") == "bc" and res.get("frozen") else "")
 
         def chat_of(self, uid):
             """المحادثة لو الميزة مفعّلة (وإلا None فما يظهر الزر). أي فشل = ما يظهر الزر (الموقع يشتغل بدونه)."""
@@ -438,7 +451,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if not isinstance(g, dict): return self.send(404, "{}", "application/json; charset=utf-8")
             res = g.get("result"); cur = str(res.get("currency") or "") if isinstance(res, dict) else ""
             a = (q.get("a") or [""])[0]; a = a if re.fullmatch(r"[0-9]{5,25}", a) else ""
-            if g.get("kind") == "balance":
+            if g.get("kind") in ("balance", "bcbalance"):
                 return self.send(200, json.dumps({"status": g.get("status"), "text": self.bal_text(res) or "غير متاح", "message": str(g.get("message") or "")[:200]}, ensure_ascii=False), "application/json; charset=utf-8")
             if g.get("kind") == "interests":        # JSON بلا HTML: JS يرسمها بـtextContent
                 items = [{"id": str(x.get("id")), "name": str(x.get("name") or "")[:60]} for x in ((res or {}).get("items") or []) if isinstance(x, dict) and re.fullmatch(r"[0-9]{3,25}", str(x.get("id")))][:60] if isinstance(res, dict) else []

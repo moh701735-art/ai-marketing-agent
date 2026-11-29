@@ -505,13 +505,14 @@ class TR(unittest.TestCase):
         self.assertIn("Access token expired", str(e.exception))
         d, _ = self.mk([[]]); r = wa.read_campaigns(d, "c", "7593807340588253185", "USD"); self.assertEqual((r["total"], r["items"]), (0, []))                       # ما في حملات
 
-    def run_loop(self, claim, ctx="ctx-1|false", broker=None):
+    def run_loop(self, claim, ctx="ctx-1|false", broker=None, psql_extra=None):
         log = []; sqls = []
         class D:
             def psql(s, sql, v=None):
                 sqls.append((sql, v or {}))
                 if sql == wa.READ_CLAIM_SQL: return claim
                 if sql.startswith("SELECT (SELECT ctx"): return ctx
+                if psql_extra and sql in psql_extra: return psql_extra[sql]
                 return ""
             def broker(s, job): return broker(job) if broker else {"ok": True, "data": {"data": {"list": []}}}
         busy = wa.process_reads(D(), log.append); return busy, sqls, log
@@ -555,6 +556,22 @@ class TR(unittest.TestCase):
         self.assertTrue(all(pl == "meta" and op == "meta.read_account" and "balance" in prm["fields"] for pl, op, prm in seen)); self.assertEqual(wa.ALLOWED_OPS["meta.read_account"], "meta")
         busy, sq, _ = self.run_loop(claim, broker=lambda j: {"ok": False, "error": {"message": "(#200) no permission"}}); fin = [v for q, v in sq if q == wa.READ_FINISH_SQL][0]; self.assertEqual(fin["st"], "failed"); self.assertIn("no permission", fin["msg"])
         busy, sq, _ = self.run_loop(json.dumps({"read_id": self.RID, "user_id": self.TID, "tenant_id": self.TID, "kind": "balance", "key": "act_12"}), broker=mk({})); self.assertEqual([v for q, v in sq if q == wa.READ_FINISH_SQL][0]["st"], "failed")
+
+    def test_bc_balance_read_uses_fund_settings_bc_id_and_never_guesses(self):
+        claim = json.dumps({"read_id": self.RID, "user_id": self.TID, "tenant_id": self.TID, "kind": "bcbalance", "key": "bc"}); seen = []
+        def mk(body):
+            def b(job): seen.append((job["platform"], job["op"], job["acct"], dict(job["params"]))); return {"ok": True, "data": {"data": body}}
+            return b
+        for body, exp in (({"bc_id": "7001234567", "currency": "USD", "valid_account_balance": 4321.5, "account_balance": 5000, "frozen_balance": 100}, (4321.5, 100.0, "USD")),
+                          ({"currency": "usd", "account_balance": "50.25"}, (50.25, None, "USD")), ({"currency": "USD"}, (None, None, "USD")), ({}, (None, None, ""))):
+            busy, sq, _ = self.run_loop(claim, broker=mk(body), psql_extra={wa.BC_SQL: "7001234567|7593807340588253185"}); fin = [v for q, v in sq if q == wa.READ_FINISH_SQL][0]; r = json.loads(fin["res"])
+            self.assertEqual((fin["st"], r["kind"], r["balance"], r["frozen"], r["currency"]), ("done", "bc", *exp), body)
+        self.assertTrue(all(p == ("tiktok", "tiktok.read_bc_balance", "7593807340588253185", {"bc_id": "7001234567"}) for p in seen)); self.assertEqual(wa.ALLOWED_OPS["tiktok.read_bc_balance"], "tiktok")
+        seen.clear()
+        for out in ("|7593807340588253185", "7001234567|", "abc|1", ""):
+            busy, sq, _ = self.run_loop(claim, broker=mk({"currency": "USD"}), psql_extra={wa.BC_SQL: out}); fin = [v for q, v in sq if q == wa.READ_FINISH_SQL][0]; self.assertEqual(fin["st"], "failed", out)
+        self.assertEqual(seen, [])                                                                                                                       # بدون bc_id/حساب: ما ننده Broker
+        busy, sq, _ = self.run_loop(json.dumps({"read_id": self.RID, "user_id": self.TID, "tenant_id": self.TID, "kind": "bcbalance", "key": "x"}), broker=mk({}), psql_extra={wa.BC_SQL: "7001234567|1234567"}); self.assertEqual([v for q, v in sq if q == wa.READ_FINISH_SQL][0]["st"], "failed")
 
     def test_only_read_ops_for_reads(self):
         self.assertEqual(wa.ALLOWED_OPS["tiktok.read_campaigns"], "tiktok"); self.assertEqual(wa.ALLOWED_OPS["tiktok.read_report"], "tiktok")

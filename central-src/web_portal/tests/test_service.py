@@ -42,6 +42,7 @@ class FakeStore:
         self._chk(); self.share_calls = getattr(self, "share_calls", []) + [(uid, acct, list(pages))]
         if getattr(self, "share_err", None): raise RuntimeError(self.share_err)
         self.share = {"status": "pending", "account": "act_" + acct, "pages": list(pages), "message": None, "result": None}; return {"share_id": "s1"}
+    def bc_configured(self, uid): self._chk(); return bool(getattr(self, "bc_on", False))
     def fb_pages(self, uid): self._chk(); return getattr(self, "pages_list", [{"id": "109876543210", "name": "صفحتي <b>X</b>"}])
     def share_status(self, uid): self._chk(); return getattr(self, "share", None)
     def share_cancel(self, uid): self._chk(); self.share_cancelled = getattr(self, "share_cancelled", 0) + 1; self.share = {**(getattr(self, "share", None) or {}), "status": "expired", "message": "انلغى منك."}; return 1
@@ -59,10 +60,10 @@ class FakeStore:
     def read_request(self, uid, kind, key, ttl=120):
         self.read_calls = getattr(self, "read_calls", []) + [(uid, kind, key, ttl)]
         if getattr(self, "read_err", None): raise RuntimeError(self.read_err)
-        return {"read_id": {"campaigns": "11111111-2222-3333-4444-555555555555", "pages": "22222222-2222-3333-4444-555555555555", "interests": "33333333-2222-3333-4444-555555555555", "balance": "44444444-2222-3333-4444-555555555555"}[kind], "status": "pending", "reused": False}
+        return {"read_id": {"campaigns": "11111111-2222-3333-4444-555555555555", "pages": "22222222-2222-3333-4444-555555555555", "interests": "33333333-2222-3333-4444-555555555555", "balance": "44444444-2222-3333-4444-555555555555", "bcbalance": "55555555-2222-3333-4444-555555555555"}[kind], "status": "pending", "reused": False}
     def read_get(self, uid, rid):
         if getattr(self, "read_down", False): raise RuntimeError("read down")
-        kind = {"11111111-2222-3333-4444-555555555555": "campaigns", "22222222-2222-3333-4444-555555555555": "pages", "33333333-2222-3333-4444-555555555555": "interests", "44444444-2222-3333-4444-555555555555": "balance"}.get(rid)
+        kind = {"11111111-2222-3333-4444-555555555555": "campaigns", "22222222-2222-3333-4444-555555555555": "pages", "33333333-2222-3333-4444-555555555555": "interests", "44444444-2222-3333-4444-555555555555": "balance", "55555555-2222-3333-4444-555555555555": "bcbalance"}.get(rid)
         if not kind: return None
         return {**getattr(self, "reads", {}).get((uid, rid), {"status": "pending", "message": None, "result": None}), "kind": kind}
     def interest_valid(self, uid, ids):
@@ -646,6 +647,18 @@ class T(unittest.TestCase):
         self.assertEqual(t(), "نشط · مستحق 12.50 USD · صرف كلي 300.00 USD")
         self.st.reads[me] = {"status": "done", "message": None, "result": {"kind": "meta", "due": None, "spent": None, "currency": "IQD", "status": "غير مسدّد (مشكلة دفع)"}}; self.assertEqual(t(), "غير مسدّد (مشكلة دفع)")     # عملة غير دولار: ما نعرض رقم
         self.st.reads[me] = {"status": "done", "message": None, "result": {"kind": "meta", "due": None, "spent": None, "currency": "", "status": ""}}; self.assertEqual(t(), "غير متاح")
+
+    def test_11m_business_center_only_row_for_agency_tenants(self):
+        self.st.extra_accts = [self.ACCT, {**self.ACCT, "external_id": "7593807340588999", "name": "حساب عميل"}]; self.login()
+        s, b, _ = self.cl.req("GET", "/"); self.assertIn("حساب عميل", b.split('id="menu"')[1])                                                # بلا BC: حسابات
+        self.st.bc_on = True; self.st.read_calls = []; rid = "55555555-2222-3333-4444-555555555555"
+        s, b, _ = self.cl.req("GET", "/"); m = b.split('id="menu"')[1]
+        self.assertIn("رصيد الوكالة", m); self.assertIn("Business Center", m); self.assertNotIn("حساب عميل", m); self.assertNotIn("boost&lt;b&gt;pro&lt;/b&gt;13", m); self.assertIn('data-read="%s"' % rid, m)
+        self.assertEqual([(c[1], c[2]) for c in self.st.read_calls], [("bcbalance", "bc")]); self.assertEqual(m.count('class="mrow"'), 1)
+        self.st.reads = {("u-Client@Acme.com", rid): {"status": "done", "message": None, "result": {"kind": "bc", "balance": 4321.5, "frozen": 100.0, "currency": "USD"}}}
+        self.assertEqual(json.loads(self.cl.req("GET", "/read/status?id=" + rid)[1])["text"], "4,321.50 USD · مجمّد 100.00 USD"); s, b, _ = self.cl.req("GET", "/"); self.assertIn("4,321.50 USD", b)
+        self.st.reads[("u-Client@Acme.com", rid)] = {"status": "done", "message": None, "result": {"kind": "bc", "balance": None, "frozen": None, "currency": ""}}; self.assertEqual(json.loads(self.cl.req("GET", "/read/status?id=" + rid)[1])["text"], "غير متاح")
+        self.st.read_err = "boom"; s, b, _ = self.cl.req("GET", "/"); self.assertEqual(s, 200); self.assertIn("غير متاح", b.split('id="menu"')[1]); self.st.read_err = None
 
     def test_11j_balance_status_json_and_failed_reads_degrade(self):
         self.st.extra_accts = [self.ACCT]; self.login(); rid = "44444444-2222-3333-4444-555555555555"

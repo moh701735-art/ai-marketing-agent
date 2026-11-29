@@ -9,7 +9,7 @@ import hashlib, json, os, re, secrets, subprocess, sys, threading, time
 
 ROOT = os.environ.get("WEB_ACTIONS_ROOT", "/opt/central")
 sys.path.insert(0, os.path.join(ROOT, "web_portal"))
-ALLOWED_OPS = {"meta.read_account": "meta", "tiktok.read_advertiser": "tiktok", "tiktok.launch_spark": "tiktok", "tiktok.pause_by_name": "tiktok", "meta.launch_whatsapp": "meta", "llm.assist": "llm", "tiktok.read_campaigns": "tiktok", "tiktok.read_report": "tiktok", "tiktok.read_instant_pages": "tiktok", "tiktok.recommend_interests": "tiktok"}   # العملية → المنصة (قائمة بيضاء بالكود فقط)
+ALLOWED_OPS = {"tiktok.read_bc_balance": "tiktok", "meta.read_account": "meta", "tiktok.read_advertiser": "tiktok", "tiktok.launch_spark": "tiktok", "tiktok.pause_by_name": "tiktok", "meta.launch_whatsapp": "meta", "llm.assist": "llm", "tiktok.read_campaigns": "tiktok", "tiktok.read_report": "tiktok", "tiktok.read_instant_pages": "tiktok", "tiktok.recommend_interests": "tiktok"}   # العملية → المنصة (قائمة بيضاء بالكود فقط)
 from service import launch   # noqa: E402  (وحدة نقية بدون شبكة)
 from actions import assistant   # noqa: E402
 
@@ -453,6 +453,23 @@ def read_balance(deps, ctx, acct):
     return {"balance": _num(info.get("balance")), "currency": scrub(info.get("currency") or "", 5)[:3].upper(), "status": scrub(info.get("status") or "", 30)}
 
 
+BC_SQL = ("SELECT coalesce((SELECT btrim(f.bc_id::text) FROM api.fund_settings(:'ctx') f LIMIT 1), '') || '|' || coalesce((SELECT a.external_id FROM core.ad_accounts a WHERE a.tenant_id = :'tid'::uuid AND a.platform::text = 'tiktok' "
+          "AND a.enabled AND a.unlinked_at IS NULL ORDER BY a.external_id LIMIT 1), '');")
+
+
+def read_bc_balance(deps, ctx, tid):
+    """رصيد الـBusiness Center (الوكالة): نفس مصدر أمر /bcbalance (bc_id من api.fund_settings)، قراءة فقط. الحقول غير المرجّعة = None؛ أسماء المفاتيح تنسجل (بدون قيم) للتشخيص."""
+    raw = (deps.psql(BC_SQL, {"ctx": ctx, "tid": tid}) or "").strip().splitlines()
+    bc, _, acct = (raw[0] if raw else "|").partition("|")
+    if not re.fullmatch(r"[0-9]{5,25}", bc): raise RuntimeError("الـBusiness Center مو مضبوط لحسابك.")
+    if not re.fullmatch(r"[0-9]{5,25}", acct): raise RuntimeError("ما في حساب تيك توك مفعّل للقراءة.")
+    body = _call(deps, ctx, "tiktok.read_bc_balance", acct, {"bc_id": bc})
+    info = body if isinstance(body, dict) else {}
+    if not any(k in info for k in ("valid_account_balance", "account_balance", "cash_balance", "balance")): info = _find_adv({"x": body}) or info
+    pick = lambda *ks: next((_num(info[k]) for k in ks if k in info and _num(info[k]) is not None), None)
+    return {"kind": "bc", "balance": pick("valid_account_balance", "account_balance", "cash_balance", "balance"), "frozen": pick("frozen_balance"), "currency": scrub(info.get("currency") or "", 5)[:3].upper(), "keys": sorted(str(k)[:30] for k in list(info)[:20])}
+
+
 META_ACCT_STATUS = {1: "نشط", 2: "معطّل", 3: "غير مسدّد (مشكلة دفع)", 7: "قيد المراجعة", 9: "فترة سماح", 100: "إغلاق مؤقت", 101: "مغلق"}
 
 
@@ -565,6 +582,8 @@ def process_reads(deps, out=print):
             res = read_campaigns(deps, ctx, key, j.get("currency")); fin("done", "", res); out("read campaigns %s n=%d" % (rid[:8], res["total"]))
         elif kind == "interests" and re.fullmatch(r"[0-9]{5,25}", str(j.get("acct") or "")) and 2 <= len(key) <= 40:
             res = read_interests(deps, ctx, str(j["acct"]), key); fin("done", "", res); out("read interests %s n=%d" % (rid[:8], res["total"]))
+        elif kind == "bcbalance" and key == "bc":
+            res = read_bc_balance(deps, ctx, tid); fin("done", "", res); out("read bc balance %s ok=%s keys=%s" % (rid[:8], res["balance"] is not None, ",".join(res["keys"])[:100]))
         elif kind == "balance" and re.fullmatch(r"act_[0-9]{5,25}", key):
             res = read_balance_meta(deps, ctx, key); fin("done", "", res); out("read balance meta %s ok=%s" % (rid[:8], res["due"] is not None or bool(res["status"])))
         elif kind == "balance" and re.fullmatch(r"[0-9]{5,25}", key):

@@ -23,7 +23,7 @@ class T84(B.WebDB):
     @classmethod
     def setUpClass(cls):
         B.WebDB.setUpClass.__func__(cls)
-        cls.sql(STUB2); cls.base2 = cls.sql(B.SNAP); cls.file("83_web_links.sql"); cls.file("84_web_actions.sql"); cls.file("85_web_chat.sql"); cls.file("86_web_signup.sql"); cls.file("87_web_platform_links.sql"); cls.file("88_web_notify.sql"); cls.file("89_web_reviews.sql"); cls.file("90_web_testimonials.sql"); cls.file("91_web_reads.sql"); cls.file("92_web_interests.sql"); cls.file("93_web_fb_shares.sql"); cls.file("94_web_fb_pages.sql"); cls.file("95_web_read_balance.sql"); cls.file("96_web_read_balance_meta.sql")
+        cls.sql(STUB2); cls.base2 = cls.sql(B.SNAP); cls.file("83_web_links.sql"); cls.file("84_web_actions.sql"); cls.file("85_web_chat.sql"); cls.file("86_web_signup.sql"); cls.file("87_web_platform_links.sql"); cls.file("88_web_notify.sql"); cls.file("89_web_reviews.sql"); cls.file("90_web_testimonials.sql"); cls.file("91_web_reads.sql"); cls.file("92_web_interests.sql"); cls.file("93_web_fb_shares.sql"); cls.file("94_web_fb_pages.sql"); cls.file("95_web_read_balance.sql"); cls.file("96_web_read_balance_meta.sql"); cls.file("97_web_bc_balance.sql")
         for slug, tag in (("acme", "a1"), ("beta", "b1")):
             h = tag * 32; cls.sql("SELECT web.invite_create('%s','%s@x.co','%s',24)" % (slug, slug, h)); cls.sql("SELECT web.invite_accept('%s','%s')" % (h, B.PWD), "web_rt")
         cls.ua = cls.sql("SELECT user_id FROM web.users WHERE email = 'acme@x.co'"); cls.ub = cls.sql("SELECT user_id FROM web.users WHERE email = 'beta@x.co'")
@@ -519,15 +519,32 @@ class T84(B.WebDB):
     def test_40_install_reapply_order_keeps_existing_balance_rows(self):
         """خطأ حي: install يعيد 91 (قيد الأنواع) والجدول فيه صفوف balance من 95 ← كان يفشل. إعادة التطبيق بنفس ترتيب install لازم تنجح وتبقي الصفوف."""
         self.sql("DELETE FROM web.reads"); self.sql("SELECT web.read_request('%s'::uuid,'balance','1111111',300)" % self.ua, "web_rt")
-        for f in ("91_web_reads.sql", "92_web_interests.sql", "93_web_fb_shares.sql", "94_web_fb_pages.sql", "95_web_read_balance.sql", "96_web_read_balance_meta.sql"): self.file(f)
+        for f in ("91_web_reads.sql", "92_web_interests.sql", "93_web_fb_shares.sql", "94_web_fb_pages.sql", "95_web_read_balance.sql", "96_web_read_balance_meta.sql", "97_web_bc_balance.sql"): self.file(f)
         self.assertEqual(self.sql("SELECT count(*) FROM web.reads WHERE kind = 'balance'"), "1")
         self.assertFalse(json.loads(self.sql("SELECT web.read_request('%s'::uuid,'balance','act_1143673748321865',300)" % self.ua, "web_rt"))["reused"])         # الدالة النهائية (96) تقبل ميتا
         self.sql("DELETE FROM web.reads")
 
+    def test_41_bc_configured_and_bcbalance_read_rules(self):
+        self.sql("DELETE FROM web.reads; CREATE TABLE IF NOT EXISTS core.fund_stub (tenant_id uuid, bc_id text); DELETE FROM core.fund_stub; DROP FUNCTION IF EXISTS api.fund_settings(text);"
+                 "CREATE FUNCTION api.fund_settings(p_ctx text) RETURNS TABLE (bc_id text, role text) LANGUAGE plpgsql SECURITY DEFINER AS $f$ BEGIN PERFORM private.enter_ctx(p_ctx, 'viewer'); RETURN QUERY SELECT s.bc_id, 'owner'::text FROM core.fund_stub s WHERE s.tenant_id = current_setting('t.tenant')::uuid; END $f$;"
+                 "GRANT EXECUTE ON FUNCTION api.fund_settings(text) TO app_owner; GRANT SELECT ON core.fund_stub TO app_owner")
+        bc = lambda u: self.sql("SELECT web.bc_configured('%s'::uuid)" % u, "web_rt")
+        self.assertEqual((bc(self.ua), bc(self.ub)), ("f", "f"))
+        self.sql("INSERT INTO core.fund_stub VALUES ('%s','7001234567'), ('%s','bad')" % (B.TA, B.TB)); self.assertEqual((bc(self.ua), bc(self.ub)), ("t", "f"))        # bc_id رقمي فقط؛ عزل بين العملاء
+        self.sql("DROP FUNCTION api.fund_settings(text); CREATE FUNCTION api.fund_settings(p_ctx text) RETURNS TABLE (bc_id text, role text) LANGUAGE plpgsql SECURITY DEFINER AS $f$ BEGIN RAISE EXCEPTION 'nope'; END $f$; GRANT EXECUTE ON FUNCTION api.fund_settings(text) TO app_owner")
+        self.assertEqual(bc(self.ua), "f")                                                                                                                       # أي خطأ = false (القائمة ترجع لعرض الحسابات)
+        self.sql("UPDATE web.users SET status = 'disabled' WHERE user_id = '%s'" % self.ua)
+        try: self.assertEqual(bc(self.ua), "f")
+        finally: self.sql("UPDATE web.users SET status = 'active' WHERE user_id = '%s'" % self.ua)
+        rq = lambda key: json.loads(self.sql("SELECT web.read_request('%s'::uuid,'bcbalance','%s',300)" % (self.ua, key), "web_rt"))
+        r1 = rq("whatever"); r2 = rq("bc"); self.assertTrue(r2["reused"]); self.assertEqual(r1["read_id"], r2["read_id"]); self.assertEqual(self.sql("SELECT key FROM web.reads WHERE read_id = '%s'" % r1["read_id"]), "bc")   # المفتاح ثابت
+        self.raises("SELECT web.read_request('%s'::uuid,'balance','bc',300)" % self.ua, "bad_read")
+        self.sql("DELETE FROM web.reads; DELETE FROM core.fund_stub")
+
     def test_22_idempotent_apply_changes_nothing_outside_web_and_down_cleans(self):
         self.assertEqual(self.sql(B.SNAP), self.base2); self.file("84_web_actions.sql"); self.assertEqual(self.sql(B.SNAP), self.base2)
-        self.file("96_web_read_balance_meta_down.sql"); self.file("95_web_read_balance_down.sql"); self.file("94_web_fb_pages_down.sql"); self.file("93_web_fb_shares_down.sql"); self.file("92_web_interests_down.sql"); self.file("91_web_reads_down.sql"); self.file("90_web_testimonials_down.sql"); self.file("89_web_reviews_down.sql"); self.file("88_web_notify_down.sql"); self.file("87_web_platform_links_down.sql"); self.file("86_web_signup_down.sql"); self.file("85_web_chat_down.sql"); self.file("84_web_actions_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND (p.proname LIKE 'action%' OR p.proname LIKE 'chat%')"), "0")
-        self.assertEqual(self.sql(B.SNAP), self.base2); self.file("81_web_portal.sql"); self.file("83_web_links.sql"); self.file("84_web_actions.sql"); self.file("85_web_chat.sql"); self.file("86_web_signup.sql"); self.file("87_web_platform_links.sql"); self.file("88_web_notify.sql"); self.file("89_web_reviews.sql"); self.file("90_web_testimonials.sql"); self.file("91_web_reads.sql"); self.file("92_web_interests.sql"); self.file("93_web_fb_shares.sql"); self.file("94_web_fb_pages.sql"); self.file("95_web_read_balance.sql"); self.file("96_web_read_balance_meta.sql")
+        self.file("97_web_bc_balance_down.sql"); self.file("96_web_read_balance_meta_down.sql"); self.file("95_web_read_balance_down.sql"); self.file("94_web_fb_pages_down.sql"); self.file("93_web_fb_shares_down.sql"); self.file("92_web_interests_down.sql"); self.file("91_web_reads_down.sql"); self.file("90_web_testimonials_down.sql"); self.file("89_web_reviews_down.sql"); self.file("88_web_notify_down.sql"); self.file("87_web_platform_links_down.sql"); self.file("86_web_signup_down.sql"); self.file("85_web_chat_down.sql"); self.file("84_web_actions_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND (p.proname LIKE 'action%' OR p.proname LIKE 'chat%')"), "0")
+        self.assertEqual(self.sql(B.SNAP), self.base2); self.file("81_web_portal.sql"); self.file("83_web_links.sql"); self.file("84_web_actions.sql"); self.file("85_web_chat.sql"); self.file("86_web_signup.sql"); self.file("87_web_platform_links.sql"); self.file("88_web_notify.sql"); self.file("89_web_reviews.sql"); self.file("90_web_testimonials.sql"); self.file("91_web_reads.sql"); self.file("92_web_interests.sql"); self.file("93_web_fb_shares.sql"); self.file("94_web_fb_pages.sql"); self.file("95_web_read_balance.sql"); self.file("96_web_read_balance_meta.sql"); self.file("97_web_bc_balance.sql")
 
 
 for _n in [n for n in dir(B.WebDB) if n.startswith("test_")]: setattr(T84, _n, None)

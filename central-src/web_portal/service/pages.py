@@ -165,7 +165,9 @@ def menu_html():
             done = b.get("text") is not None
             rows += ("<div class=\"mrow\"%s><div><b>%s</b><small>%s</small></div><span class=\"bv\"%s>%s</span></div>" % (
                 (" data-read=\"%s\"" % esc(b["read_id"])) if b.get("read_id") else "", esc(b.get("name") or b.get("id")), esc(b.get("id")), " data-done=\"1\"" if done else "", esc(b.get("text") if done else "جاري القراءة…")))
-        balh = "<h3>الأرصدة</h3>%s<p class=\"m\">تُقرأ حياً من الحسابات (أول 8 لكل منصة). تيك توك: الرصيد. فيسبوك: «المستحق» = مبلغ الصرف اللي ينتظر الدفع (مو رصيد مسبق)، ويظهر بالدولار فقط.</p>" % (rows or "<p class=\"m\">ما عندك حسابات مربوطة بعد.</p>")
+        isbc = any(b.get("bc") for b in bal)
+        balh = "<h3>الأرصدة</h3>%s<p class=\"m\">%s</p>" % (rows or "<p class=\"m\">ما عندك حسابات مربوطة بعد.</p>",
+               "رصيد الـBusiness Center (الوكالة) يُقرأ حياً من تيك توك." if isbc else "تُقرأ حياً من الحسابات (أول 8 لكل منصة). تيك توك: الرصيد. فيسبوك: «المستحق» = مبلغ الصرف اللي ينتظر الدفع (مو رصيد مسبق)، ويظهر بالدولار فقط.")
     about = ("<h3>من نحن</h3><p class=\"m\">منصة تساعد أصحاب الأعمال يربطون حساباتهم الإعلانية (تيك توك، فيسبوك/إنستغرام، سناب شات) ويرفعون ويتابعون حملاتهم من مكان واحد بمساعدة موظف ذكي، بخطوات واضحة وحدود أمان للصرف. "
              "<a href=\"/privacy\">الخصوصية</a> · <a href=\"/terms\">الشروط</a></p>")
     contact = ("<h3>تواصل معنا مباشرة</h3><a class=\"wa\" href=\"https://wa.me/%s\" target=\"_blank\" rel=\"noopener noreferrer\">%s<span>واتساب: %s</span></a><a class=\"tel\" href=\"tel:%s\">%s</a>" % (SUPPORT_WA, SUPPORT_ICON, CONTACT_PHONE, CONTACT_PHONE, CONTACT_PHONE))
