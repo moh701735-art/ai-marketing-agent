@@ -69,6 +69,9 @@ select option{color:#111}textarea:focus,select:focus{border-color:var(--pink);bo
 .seg input:checked+label{background:linear-gradient(90deg,#ff3d8b66,#7c3aed66);border-color:var(--pink2);box-shadow:0 8px 22px -10px var(--pink)}
 .seg input:focus-visible+label{outline:3px solid #fff}
 .only{display:none}
+.cl{display:none}#cs-on:checked~.cl-on,#cs-off:checked~.cl-off{display:block}
+#cs-on:checked~.seg label[for=cs-on],#cs-off:checked~.seg label[for=cs-off]{background:linear-gradient(90deg,#ff3d8b66,#7c3aed66);border-color:var(--pink2);box-shadow:0 8px 22px -10px var(--pink)}
+#cs-on:focus-visible~.seg label[for=cs-on],#cs-off:focus-visible~.seg label[for=cs-off]{outline:3px solid #fff}
 #o-traffic:checked~.f-nw,#o-awareness:checked~.f-nw,#o-engagement:checked~.f-nw{display:block}
 #o-whatsapp:checked~.f-wa,#o-whatsapp:checked~.f-sm,#o-traffic:checked~.f-url,#o-sales:checked~.f-pg,#o-leads:checked~.f-pg{display:block}
 #o-whatsapp:checked~.seg label[for=o-whatsapp],#o-traffic:checked~.seg label[for=o-traffic],#o-leads:checked~.seg label[for=o-leads],#o-sales:checked~.seg label[for=o-sales]{background:linear-gradient(90deg,#ff3d8b66,#7c3aed66);border-color:var(--pink2);box-shadow:0 8px 22px -10px var(--pink)}
@@ -295,6 +298,26 @@ def _acct_rows(accts):
     return "".join(out)
 
 
+ACTIVE_STATES = ("ACTIVE", "ENABLE", "ENABLED", "RUNNING", "STATUS_DELIVERY_OK", "CAMPAIGN_STATUS_ENABLE")
+
+
+def campaigns_panel(campaigns, accounts):
+    """لوحة «الحملات»: خيارين (نشطة / غير نشطة) CSS فقط. الحالة من سجل النظام (آخر تحديث)، وكل حملة تفتح صفحة حسابها (الحالة الحية) إذا الحساب مفعّل."""
+    camps = [c for c in (campaigns or []) if isinstance(c, dict)]
+    ok_acct = {str(a.get("external_id")): ("meta" if a.get("platform") == "meta" else "tiktok") for a in (accounts or []) if a.get("enabled") and a.get("platform") in ("tiktok", "meta")}
+    def row(i, c):
+        aid = str(c.get("ad_account_external_id") or c.get("ad_account") or ""); pl = ok_acct.get(aid); link = pl and re.fullmatch(r"(act_)?[0-9]{5,25}", aid)
+        tag, attr = ("a", " href=\"/account/%s/%s\"" % (pl, esc(aid))) if link else ("div", "")
+        return "<%s class=\"row%s\"%s style=\"--i:%d\">%s<div class=\"nm\"><b>%s</b><small>%s</small></div><span class=\"chip\">%s</span><span class=\"chip\" dir=\"ltr\">%s</span>%s</%s>" % (
+            tag, " lk" if link else "", attr, min(i, 14), LOGO["camp"], esc(c.get("name") or "-"), esc(c.get("external_id") or "-"), esc(c.get("status") or "-"), esc(str(c.get("created_at") or "")[:16]), "<span class=\"go\">فتح الحساب ‹</span>" if link else "", tag)
+    on = [c for c in camps if str(c.get("status") or "").upper() in ACTIVE_STATES]; off = [c for c in camps if c not in on]
+    lst = lambda xs, empty: "".join(row(i, c) for i, c in enumerate(xs)) or "<div class=\"empty\">%s</div>" % empty
+    return ("<input class=\"r\" type=\"radio\" name=\"cs\" id=\"cs-on\" checked><input class=\"r\" type=\"radio\" name=\"cs\" id=\"cs-off\">"
+            "<div class=\"seg\"><label for=\"cs-on\">🟢 حملات نشطة (%d)</label><label for=\"cs-off\">⚪ حملات غير نشطة (%d)</label></div>"
+            "<div class=\"cl cl-on\">%s</div><div class=\"cl cl-off\">%s</div>"
+            "<p class=\"m\">آخر %d حملة من سجل النظام (الحالة آخر ما سجّله النظام). للحالة الحية والصرف والنتائج افتح الحساب.</p>" % (len(on), len(off), lst(on, "ما كو حملات نشطة."), lst(off, "ما كو حملات غير نشطة."), len(camps)))
+
+
 def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None, links=None, rev=None):
     links = links or {}
     name = who.get("name") or ""
@@ -312,13 +335,11 @@ def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None, links=Non
     fb = [a for a in accounts if a.get("platform") == "meta"]; tt = [a for a in accounts if a.get("platform") == "tiktok"]; sn = [a for a in accounts if a.get("platform") == "snapchat"]
     lcard = "" if tt else "<div class=\"c\"><h2>ربط الحسابات</h2><p class=\"m\">ما عندك حساب تيك توك مربوط.</p><a class=\"b\" href=\"/link\">اربط تيك توك</a></div>"
     def tile(i, tid, key, label, n):
-        return "<label class=\"tile\" for=\"%s\" style=\"--i:%d\">%s<b>%d</b><small>%s</small></label>" % (tid, i, LOGO[key], n, label)
+        return "<label class=\"tile\" for=\"%s\" style=\"--i:%d\">%s<b>%s</b><small>%s</small></label>" % (tid, i, LOGO[key], n, label)
     # الترتيب (RTL من اليمين): الكل، إنستغرام، فيسبوك، تيك توك، سناب شات، الحملات. إنستغرام يستعمل حسابات ميتا نفسها (ما له حساب إعلاني منفصل).
     tiles = (tile(0, "t-all", "all", "الحسابات الإعلانية", len(accounts)) + tile(1, "t-ig", "instagram", "إنستغرام", len(fb)) + tile(2, "t-meta", "meta", "فيسبوك", len(fb)) +
-             tile(3, "t-tt", "tiktok", "تيك توك", len(tt)) + tile(4, "t-sn", "snapchat", "سناب شات", len(sn)) + tile(5, "t-camp", "camp", "الحملات", len(campaigns)))
-    camp = "".join("<div class=\"row\" style=\"--i:%d\">%s<div class=\"nm\"><b>%s</b><small>%s</small></div><span class=\"chip\">%s</span><span class=\"chip\" dir=\"ltr\">%s</span></div>" % (
-        min(i, 14), LOGO["camp"], esc(c.get("name") or "-"), esc(c.get("external_id") or "-"), esc(c.get("status") or "-"), esc(str(c.get("created_at") or "")[:16])) for i, c in enumerate(campaigns)) \
-        or "<div class=\"empty\">ما كو حملات بعد.</div>"
+             tile(3, "t-tt", "tiktok", "تيك توك", len(tt)) + tile(4, "t-sn", "snapchat", "سناب شات", len(sn)) + tile(5, "t-camp", "camp", "الحملات", ("%d+" % len(campaigns)) if len(campaigns) >= 50 else len(campaigns)))
+    camp = campaigns_panel(campaigns, accounts)
     soon = lambda what: "<div class=\"soon\">🔧 %s بزر تسجيل الدخول قريباً.</div>" % esc(what)
     def fb_btn(have):
         if links.get("meta_share"):
@@ -336,7 +357,7 @@ def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None, links=Non
               "<div class=\"panel p-meta c\"><h2>فيسبوك</h2>%s%s</div>"
               "<div class=\"panel p-tt c\"><h2>تيك توك</h2>%s</div>"
               "<div class=\"panel p-sn c\"><h2>سناب شات</h2>%s%s</div>"
-              "<div class=\"panel p-camp c\"><h2>آخر الحملات</h2>%s</div></div>" % (
+              "<div class=\"panel p-camp c\"><h2>الحملات</h2>%s</div></div>" % (
                   _acct_rows(accounts), _acct_rows(fb), fb_btn(bool(fb)), _acct_rows(fb), fb_btn(bool(fb)),
                   _acct_rows(tt), _acct_rows(sn), sn_btn(bool(sn)), camp))
     radios = "".join("<input class=\"r\" type=\"radio\" name=\"tab\" id=\"%s\">" % i for i in ("t-all", "t-ig", "t-meta", "t-tt", "t-sn", "t-camp"))      # ولا وحدة محددة: الحسابات تنخفي لحد ما العميل يضغط أيقونة

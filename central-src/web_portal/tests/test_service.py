@@ -354,7 +354,7 @@ class T(unittest.TestCase):
     def test_11i_dashboard_platform_tiles_hidden_accounts_and_start_card(self):
         self.login(); s, b, _ = self.cl.req("GET", "/"); self.assertEqual(s, 200)
         ids = [b.index('id="%s"' % i) for i in ("t-all", "t-ig", "t-meta", "t-tt", "t-sn", "t-camp")]; self.assertEqual(ids, sorted(ids))                        # الترتيب: الكل، إنستغرام، فيسبوك، تيك توك، سناب، الحملات
-        self.assertNotIn(" checked", b.split('<div class="tiles">')[0].split("t-all")[1]); self.assertEqual(b.count('type="radio" name="tab"'), 6); self.assertNotIn("checked>", b)   # ولا تبويب محدد: الحسابات مخفية
+        self.assertNotIn(" checked", b.split('<div class="tiles">')[0].split("t-all")[1]); self.assertEqual(b.count('type="radio" name="tab"'), 6); self.assertNotIn('name="tab" id="t-all" checked', b); self.assertEqual(b.count("checked>"), 1)   # ولا تبويب محدد: الحسابات مخفية
         for cls in ("p-all", "p-ig", "p-meta", "p-tt", "p-sn", "p-camp"): self.assertIn('panel %s c' % cls, b)
         self.assertIn("اضغط على أيقونة المنصة", b); self.assertIn('aria-label="Instagram"', b); self.assertIn('aria-label="Snapchat"', b)
         self.assertIn("ربط فيسبوك", b); self.assertIn("ربط سناب شات", b); self.assertIn("إنستغرام يشتغل عبر حسابك الإعلاني بفيسبوك", b)                          # فيسبوك/سناب بلا حسابات: رسالة صريحة بدل زر ميت
@@ -656,6 +656,18 @@ class T(unittest.TestCase):
         s, b, _ = self.cl.req("GET", "/"); self.assertIn("12.50 USD", b); self.assertNotIn("جاري القراءة", b)                                    # القراءة جاهزة: تظهر فوراً بالقائمة
         self.st.reads[("u-Client@Acme.com", rid)] = {"status": "failed", "message": "x", "result": None}; s, b, _ = self.cl.req("GET", "/"); self.assertIn("غير متاح", b)
         self.st.read_err = "boom"; s, b, _ = self.cl.req("GET", "/"); self.assertEqual(s, 200); self.assertIn("غير متاح", b); self.st.read_err = None                  # فشل الطابور ما يوقّف الصفحة
+
+    def test_11l_dashboard_campaigns_active_inactive_choices_and_links(self):
+        self.st.extra_accts = [self.ACCT, self.MACCT]
+        camps = [{"name": "حملة <b>نشطة</b>", "external_id": "9001", "status": "ACTIVE", "created_at": "2026-11-29T10:00:00", "ad_account_external_id": "7593807340588253185"},
+                 {"name": "موقوفة", "external_id": "9002", "status": "PAUSED", "created_at": "2026-11-28T10:00:00", "ad_account_external_id": "act_1419858500253406"},
+                 {"name": "انتهت", "external_id": "9003", "status": "STOPPED", "created_at": "2026-11-27T10:00:00", "ad_account_external_id": "999999999"}, {"name": "x", "external_id": "9004", "status": "enable"}]
+        orig = self.st.dashboard; self.st.dashboard = lambda uid: {**orig(uid), "campaigns": camps}; self.login(); s, b, _ = self.cl.req("GET", "/")
+        for frag in ('id="cs-on"', 'id="cs-off"', "🟢 حملات نشطة (2)", "⚪ حملات غير نشطة (2)", 'class="cl cl-on"', 'class="cl cl-off"', 'href="/account/tiktok/7593807340588253185"', 'href="/account/meta/act_1419858500253406"', "#cs-on:checked~.cl-on"): self.assertIn(frag, b, frag)
+        self.assertIn("حملة &lt;b&gt;نشطة&lt;/b&gt;", b); self.assertNotIn("<b>نشطة</b>", b); self.assertNotIn('href="/account/tiktok/999999999"', b)          # حساب غير مفعّل/غريب: بلا رابط
+        on_html = b.split('class="cl cl-on"')[1].split('class="cl cl-off"')[0]; self.assertIn("حملة", on_html); self.assertNotIn("موقوفة", on_html); self.assertIn("موقوفة", b.split('class="cl cl-off"')[1])
+        self.st.dashboard = lambda uid: {**orig(uid), "campaigns": [{"name": "c%d" % i, "external_id": "%d" % (1000 + i), "status": "ACTIVE"} for i in range(50)]}; s, b, _ = self.cl.req("GET", "/"); self.assertIn("50+", b)          # الحد 50: ما نوهم بعدد دقيق
+        self.st.dashboard = lambda uid: {**orig(uid), "campaigns": []}; s, b, _ = self.cl.req("GET", "/"); self.assertIn("ما كو حملات نشطة.", b); self.assertIn("ما كو حملات غير نشطة.", b)
 
     def test_11e_actions_are_per_user_and_errors_mapped(self):
         tok = self.launch_ready(); self.cl.req("POST", "/launch/preview", {**self.FORM, "csrf": tok}); (aid, a), = self.st.actions.items()
