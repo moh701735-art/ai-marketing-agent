@@ -191,6 +191,25 @@ def mrun(deps, accts, pages=None, exp=None, ex_err=None, cfg=MCFG):
     out = []; r = wl.process_one(deps, cfg, out.append, meta_ex=ex, meta_list=lambda tok: (accts, pages if pages is not None else [{"id": "55501", "name": "Page", "ig": "17841400000000000"}])); return r, out
 
 
+class TMP(unittest.TestCase):
+    def test_meta_assets_runs_business_calls_in_parallel_with_same_result_order(self):
+        import time as _t, threading
+        lock = threading.Lock(); calls = []
+        def g(path, q, timeout=30):
+            _t.sleep(0.05)
+            with lock: calls.append(path)
+            if path == "/me/adaccounts": return 200, {"data": [{"id": "act_1000000", "name": "me", "currency": "USD", "account_status": 1}]}
+            if path == "/me/businesses": return 200, {"data": [{"id": "5000%02d" % i + "0"} for i in range(12)]}
+            if path == "/me/accounts": return 200, {"data": [{"id": "700001", "name": "P", "instagram_business_account": {"id": "88001"}}]}
+            if path.endswith("owned_ad_accounts"): return (500, {}) if path.startswith("/5000030/") else (200, {"data": [{"id": "act_2%s" % path[1:7], "name": "o", "currency": "IQD", "account_status": 1}]})
+            return 200, {"data": [{"id": "act_1000000", "name": "dup", "currency": "USD", "account_status": 1}]}
+        t0 = _t.time(); a, p = wl.meta_assets("tok", g); dt = _t.time() - t0
+        self.assertLess(dt, 0.9)                                                         # تسلسلي = 27 نداء × 0.05 ≈ 1.35 ثانية
+        self.assertEqual(len(calls), 27); self.assertEqual(a[0]["id"], "act_1000000"); self.assertEqual(a[0]["name"], "me")      # الأول يبقى me/adaccounts (التكرار يتخطى)
+        self.assertEqual(len(a), 12); self.assertEqual([x["id"] for x in a[1:3]], ["act_2500000", "act_2500001"])               # ترتيب البزنس ثابت، وبزنس فاشل ما يوقّف غيره
+        self.assertEqual(p, [{"id": "700001", "name": "P", "ig": "88001"}])
+
+
 class TM(unittest.TestCase):
     def test_01_success_links_accounts_and_pages_no_secret_leak(self):
         d = MDeps(); r, out = mrun(d, [ma(1), ma(2)]); (st, msg, res), = d.finish(); self.assertEqual(st, "done"); self.assertEqual((len(res["linked"]), res["pages"]), (2, 1)); self.assertIn("يصلح لحد", msg)

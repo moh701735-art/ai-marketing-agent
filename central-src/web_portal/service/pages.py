@@ -192,8 +192,9 @@ def link_page(csrf, last, can_start, enabled, note=""):
     refresh = ""
     if last:
         stt = last.get("status")
-        refresh = "<meta http-equiv=\"refresh\" content=\"3\">" if stt in ("pending", "processing") else ""
+        refresh = "<meta http-equiv=\"refresh\" content=\"2\">" if stt in ("pending", "processing") else ""
         body += "<p>آخر محاولة: <span class=\"t\">%s</span></p>" % esc(LINK_STATUS.get(stt, stt))
+        if stt in ("pending", "processing"): body += "<p class=\"m\">نقرأ حساباتك وصفحاتك الإعلانية. يأخذ عادة أقل من 20 ثانية، لا تسكّر الصفحة.</p>"
         if last.get("message"): body += "<p class=\"%s\">%s</p>" % ("o" if stt == "done" else "m", esc(last.get("message")))
         res = last.get("result") or {}
         rows = "".join("<tr><td dir=\"ltr\">%s</td><td>%s</td><td>%s</td></tr>" % (esc(a.get("id")), esc(a.get("name") or "-"), esc(a.get("currency") or "-")) for a in (res.get("linked") or []))

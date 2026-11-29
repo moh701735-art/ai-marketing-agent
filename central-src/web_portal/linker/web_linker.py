@@ -170,18 +170,22 @@ def _paged(call, path, params, tok, cap=150):
 
 def meta_assets(tok, call=graph_get):
     """(حسابات إعلانية [{id,name,cur,status}]، صفحات [{id,name,ig}]) من me/adaccounts + حسابات البزنس (owned/client) + me/accounts."""
+    from concurrent.futures import ThreadPoolExecutor
     af = "id,name,currency,account_status"; seen = {}
-    rows = _paged(call, "/me/adaccounts", {"fields": af}, tok)
-    for b in _paged(call, "/me/businesses", {"fields": "id"}, tok, cap=50):
-        bid = str(b.get("id") or "")
-        if not re.fullmatch(r"[0-9]{5,25}", bid): continue
-        for kind in ("owned_ad_accounts", "client_ad_accounts"): rows += _paged(call, "/%s/%s" % (bid, kind), {"fields": af}, tok)
+    with ThreadPoolExecutor(max_workers=8) as ex:      # نداءات Graph بالتوازي (قبل: واحد ورا الثاني؛ مع 20 بزنس كانت تاخذ نص دقيقة): الترتيب النهائي نفسه
+        f_main = ex.submit(_paged, call, "/me/adaccounts", {"fields": af}, tok)
+        f_pages = ex.submit(_paged, call, "/me/accounts", {"fields": "id,name,instagram_business_account{id}"}, tok, 100)
+        bids = [str(b.get("id") or "") for b in _paged(call, "/me/businesses", {"fields": "id"}, tok, cap=50)]
+        futs = [ex.submit(_paged, call, "/%s/%s" % (bid, kind), {"fields": af}, tok) for bid in bids if re.fullmatch(r"[0-9]{5,25}", bid) for kind in ("owned_ad_accounts", "client_ad_accounts")]
+        rows = f_main.result()
+        for f in futs: rows += f.result()
+        page_rows = f_pages.result()
     for a in rows:
         i = str(a.get("id") or "")
         if re.fullmatch(r"act_[0-9]{5,25}", i) and i not in seen:
             seen[i] = {"id": i, "name": str(a.get("name") or "")[:80], "cur": str(a.get("currency") or "").upper()[:3], "status": str(a.get("account_status") or "")}
     pages = []
-    for p in _paged(call, "/me/accounts", {"fields": "id,name,instagram_business_account{id}"}, tok, cap=100):
+    for p in page_rows:
         pid = str(p.get("id") or "")
         if re.fullmatch(r"[0-9]{5,25}", pid): pages.append({"id": pid, "name": str(p.get("name") or "")[:80], "ig": str(((p.get("instagram_business_account") or {}).get("id")) or "")})
     return list(seen.values()), pages
@@ -390,7 +394,7 @@ def main():
             busy = process_one(deps, cfg, out=lambda m: print(m, flush=True))
         except Exception as e:
             print("loop error: %s" % type(e).__name__, flush=True); busy = False
-        if not busy: time.sleep(3)
+        if not busy: time.sleep(1)      # كان 3 ثواني: كل ثانية نتفقد الطلبات (العميل ينتظر)
 
 
 if __name__ == "__main__":
