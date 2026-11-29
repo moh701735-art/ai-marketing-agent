@@ -98,27 +98,48 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 busy = bool(last and last.get("status") in ("pending", "processing"))
                 note = "عندك حساب تيك توك مربوط. لتغييره تواصل مع الإدارة." if linked else ""
                 return self.send(200, pages.link_page(csrf, last, not linked and not busy, enabled, note), cookies=ck)
-            if not enabled: return self.send(503, pages.message_page("غير مفعّل", "الربط من الموقع غير مفعّل بعد."))
-            if path == "/link/tiktok":
+            snap_id, meta_id = cfg.get("snap_client_id") or "", cfg.get("meta_app_id") or ""
+            on = {"tiktok": enabled, "snapchat": bool(base and sec.SNAP_ID_RE.fullmatch(snap_id)), "meta": bool(base and sec.META_ID_RE.fullmatch(meta_id))}
+            START = {"/link/tiktok": "tiktok", "/link/snapchat": "snapchat", "/link/facebook": "meta"}; CALLBACK = {"/tiktok/callback": "tiktok", "/snap/callback": "snapchat", "/facebook/callback": "meta"}
+            plat = START.get(path) or CALLBACK.get(path)
+            if not plat or not on.get(plat): return self.send(503, pages.message_page("غير مفعّل", "الربط من الموقع غير مفعّل بعد."))
+            if path in START:
                 state = sec.new_state()
-                try: store.link_state_new(uid, sec.token_hash(state))
+                try: store.link_state_new(uid, sec.token_hash(state), plat)
                 except Exception as e:
                     log("link_state_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
-                redirect = cfg.get("redirect_uri") or (base + "/tiktok/callback")   # مع الجسر: الرابط المسجّل عند تيك توك (agent…/tiktok-code)
-                url = "https://business-api.tiktok.com/portal/auth?" + urllib.parse.urlencode({"app_id": app_id, "state": state, "redirect_uri": redirect}, quote_via=urllib.parse.quote)
+                if plat == "tiktok":
+                    redirect = cfg.get("redirect_uri") or (base + "/tiktok/callback")   # مع الجسر: الرابط المسجّل عند تيك توك (agent…/tiktok-code)
+                    url = "https://business-api.tiktok.com/portal/auth?" + urllib.parse.urlencode({"app_id": app_id, "state": state, "redirect_uri": redirect}, quote_via=urllib.parse.quote)
+                elif plat == "snapchat":
+                    redirect = cfg.get("snap_redirect") or (base + "/snap/callback")
+                    url = "https://accounts.snapchat.com/login/oauth2/authorize?" + urllib.parse.urlencode({"response_type": "code", "client_id": snap_id, "redirect_uri": redirect, "scope": "snapchat-marketing-api", "state": state}, quote_via=urllib.parse.quote)
+                else:
+                    redirect = cfg.get("meta_redirect") or (base + "/facebook/callback")
+                    url = "https://www.facebook.com/v21.0/dialog/oauth?" + urllib.parse.urlencode({"client_id": meta_id, "redirect_uri": redirect, "state": state, "response_type": "code",
+                          "scope": "ads_management,ads_read,business_management,pages_show_list,pages_read_engagement"}, quote_via=urllib.parse.quote)
                 return self.send(302, "", location=url)
             qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, max_num_fields=12)
+            if (qs.get("error") or [""])[0]:                                   # العميل رفض/ألغى عند المنصة
+                log("link_callback_denied %s" % plat); return self.send(400, pages.message_page("ما اكتمل الربط", "ما وافقت على الربط عند المنصة (أو انلغى). تقدر ترجع وتحاول من جديد."))
             code = (qs.get("auth_code") or qs.get("code") or [""])[0]; state = (qs.get("state") or [""])[0]
             if not sec.valid_state(state) or not sec.AUTH_CODE_RE.fullmatch(code):
                 log("link_callback_bad state=%s code=%s" % (bool(sec.valid_state(state)), bool(sec.AUTH_CODE_RE.fullmatch(code))))
-                return self.send(400, pages.message_page("ما اكتمل الربط", "ما وصل رمز تفويض صالح من تيك توك (أو الرابط انتهى). ارجع وابدأ الربط من جديد."))
-            try: store.link_begin(uid, sec.token_hash(state), code)
+                return self.send(400, pages.message_page("ما اكتمل الربط", "ما وصل رمز تفويض صالح من المنصة (أو الرابط انتهى). ارجع وابدأ الربط من جديد."))
+            try: store.link_begin(uid, sec.token_hash(state), code, plat)
             except Exception as e:
                 msg = str(e)
                 log("link_begin_error %s" % ("state" if "state_invalid" in msg else "busy" if "request_in_progress" in msg else type(e).__name__))
                 if "request_in_progress" in msg: return self.send(302, "", location="/link")
                 return self.send(400, pages.message_page("ما اكتمل الربط", "انتهت صلاحية المحاولة أو انستعملت. ارجع وابدأ الربط من جديد."))
             return self.send(302, "", location="/link")
+
+        def link_buttons(self):
+            """أزرار الربط للوحة: المسار لو المنصة مفعّلة بالإعدادات، وإلا None (اللوحة تكتب «قريباً»)."""
+            base = (cfg.get("base_url") or "").rstrip("/")
+            return {"tiktok": "/link" if (cfg.get("app_id") and base and sec.APP_ID_RE.fullmatch(cfg.get("app_id") or "")) else None,
+                    "snapchat": "/link/snapchat" if (base and sec.SNAP_ID_RE.fullmatch(cfg.get("snap_client_id") or "")) else None,
+                    "meta": "/link/facebook" if (base and sec.META_ID_RE.fullmatch(cfg.get("meta_app_id") or "")) else None}
 
         # ---- GET ----
         def do_GET(self):
@@ -154,7 +175,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             w0 = self.session()
             if w0 and w0.get("trial_expired"):                       # التجربة انتهت: كل الصفحات تقفل ما عدا الخروج (POST) وصفحة الاشتراك
                 csrf, ck = self.csrf_cookie(); return self.send(403, pages.trial_expired_page(csrf, w0.get("name")), cookies=ck)
-            if path in ("/link", "/link/tiktok", "/tiktok/callback"):
+            if path in ("/link", "/link/tiktok", "/tiktok/callback", "/link/snapchat", "/snap/callback", "/link/facebook", "/facebook/callback"):
                 return self.link_routes(path)
             if path.startswith("/account/") or path.startswith("/action/"): return self.web_pages(path)
             if path == "/":
@@ -167,7 +188,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 else: note = "" if dash else "حسابك غير متاح حالياً."
                 accts, camps, status = (dash.get("accounts") or [], dash.get("campaigns") or [], dash.get("status")) if dash else ([], [], None)
                 who = {**who, "status": status}
-                return self.send(200, pages.dashboard_page(csrf, who, accts, camps, note, self.chat_of(who["user_id"])), cookies=ck)
+                return self.send(200, pages.dashboard_page(csrf, who, accts, camps, note, self.chat_of(who["user_id"]), self.link_buttons()), cookies=ck)
             return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
 
         # ---- POST ----
@@ -387,7 +408,8 @@ def main():
     if not dsn: sys.exit("WEB_DB_DSN missing")
     from .store import Store
     port = int(os.environ.get("WEB_PORT", "8090"))
-    cfg = {"app_id": os.environ.get("TIKTOK_APP_ID", ""), "base_url": os.environ.get("WEB_BASE_URL", ""), "redirect_uri": os.environ.get("TIKTOK_REDIRECT", "")}
+    cfg = {"app_id": os.environ.get("TIKTOK_APP_ID", ""), "base_url": os.environ.get("WEB_BASE_URL", ""), "redirect_uri": os.environ.get("TIKTOK_REDIRECT", ""),
+           "snap_client_id": os.environ.get("SNAP_CLIENT_ID", ""), "snap_redirect": os.environ.get("SNAP_REDIRECT", ""), "meta_app_id": os.environ.get("META_APP_ID", ""), "meta_redirect": os.environ.get("META_REDIRECT", "")}
     srv = ThreadingHTTPServer(("0.0.0.0", port), make_handler(Store(dsn), os.environ.get("WEB_COOKIE_SECURE", "1") != "0", cfg))
     srv.daemon_threads = True
     srv.serve_forever()

@@ -100,6 +100,7 @@ select option{color:#111}textarea:focus,select:focus{border-color:var(--pink);bo
 .support{position:fixed;top:10px;left:10px;z-index:70;display:flex;align-items:center;gap:8px;padding:6px 12px 6px 8px;border-radius:999px;background:#0b1a3acc;border:1px solid #25D36688;color:#fff;text-decoration:none;font-weight:600;font-size:.9rem;backdrop-filter:blur(8px);box-shadow:0 8px 24px -10px #25D366aa;transition:transform .5s cubic-bezier(.2,.7,.2,1)}
 .support:hover{transform:translateY(-2px) scale(1.04)}.support svg{width:30px;height:30px}
 .w{padding-top:56px}
+.b.fb{background:linear-gradient(90deg,#1877F2,#0b5bd3);color:#fff}.b.snap{background:#FFFC00;color:#111;box-shadow:0 10px 26px -10px #FFFC00aa}
 .hp{position:absolute;opacity:0;pointer-events:none;width:1px;height:1px;overflow:hidden}
 .trial{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:14px 0}
 .trial b{color:#ffd86b}
@@ -184,7 +185,8 @@ LINK_STATUS = {"pending": "بالانتظار", "processing": "جاري الرب
 
 def link_page(csrf, last, can_start, enabled, note=""):
     """last: آخر طلب ربط {status,message,result} أو None. can_start: يقدر يبدأ ربطاً جديداً. enabled: الربط مفعّل بالإعدادات."""
-    body = "<div class=\"c\"><h1>ربط حساب تيك توك</h1>%s" % msg("e", note)
+    pname = PLAT.get((last or {}).get("platform") or "tiktok", "تيك توك")
+    body = "<div class=\"c\"><h1>ربط حساب %s</h1>%s" % (esc(pname), msg("e", note))
     refresh = ""
     if last:
         stt = last.get("status")
@@ -200,7 +202,7 @@ def link_page(csrf, last, can_start, enabled, note=""):
     elif not enabled:
         body += "<p class=\"m\">الربط من الموقع غير مفعّل بعد. تواصل مع الإدارة.</p>"
     body += "<p><a href=\"/\">رجوع للوحة</a></p></div>"
-    return page("ربط تيك توك", body).replace("<title>", refresh + "<title>", 1)
+    return page("ربط الحسابات", body).replace("<title>", refresh + "<title>", 1)
 
 
 def message_page(title, text):
@@ -236,7 +238,8 @@ def _acct_rows(accts):
     return "".join(out)
 
 
-def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None):
+def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None, links=None):
+    links = links or {}
     name = who.get("name") or ""
     nav = ("<div class=\"c top\"><div class=\"who\"><div class=\"av\">%s</div><div><b>%s</b><div class=\"m\" dir=\"ltr\">%s</div></div></div>"
            "<form method=\"post\" action=\"/logout\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><button class=\"g\" style=\"margin:0\">خروج</button></form></div>" % (esc(name[:1].upper() or "؟"), esc(name), esc(who.get("email")), esc(csrf)))
@@ -259,7 +262,13 @@ def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None):
     camp = "".join("<div class=\"row\" style=\"--i:%d\">%s<div class=\"nm\"><b>%s</b><small>%s</small></div><span class=\"chip\">%s</span><span class=\"chip\" dir=\"ltr\">%s</span></div>" % (
         min(i, 14), LOGO["camp"], esc(c.get("name") or "-"), esc(c.get("external_id") or "-"), esc(c.get("status") or "-"), esc(str(c.get("created_at") or "")[:16])) for i, c in enumerate(campaigns)) \
         or "<div class=\"empty\">ما كو حملات بعد.</div>"
-    soon = lambda what: "<div class=\"soon\">🔧 %s من الموقع قيد التجهيز. للربط الآن تواصل مع الإدارة وتربطه لك.</div>" % esc(what)
+    soon = lambda what: "<div class=\"soon\">🔧 %s بزر تسجيل الدخول قريباً.</div>" % esc(what)
+    def fb_btn(have):
+        if not links.get("meta"): return "" if have else soon("ربط فيسبوك وإنستغرام")
+        return ("<p class=\"m\">تسجّل بحسابك بفيسبوك، تختار حساباتك الإعلانية وصفحاتك، ونربطها. ما نشوف كلمة سرك.</p><a class=\"b fb\" href=\"%s\">%s</a>" % (esc(links["meta"]), "إضافة / تحديث الربط بفيسبوك" if have else "سجّل بفيسبوك"))
+    def sn_btn(have):
+        if not links.get("snapchat"): return "" if have else soon("ربط سناب شات")
+        return ("<p class=\"m\">تسجّل بحساب سناب شات، تختار حساباتك الإعلانية، ونربطها. ما نشوف كلمة سرك.</p><a class=\"b snap\" href=\"%s\">%s</a>" % (esc(links["snapchat"]), "إضافة / تحديث الربط بسناب" if have else "اربط سناب شات"))
     panels = ("<div class=\"panels\"><div class=\"pickhint\">اضغط على أيقونة المنصة فوق لتشوف حساباتها 👆</div>"
               "<div class=\"panel p-all c\"><h2>كل الحسابات الإعلانية</h2>%s</div>"
               "<div class=\"panel p-ig c\"><h2>إنستغرام</h2><p class=\"m\">إنستغرام يشتغل عبر حسابك الإعلاني بفيسبوك (ميتا): نفس الحساب ونفس الميزانية، والإعلان يطلع على إنستغرام وفيسبوك حسب اختيارك.</p>%s%s</div>"
@@ -267,12 +276,13 @@ def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None):
               "<div class=\"panel p-tt c\"><h2>تيك توك</h2>%s</div>"
               "<div class=\"panel p-sn c\"><h2>سناب شات</h2>%s%s</div>"
               "<div class=\"panel p-camp c\"><h2>آخر الحملات</h2>%s</div></div>" % (
-                  _acct_rows(accounts), _acct_rows(fb), "" if fb else soon("ربط فيسبوك (وبه إنستغرام)"), _acct_rows(fb), "" if fb else soon("ربط فيسبوك"),
-                  _acct_rows(tt), _acct_rows(sn), "" if sn else soon("ربط سناب شات"), camp))
+                  _acct_rows(accounts), _acct_rows(fb), fb_btn(bool(fb)), _acct_rows(fb), fb_btn(bool(fb)),
+                  _acct_rows(tt), _acct_rows(sn), sn_btn(bool(sn)), camp))
     radios = "".join("<input class=\"r\" type=\"radio\" name=\"tab\" id=\"%s\">" % i for i in ("t-all", "t-ig", "t-meta", "t-tt", "t-sn", "t-camp"))      # ولا وحدة محددة: الحسابات تنخفي لحد ما العميل يضغط أيقونة
     start = "" if accounts else ("<div class=\"c\"><h2>ابدأ بربط حساباتك</h2><p class=\"m\">اربط منصاتك حتى يقدر الموظف الذكي يرفع ويتابع حملاتك.</p>"
                                    "<div class=\"two\"><div>%s <b>تيك توك</b><br><a class=\"b\" href=\"/link\">اربط تيك توك</a></div><div>%s <b>فيسبوك وإنستغرام</b><br>%s</div><div>%s <b>سناب شات</b><br>%s</div></div></div>" % (
-                                       LOGO["tiktok"], LOGO["meta"], soon("ربط فيسبوك"), LOGO["snapchat"], soon("ربط سناب شات")))
+                                       LOGO["tiktok"], LOGO["meta"], (("<a class=\"b fb\" href=\"%s\">سجّل بفيسبوك</a>" % esc(links["meta"])) if links.get("meta") else soon("ربط فيسبوك")), LOGO["snapchat"],
+                                       (("<a class=\"b snap\" href=\"%s\">اربط سناب شات</a>" % esc(links["snapchat"])) if links.get("snapchat") else soon("ربط سناب شات"))))
     body = (nav + hero + trial_banner(who.get("trial_ends_at")) + (("<div class=\"c\">%s</div>" % msg("e", note)) if note else "") + hint + (start if not accounts and st == "READY" else lcard) + radios + "<div class=\"tiles\">" + tiles + "</div>" + panels)
     out = page("لوحة التحكم", body + assistant_widget(csrf, chat))
     return out.replace("<title>", "<noscript><meta http-equiv=\"refresh\" content=\"3\"></noscript>" + "<title>", 1) if chat and chat.get("pending") else out

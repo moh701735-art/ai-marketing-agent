@@ -30,13 +30,13 @@ class FakeStore:
         if not uid: return None
         u = [x for x in self.users.values() if x["user_id"] == uid][0]; return {"user_id": uid, "email": u["email"], "name": u["name"], "status": u["status"], "slug": "acme", "tenant_id": "t", "trial_ends_at": u.get("trial_ends_at"), "trial_expired": bool(u.get("trial_expired"))}
     def session_delete(self, h): self.sessions.pop(h, None)
-    def link_state_new(self, uid, h): self._chk(); self.states = getattr(self, "states", {}); self.states[h] = uid
-    def link_begin(self, uid, h, code):
+    def link_state_new(self, uid, h, platform="tiktok"): self._chk(); self.states = getattr(self, "states", {}); self.states[h] = (uid, platform)
+    def link_begin(self, uid, h, code, platform="tiktok"):
         self._chk(); st = getattr(self, "states", {})
-        if st.get(h) != uid: raise RuntimeError("state_invalid")
+        if st.get(h) != (uid, platform): raise RuntimeError("state_invalid")
         del st[h]
         if getattr(self, "busy", False): raise RuntimeError("request_in_progress")
-        self.begun = (uid, code); self.last = {"status": "pending", "message": None, "result": None}
+        self.begun = (uid, code); self.begun_platform = platform; self.last = {"status": "pending", "message": None, "result": None, "platform": platform}
     def link_status(self, uid): return getattr(self, "last", None)
     def launch_enabled(self, uid): self._chk(); return bool(getattr(self, "launch_on", False))
     def chat_enabled(self, uid): self._chk(); return bool(getattr(self, "launch_on", False) or getattr(self, "chat_on", False))
@@ -364,6 +364,26 @@ class T(unittest.TestCase):
             s, b, _ = self.cl.req("GET", path); self.assertEqual(s, 403, path); self.assertIn("انتهت تجربتك المجانية", b); self.assertIn("https://wa.me/9647811317191", b); self.assertNotIn("assistant", b)
         s, b, _ = self.cl.req("POST", "/logout", {"csrf": tok}); self.assertEqual(s, 302)                                                                         # الخروج شغال
         self.assertEqual(self.cl.req("GET", "/signup")[0], 200)
+
+    def test_13_snapchat_and_facebook_login_buttons_and_oauth_roundtrip(self):
+        cfg2 = {**APPCFG, "snap_client_id": "11111111-aaaa-bbbb-cccc-222222222222", "meta_app_id": "1234567890123"}
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), app.make_handler(self.st, cookie_secure=True, cfg=cfg2)); threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            c = Client(srv.server_address[1]); self.login(c); s, b, _ = c.req("GET", "/")
+            self.assertIn('href="/link/snapchat"', b); self.assertIn('href="/link/facebook"', b); self.assertIn("سجّل بفيسبوك", b); self.assertIn("اربط سناب شات", b); self.assertNotIn("تواصل مع الإدارة وتربطه", b)
+            s, _, h = c.req("GET", "/link/snapchat"); self.assertEqual(s, 302); q = urllib.parse.urlsplit(h["location"]); qs = urllib.parse.parse_qs(q.query)
+            self.assertEqual((q.netloc, q.path), ("accounts.snapchat.com", "/login/oauth2/authorize")); self.assertEqual((qs["client_id"][0], qs["redirect_uri"][0], qs["scope"][0], qs["response_type"][0]), (cfg2["snap_client_id"], "https://app.example.test/snap/callback", "snapchat-marketing-api", "code"))
+            ss = qs["state"][0]; s, _, h = c.req("GET", "/snap/callback?code=SNAPcode1234567890&state=" + ss); self.assertEqual((s, h["location"]), (302, "/link")); self.assertEqual((self.st.begun[1], self.st.begun_platform), ("SNAPcode1234567890", "snapchat"))
+            s, _, _ = c.req("GET", "/snap/callback?code=SNAPcode1234567890&state=" + ss); self.assertEqual(s, 400)                                           # state مرة وحدة
+            s, _, h = c.req("GET", "/link/facebook"); q = urllib.parse.urlsplit(h["location"]); qs = urllib.parse.parse_qs(q.query)
+            self.assertEqual((q.netloc, q.path), ("www.facebook.com", "/v21.0/dialog/oauth")); self.assertEqual((qs["client_id"][0], qs["redirect_uri"][0]), ("1234567890123", "https://app.example.test/facebook/callback")); self.assertEqual(sorted(qs["scope"][0].split(",")), sorted("ads_management,ads_read,business_management,pages_show_list,pages_read_engagement".split(",")))
+            fs = qs["state"][0]; s, _, _ = c.req("GET", "/snap/callback?code=FBcode12345678&state=" + fs); self.assertEqual(s, 400)                           # state منصة ثانية ما ينفع
+            self.st.busy = False; s, _, h = c.req("GET", "/facebook/callback?code=FBcode%s&state=%s" % ("x" * 400, fs)); self.assertEqual((s, h["location"]), (302, "/link")); self.assertEqual(self.st.begun_platform, "meta")   # رمز طويل مقبول
+            s, b, _ = c.req("GET", "/facebook/callback?error=access_denied&error_reason=user_denied&state=x"); self.assertEqual(s, 400); self.assertIn("ما وافقت", b)
+            s, b, _ = c.req("GET", "/link"); self.assertIn("فيسبوك/إنستغرام", b)                                                                              # صفحة الحالة تسمّي المنصة
+        finally: srv.shutdown(); srv.server_close()
+        c2 = Client(self.port); self.login(c2); self.assertEqual(c2.req("GET", "/link/snapchat")[0], 503); self.assertEqual(c2.req("GET", "/link/facebook")[0], 503)    # غير مفعّلة بالإعدادات
+        s, b, _ = c2.req("GET", "/"); self.assertNotIn('href="/link/snapchat"', b); self.assertIn("بزر تسجيل الدخول قريباً", b); self.assertNotIn("تواصل مع الإدارة وتربطه", b)
 
     def test_11e_actions_are_per_user_and_errors_mapped(self):
         tok = self.launch_ready(); self.cl.req("POST", "/launch/preview", {**self.FORM, "csrf": tok}); (aid, a), = self.st.actions.items()

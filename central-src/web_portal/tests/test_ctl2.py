@@ -65,3 +65,43 @@ class T(unittest.TestCase):
         ctl.cmd_enable = lambda a, out=print: self.out.append("E%s" % a.yes); ctl.cmd_create_tenant = lambda a, out=print: self.out.append("C%s%s" % (a.slug, a.currency))
         ctl.main(["enable-web-tenants", "--yes"]); ctl.main(["create-tenant", "--slug", "x-y", "--name", "اسم"]); self.assertEqual(self.out, ["ETrue", "Cx-yIQD"])
 if __name__ == "__main__": unittest.main()
+
+class TS(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp(); ctl.ROOT = self.d; self.out = []; self.calls = []
+        ctl.LINKER_ENV = lambda: self.d + "/linker.env"; ctl.ENV = self.d + "/web.env"
+        ctl.start_container = lambda: self.calls.append("start"); ctl.healthy = lambda *a, **k: True; ctl.sysctl = lambda *a, **k: (self.calls.append(a) or (0, "active\n", ""))
+        ctl.time.sleep = lambda s: None
+        self.p = lambda *a: self.out.append(" ".join(map(str, a)))
+    def tearDown(self): shutil.rmtree(self.d, ignore_errors=True)
+    A = type("A", (), {})
+
+    def test_01_install_snap_writes_secrets_600_and_prints_redirect(self):
+        open(ctl.LINKER_ENV(), "w").write("TIKTOK_APP_ID=7688235455380193301\nTIKTOK_APP_SECRET=tiktoksecret123\n"); os.chmod(ctl.LINKER_ENV(), 0o600)
+        open(ctl.ENV, "w").write("WEB_DB_DSN=postgresql://x\n")
+        a = self.A(); a.client_id = ""
+        ctl.cmd_install_snap(a, self.p, hidden=lambda m: "snapSECRET_value-12345", ask=lambda m: "11111111-aaaa-bbbb-cccc-222222222222")
+        le = open(ctl.LINKER_ENV()).read(); self.assertIn("TIKTOK_APP_SECRET=tiktoksecret123", le); self.assertIn("SNAP_CLIENT_SECRET=snapSECRET_value-12345", le); self.assertIn("SNAP_REDIRECT=https://%s/snap/callback" % ctl.HOST, le)
+        self.assertEqual(oct(os.stat(ctl.LINKER_ENV()).st_mode & 0o777), "0o600"); we = open(ctl.ENV).read(); self.assertIn("SNAP_CLIENT_ID=11111111-aaaa-bbbb-cccc-222222222222", we); self.assertNotIn("snapSECRET", we)
+        txt = "\n".join(self.out); self.assertNotIn("snapSECRET", txt); self.assertIn("/snap/callback", txt); self.assertIn("start", self.calls)
+
+    def test_02_install_snap_validation_and_prerequisite(self):
+        a = self.A(); a.client_id = ""
+        with self.assertRaises(ctl.Fail): ctl.cmd_install_snap(a, self.p, hidden=lambda m: "x" * 20, ask=lambda m: "x" * 20)                                       # بلا linker.env
+        open(ctl.LINKER_ENV(), "w").write("TIKTOK_APP_ID=1\n"); before = open(ctl.LINKER_ENV()).read()
+        for cid, sec in (("bad id", "goodsecret123"), ("11111111-aaaa", "short"), ("11111111-aaaa", "has space secret")):
+            with self.assertRaises(ctl.Fail): ctl.cmd_install_snap(a, self.p, hidden=lambda m, s=sec: s, ask=lambda m, c=cid: c)
+        self.assertEqual(open(ctl.LINKER_ENV()).read(), before)
+
+    def test_04_install_meta_validation_and_writes(self):
+        a = self.A(); a.app_id = ""; open(ctl.LINKER_ENV(), "w").write("TIKTOK_APP_ID=1\n"); open(ctl.ENV, "w").write("WEB_DB_DSN=x\n")
+        for aid, sec in (("12ab", "a" * 32), ("1234567890123", "not hex secret!!"), ("1234567890123", "abc")):
+            with self.assertRaises(ctl.Fail): ctl.cmd_install_meta(a, self.p, hidden=lambda m, s=sec: s, ask=lambda m, c=aid: c)
+        self.assertNotIn("META", open(ctl.LINKER_ENV()).read())
+        ctl.cmd_install_meta(a, self.p, hidden=lambda m: "0123456789abcdef0123456789abcdef", ask=lambda m: "1234567890123"); le = open(ctl.LINKER_ENV()).read()
+        self.assertIn("META_APP_SECRET=0123456789abcdef0123456789abcdef", le); self.assertIn("META_REDIRECT=https://%s/facebook/callback" % ctl.HOST, le); self.assertEqual(oct(os.stat(ctl.LINKER_ENV()).st_mode & 0o777), "0o600")
+        we = open(ctl.ENV).read(); self.assertIn("META_APP_ID=1234567890123", we); self.assertNotIn("0123456789abcdef", we); self.assertNotIn("0123456789abcdef", "\n".join(self.out)); self.assertIn("App Review", "\n".join(self.out))
+
+    def test_03_parser_has_install_snap_and_extend(self):
+        src = open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read(); self.assertIn('"install-snap": cmd_install_snap', src); self.assertIn('"extend": cmd_extend', src); self.assertIn('"install-meta": cmd_install_meta', src)
+

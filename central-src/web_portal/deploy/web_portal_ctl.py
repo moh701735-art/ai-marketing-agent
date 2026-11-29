@@ -9,6 +9,8 @@
   create-tenant --slug S --name N [--currency IQD|USD] [--days 30] [--tz Asia/Baghdad] [--plan standard] : زبون ويب جديد بدون تليجرام (يتفعّل READY بعد ربط حساب إعلاني ونجاح الفحوصات؛ ما نفرضه يدوياً)
   install-linker     : عامل ربط تيك توك (خدمة systemd): يطلب App Secret بنافذة مخفية، يكتبه بملف 600، ويشغّل الخدمة. linker-status | linker-down
   install-bridge     : جسر Caddy: يخلي رابط تيك توك المسجّل (agent…/tiktok-code) يحوّل طلبات البوابة (state يبدأ w-) لـ app…/tiktok/callback، وغيرها يبقى للصفحة القديمة. يجرّب صيغ Caddy بالترتيب ويتحقق بطلبين اختباريين وإلا يرجّع الملف. bridge-down يشيله
+  install-snap [--client-id ID] : يفعّل زر «اربط سناب شات» (Client Secret مخفي بملف 600)؛ يطبع عنوان الرجوع اللي لازم تضيفه بتطبيق سناب
+  install-meta [--app-id ID] : يفعّل زر «سجّل بفيسبوك» (App Secret مخفي بملف 600)؛ يطبع عنوان الرجوع والمتطلبات بتطبيق ميتا
   install-actions    : عامل رفع الحملات (خدمة systemd) للإجراءات المؤكّدة من الموقع. actions-status | actions-down
   extend --email E [--days 30] [--plan standard] [--launch] : يحوّل حساب تجربة إلى مشترك (يلغي حد الـ3 أيام، يمدّد الاشتراك، ويفعّل الرفع لو --launch)
   enable-web-launch --slug S [--off] : يفعّل/يطفّي ميزة الرفع من الموقع لعميل واحد (features.web_launch)
@@ -214,11 +216,12 @@ def cmd_install(a, out=print):
         if not os.path.exists(os.path.join(ROOT, f)): raise Fail("FAIL: missing %s (install the package first)" % f)
     try: out("DNS: %s -> %s" % (HOST, socket.gethostbyname(HOST)))
     except Exception: out("⚠️ DNS: %s ما ينحل بعد (سجل A لازم يشير للسيرفر)" % HOST)
-    out("1) الهجرة 81 + 83 + 84 + 85 + 86 ..."); psql(open(os.path.join(ROOT, "db/81_web_portal.sql"), encoding="utf-8").read())
+    out("1) الهجرة 81 + 83 + 84 + 85 + 86 + 87 ..."); psql(open(os.path.join(ROOT, "db/81_web_portal.sql"), encoding="utf-8").read())
     if os.path.exists(os.path.join(ROOT, "db/83_web_links.sql")): psql(open(os.path.join(ROOT, "db/83_web_links.sql"), encoding="utf-8").read())
     if os.path.exists(os.path.join(ROOT, "db/84_web_actions.sql")): psql(open(os.path.join(ROOT, "db/84_web_actions.sql"), encoding="utf-8").read())
     if os.path.exists(os.path.join(ROOT, "db/85_web_chat.sql")): psql(open(os.path.join(ROOT, "db/85_web_chat.sql"), encoding="utf-8").read())
     if os.path.exists(os.path.join(ROOT, "db/86_web_signup.sql")): psql(open(os.path.join(ROOT, "db/86_web_signup.sql"), encoding="utf-8").read())      # آخر واحدة دائماً (تستبدل chat_send وsession_get)
+    if os.path.exists(os.path.join(ROOT, "db/87_web_platform_links.sql")): psql(open(os.path.join(ROOT, "db/87_web_platform_links.sql"), encoding="utf-8").read())      # بعد 83 و86 (تستبدل دوال الربط؛ تحتاج عمود trial_ends_at من 86)
     env = read_env()
     if not env.get("WEB_DB_DSN"):
         pw = secrets.token_urlsafe(32)
@@ -345,6 +348,47 @@ def cmd_install_linker(a, out=print, hidden=getpass.getpass):
     out("✅ عامل الربط: %s (App ID %s، السر بملف 600 ما انطبع)." % (o.strip() or "?", TIKTOK_APP_ID) if rc == 0 else "❌ العامل ما اشتغل: شوف journalctl -u web-linker -n 20")
 
 
+def cmd_install_snap(a, out=print, hidden=getpass.getpass, ask=input):
+    """يفعّل زر «اربط سناب شات» بالموقع: Client ID (مو سر) + Client Secret (مخفي) من تطبيق سناب «AI Ads Central». السر بملف linker.env (600) فقط."""
+    if not os.path.exists(LINKER_ENV()): raise Fail("FAIL: شغّل install-linker أول (ما لقيت linker.env)")
+    cid = (a.client_id or ask("Snap Client ID: ")).strip()
+    if not re.fullmatch(r"[0-9A-Za-z-]{8,80}", cid): raise Fail("FAIL: Client ID غير صالح (حروف وأرقام وشرطة بدون مسافات).")
+    secret = (hidden("Snap Client Secret (مخفي، الصقه ثم Enter): ") or "").strip()
+    if not re.fullmatch(r"[0-9A-Za-z_-]{8,200}", secret): raise Fail("FAIL: Client Secret غير صالح (حروف وأرقام فقط). ما انكتب شي.")
+    redirect = "https://%s/snap/callback" % HOST
+    cur = {}
+    for l in open(LINKER_ENV(), encoding="utf-8").read().splitlines():
+        if "=" in l and not l.startswith("#"): k, v = l.split("=", 1); cur[k] = v
+    cur.update({"SNAP_CLIENT_ID": cid, "SNAP_CLIENT_SECRET": secret, "SNAP_REDIRECT": redirect})
+    write_secret_file(LINKER_ENV(), "".join("%s=%s\n" % kv for kv in cur.items()))
+    env = read_env(); env.update({"SNAP_CLIENT_ID": cid, "SNAP_REDIRECT": redirect}); write_env(env)
+    start_container(); sysctl("restart", "web-linker.service", check=False); time.sleep(2)
+    rc, o, _ = sysctl("is-active", "web-linker.service", check=False)
+    out("✅ سناب: Client ID %s، السر بملف 600 (ما انطبع). العامل: %s. الموقع: %s." % (cid, o.strip() or "?", "سليم" if healthy() else "❌ مو سليم (شوف docker logs)"))
+    out("لازم تضيف عنوان الرجوع هذا بتطبيق سناب (OAuth Redirect URLs) وإلا سناب يرفض: %s" % redirect)
+
+
+def cmd_install_meta(a, out=print, hidden=getpass.getpass, ask=input):
+    """يفعّل زر «سجّل بفيسبوك»: Meta App ID (مو سر) + App Secret (مخفي). السر بملف linker.env (600) فقط. العامل يحوّل الرمز لتوكن طويل (60 يوم) ويتحقق منه قبل الحفظ."""
+    if not os.path.exists(LINKER_ENV()): raise Fail("FAIL: شغّل install-linker أول (ما لقيت linker.env)")
+    aid = (a.app_id or ask("Meta App ID: ")).strip()
+    if not re.fullmatch(r"[0-9]{5,25}", aid): raise Fail("FAIL: App ID غير صالح (أرقام فقط).")
+    secret = (hidden("Meta App Secret (مخفي، الصقه ثم Enter): ") or "").strip()
+    if not re.fullmatch(r"[0-9a-fA-F]{16,64}", secret): raise Fail("FAIL: App Secret غير صالح (حروف/أرقام hex، 32 خانة عادة). ما انكتب شي.")
+    redirect = "https://%s/facebook/callback" % HOST
+    cur = {}
+    for l in open(LINKER_ENV(), encoding="utf-8").read().splitlines():
+        if "=" in l and not l.startswith("#"): k, v = l.split("=", 1); cur[k] = v
+    cur.update({"META_APP_ID": aid, "META_APP_SECRET": secret, "META_REDIRECT": redirect})
+    write_secret_file(LINKER_ENV(), "".join("%s=%s\n" % kv for kv in cur.items()))
+    env = read_env(); env.update({"META_APP_ID": aid, "META_REDIRECT": redirect}); write_env(env)
+    start_container(); sysctl("restart", "web-linker.service", check=False); time.sleep(2)
+    rc, o, _ = sysctl("is-active", "web-linker.service", check=False)
+    out("✅ فيسبوك: App ID %s، السر بملف 600 (ما انطبع). العامل: %s. الموقع: %s." % (aid, o.strip() or "?", "سليم" if healthy() else "❌ مو سليم (شوف docker logs)"))
+    out("بتطبيق ميتا لازم: (1) منتج «Facebook Login» مضاف، (2) Valid OAuth Redirect URIs يحتوي: %s ، (3) الصلاحيات ads_management, ads_read, business_management, pages_show_list, pages_read_engagement" % redirect)
+    out("تنبيه ميتا: لحد قبول App Review (الوصول المتقدّم) الزر يشتغل فقط للحسابات المضافة للتطبيق كمطوّر/مختبر (App Roles > Roles).")
+
+
 def cmd_linker_status(a, out=print):
     rc, o, _ = sysctl("is-active", "web-linker.service", check=False); out("web-linker: %s" % (o.strip() or "?"))
     _, o, _ = run(["journalctl", "-u", "web-linker.service", "-n", "8", "--no-pager", "-o", "cat"], check=False); out(o.strip() or "(ما كو سجل)")
@@ -425,13 +469,15 @@ def main(argv=None):
     s.add_parser("install"); s.add_parser("status"); s.add_parser("down")
     s.add_parser("install-linker"); s.add_parser("linker-status"); s.add_parser("linker-down"); s.add_parser("install-bridge"); s.add_parser("bridge-down"); s.add_parser("install-actions"); s.add_parser("actions-status"); s.add_parser("actions-down")
     sc = s.add_parser("set-countries"); sc.add_argument("--slug", required=True); sc.add_argument("--all", action="store_true"); sc.add_argument("--list")
+    isn = s.add_parser("install-snap"); isn.add_argument("--client-id", default="")
+    imt = s.add_parser("install-meta"); imt.add_argument("--app-id", default="")
     ex = s.add_parser("extend"); ex.add_argument("--email", required=True); ex.add_argument("--days", type=int, default=30); ex.add_argument("--plan", default="standard"); ex.add_argument("--launch", action="store_true")
     el = s.add_parser("enable-web-launch"); el.add_argument("--slug", required=True); el.add_argument("--off", action="store_true")
     e = s.add_parser("enable-web-tenants"); e.add_argument("--yes", action="store_true")
     ct = s.add_parser("create-tenant"); ct.add_argument("--slug", required=True); ct.add_argument("--name", required=True); ct.add_argument("--currency", default="IQD"); ct.add_argument("--days", type=int, default=30)
     ct.add_argument("--tz", default="Asia/Baghdad"); ct.add_argument("--plan", default="standard")
     i = s.add_parser("invite"); i.add_argument("--slug", required=True); i.add_argument("--email", required=True); i.add_argument("--hours", type=int, default=72)
-    a = p.parse_args(argv); {"install": cmd_install, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "set-countries": cmd_set_countries}[a.cmd](a)
+    a = p.parse_args(argv); {"install": cmd_install, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "set-countries": cmd_set_countries}[a.cmd](a)
 
 
 if __name__ == "__main__":

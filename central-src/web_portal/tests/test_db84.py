@@ -23,7 +23,7 @@ class T84(B.WebDB):
     @classmethod
     def setUpClass(cls):
         B.WebDB.setUpClass.__func__(cls)
-        cls.sql(STUB2); cls.base2 = cls.sql(B.SNAP); cls.file("84_web_actions.sql"); cls.file("85_web_chat.sql"); cls.file("86_web_signup.sql")
+        cls.sql(STUB2); cls.base2 = cls.sql(B.SNAP); cls.file("83_web_links.sql"); cls.file("84_web_actions.sql"); cls.file("85_web_chat.sql"); cls.file("86_web_signup.sql"); cls.file("87_web_platform_links.sql")
         for slug, tag in (("acme", "a1"), ("beta", "b1")):
             h = tag * 32; cls.sql("SELECT web.invite_create('%s','%s@x.co','%s',24)" % (slug, slug, h)); cls.sql("SELECT web.invite_accept('%s','%s')" % (h, B.PWD), "web_rt")
         cls.ua = cls.sql("SELECT user_id FROM web.users WHERE email = 'acme@x.co'"); cls.ub = cls.sql("SELECT user_id FROM web.users WHERE email = 'beta@x.co'")
@@ -273,10 +273,56 @@ class T84(B.WebDB):
         self.run_sql(wa.SIGNUP_FAIL_SQL, {"rid": rid2, "msg": "x"}); self.assertEqual(self.sql("SELECT status FROM web.signup_requests WHERE req_id = '%s'" % rid2), "pending")   # fail يخص processing فقط
         self.sql("DELETE FROM web.signup_requests; DELETE FROM web.users WHERE email LIKE '%@sg.co'")
 
+    def test_29_platform_links_state_binding_limits_and_trial_gate(self):
+        self.sql("DELETE FROM web.link_requests; DELETE FROM web.link_states; UPDATE web.users SET trial_ends_at = NULL")
+        st = lambda u, h, p: self.sql("SELECT web.link_state_new('%s','%s','%s')" % (u, h, p), "web_rt"); bg = lambda u, h, c, p: self.sql("SELECT web.link_begin('%s','%s','%s','%s')" % (u, h, c, p), "web_rt")
+        st(self.ua, "a1" * 32, "snapchat"); self.raises("SELECT web.link_begin('%s','%s','SNAPcode12345','tiktok')" % (self.ua, "a1" * 32), "state_invalid", "web_rt")            # state مربوط بالمنصة
+        self.raises("SELECT web.link_begin('%s','%s','SNAPcode12345','meta')" % (self.ua, "a1" * 32), "state_invalid", "web_rt")
+        r = json.loads(bg(self.ua, "a1" * 32, "SNAPcode12345", "snapchat")); self.assertTrue(r["req_id"]); self.assertEqual(self.sql("SELECT platform || '|' || status FROM web.link_requests"), "snapchat|pending")
+        self.raises("SELECT web.link_state_new('%s','%s','linkedin')" % (self.ua, "b2" * 32), "bad_platform", "web_rt")
+        self.sql("UPDATE web.link_requests SET status = 'done'"); st(self.ua, "c3" * 32, "meta"); bg(self.ua, "c3" * 32, "F" * 1500, "meta")                                                # رمز فيسبوك طويل (1500) مقبول
+        self.sql("UPDATE web.link_requests SET status = 'done'"); st(self.ua, "d4" * 32, "meta"); self.raises("SELECT web.link_begin('%s','%s','%s','meta')" % (self.ua, "d4" * 32, "F" * 1501), "violates check constraint", "web_rt")
+        self.sql("UPDATE web.link_requests SET status = 'done'"); st(self.ua, "e5" * 32, "tiktok"); bg(self.ua, "e5" * 32, "TTcode123456", "tiktok")                                             # تيك توك يشتغل كما كان
+        s = json.loads(self.sql("SELECT web.link_status('%s')" % self.ua, "web_rt")); self.assertEqual((s["platform"], s["status"]), ("tiktok", "pending"))
+        self.sql("UPDATE web.link_requests SET status = 'done'"); st(self.ua, "f6" * 32, "snapchat"); self.sql("UPDATE web.users SET trial_ends_at = now() - interval '1 minute' WHERE user_id = '%s'" % self.ua)   # تجربة منتهية: ما يبدأ ولا يكمل
+        self.raises("SELECT web.link_begin('%s','%s','SNAPcode99999','snapchat')" % (self.ua, "f6" * 32), "user_inactive", "web_rt"); self.raises("SELECT web.link_state_new('%s','%s','snapchat')" % (self.ua, "07" * 32), "user_inactive", "web_rt")
+        self.sql("UPDATE web.users SET trial_ends_at = NULL"); self.sql("DELETE FROM web.link_requests; DELETE FROM web.link_states")
+
+    def test_30_link_persistence_sql_for_snap_and_meta_runs_for_real(self):
+        """SQL حفظ الربط (Live.save_snap/save_meta) يشتغل فعلياً: اتصال + حسابات + صفحات + features، وإعادة الربط تجدّد بدون تكرار."""
+        spec = importlib.util.spec_from_file_location("wl", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "linker", "web_linker.py")); wl = importlib.util.module_from_spec(spec); spec.loader.exec_module(wl)
+        self.sql("ALTER TABLE core.ad_accounts ADD COLUMN IF NOT EXISTS connection_id uuid;"
+                 "CREATE UNIQUE INDEX IF NOT EXISTS t30_ad_uq ON core.ad_accounts (tenant_id, platform, external_id);"
+                 "CREATE TABLE IF NOT EXISTS core.platform_connections (connection_id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid, platform text, auth_mode text, external_user_id text, secret_ref text, status text DEFAULT 'active', UNIQUE (tenant_id, platform, external_user_id));"
+                 "CREATE TABLE IF NOT EXISTS core.pages (tenant_id uuid, page_id text, name text, connection_id uuid, ig_business_id text, unlinked_at timestamptz, PRIMARY KEY (tenant_id, page_id));")
+        outer = self
+        class AT:
+            def __init__(s): s.vault_items = []
+            def vault(s, items): s.vault_items += [dict(i) for i in items]
+            def psql(s, db, sql, vars_, tx=False): outer.run_sql(sql, vars_)
+        live = wl.Live.__new__(wl.Live); live.at = AT(); live.db = "x"
+        sa = [{"id": "aaaaaaaa-0000-0000-0000-00000000000%d" % i, "name": "Snap %d" % i, "cur": "IQD"} for i in (1, 2)]
+        live.save_snap("acme", B.TA, {"a": "x", "r": "y", "e": 1, "c": "c", "s": "s"}, sa, "snapuser1")
+        self.assertEqual((live.at.vault_items[0]["kind"], live.at.vault_items[0]["tenant_id"]), ("snap_oauth", B.TA)); ref1 = live.at.vault_items[0]["secret_ref"]
+        self.assertEqual(self.sql("SELECT count(*) FROM core.ad_accounts a JOIN core.platform_connections c ON c.connection_id = a.connection_id WHERE a.platform = 'snapchat' AND c.secret_ref = '%s'" % ref1), "2")
+        self.assertEqual(self.sql("SELECT features->>'snapchat' FROM core.tenants WHERE tenant_id = '%s'" % B.TA), "true")
+        live.save_snap("acme", B.TA, {"a": "x2", "r": "y2", "e": 1, "c": "c", "s": "s"}, sa[:1], "snapuser1"); ref2 = live.at.vault_items[1]["secret_ref"]                 # تجديد الربط: نفس المستخدم
+        self.assertEqual(self.sql("SELECT count(*) FROM core.platform_connections WHERE platform = 'snapchat'"), "1"); self.assertEqual(self.sql("SELECT secret_ref FROM core.platform_connections WHERE platform = 'snapchat'"), ref2)
+        ma = [{"id": "act_900000%d" % i, "name": "FB %d" % i, "cur": "USD"} for i in (1, 2)]; pg = [{"id": "5550%d" % i, "name": "Page %d" % i, "ig": "17841400000000000" if i == 1 else ""} for i in (1, 2)]
+        live.save_meta("acme", B.TA, "EAAB_token_value", "1122334455", ma, pg); mref = live.at.vault_items[2]
+        self.assertEqual((mref["kind"], mref["value"]), ("meta_user_token", "EAAB_token_value"))
+        self.assertEqual(self.sql("SELECT count(*) FROM core.ad_accounts a JOIN core.platform_connections c ON c.connection_id = a.connection_id WHERE a.platform = 'meta' AND c.secret_ref = '%s' AND a.currency = 'USD'" % mref["secret_ref"]), "2")
+        self.assertEqual(self.sql("SELECT string_agg(coalesce(ig_business_id, '-'), ',' ORDER BY page_id) FROM core.pages WHERE tenant_id = '%s'" % B.TA), "17841400000000000,-"); self.assertEqual(self.sql("SELECT auth_mode FROM core.platform_connections WHERE platform = 'meta'"), "system_user")
+        self.assertEqual(self.sql("SELECT features->>'meta' FROM core.tenants WHERE tenant_id = '%s'" % B.TA), "true")
+        self.sql("UPDATE core.ad_accounts SET unlinked_at = now() WHERE external_id = 'act_9000001'"); self.sql("UPDATE core.pages SET unlinked_at = now()")
+        live.save_meta("acme", B.TA, "EAAB_token_value2", "1122334455", ma[:1], pg[:1])                                                                          # إعادة الربط تفكّ unlinked_at
+        self.assertEqual(self.sql("SELECT count(*) FROM core.ad_accounts WHERE external_id = 'act_9000001' AND unlinked_at IS NULL"), "1"); self.assertEqual(self.sql("SELECT count(*) FROM core.pages WHERE page_id = '55501' AND unlinked_at IS NULL"), "1")
+        self.sql("DELETE FROM core.pages; DELETE FROM core.ad_accounts WHERE platform IN ('snapchat','meta') AND external_id NOT IN ('act_1143673748321865'); DELETE FROM core.platform_connections")
+
     def test_22_idempotent_apply_changes_nothing_outside_web_and_down_cleans(self):
         self.assertEqual(self.sql(B.SNAP), self.base2); self.file("84_web_actions.sql"); self.assertEqual(self.sql(B.SNAP), self.base2)
-        self.file("86_web_signup_down.sql"); self.file("85_web_chat_down.sql"); self.file("84_web_actions_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND (p.proname LIKE 'action%' OR p.proname LIKE 'chat%')"), "0")
-        self.assertEqual(self.sql(B.SNAP), self.base2); self.file("81_web_portal.sql"); self.file("84_web_actions.sql"); self.file("85_web_chat.sql"); self.file("86_web_signup.sql")
+        self.file("87_web_platform_links_down.sql"); self.file("86_web_signup_down.sql"); self.file("85_web_chat_down.sql"); self.file("84_web_actions_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND (p.proname LIKE 'action%' OR p.proname LIKE 'chat%')"), "0")
+        self.assertEqual(self.sql(B.SNAP), self.base2); self.file("81_web_portal.sql"); self.file("83_web_links.sql"); self.file("84_web_actions.sql"); self.file("85_web_chat.sql"); self.file("86_web_signup.sql"); self.file("87_web_platform_links.sql")
 
 
 for _n in [n for n in dir(B.WebDB) if n.startswith("test_")]: setattr(T84, _n, None)

@@ -194,7 +194,7 @@ class WebDB(unittest.TestCase):
         self.raises("SELECT * FROM web.link_requests", "permission denied"); self.raises("SELECT * FROM web.link_states", "permission denied"); self.assertEqual(self.sql("SELECT web.link_status('%s')" % uid2, "web_rt"), "")
         self.assertEqual(self.sql("SELECT tenant_id FROM web.link_requests WHERE req_id = '%s'" % r["req_id"]), TA)
         # عامل: claim → finish (نفس استعلامات العامل الحقيقية)
-        row = self.psql_vars(wl.CLAIM_SQL, {}).splitlines()[0]; parts = row.split("|"); self.assertEqual(parts[1:], [TA, "AUTHcode12345", "acme", "IQD"]); self.assertEqual(parts[0], r["req_id"])
+        row = self.psql_vars(wl.CLAIM_SQL, {}).splitlines()[0]; parts = row.split("|"); self.assertEqual(parts[1:], [TA, "AUTHcode12345", "acme", "IQD", "tiktok"]); self.assertEqual(parts[0], r["req_id"])
         self.assertEqual(self.sql("SELECT status FROM web.link_requests WHERE req_id = '%s'" % r["req_id"]), "processing"); self.assertEqual(self.psql_vars(wl.CLAIM_SQL, {}), "")     # لا يُعالَج مرتين
         self.psql_vars(wl.FINISH_SQL, {"st": "done", "msg": "انربط 1 حساب.", "res": json.dumps({"linked": [{"id": "1", "name": "A", "currency": "IQD"}]}, ensure_ascii=False), "rid": r["req_id"]})
         self.assertEqual(self.sql("SELECT status || '|' || coalesce(auth_code, 'NULL') FROM web.link_requests WHERE req_id = '%s'" % r["req_id"]), "done|NULL")      # الرمز انمسح

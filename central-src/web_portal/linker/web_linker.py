@@ -13,9 +13,9 @@ ENV_FILE = os.path.join(ROOT, "web_portal", "linker.env")
 SWEEP_SQL = ("UPDATE web.link_requests SET status = 'failed', message = 'انتهت مهلة المعالجة، ارجع وابدأ الربط من جديد', auth_code = NULL, updated_at = now() WHERE status = 'processing' AND updated_at < now() - interval '5 minutes';\n"
              "UPDATE web.link_requests SET status = 'expired', message = 'انتهت المحاولة قبل ما تنعالج، ارجع وابدأ من جديد', auth_code = NULL, updated_at = now() WHERE status = 'pending' AND created_at < now() - interval '15 minutes';")
 CLAIM_SQL = ("UPDATE web.link_requests r SET status = 'processing', updated_at = now() WHERE r.req_id = (SELECT q.req_id FROM web.link_requests q WHERE q.status = 'pending' ORDER BY q.created_at LIMIT 1 FOR UPDATE SKIP LOCKED) "
-             "RETURNING r.req_id::text || '|' || r.tenant_id::text || '|' || coalesce(r.auth_code, '') || '|' || (SELECT t.slug || '|' || coalesce(t.currency, '') FROM core.tenants t WHERE t.tenant_id = r.tenant_id);")
+             "RETURNING r.req_id::text || '|' || r.tenant_id::text || '|' || coalesce(r.auth_code, '') || '|' || (SELECT t.slug || '|' || coalesce(t.currency, '') FROM core.tenants t WHERE t.tenant_id = r.tenant_id) || '|' || r.platform;")
 FINISH_SQL = "UPDATE web.link_requests SET status = :'st', message = :'msg', result = :'res'::jsonb, auth_code = NULL, updated_at = now() WHERE req_id = :'rid'::uuid;"
-SLUG_RE = re.compile(r"[a-z0-9][a-z0-9-]{1,48}"); UUID_RE = re.compile(r"[0-9a-f-]{36}"); CODE_RE = re.compile(r"[A-Za-z0-9._~+/=-]{8,255}")
+SLUG_RE = re.compile(r"[a-z0-9][a-z0-9-]{1,48}"); UUID_RE = re.compile(r"[0-9a-f-]{36}"); CODE_RE = re.compile(r"[A-Za-z0-9._~+/=-]{8,1500}")
 
 
 class Stop(Exception):
@@ -62,6 +62,142 @@ def account_info(token, ids, call=http):
     return out
 
 
+SNAP_TOKEN_URL = os.environ.get("SNAP_TOKEN_URL", "https://accounts.snapchat.com/login/oauth2/access_token")
+SNAP_API = os.environ.get("SNAP_API", "https://adsapi.snapchat.com/v1").rstrip("/")
+
+
+def http_form(url, data, timeout=30):
+    req = urllib.request.Request(url, data=urllib.parse.urlencode(data).encode(), headers={"Content-Type": "application/x-www-form-urlencoded"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r: return r.status, json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        try: return e.code, json.loads(e.read() or b"{}")
+        except Exception: return e.code, {}
+    except Exception:
+        return -1, {}
+
+
+def http_get(url, token, timeout=30):
+    req = urllib.request.Request(url, headers={"Authorization": "Bearer " + token})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r: return r.status, json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        try: return e.code, json.loads(e.read() or b"{}")
+        except Exception: return e.code, {}
+    except Exception:
+        return -1, {}
+
+
+def snap_exchange(cfg, code, call=http_form):
+    """يبدّل رمز التفويض بتوكن سناب (access ~30 دقيقة + refresh). يرجّع قاموس التوكن بنفس شكل أداة الربط اليدوية {a,r,e,c,s}."""
+    cid, sec = cfg.get("SNAP_CLIENT_ID", ""), cfg.get("SNAP_CLIENT_SECRET", "")
+    st, j = call(SNAP_TOKEN_URL, {"grant_type": "authorization_code", "code": code, "redirect_uri": cfg.get("SNAP_REDIRECT", ""), "client_id": cid, "client_secret": sec})
+    if st != 200 or not j.get("access_token") or not j.get("refresh_token"):
+        raise Stop("سناب رفض الرمز (%s). الرمز يُستعمل مرة وحدة وينتهي بسرعة؛ ارجع وابدأ الربط من جديد." % scrub((j or {}).get("error_description") or (j or {}).get("error") or st))
+    return {"a": j["access_token"], "r": j["refresh_token"], "e": time.time() + int(j.get("expires_in") or 1800), "c": cid, "s": sec}
+
+
+def snap_accounts(tok, call=http_get):
+    """(snap_user_id, [{id,name,cur,st,org}]) من منظمات الحساب."""
+    st, me = call(SNAP_API + "/me", tok)
+    uid = str(((me or {}).get("me") or {}).get("id") or "")
+    if st != 200 or not uid: raise Stop("تعذّر قراءة حساب سناب. ارجع وابدأ من جديد.")
+    st, og = call(SNAP_API + "/me/organizations?with_ad_accounts=true", tok)
+    if st != 200: raise Stop("تعذّر قراءة منظمات سناب. تأكد إن الحساب Organization Admin.")
+    out = []
+    for o in (og.get("organizations") or []):
+        org = (o or {}).get("organization") or {}; oid, oname = str(org.get("id") or ""), str(org.get("name") or "")
+        lst = org.get("ad_accounts")
+        if lst is None and oid:
+            s2, aj = call(SNAP_API + "/organizations/%s/adaccounts" % urllib.parse.quote(oid), tok)
+            lst = [(x or {}).get("adaccount") or {} for x in (aj.get("adaccounts") or [])] if s2 == 200 else []
+        for a in (lst or []):
+            if a.get("id") and re.fullmatch(r"[0-9a-fA-F-]{20,40}", str(a["id"])):
+                out.append({"id": str(a["id"]), "name": str(a.get("name") or "")[:80], "cur": str(a.get("currency") or "").upper()[:3], "st": str(a.get("status") or "")[:20], "org": oname[:60]})
+    return uid, out
+
+
+GRAPH = os.environ.get("META_GRAPH", "https://graph.facebook.com/v21.0").rstrip("/")
+META_NEED = ("ads_management", "ads_read", "business_management", "pages_show_list", "pages_read_engagement")
+META_MIN_DAYS = 30
+
+
+def graph_get(path, params, timeout=30):
+    """GET على Graph (التوكن/السر يمرّون كباراميتر بالطلب فقط؛ ما ينطبعون). يرجّع (status, json)."""
+    url = GRAPH + path + "?" + urllib.parse.urlencode(params)
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url), timeout=timeout) as r: return r.status, json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        try: return e.code, json.loads(e.read() or b"{}")
+        except Exception: return e.code, {}
+    except Exception:
+        return -1, {}
+
+
+def meta_exchange(cfg, code, call=graph_get, now=time.time):
+    """رمز التفويض → توكن قصير → توكن طويل (60 يوم) → تحقق (debug_token): صالح، ينتهي بعد 30 يوم أو أكثر، وفيه الصلاحيات الخمس. يرجّع (token, user_id, expires_at, scopes)."""
+    aid, sec = cfg.get("META_APP_ID", ""), cfg.get("META_APP_SECRET", "")
+    st, j = call("/oauth/access_token", {"client_id": aid, "redirect_uri": cfg.get("META_REDIRECT", ""), "client_secret": sec, "code": code})
+    short = (j or {}).get("access_token")
+    if st != 200 or not short: raise Stop("فيسبوك رفض الرمز (%s). الرمز يُستعمل مرة وحدة وينتهي بسرعة؛ ارجع وابدأ الربط من جديد." % scrub(((j or {}).get("error") or {}).get("message") or st))
+    st, j = call("/oauth/access_token", {"grant_type": "fb_exchange_token", "client_id": aid, "client_secret": sec, "fb_exchange_token": short})
+    tok = (j or {}).get("access_token")
+    if st != 200 or not tok: raise Stop("تعذّر تحويل التوكن لتوكن طويل (%s)." % scrub(((j or {}).get("error") or {}).get("message") or st, short))
+    st, d = call("/debug_token", {"input_token": tok, "access_token": "%s|%s" % (aid, sec)})
+    d = (d or {}).get("data") or {}
+    if st != 200 or not d.get("is_valid"): raise Stop("فيسبوك ما أكّد صلاحية التوكن. ارجع وابدأ من جديد.")
+    exp = int(d.get("expires_at") or 0)
+    if exp and exp < now() + META_MIN_DAYS * 86400: raise Stop("التوكن قصير العمر (ينتهي بأقل من %d يوم). ارجع وابدأ الربط من جديد." % META_MIN_DAYS)
+    scopes = set(d.get("scopes") or []); miss = [s for s in META_NEED if s not in scopes]
+    if miss: raise Stop("ناقصة صلاحيات بالموافقة: %s. ارجع وابدأ الربط وفعّل كل الصلاحيات واختر كل الحسابات والصفحات." % "، ".join(miss))
+    uid = str(d.get("user_id") or "")
+    if not re.fullmatch(r"[0-9]{5,25}", uid): raise Stop("ما قدرنا نحدد حساب فيسبوك.")
+    return tok, uid, exp, sorted(scopes)
+
+
+def _paged(call, path, params, tok, cap=150):
+    out, after = [], None
+    for _ in range(10):
+        q = {**params, "access_token": tok, "limit": 100}
+        if after: q["after"] = after
+        st, j = call(path, q)
+        if st != 200: break
+        out += [x for x in (j.get("data") or []) if isinstance(x, dict)]
+        after = (((j.get("paging") or {}).get("cursors") or {}).get("after")) if (j.get("paging") or {}).get("next") else None
+        if not after or len(out) >= cap: break
+    return out[:cap]
+
+
+def meta_assets(tok, call=graph_get):
+    """(حسابات إعلانية [{id,name,cur,status}]، صفحات [{id,name,ig}]) من me/adaccounts + حسابات البزنس (owned/client) + me/accounts."""
+    af = "id,name,currency,account_status"; seen = {}
+    rows = _paged(call, "/me/adaccounts", {"fields": af}, tok)
+    for b in _paged(call, "/me/businesses", {"fields": "id"}, tok, cap=50):
+        bid = str(b.get("id") or "")
+        if not re.fullmatch(r"[0-9]{5,25}", bid): continue
+        for kind in ("owned_ad_accounts", "client_ad_accounts"): rows += _paged(call, "/%s/%s" % (bid, kind), {"fields": af}, tok)
+    for a in rows:
+        i = str(a.get("id") or "")
+        if re.fullmatch(r"act_[0-9]{5,25}", i) and i not in seen:
+            seen[i] = {"id": i, "name": str(a.get("name") or "")[:80], "cur": str(a.get("currency") or "").upper()[:3], "status": str(a.get("account_status") or "")}
+    pages = []
+    for p in _paged(call, "/me/accounts", {"fields": "id,name,instagram_business_account{id}"}, tok, cap=100):
+        pid = str(p.get("id") or "")
+        if re.fullmatch(r"[0-9]{5,25}", pid): pages.append({"id": pid, "name": str(p.get("name") or "")[:80], "ig": str(((p.get("instagram_business_account") or {}).get("id")) or "")})
+    return list(seen.values()), pages
+
+
+def pick_currency(deps, tid, cur, counts):
+    """زبون تجربة (features.trial) بدون أي حساب مربوط: عملة الزبون (placeholder) تتحدد من أول ربط = العملة الأكثر (USD/IQD). غير هيك ما نغيّر شي."""
+    try: row = deps.psql("SELECT coalesce((features->>'trial')::boolean, false) AND NOT EXISTS (SELECT 1 FROM core.ad_accounts a WHERE a.tenant_id = :'tid'::uuid AND a.unlinked_at IS NULL) FROM core.tenants WHERE tenant_id = :'tid'::uuid;", {"tid": tid}).strip()
+    except Exception: return cur
+    if row.splitlines()[:1] != ["t"]: return cur
+    best = sorted(((counts.get(c, 0), c == cur, c) for c in ("IQD", "USD")), reverse=True)[0]
+    if best[0] == 0: return cur
+    if best[2] != cur: deps.psql("UPDATE core.tenants SET currency = :'c' WHERE tenant_id = :'tid'::uuid AND coalesce((features->>'trial')::boolean, false);", {"c": best[2], "tid": tid})
+    return best[2]
+
+
 class Live:
     """الاعتماد على أدوات الربط الحالية (نفس الدوال اللي تستعملها أنت يدوياً)."""
     def __init__(self):
@@ -82,6 +218,44 @@ class Live:
         except Exception as e: raise Stop("فشل حفظ الربط (%s). ما انربط شي." % type(e).__name__)
 
 
+    def save_snap(self, slug, tid, tok, chosen, uid):
+        """نفس تسلسل ops/link-snapchat-web.py: توكن بالخزنة (kind snap_oauth) ثم اتصال oauth_user + الحسابات + features.snapchat=true بـtransaction واحدة."""
+        ref = "snap-" + os.urandom(12).hex()
+        try: self.at.vault([{"tenant_id": tid, "kind": "snap_oauth", "secret_ref": ref, "value": json.dumps(tok)}])
+        except Exception as e: raise Stop("فشل حفظ التوكن بالخزنة (%s). ما انربط شي." % type(e).__name__)
+        vars_ = {"tid": tid, "user": "snap_" + uid[:60], "ref": ref}
+        stmts = ["BEGIN;", "INSERT INTO core.platform_connections (tenant_id, platform, auth_mode, external_user_id, secret_ref) VALUES (:'tid', 'snapchat', 'oauth_user', :'user', :'ref') "
+                 "ON CONFLICT (tenant_id, platform, external_user_id) DO UPDATE SET secret_ref = EXCLUDED.secret_ref, status = 'active';"]
+        for i, a in enumerate(chosen):
+            vars_.update({"acct%d" % i: a["id"], "aname%d" % i: a["name"] or ("Snap " + a["id"][:8]), "cur%d" % i: a["cur"] if re.fullmatch(r"[A-Z]{3}", a["cur"]) else ""})
+            stmts.append("INSERT INTO core.ad_accounts (tenant_id, platform, external_id, name, connection_id, currency) SELECT :'tid', 'snapchat', :'acct%d', :'aname%d', connection_id, nullif(:'cur%d','')::char(3) "
+                         "FROM core.platform_connections WHERE secret_ref = :'ref' ON CONFLICT (tenant_id, platform, external_id) DO UPDATE SET connection_id = EXCLUDED.connection_id, name = EXCLUDED.name, currency = EXCLUDED.currency, enabled = true, unlinked_at = NULL;" % (i, i, i))
+        stmts += ["UPDATE core.tenants SET features = features || '{\"snapchat\": true}'::jsonb WHERE tenant_id = :'tid';", "COMMIT;"]
+        try: self.at.psql(self.db, "\n".join(stmts), vars_, tx=False)
+        except Exception as e: raise Stop("فشل تسجيل الربط بالقاعدة (%s). التوكن انحفظ بالخزنة بدون استعمال." % type(e).__name__)
+
+
+    def save_meta(self, slug, tid, tok, uid, chosen, pages):
+        """نفس تسلسل ops/link-meta-web.py: توكن بالخزنة (kind meta_user_token) + اتصال + الحسابات + الصفحات + features.meta=true بـtransaction واحدة."""
+        ref = "meta-" + os.urandom(12).hex()
+        try: self.at.vault([{"tenant_id": tid, "kind": "meta_user_token", "secret_ref": ref, "value": tok}])
+        except Exception as e: raise Stop("فشل حفظ التوكن بالخزنة (%s). ما انربط شي." % type(e).__name__)
+        vars_ = {"tid": tid, "user": "fb_" + uid[:60], "ref": ref}
+        stmts = ["BEGIN;", "INSERT INTO core.platform_connections (tenant_id, platform, auth_mode, external_user_id, secret_ref) VALUES (:'tid', 'meta', 'system_user', :'user', :'ref') "
+                 "ON CONFLICT (tenant_id, platform, external_user_id) DO UPDATE SET secret_ref = EXCLUDED.secret_ref, status = 'active';"]
+        for i, a in enumerate(chosen):
+            vars_.update({"acct%d" % i: a["id"], "aname%d" % i: a["name"] or a["id"], "cur%d" % i: a["cur"]})
+            stmts.append("INSERT INTO core.ad_accounts (tenant_id, platform, external_id, name, connection_id, currency) SELECT :'tid', 'meta', :'acct%d', :'aname%d', connection_id, :'cur%d'::char(3) "
+                         "FROM core.platform_connections WHERE secret_ref = :'ref' ON CONFLICT (tenant_id, platform, external_id) DO UPDATE SET connection_id = EXCLUDED.connection_id, name = EXCLUDED.name, currency = EXCLUDED.currency, enabled = true, unlinked_at = NULL;" % (i, i, i))
+        for i, p in enumerate(pages):
+            vars_.update({"pg%d" % i: p["id"], "pgn%d" % i: p["name"] or p["id"], "ig%d" % i: p["ig"]})
+            stmts.append("INSERT INTO core.pages (tenant_id, page_id, name, connection_id, ig_business_id) SELECT :'tid', :'pg%d', :'pgn%d', connection_id, nullif(:'ig%d', '') FROM core.platform_connections WHERE secret_ref = :'ref' "
+                         "ON CONFLICT (tenant_id, page_id) DO UPDATE SET connection_id = EXCLUDED.connection_id, name = EXCLUDED.name, ig_business_id = EXCLUDED.ig_business_id, unlinked_at = NULL;" % (i, i, i))
+        stmts += ["UPDATE core.tenants SET features = features || '{\"meta\": true}'::jsonb WHERE tenant_id = :'tid';", "COMMIT;"]
+        try: self.at.psql(self.db, "\n".join(stmts), vars_, tx=False)
+        except Exception as e: raise Stop("فشل تسجيل الربط بالقاعدة (%s). التوكن انحفظ بالخزنة بدون استعمال." % type(e).__name__)
+
+
 def load_cfg(env=None):
     d = {}
     if os.path.exists(ENV_FILE):
@@ -92,7 +266,7 @@ def load_cfg(env=None):
     return d
 
 
-def process_one(deps, cfg, out=print, exch=exchange, info_fn=account_info):
+def process_one(deps, cfg, out=print, exch=exchange, info_fn=account_info, snap_ex=snap_exchange, snap_list=snap_accounts, meta_ex=meta_exchange, meta_list=meta_assets):
     """يعالج طلباً واحداً. يرجّع True لو كان فيه طلب (حتى لو فشل)، False لو ما كو شي."""
     raw = deps.psql(CLAIM_SQL).strip()
     if not raw: return False
@@ -100,8 +274,13 @@ def process_one(deps, cfg, out=print, exch=exchange, info_fn=account_info):
     parts = row.split("|")
     if len(parts) < 5: out("claim: bad row shape"); return True
     rid, tid, code, slug, cur = parts[0], parts[1], parts[2], parts[3], parts[4]
+    platform = parts[5] if len(parts) > 5 else "tiktok"
     def done(status, msg, res=None):
         deps.psql(FINISH_SQL, {"st": status, "msg": msg, "res": json.dumps(res or {}, ensure_ascii=False), "rid": rid})
+    if platform == "snapchat": return process_snap(deps, cfg, rid, tid, code, slug, cur, out, done, snap_ex, snap_list)
+    if platform == "meta": return process_meta(deps, cfg, rid, tid, code, slug, cur, out, done, meta_ex, meta_list)
+    if platform != "tiktok":
+        done("failed", "ربط هذي المنصة من الموقع لسا غير مفعّل بالعامل. ما انربط شي."); out("failed req=%s: platform %s unsupported" % (rid[:8], platform[:12])); return True
     token = None
     try:
         if not (UUID_RE.fullmatch(rid) and UUID_RE.fullmatch(tid) and SLUG_RE.fullmatch(slug) and CODE_RE.fullmatch(code)): raise Stop("طلب غير صالح.")
@@ -114,6 +293,7 @@ def process_one(deps, cfg, out=print, exch=exchange, info_fn=account_info):
         taken = set(deps.psql("SELECT external_id FROM core.ad_accounts WHERE platform = 'tiktok' AND unlinked_at IS NULL;").split())
         skipped_taken = [a for a in readable if a in taken]
         cand = [a for a in readable if a not in taken]
+        cur = pick_currency(deps, tid, cur, __import__("collections").Counter(info[a][1] for a in cand))
         chosen = [a for a in cand if info[a][1] == cur] if cur else []
         skipped_cur = [a for a in cand if a not in chosen]
         if not chosen:
@@ -131,6 +311,73 @@ def process_one(deps, cfg, out=print, exch=exchange, info_fn=account_info):
         done("failed", scrub(e, token, code, cfg.get("TIKTOK_APP_SECRET"))); out("failed req=%s: %s" % (rid[:8], scrub(e, token, code, cfg.get("TIKTOK_APP_SECRET"))))
     except Exception as e:
         done("failed", "خطأ غير متوقع، ما انربط شي. تواصل مع الإدارة."); out("error req=%s: %s" % (rid[:8], type(e).__name__))
+    return True
+
+
+def process_snap(deps, cfg, rid, tid, code, slug, cur, out, done, ex, lst):
+    tok = None
+    try:
+        if not (UUID_RE.fullmatch(rid) and UUID_RE.fullmatch(tid) and SLUG_RE.fullmatch(slug) and CODE_RE.fullmatch(code)): raise Stop("طلب غير صالح.")
+        if not (cfg.get("SNAP_CLIENT_ID") and cfg.get("SNAP_CLIENT_SECRET") and cfg.get("SNAP_REDIRECT")): raise Stop("ربط سناب شات غير مفعّل بالعامل بعد.")
+        tok = ex(cfg, code)
+        uid, accts = lst(tok["a"])
+        if not accts: raise Stop("ما لقينا أي حساب إعلاني بحساب سناب هذا. لازم تكون Organization Admin والحسابات تابعة للمنظمة.")
+        taken = set(deps.psql("SELECT external_id FROM core.ad_accounts WHERE platform = 'snapchat' AND unlinked_at IS NULL AND tenant_id <> :'tid'::uuid;", {"tid": tid}).split())
+        ok_cur = [a for a in accts if a["cur"] in ("USD", "IQD")]
+        cand = [a for a in ok_cur if a["id"] not in taken]
+        cur = pick_currency(deps, tid, cur, __import__("collections").Counter(a["cur"] for a in cand))
+        chosen = [a for a in cand if a["cur"] == cur] if cur else []
+        skipped_taken = len([a for a in ok_cur if a["id"] in taken]); skipped_cur = len(cand) - len(chosen); unsupported = len(accts) - len(ok_cur)
+        if not chosen:
+            why = []
+            if skipped_taken: why.append("%d حساب مربوط بحساب ثاني" % skipped_taken)
+            if skipped_cur: why.append("%d حساب عملته غير %s" % (skipped_cur, cur or "المطلوبة"))
+            if unsupported: why.append("%d حساب بعملة غير مدعومة" % unsupported)
+            raise Stop("ما انربط ولا حساب (%s)." % "، ".join(why or ["لا حسابات صالحة"]))
+        deps.save_snap(slug, tid, tok, chosen, uid)
+        res = {"linked": [{"id": a["id"], "name": a["name"], "currency": a["cur"]} for a in chosen], "skipped_taken": skipped_taken, "skipped_currency": skipped_cur, "skipped_unsupported": unsupported}
+        note = "انربط %d حساب سناب." % len(chosen) + (" (تخطّيت %d لأنها مربوطة بحساب ثاني)" % skipped_taken if skipped_taken else "") + (" (تخطّيت %d لاختلاف العملة)" % skipped_cur if skipped_cur else "")
+        done("done", note + " حسابك يصير جاهزاً بعد الفحص الدوري (خلال ساعة).", res); out("linked snap req=%s tenant=%s accounts=%d" % (rid[:8], slug, len(chosen)))
+    except Stop as e:
+        m = scrub(e, (tok or {}).get("a"), (tok or {}).get("r"), code, cfg.get("SNAP_CLIENT_SECRET")); done("failed", m); out("failed snap req=%s: %s" % (rid[:8], m))
+    except Exception as e:
+        done("failed", "خطأ غير متوقع، ما انربط شي. حاول من جديد."); out("error snap req=%s: %s" % (rid[:8], type(e).__name__))
+    return True
+
+
+def process_meta(deps, cfg, rid, tid, code, slug, cur, out, done, ex, lst):
+    tok = None
+    try:
+        if not (UUID_RE.fullmatch(rid) and UUID_RE.fullmatch(tid) and SLUG_RE.fullmatch(slug) and CODE_RE.fullmatch(code)): raise Stop("طلب غير صالح.")
+        if not (cfg.get("META_APP_ID") and cfg.get("META_APP_SECRET") and cfg.get("META_REDIRECT")): raise Stop("ربط فيسبوك غير مفعّل بالعامل بعد.")
+        tok, uid, exp, scopes = ex(cfg, code)
+        accts, pages = lst(tok)
+        if not accts: raise Stop("ما لقينا أي حساب إعلاني بحساب فيسبوك هذا. ارجع وبالموافقة اختر الحسابات الإعلانية (وكل البزنس اللي تريده).")
+        taken = set(deps.psql("SELECT external_id FROM core.ad_accounts WHERE platform = 'meta' AND unlinked_at IS NULL AND tenant_id <> :'tid'::uuid;", {"tid": tid}).split())
+        ok_cur = [a for a in accts if a["cur"] in ("USD", "IQD")]
+        active = [a for a in ok_cur if a["status"] == "1"]
+        cand = [a for a in active if a["id"] not in taken]
+        cur = pick_currency(deps, tid, cur, __import__("collections").Counter(a["cur"] for a in cand))
+        chosen = [a for a in cand if a["cur"] == cur] if cur else []
+        sk_taken = len([a for a in active if a["id"] in taken]); sk_cur = len(cand) - len(chosen); sk_inactive = len(ok_cur) - len(active); sk_unsup = len(accts) - len(ok_cur)
+        if not chosen:
+            why = []
+            if sk_taken: why.append("%d حساب مربوط بحساب ثاني" % sk_taken)
+            if sk_cur: why.append("%d حساب عملته غير %s" % (sk_cur, cur or "المطلوبة"))
+            if sk_inactive: why.append("%d حساب غير نشط (غالباً الدفع/الفاتورة بميتا)" % sk_inactive)
+            if sk_unsup: why.append("%d حساب بعملة غير مدعومة" % sk_unsup)
+            raise Stop("ما انربط ولا حساب (%s)." % "، ".join(why or ["لا حسابات صالحة"]))
+        deps.save_meta(slug, tid, tok, uid, chosen, pages)
+        import datetime
+        until = datetime.datetime.fromtimestamp(exp, datetime.timezone.utc).strftime("%Y-%m-%d") if exp else ""
+        res = {"linked": [{"id": a["id"], "name": a["name"], "currency": a["cur"]} for a in chosen], "pages": len(pages), "expires": until, "skipped_taken": sk_taken, "skipped_currency": sk_cur, "skipped_inactive": sk_inactive, "skipped_unsupported": sk_unsup}
+        note = "انربط %d حساب إعلاني و%d صفحة بفيسبوك." % (len(chosen), len(pages)) + (" (تخطّيت %d غير نشط)" % sk_inactive if sk_inactive else "") + (" (تخطّيت %d لأنها مربوطة بحساب ثاني)" % sk_taken if sk_taken else "") + (" (تخطّيت %d لاختلاف العملة)" % sk_cur if sk_cur else "")
+        done("done", note + (" الربط يصلح لحد %s (جدّده قبلها بنفس الزر)." % until if until else "") + " حسابك يصير جاهزاً بعد الفحص الدوري (خلال ساعة).", res)
+        out("linked meta req=%s tenant=%s accounts=%d pages=%d" % (rid[:8], slug, len(chosen), len(pages)))
+    except Stop as e:
+        m = scrub(e, tok, code, cfg.get("META_APP_SECRET")); done("failed", m); out("failed meta req=%s: %s" % (rid[:8], m))
+    except Exception as e:
+        done("failed", "خطأ غير متوقع، ما انربط شي. حاول من جديد."); out("error meta req=%s: %s" % (rid[:8], type(e).__name__))
     return True
 
 

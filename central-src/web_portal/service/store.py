@@ -28,8 +28,8 @@ class Store:
     def session_get(self, h): return self._one("SELECT web.session_get(%s)", (h,))
     def session_delete(self, h): self._one("SELECT web.session_delete(%s)", (h,))
 
-    def link_state_new(self, uid, h): self._one("SELECT web.link_state_new(%s::uuid, %s)", (uid, h))
-    def link_begin(self, uid, h, code): return self._one("SELECT web.link_begin(%s::uuid, %s, %s)", (uid, h, code))
+    def link_state_new(self, uid, h, platform="tiktok"): self._one("SELECT web.link_state_new(%s::uuid, %s, %s)", (uid, h, platform))
+    def link_begin(self, uid, h, code, platform="tiktok"): return self._one("SELECT web.link_begin(%s::uuid, %s, %s, %s)", (uid, h, code, platform))
     def link_status(self, uid): return self._one("SELECT web.link_status(%s::uuid)", (uid,))
 
     def dashboard(self, uid):

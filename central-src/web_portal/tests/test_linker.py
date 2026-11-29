@@ -98,4 +98,149 @@ class T(unittest.TestCase):
         tok, ids = wl.exchange("1" * 10, "secret1234", "CODE12345", fake); self.assertEqual((tok, ids), ("T" * 30, ["700300000001"])); self.assertEqual(calls[0][1], {"app_id": "1" * 10, "secret": "secret1234", "auth_code": "CODE12345"})
         info = wl.account_info(tok, ["111"], fake); self.assertEqual(info, {"111": ("N" * 80, "IQD")}); self.assertEqual(calls[1][2], tok)
         with self.assertRaises(wl.Stop): wl.exchange("1" * 10, "secret1234", "CODE12345", lambda *a, **k: {"code": 40002, "message": "bad"})
+
 if __name__ == "__main__": unittest.main()
+
+SCFG = {**CFG, "SNAP_CLIENT_ID": "11111111-aaaa-bbbb-cccc-222222222222", "SNAP_CLIENT_SECRET": "snapsecretvalue_9876", "SNAP_REDIRECT": "https://app.example.test/snap/callback"}
+SA = "aaaaaaaa-1111-2222-3333-444444444444"; SB = "bbbbbbbb-1111-2222-3333-444444444444"; SC = "cccccccc-1111-2222-3333-444444444444"; SD = "dddddddd-1111-2222-3333-444444444444"
+STOK = {"a": "SNAPaccess_abcdefghijkl", "r": "SNAPrefresh_abcdefghijkl", "e": 9e9, "c": SCFG["SNAP_CLIENT_ID"], "s": SCFG["SNAP_CLIENT_SECRET"]}
+
+
+class SDeps(Deps):
+    def __init__(self, trial=False, taken_snap="", cur="IQD", **k):
+        super().__init__(claim="%s|%s|%s|web-demo|%s|snapchat" % (RID, TID, CODE, cur), **k); self.trial = trial; self.taken_snap = taken_snap; self.saved = None; self.cur_updates = []
+    def psql(self, sql, v=None):
+        if sql.startswith("SELECT coalesce((features->>'trial')::boolean"): self.log.append((sql, dict(v or {}))); return "t" if self.trial else "f"
+        if sql.startswith("UPDATE core.tenants SET currency"): self.log.append((sql, dict(v or {}))); self.cur_updates.append(v["c"]); return ""
+        if "platform = 'snapchat'" in sql and sql.startswith("SELECT external_id"): self.log.append((sql, dict(v or {}))); return self.taken_snap
+        return super().psql(sql, v)
+    def save_snap(self, slug, tid, tok, chosen, uid): self.saved = (slug, tid, dict(tok), [dict(a) for a in chosen], uid)
+
+
+def srun(deps, accts, ex_err=None, cfg=SCFG):
+    def ex(c, code):
+        if ex_err: raise wl.Stop(ex_err)
+        assert code == CODE; return dict(STOK)
+    out = []; r = wl.process_one(deps, cfg, out.append, snap_ex=ex, snap_list=lambda tok: ("snapuser1234567890", accts)); return r, out
+
+
+def acct(i, cur="IQD", name=None): return {"id": "%08x-0000-0000-0000-000000000000" % i, "name": name or "Snap %d" % i, "cur": cur, "st": "ACTIVE", "org": "Org"}
+
+
+class TS(unittest.TestCase):
+    def test_01_snapchat_success_links_and_never_logs_secrets(self):
+        d = SDeps(); r, out = srun(d, [acct(1), acct(2)]); self.assertTrue(r); (st, msg, res), = d.finish(); self.assertEqual(st, "done"); self.assertEqual(len(res["linked"]), 2); self.assertIn("خلال ساعة", msg)
+        self.assertEqual((d.saved[0], d.saved[1], d.saved[4]), ("web-demo", TID, "snapuser1234567890")); self.assertEqual(d.saved[2]["r"], STOK["r"])
+        blob = json.dumps(d.log, ensure_ascii=False) + " ".join(out)
+        for secret in (STOK["a"], STOK["r"], SCFG["SNAP_CLIENT_SECRET"], CODE): self.assertNotIn(secret, blob, secret)
+
+    def test_02_currency_mismatch_taken_and_unsupported_are_skipped_with_reasons(self):
+        d = SDeps(taken_snap="%08x-0000-0000-0000-000000000000" % 1); r, out = srun(d, [acct(1), acct(2, "USD"), acct(3, "EUR"), acct(4)]); (st, msg, res), = d.finish()
+        self.assertEqual(st, "done"); self.assertEqual([a["id"][:8] for a in d.saved[3]], ["00000004"]); self.assertEqual((res["skipped_taken"], res["skipped_currency"], res["skipped_unsupported"]), (1, 1, 1))
+        d = SDeps(); srun(d, [acct(2, "USD")]); (st, msg, _), = d.finish(); self.assertEqual(st, "failed"); self.assertIn("عملته غير IQD", msg); self.assertIsNone(d.saved)
+
+    def test_03_trial_tenant_adopts_currency_of_first_link(self):
+        d = SDeps(trial=True, cur="USD"); srun(d, [acct(1), acct(2), acct(3, "USD")]); self.assertEqual(d.cur_updates, ["IQD"]); self.assertEqual([a["cur"] for a in d.saved[3]], ["IQD", "IQD"])
+        d = SDeps(trial=False, cur="USD"); srun(d, [acct(1), acct(2)]); self.assertEqual(d.cur_updates, []); (st, msg, _), = d.finish(); self.assertEqual(st, "failed")    # مشترك: العملة ما تتغيّر
+        d = Deps(claim="%s|%s|%s|web-demo|USD" % (RID, TID, CODE)); d.psql = (lambda orig: lambda sql, v=None: "t" if sql.startswith("SELECT coalesce((features->>'trial')") else orig(sql, v))(d.psql)
+        r, out, ids = run(d, info={"70010000001": ("A", "IQD"), "70010000002": ("B", "IQD")}); self.assertEqual(d.finish()[0][0], "done")                       # تيك توك أيضاً يتبنّى العملة لعميل التجربة
+
+    def test_04_exchange_failure_and_not_configured_and_no_accounts(self):
+        d = SDeps(); srun(d, [], ex_err="سناب رفض الرمز (invalid_grant)"); (st, msg, _), = d.finish(); self.assertEqual(st, "failed"); self.assertIn("رفض الرمز", msg); self.assertIsNone(d.saved)
+        d = SDeps(); srun(d, [acct(1)], cfg=CFG); (st, msg, _), = d.finish(); self.assertEqual(st, "failed"); self.assertIn("غير مفعّل", msg)
+        d = SDeps(); srun(d, []); (st, msg, _), = d.finish(); self.assertEqual(st, "failed"); self.assertIn("حساب إعلاني", msg)
+
+    def test_05_save_failure_is_failed_without_partial(self):
+        d = SDeps(); d.save_snap = lambda *a: (_ for _ in ()).throw(wl.Stop("فشل حفظ")); srun(d, [acct(1)]); (st, msg, _), = d.finish(); self.assertEqual(st, "failed"); self.assertIn("فشل حفظ", msg)
+
+    def test_06_unknown_platform_and_bad_ids_never_touch_provider(self):
+        d = Deps(claim="%s|%s|%s|web-demo|IQD|linkedin" % (RID, TID, CODE)); called = []; wl.process_one(d, SCFG, lambda m: None, lambda *a: called.append(1)); self.assertEqual(called, []); (st, msg, _), = d.finish(); self.assertEqual(st, "failed"); self.assertIn("لسا غير مفعّل", msg)
+        d = SDeps(); d.claim = "%s|%s|%s|BAD SLUG|IQD|snapchat" % (RID, TID, CODE); r, out = srun(d, [acct(1)]); self.assertEqual(d.finish()[0][0], "failed"); self.assertIsNone(d.saved)
+
+    def test_07_snap_exchange_and_listing_with_fake_http(self):
+        calls = []
+        def form(url, data): calls.append((url, dict(data))); return 200, {"access_token": "A" * 20, "refresh_token": "R" * 20, "expires_in": 1800}
+        tok = wl.snap_exchange(SCFG, CODE, form); self.assertEqual(calls[0][0], wl.SNAP_TOKEN_URL); self.assertEqual(calls[0][1]["redirect_uri"], SCFG["SNAP_REDIRECT"]); self.assertEqual((tok["a"], tok["c"]), ("A" * 20, SCFG["SNAP_CLIENT_ID"]))
+        with self.assertRaises(wl.Stop): wl.snap_exchange(SCFG, CODE, lambda u, d: (400, {"error": "invalid_grant"}))
+        def get(url, tk):
+            if url.endswith("/me"): return 200, {"me": {"id": "u-1"}}
+            if "with_ad_accounts" in url: return 200, {"organizations": [{"organization": {"id": "o1", "name": "Org", "ad_accounts": [{"id": "%08x-0000-0000-0000-000000000000" % 5, "name": "N", "currency": "iqd", "status": "ACTIVE"}, {"id": "bad id!"}]}}]}
+            return 404, {}
+        uid, a = wl.snap_accounts("tok", get); self.assertEqual((uid, [x["cur"] for x in a]), ("u-1", ["IQD"]))
+
+MCFG = {**SCFG, "META_APP_ID": "1234567890123", "META_APP_SECRET": "metasecretvalue_55667788", "META_REDIRECT": "https://app.example.test/facebook/callback"}
+MTOK = "EAAB_long_lived_token_abcdefghijklmnopqrstuvwxyz0123456789"
+
+
+class MDeps(SDeps):
+    def __init__(self, taken_meta="", **k):
+        super().__init__(**k); self.claim = self.claim.replace("|snapchat", "|meta"); self.taken_meta = taken_meta; self.saved_meta = None
+    def psql(self, sql, v=None):
+        if sql.startswith("SELECT external_id FROM core.ad_accounts WHERE platform = 'meta'"): self.log.append((sql, dict(v or {}))); return self.taken_meta
+        return super().psql(sql, v)
+    def save_meta(self, slug, tid, tok, uid, chosen, pages): self.saved_meta = (slug, tid, tok, uid, [dict(a) for a in chosen], [dict(p) for p in pages])
+
+
+def ma(i, cur="IQD", status="1", name=None): return {"id": "act_%d" % (1000000 + i), "name": name or "FB %d" % i, "cur": cur, "status": status}
+
+
+def mrun(deps, accts, pages=None, exp=None, ex_err=None, cfg=MCFG):
+    def ex(c, code):
+        if ex_err: raise wl.Stop(ex_err)
+        assert code == CODE; return MTOK, "1122334455", (exp if exp is not None else 2000000000), list(wl.META_NEED)
+    out = []; r = wl.process_one(deps, cfg, out.append, meta_ex=ex, meta_list=lambda tok: (accts, pages if pages is not None else [{"id": "55501", "name": "Page", "ig": "17841400000000000"}])); return r, out
+
+
+class TM(unittest.TestCase):
+    def test_01_success_links_accounts_and_pages_no_secret_leak(self):
+        d = MDeps(); r, out = mrun(d, [ma(1), ma(2)]); (st, msg, res), = d.finish(); self.assertEqual(st, "done"); self.assertEqual((len(res["linked"]), res["pages"]), (2, 1)); self.assertIn("يصلح لحد", msg)
+        self.assertEqual((d.saved_meta[0], d.saved_meta[1], d.saved_meta[2], d.saved_meta[3]), ("web-demo", TID, MTOK, "1122334455")); self.assertEqual(d.saved_meta[5][0]["ig"], "17841400000000000")
+        blob = json.dumps(d.log, ensure_ascii=False) + " ".join(out)
+        for secret in (MTOK, MCFG["META_APP_SECRET"], CODE): self.assertNotIn(secret, blob, secret)
+
+    def test_02_only_active_supported_not_taken_matching_currency(self):
+        d = MDeps(taken_meta="act_%d" % 1000001); r, out = mrun(d, [ma(1), ma(2, "USD"), ma(3, "EUR"), ma(4, status="9"), ma(5)]); (st, msg, res), = d.finish()
+        self.assertEqual(st, "done"); self.assertEqual([a["id"] for a in d.saved_meta[4]], ["act_1000005"]); self.assertEqual((res["skipped_taken"], res["skipped_currency"], res["skipped_inactive"], res["skipped_unsupported"]), (1, 1, 1, 1))
+        d = MDeps(); mrun(d, [ma(4, status="9")]); (st, msg, _), = d.finish(); self.assertEqual(st, "failed"); self.assertIn("غير نشط", msg); self.assertIsNone(d.saved_meta)
+
+    def test_03_trial_adopts_currency(self):
+        d = MDeps(trial=True, cur="USD"); mrun(d, [ma(1), ma(2), ma(3, "USD")]); self.assertEqual(d.cur_updates, ["IQD"]); self.assertEqual(len(d.saved_meta[4]), 2)
+
+    def test_04_failures_are_clean(self):
+        d = MDeps(); mrun(d, [ma(1)], ex_err="ناقصة صلاحيات بالموافقة: ads_management"); (st, msg, _), = d.finish(); self.assertEqual(st, "failed"); self.assertIn("ads_management", msg); self.assertIsNone(d.saved_meta)
+        d = MDeps(); mrun(d, [ma(1)], cfg=SCFG); (st, msg, _), = d.finish(); self.assertEqual(st, "failed"); self.assertIn("غير مفعّل", msg)
+        d = MDeps(); mrun(d, []); (st, msg, _), = d.finish(); self.assertEqual(st, "failed"); self.assertIn("حساب إعلاني", msg)
+        d = MDeps(); d.save_meta = lambda *a: (_ for _ in ()).throw(wl.Stop("فشل حفظ")); mrun(d, [ma(1)]); (st, msg, _), = d.finish(); self.assertEqual(st, "failed"); self.assertIn("فشل حفظ", msg)
+
+    def test_05_exchange_chain_with_fake_graph(self):
+        calls = []
+        def g(path, params):
+            calls.append((path, dict(params)))
+            if path == "/oauth/access_token" and "code" in params: return 200, {"access_token": "SHORTtoken1234567890"}
+            if path == "/oauth/access_token": return 200, {"access_token": MTOK, "expires_in": 5183944}
+            if path == "/debug_token": return 200, {"data": {"is_valid": True, "expires_at": 2000000000, "scopes": list(wl.META_NEED) + ["email"], "user_id": "1122334455"}}
+        tok, uid, exp, sc = wl.meta_exchange(MCFG, CODE, g, now=lambda: 1.7e9); self.assertEqual((tok, uid, exp), (MTOK, "1122334455", 2000000000))
+        self.assertEqual(calls[0][1]["redirect_uri"], MCFG["META_REDIRECT"]); self.assertEqual(calls[1][1]["grant_type"], "fb_exchange_token"); self.assertEqual(calls[2][1]["access_token"], "1234567890123|" + MCFG["META_APP_SECRET"])
+        def short(path, params): return g(path, params) if path != "/debug_token" else (200, {"data": {"is_valid": True, "expires_at": 1.7e9 + 3600, "scopes": list(wl.META_NEED), "user_id": "1122334455"}})
+        with self.assertRaises(wl.Stop) as c: wl.meta_exchange(MCFG, CODE, short, now=lambda: 1.7e9)
+        self.assertIn("قصير", str(c.exception))
+        def noscope(path, params): return g(path, params) if path != "/debug_token" else (200, {"data": {"is_valid": True, "expires_at": 0, "scopes": ["ads_read"], "user_id": "1122334455"}})
+        with self.assertRaises(wl.Stop) as c: wl.meta_exchange(MCFG, CODE, noscope)
+        self.assertIn("ads_management", str(c.exception)); self.assertIn("pages_read_engagement", str(c.exception))
+        with self.assertRaises(wl.Stop): wl.meta_exchange(MCFG, CODE, lambda p, q: (400, {"error": {"message": "bad code"}}))
+        self.assertEqual(wl.meta_exchange(MCFG, CODE, lambda p, q: g(p, q) if p != "/debug_token" else (200, {"data": {"is_valid": True, "expires_at": 0, "scopes": list(wl.META_NEED), "user_id": "1122334455"}}))[2], 0)   # توكن بلا انتهاء مقبول
+
+    def test_06_assets_listing_merges_businesses_dedupes_and_pages(self):
+        def g(path, q):
+            assert q["access_token"] == "tok"
+            if path == "/me/adaccounts":
+                if "after" in q: return 200, {"data": [{"id": "act_1000002", "name": "B", "currency": "USD", "account_status": 1}]}
+                return 200, {"data": [{"id": "act_1000001", "name": "A", "currency": "iqd", "account_status": 1}, {"id": "bad"}], "paging": {"cursors": {"after": "c2"}, "next": "x"}}
+            if path == "/me/businesses": return 200, {"data": [{"id": "900001"}]}
+            if path == "/900001/owned_ad_accounts": return 200, {"data": [{"id": "act_1000001", "name": "A", "currency": "IQD", "account_status": 1}, {"id": "act_1000003", "name": "C", "currency": "IQD", "account_status": 9}]}
+            if path == "/900001/client_ad_accounts": return 500, {}
+            if path == "/me/accounts": return 200, {"data": [{"id": "55501", "name": "P1", "instagram_business_account": {"id": "1784"}}, {"id": "x"}]}
+            return 404, {}
+        a, p = wl.meta_assets("tok", g); self.assertEqual(sorted(x["id"] for x in a), ["act_1000001", "act_1000002", "act_1000003"]); self.assertEqual([x["cur"] for x in a if x["id"] == "act_1000001"], ["IQD"])
+        self.assertEqual(p, [{"id": "55501", "name": "P1", "ig": "1784"}])
+
