@@ -502,7 +502,7 @@ def cmd_install_fb_agency(a, out=print, hidden=getpass.getpass, ask=input, graph
     st, me = graph("/me", {"fields": "id,name", "access_token": tok}); nm = str((me or {}).get("name") or "").strip()
     label = " ".join((getattr(a, "label", None) or ask("اسم حسابك بفيسبوك كما يظهر للعملاء [%s]: " % nm) or nm).split())[:60]
     profile = (getattr(a, "profile", None) or ask("رابط حسابك بفيسبوك (يظهر للعملاء، مثل https://facebook.com/اسمك أو الرقم): ")).strip()
-    if not label or not re.fullmatch(r"(https://(www\.|m\.)?facebook\.com/[^\s=]{1,150}|[0-9]{5,25})", profile): raise Fail("FAIL: الاسم فاضي أو الرابط غير صالح (https://facebook.com/... أو رقم).")
+    if not label or not re.fullmatch(r"(https://(www\.|m\.)?facebook\.com/[^\s\"'<>`\\]{1,150}|[0-9]{5,25})", profile): raise Fail("FAIL: الاسم فاضي أو الرابط غير صالح (https://facebook.com/... أو رقم).")
     cur.update({"FB_AGENCY_TOKEN": tok, "FB_AGENCY_UID": uid, "FB_AGENCY_EXPIRES": str(exp)})
     write_secret_file(LINKER_ENV(), "".join("%s=%s\n" % kv for kv in cur.items()))
     env = read_env(); env.update({"FB_SHARE": "1", "FB_AGENCY_LABEL": label, "FB_AGENCY_PROFILE": profile}); write_env(env)
