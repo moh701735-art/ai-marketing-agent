@@ -532,7 +532,7 @@ def meta_account_page(csrf, who, acct, enabled, recent, note="", v=None, chat=No
                 "<div class=\"fld only f-wa\"><label>رقم واتساب (للرسائل)</label><input name=\"whatsapp\" inputmode=\"tel\" dir=\"ltr\" value=\"%s\" placeholder=\"0770XXXXXXX\"></div>%s"
                 "<div class=\"fld only f-url\"><label>رابط الموقع (للزيارات)</label><input name=\"url\" inputmode=\"url\" dir=\"ltr\" value=\"%s\" placeholder=\"https://...\"></div>"
                 "<div class=\"fld only f-nw\"><div class=\"two\"><div><label>العمر من</label>%s</div><div><label>إلى</label>%s</div></div><label>الجنس</label>%s</div>"
-                "<p class=\"cap\">الميزانية إجمالية للحملة كلها (مو يومية). حد الموقع 300$ للرفعة. الدولة: العراق. العمر والجنس يطبّقون على الزيارات والوعي والتفاعل (مو رسائل واتساب). ⚠️ فيسبوك ما عنده إيقاف تلقائي للصرف: بعد التأكيد تنفعّل الحملة مباشرة وتصرف، فراقبها من Ads Manager. راح تشوف بطاقة مراجعة قبل أي صرف.</p>"
+                "<p class=\"cap\">الميزانية إجمالية للحملة كلها (مو يومية). حد الموقع 300$ للرفعة. الدولة: العراق. العمر والجنس يطبّقون على الزيارات والوعي والتفاعل (مو رسائل واتساب). 🛡️ بعد التأكيد تنفعّل الحملة مباشرة وتصرف، وحارس الصرف يراقبها كل 5 دقايق: تنبيه عند سعر رسالة 0.30$ ثم 0.40$، وإيقاف تلقائي عند 0.50$ أو صرف 0.50$ بدون نتائج، ويوصلك إشعار هنا (وتقدر تتابعها من Ads Manager). راح تشوف بطاقة مراجعة قبل أي صرف.</p>"
                 "<button>مراجعة الحملة</button></form></div>" % (msg("e", note), radios, esc(csrf), esc(acct.get("external_id")), seg, psel, g("post"), g("budget"), curseg, g("days", "1"), g("name"), g("whatsapp"), prov, g("url"), ages("age_min"), ages("age_max"), gseg))
     body = head + form + "<div class=\"c\"><h2>آخر رفعات الموقع على هذا الحساب</h2>%s</div>" % _recent_rows(recent)
     out = page("حساب فيسبوك", body + assistant_widget(csrf, chat) + "<script src=\"/static/chat.js\" defer></script>")
@@ -609,7 +609,7 @@ def snap_account_page(csrf, who, acct, enabled, recent, note="", v=None, chat=No
 def preview_page(csrf, acct, plan, action_id, token):
     rows = "".join("<dt>%s</dt><dd>%s</dd>" % (esc(k), esc(v)) for k, v in plan["card"]); meta = plan.get("kind") == "meta_launch"; snap = plan.get("kind") == "snap_launch"
     warn = ("ℹ️ بعد «تأكيد وارفع» تنرفع الحملة والمجموعة والإعلان «متوقفة» (PAUSED). ما في صرف لين تفعّلها بنفسك من Snap Ads Manager بعد ما تراجعها." if snap else
-            "⚠️ بعد «تأكيد وارفع» تنرفع الحملة وتنفعّل وتصرف من رصيد الحساب. %s" % ("فيسبوك ما عنده إيقاف تلقائي للصرف: راقب الحملة من Ads Manager وطفّيها بنفسك إذا لزم." if meta else "تيك توك يوزّع الصرف على المدة وما يضمن صرف الميزانية كلها."))
+            "⚠️ بعد «تأكيد وارفع» تنرفع الحملة وتنفعّل وتصرف من رصيد الحساب. %s" % ("حارس الصرف يراقب الحملة كل 5 دقايق ويوقفها تلقائياً عند الحد (0.50$) ويبلّغك هنا، وتقدر تطفّيها بنفسك بأي وقت من Ads Manager." if meta else "تيك توك يوزّع الصرف على المدة وما يضمن صرف الميزانية كلها."))
     body = ("<div class=\"c card\"><h1>راجع الحملة قبل الرفع</h1><dl>%s</dl><div class=\"warn\">%s</div>"
             "<div class=\"btns\"><form method=\"post\" action=\"/launch/confirm\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><input type=\"hidden\" name=\"action_id\" value=\"%s\"><input type=\"hidden\" name=\"token\" value=\"%s\"><button>تأكيد وارفع</button></form>"
             "<a href=\"/account/%s/%s\">إلغاء وتعديل</a></div><p class=\"m\">المراجعة صالحة 15 دقيقة.</p></div>" % (rows, esc(warn), esc(csrf), esc(action_id), esc(token), "snapchat" if snap else "meta" if meta else "tiktok", esc(acct.get("external_id"))))
@@ -667,7 +667,7 @@ def assistant_widget(csrf, chat):
 # ---------- شرح الموقع + آراء العملاء الحقيقية (هجرة 89): الآراء من مستخدمين مسجّلين وبعد موافقة المالك فقط؛ بدون آراء = ما يظهر شي مصطنع ----------
 ABOUT = (("🔗", "اربط حساباتك الإعلانية", "تيك توك وفيسبوك/إنستغرام وسناب شات بتسجيل الدخول الرسمي للمنصة. ما نشوف كلمة سرك."),
          ("🤖", "موظف ذكي يفهمك", "اكتب له بالعراقي «ارفع حملة…» ويجهّز لك بطاقة مراجعة، وانت تأكد قبل ما يصرف أي شي."),
-         ("🛡️", "حماية للميزانية", "تنبيه عند ارتفاع سعر الرسالة وإيقاف تلقائي لحملات تيك توك عند حد الحماية."),
+         ("🛡️", "حماية للميزانية", "تنبيه عند ارتفاع سعر الرسالة وإيقاف تلقائي لحملات تيك توك وفيسبوك عند حد الحماية (0.50$)، وإشعار فوري بالموقع."),
          ("📊", "متابعة بمكان واحد", "حساباتك وحملاتك ونتائجها وتنبيهات الحارس داخل الموقع."),
          ("🎁", "تجربة مجانية 3 أيام", "ربط ومشاهدة وموظف ذكي، وبعدها اشتراك عبر واتساب الدعم."))
 

@@ -134,7 +134,7 @@ class TG(unittest.TestCase):
 
     def test_05_meta_records_only_and_says_no_auto_stop(self):
         d, (st, msg, res) = self.go(meta=True); rec = [v for s, v in d.sql if "record_campaign" in s]; self.assertEqual(len(rec), 1); self.assertEqual((rec[0]["platform"], rec[0]["acct"], rec[0]["obj"], rec[0]["name"]), ("meta", FB["id"], "whatsapp", "ترويج"))
-        self.assertFalse([1 for s, v in d.sql if "start_watch" in s]); self.assertEqual(res["guard"], "recorded"); self.assertIn("بدون إيقاف تلقائي", msg)
+        self.assertFalse([1 for s, v in d.sql if "start_watch" in s]); self.assertEqual(res["guard"], "recorded"); self.assertIn("حارس الصرف يراقبها", msg)
 
     def test_06_failed_launch_registers_nothing(self):
         d, (st, msg, res) = self.go(resp={"ok": False, "error": {"message": "nope"}}); self.assertEqual(st, "failed"); self.assertEqual(self.calls(d), [])
@@ -849,6 +849,97 @@ class TBF(unittest.TestCase):
         t = [1000.0]; now = lambda: t[0]
         self.assertTrue(wa.process_backfill(D(), lambda m: None, now=now)); self.assertFalse(wa.process_backfill(D(), lambda m: None, now=now)); self.assertEqual(len(calls), 1)
         t[0] += 601; self.assertTrue(wa.process_backfill(D(), lambda m: None, now=now)); self.assertEqual(len(calls), 2)
+
+
+class TGD(unittest.TestCase):
+    """v38: حارس فيسبوك: قرارات صافية + دورة العامل (قراءة insights، إيقاف PAUSED فقط، رسائل صادقة)."""
+    TID = "c0000000-0000-0000-0000-000000000001"; ACCT = "act_1419858500253406"; CID = "120249173007810534"
+
+    def test_decide_table_messages(self):
+        D = wa.guard_decide
+        for obj, sp, rs, lvl, act, newlvl in (("whatsapp", 0.10, 0, 0, None, 0), ("whatsapp", 0.49, 0, 0, None, 0), ("whatsapp", 0.50, 0, 0, "stop", 0), ("whatsapp", 3, 0, 1, "stop", 1),
+                                              ("whatsapp", 0.6, 3, 0, None, 0), ("whatsapp", 0.9, 3, 0, "alert", 1), ("whatsapp", 1.2, 3, 0, "alert", 2), ("whatsapp", 1.2, 3, 1, "alert", 2), ("whatsapp", 1.2, 3, 2, None, 2),
+                                              ("whatsapp", 0.9, 3, 1, None, 1), ("whatsapp", 1.5, 3, 0, "stop", 0), ("whatsapp", 2.0, 3, 2, "stop", 2), ("whatsapp", 0.3, 1, 0, "alert", 1), ("whatsapp", None, 0, 0, None, 0)):
+            r = D(obj, sp, rs, lvl); self.assertEqual((r["act"], r["level"]), (act, newlvl), (obj, sp, rs, lvl, r))
+        for obj, sp, rs, act in (("traffic", 0.5, 0, "stop"), ("traffic", 5, 2, None), ("traffic", 0.4, 0, None), ("engagement", 0.5, 0, "stop"), ("engagement", 9, 1, None), ("awareness", 50, 0, None), ("awareness", 50, None, None)):
+            self.assertEqual(D(obj, sp, rs, 0)["act"], act, (obj, sp, rs))
+        self.assertIn("بدون أي رسالة", D("whatsapp", 0.6, 0, 0)["why"]); self.assertIn("سعر الرسالة وصل 0.5$", D("whatsapp", 1.5, 3, 0)["why"])
+
+    def test_results_per_objective_and_usd(self):
+        row = {"actions": [{"action_type": wa.GUARD_MSG_ACTION, "value": "4"}, {"action_type": "post_engagement", "value": "11"}, {"action_type": "link_click", "value": "7"}], "inline_link_clicks": "9"}
+        self.assertEqual((wa.guard_results("whatsapp", row), wa.guard_results("traffic", row), wa.guard_results("engagement", row), wa.guard_results("awareness", row)), (4.0, 9.0, 11.0, None))
+        self.assertEqual(wa.guard_results("whatsapp", {"actions": None}), 0.0); self.assertEqual(wa.guard_results("traffic", {"actions": [{"action_type": "link_click", "value": "3"}]}), 3.0)
+        self.assertEqual((wa.guard_usd("12.5", "USD"), wa.guard_usd("1555", "IQD"), wa.guard_usd("x", "USD"), wa.guard_usd(None, "IQD")), (12.5, 1.0, None, None))
+
+    def mk(self, ins, rows=None, set_err=None, post_status="PAUSED", ctx="ctx-1|", cur="USD", obj="whatsapp", read_err=None):
+        sqls, jobs = [], []
+        lst = rows if rows is not None else [json.dumps({"tenant_id": self.TID, "acct": self.ACCT, "cid": self.CID, "name": "عبايه <b>1</b>", "obj": obj, "cur": cur, "level": 0, "stop_fails": 0, "read_fails": 0, "read_notified": False})]
+        class D:
+            def psql(s, sql, v=None):
+                sqls.append((sql, dict(v or {})))
+                if sql == wa.GUARD_LIST_SQL: return "\n".join(lst)
+                if sql.startswith("SELECT (SELECT ctx"): return ctx
+                return ""
+            def broker(s, job):
+                jobs.append(job)
+                if job["op"] == "meta.read_insights":
+                    if read_err: raise read_err
+                    return {"ok": True, "data": {"data": ins}}
+                if job["op"] == "meta.set_status":
+                    if set_err: return {"ok": False, "error": {"message": set_err}}
+                    return {"ok": True, "data": {"success": True}}
+                if job["op"] == "meta.get_object": return {"ok": True, "data": {"id": job["params"]["oid"], "effective_status": post_status}}
+                raise AssertionError(job["op"])
+        wa.process_guard.last = 0.0; out = []; busy = wa.process_guard(D(), out.append); return busy, sqls, jobs, out
+
+    def row(self, spend, msgs=0): return {"campaign_id": self.CID, "spend": str(spend), "actions": [{"action_type": wa.GUARD_MSG_ACTION, "value": str(msgs)}] if msgs else []}
+
+    def test_stop_zero_results_pauses_only_and_tells_user(self):
+        busy, sq, jobs, out = self.mk([self.row(0.62)]); self.assertTrue(busy)
+        self.assertEqual([j["op"] for j in jobs], ["meta.read_insights", "meta.set_status", "meta.get_object"]); st = [j for j in jobs if j["op"] == "meta.set_status"][0]
+        self.assertEqual((st["platform"], st["acct"], st["params"]), ("meta", self.ACCT, {"oid": self.CID, "status": "PAUSED"})); self.assertEqual([j["params"] for j in jobs if j["op"] == "meta.read_insights"][0]["level"], "campaign")
+        (msg,) = [v for q, v in sq if q == wa.GUARD_MSG_SQL]; self.assertEqual(msg["t"], self.TID); self.assertIn("توقفت حملتك", msg["body"]); self.assertIn("عبايه &lt;b&gt;1&lt;/b&gt;".replace("&lt;b&gt;", "<b>").replace("&lt;/b&gt;", "</b>"), msg["body"]); self.assertIn("بدون أي رسالة", msg["body"]); self.assertIn("0.62$", msg["body"]); self.assertEqual(json.loads(msg["payload"])["kind"], "stop")
+        (u,) = [v for q, v in sq if q == wa.GUARD_UPD_SQL]; self.assertEqual((u["stopped"], u["sf"], u["c"]), ("true", "0", self.CID)); self.assertIn("بدون أي رسالة", u["why"])
+        self.assertFalse([j for j in jobs if "ACTIVE" in json.dumps(j["params"])])                                                                 # ما نشغّل أبداً
+
+    def test_alert_levels_once_each_and_no_stop(self):
+        busy, sq, jobs, out = self.mk([self.row(0.9, 3)]); (u,) = [v for q, v in sq if q == wa.GUARD_UPD_SQL]; self.assertEqual((u["lvl"], u["stopped"]), ("1", "false")); (m,) = [v for q, v in sq if q == wa.GUARD_MSG_SQL]; self.assertIn("حملتك", m["body"]); self.assertEqual(json.loads(m["payload"])["kind"], "alert")
+        self.assertFalse([j for j in jobs if j["op"] == "meta.set_status"])
+        rows = [json.dumps({"tenant_id": self.TID, "acct": self.ACCT, "cid": self.CID, "name": "x", "obj": "whatsapp", "cur": "USD", "level": 1, "stop_fails": 0, "read_fails": 0, "read_notified": False})]
+        busy, sq, jobs, out = self.mk([self.row(0.9, 3)], rows=rows); self.assertFalse([1 for q, v in sq if q == wa.GUARD_MSG_SQL])            # نفس المستوى: ما نكرر
+        busy, sq, jobs, out = self.mk([self.row(1.2, 3)], rows=rows); self.assertEqual([v["lvl"] for q, v in sq if q == wa.GUARD_UPD_SQL], ["2"])
+
+    def test_iqd_conversion_and_other_objectives(self):
+        busy, sq, jobs, out = self.mk([self.row(1000, 0)], cur="IQD"); self.assertTrue([j for j in jobs if j["op"] == "meta.set_status"])               # 1000 دينار ≈ 0.64$ بدون رسائل ← إيقاف
+        busy2, sq2, jobs2, out2 = self.mk([self.row(700, 0)], cur="IQD"); self.assertFalse([j for j in jobs2 if j["op"] == "meta.set_status"])           # 700 دينار ≈ 0.45$ ← لا إيقاف
+        busy3, sq3, jobs3, _ = self.mk([self.row(5, 0)], obj="awareness"); self.assertFalse([j for j in jobs3 if j["op"] == "meta.set_status"])           # وعي: ما في إيقاف
+        busy4, sq4, jobs4, _ = self.mk([{"campaign_id": self.CID, "spend": "0.8", "actions": [], "inline_link_clicks": "0"}], obj="traffic"); self.assertTrue([j for j in jobs4 if j["op"] == "meta.set_status"])
+
+    def test_pause_failure_is_loud_and_retried_not_silent(self):
+        busy, sq, jobs, out = self.mk([self.row(0.7)], set_err="(#200) Permission denied"); (m,) = [v for q, v in sq if q == wa.GUARD_MSG_SQL]; self.assertIn("ما كدرت أطفيها", m["body"]); self.assertIn("Permission denied", m["body"]); self.assertIn("Ads Manager", m["body"])
+        (u,) = [v for q, v in sq if q == wa.GUARD_UPD_SQL]; self.assertEqual((u["stopped"], u["sf"]), ("false", "1"))                          # يبقى مراقب ويعيد المحاولة
+        rows = [json.dumps({"tenant_id": self.TID, "acct": self.ACCT, "cid": self.CID, "name": "x", "obj": "whatsapp", "cur": "USD", "level": 0, "stop_fails": 1, "read_fails": 0, "read_notified": False})]
+        busy, sq, jobs, out = self.mk([self.row(0.7)], rows=rows, set_err="boom"); self.assertFalse([1 for q, v in sq if q == wa.GUARD_MSG_SQL])      # الرسالة مرة أول فشل (وبعد 5)
+        busy, sq, jobs, out = self.mk([self.row(0.7)], post_status="ACTIVE"); (m,) = [v for q, v in sq if q == wa.GUARD_MSG_SQL]; self.assertIn("ما كدرت أطفيها", m["body"]); self.assertIn("الحالة بعد الإيقاف", m["body"])     # رد نجح لكن الحالة لسا ACTIVE
+
+    def test_read_failures_notify_once_after_three_and_not_ready_is_silent_noop(self):
+        rows = lambda rf, rn=False: [json.dumps({"tenant_id": self.TID, "acct": self.ACCT, "cid": self.CID, "name": "x", "obj": "whatsapp", "cur": "USD", "level": 0, "stop_fails": 0, "read_fails": rf, "read_notified": rn})]
+        busy, sq, jobs, out = self.mk([], rows=rows(0), read_err=RuntimeError("token expired")); self.assertFalse([1 for q, v in sq if q == wa.GUARD_MSG_SQL]); self.assertEqual([v["rf"] for q, v in sq if q == wa.GUARD_UPD_SQL], ["1"])
+        busy, sq, jobs, out = self.mk([], rows=rows(2), read_err=RuntimeError("token expired")); (m,) = [v for q, v in sq if q == wa.GUARD_MSG_SQL]; self.assertIn("ما كدرت أقرأ", m["body"]); self.assertIn("token expired", m["body"]); self.assertEqual([v["rn"] for q, v in sq if q == wa.GUARD_UPD_SQL], ["true"])
+        busy, sq, jobs, out = self.mk([], rows=rows(5, True), read_err=RuntimeError("token expired")); self.assertFalse([1 for q, v in sq if q == wa.GUARD_MSG_SQL])      # مرة وحدة بس
+        busy, sq, jobs, out = self.mk([], rows=rows(0)); self.assertFalse([1 for q, v in sq if q == wa.GUARD_MSG_SQL]); self.assertEqual([v["rf"] for q, v in sq if q == wa.GUARD_UPD_SQL], ["0"])       # حملة جديدة بلا صرف بعد
+        busy, sq, jobs, out = self.mk([self.row(5, 0)], ctx=""); self.assertEqual([j["op"] for j in jobs], []); self.assertFalse([1 for q, v in sq if q == wa.GUARD_MSG_SQL])      # مو جاهز: ما ننده Broker ولا نرسل
+
+    def test_bad_rows_cooldown_and_seed_sql(self):
+        busy, sq, jobs, out = self.mk([self.row(5)], rows=["garbage", json.dumps({"tenant_id": "bad", "acct": self.ACCT, "cid": self.CID}), json.dumps({"tenant_id": self.TID, "acct": "123", "cid": self.CID})]); self.assertEqual(jobs, [])
+        class D:
+            def psql(s, sql, v=None): return ""
+        wa.process_guard.last = 0.0; self.assertFalse(wa.process_guard(D(), lambda m: None, now=lambda: 1000.0)); calls = []
+        class D2(D):
+            def psql(s, sql, v=None): calls.append(sql); return ""
+        self.assertFalse(wa.process_guard(D2(), lambda m: None, now=lambda: 1100.0)); self.assertEqual(calls, [])                                    # ضمن 5 دقايق: ما يشتغل
+        self.assertIn("a.kind = 'meta_launch' AND a.status = 'done'", wa.GUARD_SEED_SQL); self.assertIn("ON CONFLICT DO NOTHING", wa.GUARD_SEED_SQL); self.assertNotIn("DELETE", wa.GUARD_UPD_SQL.upper())
+        self.assertEqual(wa.ALLOWED_OPS["meta.set_status"], "meta"); self.assertEqual(wa.ALLOWED_OPS["meta.read_insights"], "meta")
 
 
 if __name__ == "__main__": unittest.main()

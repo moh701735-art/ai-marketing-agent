@@ -9,7 +9,7 @@ import hashlib, json, os, re, secrets, subprocess, sys, threading, time
 
 ROOT = os.environ.get("WEB_ACTIONS_ROOT", "/opt/central")
 sys.path.insert(0, os.path.join(ROOT, "web_portal"))
-ALLOWED_OPS = {"tiktok.read_bc_balance": "tiktok", "meta.read_account": "meta", "tiktok.read_advertiser": "tiktok", "tiktok.launch_spark": "tiktok", "tiktok.pause_by_name": "tiktok", "meta.launch_whatsapp": "meta", "llm.assist": "llm", "tiktok.read_campaigns": "tiktok", "tiktok.read_report": "tiktok", "tiktok.read_instant_pages": "tiktok", "tiktok.recommend_interests": "tiktok", "snapchat.launch_draft": "snapchat", "snapchat.t_regions": "snapchat", "snapchat.t_interests": "snapchat", "snapchat.media_list": "snapchat"}   # العملية → المنصة (قائمة بيضاء بالكود فقط)
+ALLOWED_OPS = {"tiktok.read_bc_balance": "tiktok", "meta.read_account": "meta", "tiktok.read_advertiser": "tiktok", "tiktok.launch_spark": "tiktok", "tiktok.pause_by_name": "tiktok", "meta.launch_whatsapp": "meta", "llm.assist": "llm", "tiktok.read_campaigns": "tiktok", "tiktok.read_report": "tiktok", "tiktok.read_instant_pages": "tiktok", "tiktok.recommend_interests": "tiktok", "meta.read_insights": "meta", "meta.read_campaigns": "meta", "meta.get_object": "meta", "meta.set_status": "meta", "snapchat.launch_draft": "snapchat", "snapchat.t_regions": "snapchat", "snapchat.t_interests": "snapchat", "snapchat.media_list": "snapchat"}   # العملية → المنصة (قائمة بيضاء بالكود فقط)
 from service import launch   # noqa: E402  (وحدة نقية بدون شبكة)
 from actions import assistant   # noqa: E402
 
@@ -143,7 +143,7 @@ def _register_guard_one(deps, ctx, j, meta, res, msg, out=print, suffix=""):
     try: deps.psql(RECORD_SQL, {"ctx": ctx, "platform": "meta" if meta else "tiktok", "acct": j["ad_account"], "ext": cid, "name": name, "obj": obj, "usd": str(j["usd"])})
     except Exception as e:
         out("record failed %s" % scrub(e, 120)); return msg + " ⚠️ بس ما انسجلت عندنا بالنظام (%s): ما في مراقبة ولا إيقاف تلقائي، راقبها يدوياً." % scrub(e, 80), {**res, "guard": "not_recorded"}
-    if meta: return msg + " وتسجّلت بالنظام. فيسبوك: تقرير ساعي فقط بدون إيقاف تلقائي، راقبها.", {**res, "guard": "recorded"}
+    if meta: return msg + " وتسجّلت بالنظام: حارس الصرف يراقبها كل 5 دقايق (تنبيه 0.30$ ثم 0.40$ لسعر الرسالة، وإيقاف تلقائي عند 0.50$ أو صرف 0.50$ بلا نتائج) ويبلّغك بالموقع.", {**res, "guard": "recorded"}
     if res.get("activation_error") or str(res.get("status") or "").upper() in ("PAUSED", "DISABLE", "DISABLED"):
         return msg + " وتسجّلت بالنظام، لكن ما انفعّلت فما حطيتها بالحارس.", {**res, "guard": "recorded_not_active"}
     try: deps.psql(WATCH_SQL, {"ctx": ctx, "ext": cid})
@@ -456,6 +456,132 @@ def read_balance(deps, ctx, acct):
     body = _call(deps, ctx, "tiktok.read_advertiser", acct, {})
     info = _find_adv(body) or {}
     return {"balance": _num(info.get("balance")), "currency": scrub(info.get("currency") or "", 5)[:3].upper(), "status": scrub(info.get("status") or "", 30)}
+
+
+# ---- حارس الصرف لحملات الموقع على فيسبوك (v38، هجرة 100): نفس قواعد حارس تيك توك (p201): سعر الرسالة ≥0.30$ تنبيه، ≥0.40$ تنبيه ثاني، ≥0.50$ أو صرف ≥0.50$ بلا نتائج ← إيقاف (PAUSED فقط).
+# الحارس ما يعيد التشغيل أبداً، ما يغيّر ميزانية ولا استهداف. الإيقاف عبر meta.set_status بـstatus=PAUSED فقط (بالكود)، ثم قراءة راجعة. فشل القراءة/الإيقاف = رسالة صريحة (ما في صمت).
+GUARD_ALERTS = (0.30, 0.40); GUARD_STOP = 0.50; GUARD_MSG_ACTION = "onsite_conversion.messaging_conversation_started_7d"
+GUARD_SEED_SQL = ("INSERT INTO web.camp_guard (tenant_id, platform, ad_account, campaign_id, name, objective, currency) "
+                  "SELECT a.tenant_id, 'meta', a.ad_account, a.result->>'campaign_id', left(coalesce(a.params->>'name', ''), 80), coalesce(a.params->>'objective_key', 'whatsapp'), a.currency FROM web.actions a "
+                  "WHERE a.kind = 'meta_launch' AND a.status = 'done' AND a.result->>'campaign_id' ~ '^[0-9]{5,25}$' AND a.created_at > now() - interval '30 days' ON CONFLICT DO NOTHING;")
+GUARD_LIST_SQL = ("SELECT jsonb_build_object('tenant_id', tenant_id, 'acct', ad_account, 'cid', campaign_id, 'name', name, 'obj', objective, 'cur', currency, 'level', last_level, 'stop_fails', stop_fails, 'read_fails', read_fails, 'read_notified', read_notified)::text "
+                  "FROM web.camp_guard WHERE platform = 'meta' AND NOT stopped AND created_at > now() - interval '30 days' ORDER BY tenant_id, ad_account, campaign_id LIMIT 300;")
+GUARD_UPD_SQL = ("UPDATE web.camp_guard SET last_level = :'lvl'::int, stopped = :'stopped'::boolean, stop_reason = nullif(:'why', ''), stop_fails = :'sf'::int, read_fails = :'rf'::int, read_notified = :'rn'::boolean, "
+                 "last_spend_usd = nullif(:'sp', '')::numeric, last_results = nullif(:'rs', '')::numeric, checked_at = now(), updated_at = now() WHERE tenant_id = :'t'::uuid AND platform = 'meta' AND campaign_id = :'c';")
+GUARD_MSG_SQL = ("INSERT INTO web.chat_messages (user_id, tenant_id, role, body, payload) SELECT u.user_id, u.tenant_id, 'assistant', :'body', :'payload'::jsonb FROM web.users u WHERE u.tenant_id = :'t'::uuid AND u.status = 'active' AND web.chat_enabled(u.user_id);")
+GUARD_OBJ_LABEL = {"whatsapp": "رسائل", "traffic": "نقرات", "engagement": "تفاعلات", "awareness": "—"}
+
+
+def guard_usd(spend, cur):
+    try: x = float(spend)
+    except Exception: return None
+    return round(x / 1555.0, 2) if cur == "IQD" else round(x, 2)
+
+
+def guard_results(obj, row):
+    """نتائج الحملة حسب الهدف من صف insights: رسائل (واتساب)، نقرات رابط (زيارات)، تفاعل (post_engagement). الوعي = None (ما في مقياس نتائج)."""
+    acts = {str(a.get("action_type")): a.get("value") for a in (row.get("actions") or []) if isinstance(a, dict)}
+    num = lambda v: (float(v) if v not in (None, "") else 0.0)
+    try:
+        if obj == "whatsapp": return num(acts.get(GUARD_MSG_ACTION))
+        if obj == "traffic": return num(row.get("inline_link_clicks") if row.get("inline_link_clicks") not in (None, "") else acts.get("link_click"))
+        if obj == "engagement": return num(acts.get("post_engagement"))
+    except Exception: return None
+    return None
+
+
+def guard_decide(obj, spend_usd, results, level):
+    """قرار الحارس (دالة صافية): يرجع {'act': None|'alert'|'stop', 'level', 'why', 'cost'}.
+    رسائل: سعر الرسالة ≥0.50$ إيقاف، ≥0.40$ مستوى 2 تنبيه، ≥0.30$ مستوى 1 تنبيه؛ صرف ≥0.50$ بلا نتائج إيقاف. زيارات/تفاعل: فقط الصرف ≥0.50$ بلا نتائج. وعي: ما في إيقاف (ما في مقياس نتائج)."""
+    if spend_usd is None: return {"act": None, "level": level, "why": "", "cost": None}
+    cost = round(spend_usd / results, 2) if results else None
+    if results is not None and results == 0 and spend_usd >= GUARD_STOP and obj != "awareness":
+        return {"act": "stop", "level": level, "cost": None, "why": "صرفت %s$ بدون أي %s (الحد %s$)" % (_usd(spend_usd), {"whatsapp": "رسالة", "traffic": "نقرة", "engagement": "تفاعل"}.get(obj, "نتيجة"), _usd(GUARD_STOP))}
+    if obj == "whatsapp" and cost is not None:
+        if cost >= GUARD_STOP: return {"act": "stop", "level": level, "cost": cost, "why": "سعر الرسالة وصل %s$ (الحد %s$)" % (_usd(cost), _usd(GUARD_STOP))}
+        lvl = 2 if cost >= GUARD_ALERTS[1] else 1 if cost >= GUARD_ALERTS[0] else 0
+        if lvl > level: return {"act": "alert", "level": lvl, "cost": cost, "why": "سعر الرسالة وصل %s$ (التنبيه عند %s$، الإيقاف عند %s$)" % (_usd(cost), _usd(GUARD_ALERTS[lvl - 1]), _usd(GUARD_STOP))}
+    return {"act": None, "level": level, "why": "", "cost": cost}
+
+
+def guard_text(kind, c, d, spend_usd, results, extra=""):
+    """رسالة الموظف الذكي: اسم الحملة، السبب، الصرف، النتائج، سعر النتيجة. صادقة: ما تدّعي إيقاف ما صار."""
+    nm = scrub(c.get("name") or "حملة", 60); lab = GUARD_OBJ_LABEL.get(c.get("obj"), "نتائج"); tail = "حساب …%s · حملة …%s" % (str(c.get("acct"))[-6:], str(c.get("cid"))[-6:])
+    nums = "الصرف: %s$ · النتائج: %s (%s) · سعر النتيجة: %s" % (_usd(spend_usd), _usd(results) if results is not None else "؟", lab, ("%s$" % _usd(d.get("cost"))) if d.get("cost") else "—")
+    if kind == "stop": return "⏸ توقفت حملتك «%s» (فيسبوك/إنستغرام) تلقائياً.\nالسبب: %s.\n%s\n%s\nما أشغّلها ثانية تلقائياً؛ إذا تريدها شغّالة فعّلها بنفسك من حسابك." % (nm, d.get("why"), nums, tail)
+    if kind == "alert": return "⚠️ حملتك «%s» (فيسبوك/إنستغرام): %s.\n%s\n%s\nأتابعها، وإذا وصلت %s$ أوقفها تلقائياً." % (nm, d.get("why"), nums, tail, _usd(GUARD_STOP))
+    if kind == "stop_failed": return "⛔ حملتك «%s» (فيسبوك/إنستغرام) وصلت حد الإيقاف (%s) لكن ما كدرت أطفيها%s.\n%s\nافتح Ads Manager وأطفيها بنفسك حالاً.\n%s" % (nm, d.get("why"), (": " + extra) if extra else "", nums, tail)
+    return "ℹ️ ما كدرت أقرأ نتائج حملتك «%s» (فيسبوك/إنستغرام)%s. أنا أراقبها وأحاول من جديد؛ راقبها من Ads Manager بالوقت هذا.\n%s" % (nm, (": " + extra) if extra else "", tail)
+
+
+def _guard_rows(body):
+    d = body.get("data") if isinstance(body, dict) else None
+    return [x for x in (d if isinstance(d, list) else []) if isinstance(x, dict)]
+
+
+def process_guard(deps, out=print, now=time.time, every=300):
+    """دورة حارس فيسبوك (كل 5 دقايق): يزرع حملات الموقع، يقرأ insights لكل حساب، يقرر، يوقف، يبلّغ. يرجع True لو سوّى شي."""
+    if now() - process_guard.last < every: return False
+    process_guard.last = now()
+    try: deps.psql(GUARD_SEED_SQL)
+    except Exception as e: out("guard seed failed: %s" % scrub(e, 120)); return False
+    try: rows = [json.loads(x) for x in deps.psql(GUARD_LIST_SQL).splitlines() if x.strip()]
+    except Exception as e: out("guard list failed: %s" % scrub(e, 120)); return False
+    by = {}
+    for r in rows:
+        if UUID_RE.fullmatch(str(r.get("tenant_id") or "")) and re.fullmatch(r"act_[0-9]{5,25}", str(r.get("acct") or "")) and re.fullmatch(r"[0-9]{5,25}", str(r.get("cid") or "")): by.setdefault((r["tenant_id"], r["acct"]), []).append(r)
+    did = False
+    for (tid, acct), cs in by.items():
+        err = ""; ins = {}
+        try:
+            ctx = read_ctx(deps, tid)
+            body = _call(deps, ctx, "meta.read_insights", acct, {"fields": "campaign_id,campaign_name,spend,actions,inline_link_clicks", "date_preset": "last_30d", "level": "campaign", "limit": 500})
+            ins = {str(x.get("campaign_id")): x for x in _guard_rows(body)}
+        except Exception as e: err = scrub(e, 120)
+        for c in cs:
+            try: did = _guard_one(deps, ctx if not err else "", c, ins.get(c["cid"]), err, out) or did
+            except Exception as e: out("guard error %s: %s" % (c["cid"][-6:], scrub(e, 120)))
+    return did
+
+
+process_guard.last = 0.0
+
+
+def _guard_one(deps, ctx, c, row, err, out):
+    tid, cid = c["tenant_id"], c["cid"]; lvl = int(c.get("level") or 0); sf = int(c.get("stop_fails") or 0); rf = int(c.get("read_fails") or 0); rn = bool(c.get("read_notified"))
+    def save(level, stopped, why="", sp=None, rs=None, sfn=None, rfn=None, rnn=None):
+        deps.psql(GUARD_UPD_SQL, {"lvl": str(level), "stopped": "true" if stopped else "false", "why": why, "sf": str(sf if sfn is None else sfn), "rf": str(rf if rfn is None else rfn), "rn": "true" if (rn if rnn is None else rnn) else "false",
+                                  "sp": "" if sp is None else str(sp), "rs": "" if rs is None else str(rs), "t": tid, "c": cid})
+    def say(kind, d, sp, rs, extra=""):
+        deps.psql(GUARD_MSG_SQL, {"t": tid, "body": guard_text(kind, c, d, sp, rs, extra), "payload": json.dumps({"kind": "stop" if kind in ("stop", "stop_failed") else "alert", "campaigns": [cid]}, ensure_ascii=False)})
+    if row is None:       # ما رجع صف: إما ما في صرف بعد (طبيعي بأول دقايق) أو فشلت القراءة
+        if err:
+            rf += 1
+            if rf >= 3 and not rn: say("unreadable", {}, None, None, err); save(lvl, False, rfn=rf, rnn=True); return True
+            save(lvl, False, rfn=rf); return False
+        save(lvl, False, rfn=0); return False
+    sp = guard_usd(row.get("spend"), c.get("cur")); rs = guard_results(c.get("obj"), row)
+    d = guard_decide(c.get("obj"), sp, rs, lvl)
+    if d["act"] == "stop":
+        ok, why = guard_pause(deps, ctx, c)
+        if ok: say("stop", d, sp, rs); save(lvl, True, d["why"], sp, rs, sfn=0, rfn=0); out("guard stopped %s (%s)" % (cid[-6:], d["why"][:40])); return True
+        sf += 1
+        if sf in (1, 5): say("stop_failed", d, sp, rs, why)
+        save(lvl, False, "", sp, rs, sfn=sf, rfn=0); out("guard pause failed %s: %s" % (cid[-6:], why[:60])); return True
+    if d["act"] == "alert": say("alert", d, sp, rs); save(d["level"], False, "", sp, rs, rfn=0); out("guard alert %s level %d" % (cid[-6:], d["level"])); return True
+    save(lvl, False, "", sp, rs, rfn=0); return False
+
+
+def guard_pause(deps, ctx, c):
+    """يوقف حملة فيسبوك (PAUSED فقط) ثم يقرأ حالتها. يرجع (نجح، سبب الفشل). ما نثق برد الإيقاف وحده: نقرأ effective_status."""
+    cid, acct = c["cid"], c["acct"]
+    try: _call(deps, ctx, "meta.set_status", acct, {"oid": cid, "status": "PAUSED"})
+    except Exception as e: return False, scrub(e, 100)
+    try:
+        st = str(_call(deps, ctx, "meta.get_object", acct, {"oid": cid, "fields": "effective_status"}).get("effective_status") or "")
+        if st and st != "PAUSED" and "PAUSED" not in st: return False, "الحالة بعد الإيقاف: " + scrub(st, 30)
+    except Exception: pass         # فشل القراءة الراجعة ما يلغي نجاح الإيقاف (رد set_status نفسه نجح)
+    return True, ""
 
 
 # ---- تعبئة اسم/عملة حسابات تيك توك الناقصة (v38): حساب بلا عملة ما ينرفع عليه («عملة غير مدعومة»). قراءة tiktok.read_advertiser ثم تحديث الحقول الفاضية فقط (ما نغيّر قيمة موجودة).
@@ -855,6 +981,7 @@ def main():
     threading.Thread(target=loop, args=(process_chat, "chat", 0.8, 0.25), daemon=True).start()      # المحادثة بخيطها: ما تنتظر رفعة طويلة
     threading.Thread(target=loop, args=(process_signup, "signup", 1.5, 0.3), daemon=True).start()
     threading.Thread(target=loop, args=(process_notify, "notify", 30, 5), daemon=True).start()
+    threading.Thread(target=loop, args=(process_guard, "guard", 60, 15), daemon=True).start()      # حارس الصرف لحملات فيسبوك من الموقع
     threading.Thread(target=loop, args=(process_backfill, "backfill", 120, 20), daemon=True).start()      # تعبئة اسم/عملة الحسابات الناقصة
     threading.Thread(target=loop, args=(process_reads, "reads", 0.8, 0.2), daemon=True).start()      # قراءة حملات الحساب لصفحة الموقع (بخيطها حتى ما تنتظر رفعة طويلة)      # تنبيهات الحارس بالموقع (قراءة DB فقط)
     loop(process_one, "actions")
