@@ -49,6 +49,13 @@ class FakeStore:
         self._chk(); self.chat = getattr(self, "chat", {"pending": False, "messages": []})
         if getattr(self, "chat_err", None): raise RuntimeError(self.chat_err)
         self.chat["messages"].append({"msg_id": len(self.chat["messages"]) + 1, "role": "user", "body": body, "status": "pending", "payload": None}); self.chat["pending"] = True; return {"msg_id": 1}
+    def review_summary(self):
+        if getattr(self, "rev_down", False): raise RuntimeError("rev down")
+        return getattr(self, "rev", {"count": 0, "avg": None, "items": []})
+    def review_mine(self, uid): return getattr(self, "rev_mine", None)
+    def review_submit(self, uid, stars, body):
+        if getattr(self, "rev_err", None): raise RuntimeError(self.rev_err)
+        self.rev_sent = (uid, stars, body)
     def chat_seen(self, uid):
         if getattr(self, "seen_err", False): raise RuntimeError("seen down")
         self.seen_calls = getattr(self, "seen_calls", 0) + 1; self.chat["unread"] = 0
@@ -389,6 +396,21 @@ class T(unittest.TestCase):
             self.assertEqual(len(re.findall(r"<script(?![^>]*\bsrc=)", b)), 0); self.assertIn("default-src 'none'", h["content-security-policy"])
         self.assertIn("pages_read_engagement", self.cl.req("GET", "/privacy")[1]); self.assertIn("/data-deletion", self.cl.req("GET", "/privacy")[1])
         self.assertEqual(self.cl.req("GET", "/privacy/x")[0] in (404, 302, 200), True)
+
+    def test_11k_about_and_reviews_blocks_real_data_only(self):
+        """شرح الموقع دايماً، النجوم/الآراء من المعتمد فقط (بدون رقم جاهز)، نموذج التقييم للمسجّل فقط، هروب HTML، فشل القراءة ما يكسر الصفحة."""
+        s, b, _ = self.cl.req("GET", "/login"); self.assertIn("شنو هو الموقع؟", b); self.assertNotIn("آراء العملاء", b); self.assertNotIn('action="/review"', b)               # بلا آراء: ما يظهر شي مصطنع
+        self.st.rev = {"count": 3, "avg": 4.67, "items": [{"name": "علي <b>", "stars": 5, "body": "ممتاز <script>x</script>"}, {"name": "سارة", "stars": 4, "body": ""}]}
+        s, b, _ = self.cl.req("GET", "/login"); self.assertIn("آراء العملاء", b); self.assertIn("<b>4.7</b>", b); self.assertIn("3 تقييم", b); self.assertIn("ممتاز &lt;script&gt;", b); self.assertNotIn("<script>x", b); self.assertIn("علي &lt;b&gt;", b); self.assertEqual(b.count('class="rv"'), 1); self.assertNotIn('action="/review"', b)
+        self.assertIn("آراء العملاء", self.cl.req("GET", "/signup")[1])
+        self.st.rev_down = True; s, b, _ = self.cl.req("GET", "/login"); self.assertEqual(s, 200); self.assertIn("شنو هو الموقع؟", b); self.assertNotIn("آراء العملاء", b); self.st.rev_down = False
+        self.st.extra_accts = [self.ACCT]; self.login(); tok = self.cl.csrf("/"); s, b, _ = self.cl.req("GET", "/"); self.assertIn('action="/review"', b); self.assertIn('id="reviews"', b); self.assertIn("إرسال التقييم", b)
+        self.st.rev = {"count": 0, "avg": None, "items": []}; self.st.rev_mine = {"stars": 4, "body": "رأيي", "status": "pending"}; b = self.cl.req("GET", "/")[1]; self.assertIn("بانتظار موافقة الإدارة", b); self.assertIn("حفظ التعديل", b); self.assertIn(">رأيي</textarea>", b)
+        s, _, h = self.cl.req("POST", "/review", {"csrf": tok, "stars": "5", "body": "ممتاز"}); self.assertEqual((s, h.get("location")), (302, "/#reviews")); self.assertEqual(self.st.rev_sent[1:], (5, "ممتاز"))
+        for bad in ("0", "6", "x", ""): self.assertEqual(self.cl.req("POST", "/review", {"csrf": tok, "stars": bad, "body": "x"})[0], 400, bad)
+        self.assertEqual(self.cl.req("POST", "/review", {"csrf": "bad", "stars": "5"})[0], 403)
+        self.st.rev_err = "rate_limited"; self.assertEqual(self.cl.req("POST", "/review", {"csrf": tok, "stars": "5"})[0], 429); self.st.rev_err = "bad_review"; self.assertEqual(self.cl.req("POST", "/review", {"csrf": tok, "stars": "5"})[0], 400); self.st.rev_err = None
+        self.cl.req("POST", "/logout", {"csrf": tok}); self.assertEqual(self.cl.req("POST", "/review", {"csrf": self.cl.csrf("/login"), "stars": "5"})[0], 302)      # بلا جلسة: يروح للدخول
 
     def test_13_snapchat_and_facebook_login_buttons_and_oauth_roundtrip(self):
         cfg2 = {**APPCFG, "snap_client_id": "11111111-aaaa-bbbb-cccc-222222222222", "meta_app_id": "1234567890123"}

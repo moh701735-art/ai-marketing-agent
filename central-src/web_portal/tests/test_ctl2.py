@@ -24,6 +24,19 @@ class T(unittest.TestCase):
         for kk, vv in k.items(): setattr(a, kk, vv)
         return a
 
+    def test_90_review_moderation_commands(self):
+        a = self.A(); a.email = "Client@Acme.com"; calls = []
+        def ps(sql, v=None, check=True): calls.append((sql, dict(v or {}))); return 0, ("client@acme.com\n" if "UPDATE web.reviews" in sql else "pending | 5★ | client@acme.com | علي | ممتاز\n"), ""
+        ctl.psql = ps
+        ctl.cmd_review_approve(a, self.p); self.assertEqual(calls[-1][1], {"st": "approved", "em": "client@acme.com"}); self.assertIn("معتمد", self.out[-1])
+        ctl.cmd_review_hide(a, self.p); self.assertEqual(calls[-1][1]["st"], "hidden")
+        ctl.cmd_reviews(a, self.p); self.assertIn("pending | 5★", self.out[-2]); self.assertIn("review-approve", self.out[-1])
+        for bad in ("nope", "a'b@x.co", ""):
+            a.email = bad
+            with self.assertRaises(ctl.Fail): ctl.cmd_review_approve(a, self.p)
+        a.email = "x@y.co"; ctl.psql = lambda sql, v=None, check=True: (0, "", "")
+        with self.assertRaises(ctl.Fail): ctl.cmd_review_approve(a, self.p)                                                              # ما في رأي: فشل صريح
+
     def test_01_enable_requires_yes(self):
         a = self.A(); a.yes = False
         with self.assertRaises(SystemExit): ctl.cmd_enable(a, self.p)

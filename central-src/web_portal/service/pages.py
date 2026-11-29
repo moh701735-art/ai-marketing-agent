@@ -76,6 +76,9 @@ select option{color:#111}textarea:focus,select:focus{border-color:var(--pink);bo
 .warn{background:#ff3d8b1f;border:1px solid #ff3d8b66;color:#ffd3e6;padding:12px 14px;border-radius:12px;margin:12px 0}
 .btns{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 .fab{position:fixed;left:18px;bottom:22px;z-index:50;width:64px;height:64px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(135deg,var(--pink),#7c3aed);box-shadow:0 16px 36px -8px var(--pink);text-decoration:none;color:#fff;animation:pulse 5s ease-in-out infinite;transition:transform .6s cubic-bezier(.2,.7,.2,1)}
+.about{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-top:10px}.about div{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12);border-radius:14px;padding:12px}.about b{display:block;margin-bottom:4px}.about span{font-size:.85rem;color:var(--mut)}
+.st{color:#ffc933;letter-spacing:2px;white-space:nowrap}.avg{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin:6px 0 12px}.avg b{font-size:2.2rem}
+.rvs{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}.rv{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12);border-radius:14px;padding:12px;overflow-wrap:anywhere}.rv p{margin:6px 0}
 .fab .dot{position:absolute;top:-4px;right:-4px;min-width:22px;height:22px;padding:0 5px;border-radius:11px;background:#ff2d2d;color:#fff;font-size:.74rem;display:grid;place-items:center;border:2px solid #0b0b1a;animation:pulse 2s ease-in-out infinite}
 .bub.a.al{border-color:#ff7ab6;background:rgba(255,61,139,.26)}.bub.a.rp{border-color:#7c3aedaa;background:rgba(124,58,237,.22)}
 .fab:hover{transform:scale(1.08) rotate(-4deg)}.fab svg{width:34px;height:34px}.fab small{position:absolute;bottom:-19px;font-size:.7rem;white-space:nowrap;font-weight:700;text-shadow:0 1px 6px #000}
@@ -128,14 +131,14 @@ def msg(kind, text):
     return "<div class=\"%s\">%s</div>" % ("e" if kind == "e" else "o", esc(text)) if text else ""
 
 
-def login_page(csrf, error="", ok=""):
+def login_page(csrf, error="", ok="", rev=None):
     return page("تسجيل الدخول", "<div class=\"c\"><h1>تسجيل الدخول</h1>%s%s<form method=\"post\" action=\"/login\" autocomplete=\"on\">"
                 "<input type=\"hidden\" name=\"csrf\" value=\"%s\"><label>البريد الإلكتروني</label><input name=\"email\" type=\"email\" required autocomplete=\"username\">"
                 "<label>كلمة السر</label><input name=\"password\" type=\"password\" required autocomplete=\"current-password\"><button>دخول</button></form>"
-                "<p class=\"m\">ما عندك حساب؟ <a href=\"/signup\">جرّب مجاناً 3 أيام</a></p></div>" % (msg("e", error), msg("o", ok), esc(csrf)))
+                "<p class=\"m\">ما عندك حساب؟ <a href=\"/signup\">جرّب مجاناً 3 أيام</a></p></div>" % (msg("e", error), msg("o", ok), esc(csrf)) + site_blocks(rev, csrf, False))
 
 
-def signup_page(csrf, error="", name="", email=""):
+def signup_page(csrf, error="", name="", email="", rev=None):
     return page("حساب جديد", "<div class=\"c\"><h1>جرّب مجاناً 3 أيام</h1><p class=\"m\">سجّل بالاسم والإيميل وكلمة السر، واربط حساباتك وشوف حملاتك واسأل الموظف الذكي. بعد 3 أيام يتوقف الحساب لحد ما تشترك.</p>%s"
                 "<form method=\"post\" action=\"/signup\" autocomplete=\"on\"><input type=\"hidden\" name=\"csrf\" value=\"%s\">"
                 "<label>الاسم</label><input name=\"name\" value=\"%s\" maxlength=\"60\" required autocomplete=\"name\">"
@@ -143,7 +146,7 @@ def signup_page(csrf, error="", name="", email=""):
                 "<label>كلمة السر (6 خانات فأكثر، أرقام وحروف إنكليزية، لازم فيها حرف ورقم)</label><input name=\"password\" type=\"password\" required autocomplete=\"new-password\">"
                 "<label>أعد كتابة كلمة السر</label><input name=\"confirm\" type=\"password\" required autocomplete=\"new-password\">"
                 "<div class=\"hp\" aria-hidden=\"true\"><input name=\"hp_field\" tabindex=\"-1\" autocomplete=\"off\"></div>"
-                "<button>ابدأ التجربة المجانية</button></form><p class=\"m\">عندك حساب؟ <a href=\"/login\">سجّل دخول</a></p></div>" % (msg("e", error), esc(csrf), esc(name), esc(email)))
+                "<button>ابدأ التجربة المجانية</button></form><p class=\"m\">عندك حساب؟ <a href=\"/login\">سجّل دخول</a></p></div>" % (msg("e", error), esc(csrf), esc(name), esc(email)) + site_blocks(rev, csrf, False))
 
 
 def signup_wait_page(failed=False):
@@ -241,7 +244,7 @@ def _acct_rows(accts):
     return "".join(out)
 
 
-def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None, links=None):
+def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None, links=None, rev=None):
     links = links or {}
     name = who.get("name") or ""
     nav = ("<div class=\"c top\"><div class=\"who\"><div class=\"av\">%s</div><div><b>%s</b><div class=\"m\" dir=\"ltr\">%s</div></div></div>"
@@ -286,7 +289,7 @@ def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None, links=Non
                                    "<div class=\"two\"><div>%s <b>تيك توك</b><br><a class=\"b\" href=\"/link\">اربط تيك توك</a></div><div>%s <b>فيسبوك وإنستغرام</b><br>%s</div><div>%s <b>سناب شات</b><br>%s</div></div></div>" % (
                                        LOGO["tiktok"], LOGO["meta"], (("<a class=\"b fb\" href=\"%s\">سجّل بفيسبوك</a>" % esc(links["meta"])) if links.get("meta") else soon("ربط فيسبوك")), LOGO["snapchat"],
                                        (("<a class=\"b snap\" href=\"%s\">اربط سناب شات</a>" % esc(links["snapchat"])) if links.get("snapchat") else soon("ربط سناب شات"))))
-    body = (nav + hero + trial_banner(who.get("trial_ends_at")) + (("<div class=\"c\">%s</div>" % msg("e", note)) if note else "") + hint + (start if not accounts and st == "READY" else lcard) + radios + "<div class=\"tiles\">" + tiles + "</div>" + panels)
+    body = (nav + hero + trial_banner(who.get("trial_ends_at")) + (("<div class=\"c\">%s</div>" % msg("e", note)) if note else "") + hint + (start if not accounts and st == "READY" else lcard) + radios + "<div class=\"tiles\">" + tiles + "</div>" + panels + site_blocks(rev, csrf, True))
     out = page("لوحة التحكم", body + assistant_widget(csrf, chat))
     return out.replace("<title>", "<noscript><meta http-equiv=\"refresh\" content=\"3\"></noscript>" + "<title>", 1) if chat and chat.get("pending") else out
 
@@ -396,6 +399,47 @@ def assistant_widget(csrf, chat):
     return ("<a class=\"fab\" href=\"#assistant\" aria-label=\"الموظف الذكي\">%s%s<small>الموظف الذكي</small></a>"
             "<div id=\"assistant\" class=\"c chat\"><div class=\"hd\"><b>🤖 الموظف الذكي</b><a href=\"#\" aria-label=\"إغلاق\">×</a></div><div class=\"msgs\">%s</div>"
             "<form class=\"send\" method=\"post\" action=\"/assistant/send\" autocomplete=\"off\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><textarea name=\"text\" rows=\"2\" maxlength=\"3000\" required placeholder=\"اكتب طلبك…\"></textarea><button>إرسال</button></form></div>" % (BOT, dot, "".join(reversed(items)), esc(csrf)) + "<script src=\"/static/chat.js\" defer></script>")
+
+
+# ---------- شرح الموقع + آراء العملاء الحقيقية (هجرة 89): الآراء من مستخدمين مسجّلين وبعد موافقة المالك فقط؛ بدون آراء = ما يظهر شي مصطنع ----------
+ABOUT = (("🔗", "اربط حساباتك الإعلانية", "تيك توك وفيسبوك/إنستغرام وسناب شات بتسجيل الدخول الرسمي للمنصة. ما نشوف كلمة سرك."),
+         ("🤖", "موظف ذكي يفهمك", "اكتب له بالعراقي «ارفع حملة…» ويجهّز لك بطاقة مراجعة، وانت تأكد قبل ما يصرف أي شي."),
+         ("🛡️", "حماية للميزانية", "تنبيه عند ارتفاع سعر الرسالة وإيقاف تلقائي لحملات تيك توك عند حد الحماية."),
+         ("📊", "متابعة بمكان واحد", "حساباتك وحملاتك ونتائجها وتنبيهات الحارس داخل الموقع."),
+         ("🎁", "تجربة مجانية 3 أيام", "ربط ومشاهدة وموظف ذكي، وبعدها اشتراك عبر واتساب الدعم."))
+
+
+def stars_html(n):
+    try: k = max(0, min(5, int(round(float(n)))))
+    except Exception: k = 0
+    return "<span class=\"st\" aria-label=\"%d من 5\">%s%s</span>" % (k, "★" * k, "☆" * (5 - k))
+
+
+def site_blocks(rev, csrf, logged):
+    """شرح مختصر + تقييم النجوم والآراء (+ نموذج التقييم لو المستخدم داخل). rev = {'summary': {...}, 'mine': {...}|None} أو None (فشل القراءة: ما ينعرض شي ويشتغل الموقع)."""
+    about = "<div class=\"c\"><h2>شنو هو الموقع؟</h2><div class=\"about\">%s</div></div>" % "".join("<div><b>%s %s</b><span>%s</span></div>" % (i, esc(t), esc(d)) for i, t, d in ABOUT)
+    if not isinstance(rev, dict) or not isinstance(rev.get("summary"), dict): return about
+    s = rev["summary"]; mine = rev.get("mine") if isinstance(rev.get("mine"), dict) else None
+    try: cnt = max(0, int(s.get("count") or 0))
+    except Exception: cnt = 0
+    body = ""
+    if cnt:
+        try: avg = float(s.get("avg") or 0)
+        except Exception: avg = 0.0
+        body += "<div class=\"avg\"><b>%.1f</b>%s<span class=\"m\">من 5 · %d تقييم</span></div>" % (avg, stars_html(avg), cnt)
+        items = [x for x in (s.get("items") or []) if isinstance(x, dict) and str(x.get("body") or "").strip()]
+        if items: body += "<div class=\"rvs\">%s</div>" % "".join("<div class=\"rv\">%s<p>%s</p><span class=\"m\">%s</span></div>" % (stars_html(x.get("stars")), esc(str(x.get("body"))[:300]), esc(x.get("name") or "عميل")) for x in items[:6])
+    elif logged: body += "<p class=\"m\">ما في آراء معتمدة بعد. كن أول من يقيّم الموقع.</p>"
+    if logged:
+        if mine:
+            stt = {"approved": "معتمد وظاهر للزوار", "pending": "بانتظار موافقة الإدارة", "hidden": "مخفي من الإدارة"}.get(mine.get("status"), "")
+            body += "<p class=\"m\">تقييمك: %s · %s</p>" % (stars_html(mine.get("stars")), esc(stt))
+        opts = "".join("<option value=\"%d\"%s>%s</option>" % (n, " selected" if (mine or {}).get("stars") == n or (not mine and n == 5) else "", "★" * n + " " + lab) for n, lab in ((5, "ممتاز"), (4, "جيد جداً"), (3, "جيد"), (2, "مقبول"), (1, "ضعيف")))
+        body += ("<form method=\"post\" action=\"/review\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><label>%s</label><select name=\"stars\">%s</select>"
+                 "<label>رأيك بالموقع (اختياري، 300 حرف)</label><textarea name=\"body\" rows=\"3\" maxlength=\"300\">%s</textarea><button>%s</button>"
+                 "<p class=\"m\">الرأي يظهر للزوار بعد موافقة الإدارة. اكتب تجربتك الحقيقية فقط.</p></form>" % (esc(csrf), "تقييمك" if not mine else "عدّل تقييمك", opts, esc((mine or {}).get("body") or ""), "إرسال التقييم" if not mine else "حفظ التعديل"))
+    if not body: return about
+    return about + "<div class=\"c\" id=\"reviews\"><h2>آراء العملاء</h2>%s</div>" % body
 
 
 # ---------- صفحات قانونية عامة (بلا تسجيل دخول): مطلوبة بإعدادات تطبيق فيسبوك (سياسة الخصوصية، الشروط، تعليمات حذف البيانات) وقبل مراجعة التطبيق ----------

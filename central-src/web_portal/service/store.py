@@ -54,6 +54,11 @@ class Store:
     def actions_recent(self, uid, acct, n=8): return self._js(self._one("SELECT web.actions_recent(%s::uuid, %s, %s)", (uid, acct, n))) or []
     def targeting_options(self, uid): return self._js(self._one("SELECT web.targeting_options(%s::uuid)", (uid,))) or {"countries": ["IQ"], "audiences": []}
 
+    # ---- آراء العملاء (هجرة 89)
+    def review_summary(self): return self._js(self._one("SELECT web.review_summary()")) or {"count": 0, "avg": None, "items": []}
+    def review_mine(self, uid): return self._js(self._one("SELECT web.review_mine(%s::uuid)", (uid,)))
+    def review_submit(self, uid, stars, body): return self._js(self._one("SELECT web.review_submit(%s::uuid, %s, %s)", (uid, stars, body)))
+
     # ---- الموظف الذكي (هجرة 85)
     def chat_send(self, uid, body): return self._js(self._one("SELECT web.chat_send(%s::uuid, %s)", (uid, body)))
     def chat_seen(self, uid): self._one("SELECT web.chat_seen(%s::uuid)", (uid,))      # هجرة 88: كل رسائل المحادثة صارت مقروءة

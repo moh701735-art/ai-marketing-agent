@@ -216,13 +216,14 @@ def cmd_install(a, out=print):
         if not os.path.exists(os.path.join(ROOT, f)): raise Fail("FAIL: missing %s (install the package first)" % f)
     try: out("DNS: %s -> %s" % (HOST, socket.gethostbyname(HOST)))
     except Exception: out("⚠️ DNS: %s ما ينحل بعد (سجل A لازم يشير للسيرفر)" % HOST)
-    out("1) الهجرة 81 + 83 + 84 + 85 + 86 + 87 + 88 ..."); psql(open(os.path.join(ROOT, "db/81_web_portal.sql"), encoding="utf-8").read())
+    out("1) الهجرة 81 + 83 + 84 + 85 + 86 + 87 + 88 + 89 ..."); psql(open(os.path.join(ROOT, "db/81_web_portal.sql"), encoding="utf-8").read())
     if os.path.exists(os.path.join(ROOT, "db/83_web_links.sql")): psql(open(os.path.join(ROOT, "db/83_web_links.sql"), encoding="utf-8").read())
     if os.path.exists(os.path.join(ROOT, "db/84_web_actions.sql")): psql(open(os.path.join(ROOT, "db/84_web_actions.sql"), encoding="utf-8").read())
     if os.path.exists(os.path.join(ROOT, "db/85_web_chat.sql")): psql(open(os.path.join(ROOT, "db/85_web_chat.sql"), encoding="utf-8").read())
     if os.path.exists(os.path.join(ROOT, "db/86_web_signup.sql")): psql(open(os.path.join(ROOT, "db/86_web_signup.sql"), encoding="utf-8").read())      # آخر واحدة دائماً (تستبدل chat_send وsession_get)
     if os.path.exists(os.path.join(ROOT, "db/87_web_platform_links.sql")): psql(open(os.path.join(ROOT, "db/87_web_platform_links.sql"), encoding="utf-8").read())      # بعد 83 و86 (تستبدل دوال الربط؛ تحتاج عمود trial_ends_at من 86)
     if os.path.exists(os.path.join(ROOT, "db/88_web_notify.sql")): psql(open(os.path.join(ROOT, "db/88_web_notify.sql"), encoding="utf-8").read())      # تنبيهات الحارس + غير المقروء (تستبدل chat_list؛ بعد 85)
+    if os.path.exists(os.path.join(ROOT, "db/89_web_reviews.sql")): psql(open(os.path.join(ROOT, "db/89_web_reviews.sql"), encoding="utf-8").read())      # آراء العملاء
     env = read_env()
     if not env.get("WEB_DB_DSN"):
         pw = secrets.token_urlsafe(32)
@@ -444,6 +445,26 @@ def cmd_extend(a, out=print):
     out("✅ %s (%s) صار مشترك: %d يوم، الرفع من الموقع %s. التجربة انلغت." % (email, slug, a.days, "مفعّل" if a.launch else "مطفّى (فعّله بـ --launch أو enable-web-launch)"))
 
 
+def cmd_reviews(a, out=print):
+    """يعرض آراء العملاء (بانتظار الموافقة أول). القراءة فقط."""
+    rc, o, e = psql("SELECT r.status || ' | ' || r.stars || '★ | ' || u.email || ' | ' || r.name || ' | ' || replace(coalesce(r.body, ''), E'\\n', ' ') FROM web.reviews r JOIN web.users u ON u.user_id = r.user_id ORDER BY (r.status = 'pending') DESC, r.updated_at DESC LIMIT 40;", check=False)
+    if rc: raise Fail("FAIL: " + (e or o).strip()[-200:])
+    out(o.strip() or "ما في آراء بعد.")
+    if "pending |" in o: out("للموافقة: python3 ops/web-portal.py review-approve --email <الإيميل>   | للإخفاء: review-hide --email <الإيميل>")
+
+
+def cmd_review_set(a, status, out=print):
+    email = (a.email or "").strip().lower()
+    if not re.fullmatch(r"[^@\s'\";]+@[^@\s'\";]+\.[^@\s'\";]{2,20}", email): raise Fail("FAIL: bad email")
+    rc, o, e = psql("UPDATE web.reviews r SET status = :'st', updated_at = now() FROM web.users u WHERE u.user_id = r.user_id AND lower(u.email) = :'em' RETURNING u.email;", {"st": status, "em": email}, check=False)
+    if rc or email not in o.lower(): raise Fail("FAIL: ما لقيت رأي لهذا الإيميل (%s)" % (e or o).strip()[-120:])
+    out("✅ %s: الرأي صار %s." % (email, "معتمد وظاهر للزوار" if status == "approved" else "مخفي"))
+
+
+def cmd_review_approve(a, out=print): cmd_review_set(a, "approved", out)
+def cmd_review_hide(a, out=print): cmd_review_set(a, "hidden", out)
+
+
 def cmd_enable_launch(a, out=print):
     if not SLUG_RE.fullmatch(a.slug or ""): raise Fail("FAIL: bad slug")
     val = "false" if a.off else "true"
@@ -473,12 +494,13 @@ def main(argv=None):
     isn = s.add_parser("install-snap"); isn.add_argument("--client-id", default="")
     imt = s.add_parser("install-meta"); imt.add_argument("--app-id", default="")
     ex = s.add_parser("extend"); ex.add_argument("--email", required=True); ex.add_argument("--days", type=int, default=30); ex.add_argument("--plan", default="standard"); ex.add_argument("--launch", action="store_true")
+    s.add_parser("reviews"); ra = s.add_parser("review-approve"); ra.add_argument("--email", required=True); rh = s.add_parser("review-hide"); rh.add_argument("--email", required=True)
     el = s.add_parser("enable-web-launch"); el.add_argument("--slug", required=True); el.add_argument("--off", action="store_true")
     e = s.add_parser("enable-web-tenants"); e.add_argument("--yes", action="store_true")
     ct = s.add_parser("create-tenant"); ct.add_argument("--slug", required=True); ct.add_argument("--name", required=True); ct.add_argument("--currency", default="IQD"); ct.add_argument("--days", type=int, default=30)
     ct.add_argument("--tz", default="Asia/Baghdad"); ct.add_argument("--plan", default="standard")
     i = s.add_parser("invite"); i.add_argument("--slug", required=True); i.add_argument("--email", required=True); i.add_argument("--hours", type=int, default=72)
-    a = p.parse_args(argv); {"install": cmd_install, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "set-countries": cmd_set_countries}[a.cmd](a)
+    a = p.parse_args(argv); {"install": cmd_install, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "reviews": cmd_reviews, "review-approve": cmd_review_approve, "review-hide": cmd_review_hide, "set-countries": cmd_set_countries}[a.cmd](a)
 
 
 if __name__ == "__main__":

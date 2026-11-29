@@ -151,9 +151,9 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/static/chat.js": return self.send(200 if CHAT_JS else 404, CHAT_JS, "application/javascript; charset=utf-8")
             if path == "/assistant/poll": return self.assistant_poll()
             if path == "/login":
-                csrf, ck = self.csrf_cookie(); return self.send(200, pages.login_page(csrf), cookies=ck)
+                csrf, ck = self.csrf_cookie(); return self.send(200, pages.login_page(csrf, rev=self.rev_of()), cookies=ck)
             if path == "/signup":
-                csrf, ck = self.csrf_cookie(); return self.send(200, pages.signup_page(csrf), cookies=ck)
+                csrf, ck = self.csrf_cookie(); return self.send(200, pages.signup_page(csrf, rev=self.rev_of()), cookies=ck)
             if path == "/signup/wait": return self.signup_wait()
             if path in ("/privacy", "/terms", "/data-deletion"): return self.send(200, pages.legal_page(path[1:]))      # عامة بلا دخول (مطلوبة بإعدادات تطبيق فيسبوك)
             if path == "/invite":
@@ -189,7 +189,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 else: note = "" if dash else "حسابك غير متاح حالياً."
                 accts, camps, status = (dash.get("accounts") or [], dash.get("campaigns") or [], dash.get("status")) if dash else ([], [], None)
                 who = {**who, "status": status}
-                return self.send(200, pages.dashboard_page(csrf, who, accts, camps, note, self.chat_of(who["user_id"]), self.link_buttons()), cookies=ck)
+                return self.send(200, pages.dashboard_page(csrf, who, accts, camps, note, self.chat_of(who["user_id"]), self.link_buttons(), self.rev_of(who["user_id"])), cookies=ck)
             return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
 
         # ---- POST ----
@@ -209,6 +209,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 return self.send(302, "", location="/login", cookies=["sid=; Max-Age=0" + flags])
             if path == "/signup": return self.signup(f)
             if path == "/assistant/send": return self.assistant_send(f)
+            if path == "/review": return self.review_post(f)
             if path == "/launch/preview": return self.launch_preview(f)
             if path == "/launch/confirm": return self.launch_confirm(f)
             if path.startswith("/invite/"): return self.invite(path[len("/invite/"):], f)
@@ -239,6 +240,25 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 return store.chat_list(uid, 30)
             except Exception as e:
                 log("chat_list_error %s" % type(e).__name__); return None
+
+        def rev_of(self, uid=None):
+            """ملخص الآراء المعتمدة (+ تقييم المستخدم نفسه). أي فشل = None (الصفحة تنعرض بلا قسم الآراء)."""
+            try: return {"summary": store.review_summary(), "mine": store.review_mine(uid) if uid else None}
+            except Exception as e:
+                log("review_read_error %s" % type(e).__name__); return None
+
+        def review_post(self, f):
+            who = self.session()
+            if not who: return self.send(302, "", location="/login")
+            st = str(f.get("stars", "")).strip(); body = str(f.get("body", ""))[:600]
+            if not re.fullmatch(r"[1-5]", st): return self.send(400, pages.message_page("ما انحفظ", "اختر عدد النجوم (1 إلى 5)."))
+            try: store.review_submit(who["user_id"], int(st), body)
+            except Exception as e:
+                m = str(e); log("review_submit_error %s" % ("rate" if "rate_limited" in m else "bad" if "bad_review" in m else type(e).__name__))
+                if "rate_limited" in m: return self.send(429, pages.message_page("انتظر شوي", "عدّلت تقييمك قبل لحظات. جرّب بعد دقيقة."))
+                if "bad_review" in m: return self.send(400, pages.message_page("ما انحفظ", "الرأي أطول من 300 حرف أو غير صالح."))
+                return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
+            return self.send(302, "", location="/#reviews")
 
         def client_ip(self):
             xff = self.headers.get("X-Forwarded-For", "")           # Caddy يضع IP الزائر (آخر قيمة)؛ بدونه نستعمل عنوان الاتصال
