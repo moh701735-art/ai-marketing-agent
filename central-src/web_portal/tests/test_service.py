@@ -565,6 +565,15 @@ class T(unittest.TestCase):
             self.st.share_err = None; self.st.down = True; self.assertEqual(c.req("GET", "/link/facebook-share")[0], 503)
         finally: srv.shutdown(); srv.server_close()
 
+    def test_13c2_share_page_shows_agency_email_escaped_and_temporary_access_warning(self):
+        srv, c = self.with_share(); s, b, _ = c.req("GET", "/link/facebook-share"); srv.shutdown(); srv.server_close()
+        self.assertIn("وصول مؤقت", b); self.assertIn("المستخدمون", b); self.assertIn("اطلب منا الإيميل", b); self.assertNotIn("mohammed@example.com", b)                 # بلا إيميل مضبوط: لا يظهر شي مضلّل
+        srv, c = self.with_share({**self.SHCFG, "fb_agency_email": "mohammed@example.com"}); s, b, _ = c.req("GET", "/link/facebook-share"); srv.shutdown(); srv.server_close()
+        self.assertIn('<code dir="ltr">mohammed@example.com</code>', b); self.assertNotIn("اطلب منا الإيميل", b); self.assertIn("طفّي «وصول مؤقت»", b)
+        for bad in ('x"><script>alert(1)</script>@a.co', "a b@x.co", "<b>@x.co"):
+            srv, c = self.with_share({**self.SHCFG, "fb_agency_email": bad}); s, b, _ = c.req("GET", "/link/facebook-share"); srv.shutdown(); srv.server_close()
+            self.assertNotIn("<script>alert", b); self.assertNotIn(bad, b); self.assertIn("اطلب منا الإيميل", b)                                                    # إيميل غير صالح لا يُعرض أبداً
+
     def test_13d_share_button_on_dashboard_and_trial_gate(self):
         srv, c = self.with_share()
         try:

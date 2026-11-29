@@ -251,9 +251,18 @@ class TFB(unittest.TestCase):
         au.slug = "Bad Slug"
         with self.assertRaises(ctl.Fail): ctl.cmd_fb_auto(au, self.p)
 
+    def test_05b_agency_email_set_clear_validate_public_env_only(self):
+        a = self.A(); a.clear = False; a.email = "mohammed@example.com"; ctl.cmd_fb_agency_email(a, self.p)
+        we = open(ctl.ENV).read(); self.assertIn("FB_AGENCY_EMAIL=mohammed@example.com", we); self.assertNotIn("FB_AGENCY_EMAIL", open(ctl.LINKER_ENV()).read()); self.assertIn("start", self.calls); self.assertIn("WEB_DB_DSN=x", we)
+        a.email = ""; a.clear = True; ctl.cmd_fb_agency_email(a, self.p); self.assertNotIn("FB_AGENCY_EMAIL", open(ctl.ENV).read()); self.assertIn("WEB_DB_DSN=x", open(ctl.ENV).read())
+        for bad, clr in (("not-an-email", False), ("a@b", False), ('a"b@x.co', False), ("a b@x.co", False), ("x@y.co", True), ("", False)):
+            a.email = bad; a.clear = clr; before = open(ctl.ENV).read()
+            with self.assertRaises(ctl.Fail, msg=bad): ctl.cmd_fb_agency_email(a, self.p)
+            self.assertEqual(open(ctl.ENV).read(), before)
+
     def test_06_parser_has_new_commands(self):
         src = open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read()
-        for c in ("install-fb-agency", "fb-agency-status", "fb-shares", "fb-approve", "fb-reject", "fb-auto"): self.assertIn('"%s": cmd_' % c, src, c)
+        for c in ("install-fb-agency", "fb-agency-email", "fb-agency-status", "fb-shares", "fb-approve", "fb-reject", "fb-auto"): self.assertIn('"%s": cmd_' % c, src, c)
         self.assertIn("93_web_fb_shares.sql", src)
 
 

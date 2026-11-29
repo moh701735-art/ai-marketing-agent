@@ -496,16 +496,19 @@ def site_blocks(rev, csrf, logged):
 SHARE_STAT = {"pending": "بالانتظار", "checking": "جاري التحقق", "awaiting": "بانتظار موافقة الإدارة", "approved": "وافقت الإدارة، جاري الربط", "linking": "جاري الربط", "done": "تم الربط", "failed": "فشل", "rejected": "رفضته الإدارة", "expired": "انتهى"}
 
 
-def fb_share_page(csrf, last, label, profile, note=""):
+def fb_share_page(csrf, last, label, profile, note="", email=""):
     """صفحة «ربط فيسبوك بالمشاركة»: خطوات المشاركة مع حساب الإدارة + نموذج رقم الحساب (والصفحات) + حالة آخر طلب. ما نطلب أي كلمة سر."""
     prof = str(profile or ""); link = ("https://www.facebook.com/profile.php?id=" + prof) if re.fullmatch(r"[0-9]{5,25}", prof) else prof
     who = "<b>%s</b>%s" % (esc(label), (" (<a href=\"%s\" target=\"_blank\" rel=\"noopener noreferrer\" dir=\"ltr\">رابط حسابنا</a>)" % esc(link)) if link.startswith("https://") else "")
+    em = str(email or "").strip(); em = em if re.fullmatch(r"[^@\s'\";<>]+@[^@\s'\";<>]+\.[A-Za-z]{2,20}", em) else ""
+    em_html = (": <code dir=\"ltr\">%s</code>. قبول الدعوة عندنا، والتحقق يتم بعد القبول." % esc(em)) if em else " (اطلب منا الإيميل إذا ما ظهر هنا)."
     steps = ("<div class=\"c\"><h1>ربط فيسبوك بالمشاركة</h1><p class=\"m\">بدون تسجيل دخول ولا تطبيق مطوّرين: تشارك حسابك الإعلاني وصفحتك مع حساب الإدارة، وتكتب رقم الحساب أدناه.</p>%s"
              "<h2>الخطوة 1: شارك مع %s</h2>"
              "<p><b>إذا حسابك الإعلاني بحسابك الشخصي (الأغلب):</b></p><ol><li>افتح <b>مدير الإعلانات</b> ← الإعدادات ← <b>وصول الحساب الإعلاني</b> ← <b>إضافة أشخاص</b> ← ابحث عن حسابنا ← صلاحية <b>مسؤول (تحكم كامل)</b>.</li>"
              "<li>صفحتك ← الإعدادات ← <b>وصول الصفحة</b> ← <b>إضافة</b> ← حسابنا ← <b>مسؤول (تحكم كامل)</b>.</li></ol>"
-             "<p><b>إذا عندك إدارة أعمال (Business Portfolio):</b> إعدادات الأعمال ← الحسابات ← الحسابات الإعلانية (وبعدها الصفحات) ← اختر الحساب ← <b>إضافة أشخاص</b> ← حسابنا ← تحكم كامل.</p>"
-             "<p class=\"m\">رقم الحساب الإعلاني تلقاه بمدير الإعلانات (الرابط يحتوي <code dir=\"ltr\">act=</code> وبعده الرقم، أو بإعدادات الحساب الإعلاني). رقم الصفحة: إعدادات الصفحة ← <b>شفافية الصفحة</b> ← معرّف الصفحة (Page ID).</p></div>") % (msg("e", note), who)
+             "<p><b>إذا عندك إدارة أعمال (Business Portfolio):</b> ميتا تطلب <b>إيميل</b> الشخص%s</p><ol><li>إعدادات الأعمال ← <b>المستخدمون</b> ← <b>الأشخاص</b> ← <b>إضافة</b> ← اكتب الإيميل أعلاه.</li>"
+             "<li><b>طفّي «وصول مؤقت»</b> (لو تركته شغّال الصلاحية تنتهي بعد مدة ويتعطل الربط).</li><li>أعطِ الحساب الإعلاني صلاحية <b>تحكم كامل</b>، وبنفس الطريقة الصفحة، ثم أرسل الدعوة.</li></ol>"
+             "<p class=\"m\">رقم الحساب الإعلاني تلقاه بمدير الإعلانات (الرابط يحتوي <code dir=\"ltr\">act=</code> وبعده الرقم، أو بإعدادات الحساب الإعلاني). رقم الصفحة: إعدادات الصفحة ← <b>شفافية الصفحة</b> ← معرّف الصفحة (Page ID).</p></div>") % (msg("e", note), who, em_html)
     last = last if isinstance(last, dict) else None; stt = (last or {}).get("status"); active = stt in ("pending", "checking", "awaiting", "approved", "linking")
     refresh = "<meta http-equiv=\"refresh\" content=\"%d\">" % (30 if stt == "awaiting" else 3) if active else ""
     st = ""

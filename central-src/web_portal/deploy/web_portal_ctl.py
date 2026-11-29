@@ -554,6 +554,21 @@ def cmd_fb_reject(a, out=print):
     _share_set(a, "rejected", "رفضت الإدارة الطلب" + ((": " + why) if why else "") + ".", "awaiting", out)
 
 
+EMAIL_RE = re.compile(r"[^@\s'\";<>]+@[^@\s'\";<>]+\.[A-Za-z]{2,20}")
+
+
+def cmd_fb_agency_email(a, out=print):
+    """يضبط/يمسح إيميلك الظاهر للعملاء بصفحة «الربط بالمشاركة» (إدارة الأعمال بميتا تطلب إيميل). عام (web.env)، مو سر. يعيد تشغيل الموقع فقط."""
+    if bool(getattr(a, "clear", False)) == bool(getattr(a, "email", None)): raise Fail("FAIL: استعمل --email <الإيميل> أو --clear (واحد منهما).")
+    em = "" if getattr(a, "clear", False) else str(a.email).strip()
+    if em and not EMAIL_RE.fullmatch(em): raise Fail("FAIL: الإيميل غير صالح.")
+    env = read_env()
+    if em: env["FB_AGENCY_EMAIL"] = em
+    else: env.pop("FB_AGENCY_EMAIL", None)
+    write_env(env); start_container(); time.sleep(2)
+    out("✅ إيميل الربط بالمشاركة: %s." % (("يظهر للعملاء: " + em) if em else "انمسح (ما يظهر)"))
+
+
 def cmd_fb_auto(a, out=print):
     if not SLUG_RE.fullmatch(a.slug or ""): raise Fail("FAIL: bad slug")
     rc, o, e = psql("UPDATE core.tenants SET features = coalesce(features, '{}'::jsonb) || jsonb_build_object('fb_share_auto', :'v'::boolean) WHERE slug = :'slug' RETURNING slug;", {"v": "false" if a.off else "true", "slug": a.slug}, check=False)
@@ -640,13 +655,13 @@ def main(argv=None):
     s.add_parser("testimonial-list"); th = s.add_parser("testimonial-hide"); th.add_argument("--id", required=True)
     fa = s.add_parser("install-fb-agency"); fa.add_argument("--label", default=""); fa.add_argument("--profile", default=""); s.add_parser("fb-agency-status"); fs = s.add_parser("fb-shares"); fs.add_argument("--all", action="store_true")
     for nm in ("fb-approve", "fb-reject"): x = s.add_parser(nm); x.add_argument("--id", required=True)
-    s.choices["fb-reject"].add_argument("--reason", default=""); au = s.add_parser("fb-auto"); au.add_argument("--slug", required=True); au.add_argument("--off", action="store_true")
+    s.choices["fb-reject"].add_argument("--reason", default=""); fe = s.add_parser("fb-agency-email"); fe.add_argument("--email", default=""); fe.add_argument("--clear", action="store_true"); au = s.add_parser("fb-auto"); au.add_argument("--slug", required=True); au.add_argument("--off", action="store_true")
     el = s.add_parser("enable-web-launch"); el.add_argument("--slug", required=True); el.add_argument("--off", action="store_true")
     e = s.add_parser("enable-web-tenants"); e.add_argument("--yes", action="store_true")
     ct = s.add_parser("create-tenant"); ct.add_argument("--slug", required=True); ct.add_argument("--name", required=True); ct.add_argument("--currency", default="IQD"); ct.add_argument("--days", type=int, default=30)
     ct.add_argument("--tz", default="Asia/Baghdad"); ct.add_argument("--plan", default="standard")
     i = s.add_parser("invite"); i.add_argument("--slug", required=True); i.add_argument("--email", required=True); i.add_argument("--hours", type=int, default=72)
-    a = p.parse_args(argv); {"install": cmd_install, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "reviews": cmd_reviews, "install-fb-agency": cmd_install_fb_agency, "fb-agency-status": cmd_fb_agency_status, "fb-shares": cmd_fb_shares, "fb-approve": cmd_fb_approve, "fb-reject": cmd_fb_reject, "fb-auto": cmd_fb_auto, "testimonial-add": cmd_testimonial_add, "testimonial-list": cmd_testimonial_list, "testimonial-hide": cmd_testimonial_hide, "review-approve": cmd_review_approve, "review-hide": cmd_review_hide, "set-countries": cmd_set_countries}[a.cmd](a)
+    a = p.parse_args(argv); {"install": cmd_install, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "reviews": cmd_reviews, "install-fb-agency": cmd_install_fb_agency, "fb-agency-email": cmd_fb_agency_email, "fb-agency-status": cmd_fb_agency_status, "fb-shares": cmd_fb_shares, "fb-approve": cmd_fb_approve, "fb-reject": cmd_fb_reject, "fb-auto": cmd_fb_auto, "testimonial-add": cmd_testimonial_add, "testimonial-list": cmd_testimonial_list, "testimonial-hide": cmd_testimonial_hide, "review-approve": cmd_review_approve, "review-hide": cmd_review_hide, "set-countries": cmd_set_countries}[a.cmd](a)
 
 
 if __name__ == "__main__":
