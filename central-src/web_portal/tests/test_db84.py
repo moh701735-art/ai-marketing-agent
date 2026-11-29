@@ -516,6 +516,14 @@ class T84(B.WebDB):
         self.assertFalse(rq("balance", self.ua, "1111111")["reused"])                                                                # تيك توك يبقى يشتغل
         self.sql("DELETE FROM web.reads")
 
+    def test_40_install_reapply_order_keeps_existing_balance_rows(self):
+        """خطأ حي: install يعيد 91 (قيد الأنواع) والجدول فيه صفوف balance من 95 ← كان يفشل. إعادة التطبيق بنفس ترتيب install لازم تنجح وتبقي الصفوف."""
+        self.sql("DELETE FROM web.reads"); self.sql("SELECT web.read_request('%s'::uuid,'balance','1111111',300)" % self.ua, "web_rt")
+        for f in ("91_web_reads.sql", "92_web_interests.sql", "93_web_fb_shares.sql", "94_web_fb_pages.sql", "95_web_read_balance.sql", "96_web_read_balance_meta.sql"): self.file(f)
+        self.assertEqual(self.sql("SELECT count(*) FROM web.reads WHERE kind = 'balance'"), "1")
+        self.assertFalse(json.loads(self.sql("SELECT web.read_request('%s'::uuid,'balance','act_1143673748321865',300)" % self.ua, "web_rt"))["reused"])         # الدالة النهائية (96) تقبل ميتا
+        self.sql("DELETE FROM web.reads")
+
     def test_22_idempotent_apply_changes_nothing_outside_web_and_down_cleans(self):
         self.assertEqual(self.sql(B.SNAP), self.base2); self.file("84_web_actions.sql"); self.assertEqual(self.sql(B.SNAP), self.base2)
         self.file("96_web_read_balance_meta_down.sql"); self.file("95_web_read_balance_down.sql"); self.file("94_web_fb_pages_down.sql"); self.file("93_web_fb_shares_down.sql"); self.file("92_web_interests_down.sql"); self.file("91_web_reads_down.sql"); self.file("90_web_testimonials_down.sql"); self.file("89_web_reviews_down.sql"); self.file("88_web_notify_down.sql"); self.file("87_web_platform_links_down.sql"); self.file("86_web_signup_down.sql"); self.file("85_web_chat_down.sql"); self.file("84_web_actions_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND (p.proname LIKE 'action%' OR p.proname LIKE 'chat%')"), "0")
