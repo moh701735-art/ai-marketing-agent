@@ -191,14 +191,14 @@ def meta_assets(tok, call=graph_get):
     return list(seen.values()), pages
 
 
-def pick_currency(deps, tid, cur, counts):
+def pick_currency(deps, tid, cur, counts, commit=True):
     """زبون تجربة (features.trial) بدون أي حساب مربوط: عملة الزبون (placeholder) تتحدد من أول ربط = العملة الأكثر (USD/IQD). غير هيك ما نغيّر شي."""
     try: row = deps.psql("SELECT coalesce((features->>'trial')::boolean, false) AND NOT EXISTS (SELECT 1 FROM core.ad_accounts a WHERE a.tenant_id = :'tid'::uuid AND a.unlinked_at IS NULL) FROM core.tenants WHERE tenant_id = :'tid'::uuid;", {"tid": tid}).strip()
     except Exception: return cur
     if row.splitlines()[:1] != ["t"]: return cur
     best = sorted(((counts.get(c, 0), c == cur, c) for c in ("IQD", "USD")), reverse=True)[0]
     if best[0] == 0: return cur
-    if best[2] != cur: deps.psql("UPDATE core.tenants SET currency = :'c' WHERE tenant_id = :'tid'::uuid AND coalesce((features->>'trial')::boolean, false);", {"c": best[2], "tid": tid})
+    if best[2] != cur and commit: deps.psql("UPDATE core.tenants SET currency = :'c' WHERE tenant_id = :'tid'::uuid AND coalesce((features->>'trial')::boolean, false);", {"c": best[2], "tid": tid})
     return best[2]
 
 
@@ -386,6 +386,95 @@ def process_meta(deps, cfg, rid, tid, code, slug, cur, out, done, ex, lst):
     return True
 
 
+# ---------- ربط فيسبوك بالمشاركة (هجرة 93) ----------
+# العميل يشارك حسابه الإعلاني/صفحته مع حساب فيسبوك الإدارة (مسؤول) ويكتب الأرقام بالموقع؛ نتحقق بتوكن الإدارة (FB_AGENCY_TOKEN بـlinker.env 600، ما ينكتب بالقاعدة ولا ينطبع)، المالك يوافق، ثم نربط بخزنة العميل نفسها.
+SHARE_SWEEP_SQL = ("UPDATE web.fb_shares SET status = 'failed', message = 'انقطعت المعالجة. أرسل الطلب من جديد.', updated_at = now() WHERE status IN ('checking','linking') AND updated_at < now() - interval '5 minutes';\n"
+                   "UPDATE web.fb_shares SET status = 'expired', message = 'انتهى الطلب بدون موافقة (أكثر من 7 أيام). أرسله من جديد.', updated_at = now() WHERE status IN ('pending','awaiting') AND created_at < now() - interval '7 days';")
+_SHARE_ROW = ("RETURNING jsonb_build_object('share_id', s.share_id, 'tenant_id', s.tenant_id, 'account_id', s.account_id, 'page_ids', to_jsonb(s.page_ids), "
+              "'slug', (SELECT t.slug FROM core.tenants t WHERE t.tenant_id = s.tenant_id), 'currency', (SELECT coalesce(t.currency, '') FROM core.tenants t WHERE t.tenant_id = s.tenant_id), "
+              "'name', (SELECT coalesce(t.display_name, t.slug) FROM core.tenants t WHERE t.tenant_id = s.tenant_id), "
+              "'auto', coalesce((SELECT (t.features->>'fb_share_auto')::boolean FROM core.tenants t WHERE t.tenant_id = s.tenant_id), false))::text;")
+SHARE_CLAIM_LINK_SQL = ("UPDATE web.fb_shares s SET status = 'linking', updated_at = now() WHERE s.share_id = (SELECT q.share_id FROM web.fb_shares q WHERE q.status = 'approved' ORDER BY q.updated_at LIMIT 1 FOR UPDATE SKIP LOCKED) " + _SHARE_ROW)
+SHARE_CLAIM_CHECK_SQL = ("UPDATE web.fb_shares s SET status = 'checking', updated_at = now() WHERE s.share_id = (SELECT q.share_id FROM web.fb_shares q WHERE q.status = 'pending' ORDER BY q.created_at LIMIT 1 FOR UPDATE SKIP LOCKED) " + _SHARE_ROW)
+SHARE_FINISH_SQL = "UPDATE web.fb_shares SET status = :'st', message = :'msg', result = nullif(:'res', '')::jsonb, updated_at = now() WHERE share_id = :'sid'::uuid;"
+SHARE_ALERT_SQL = ("INSERT INTO web.chat_messages (user_id, tenant_id, role, body, payload) SELECT u.user_id, u.tenant_id, 'assistant', :'body', '{\"kind\": \"alert\"}'::jsonb "
+                   "FROM web.users u WHERE u.tenant_slug = :'slug' AND u.status = 'active' AND web.chat_enabled(u.user_id);")
+ACCT_RE = re.compile(r"act_[0-9]{5,25}"); PAGE_RE = re.compile(r"[0-9]{5,25}")
+
+
+def agency_creds(cfg, now=time.time):
+    tok, uid = str(cfg.get("FB_AGENCY_TOKEN") or ""), str(cfg.get("FB_AGENCY_UID") or "")
+    if len(tok) < 20 or not re.fullmatch(r"[0-9]{5,25}", uid): raise Stop("الربط بالمشاركة غير مفعّل بعد. تواصل مع الإدارة.")
+    try: exp = int(cfg.get("FB_AGENCY_EXPIRES") or 0)
+    except ValueError: exp = 0
+    if exp and exp < now(): raise Stop("ربط الإدارة بفيسبوك محتاج تجديد. تواصل مع الإدارة.")
+    return tok, uid
+
+
+def share_check(deps, cfg, row, call=graph_get, now=time.time):
+    """يتحقق من الطلب بتوكن الإدارة: الحساب مقروء (يعني مشارك فعلاً)، نشط، عملته USD/IQD ومطابقة لعميلك، مو مربوط بعميل ثاني؛ والصفحات المقروءة فقط. يرجّع (حساب، صفحات، ملاحظات)."""
+    tok, uid = agency_creds(cfg, now)
+    acct = str(row.get("account_id") or ""); tid = str(row.get("tenant_id") or ""); cur_t = str(row.get("currency") or "")
+    if not (ACCT_RE.fullmatch(acct) and UUID_RE.fullmatch(tid)): raise Stop("طلب غير صالح.")
+    st, j = call("/" + acct, {"fields": "id,name,currency,account_status", "access_token": tok})
+    if st != 200 or not isinstance(j, dict) or str(j.get("id") or "") not in (acct, acct[4:]):
+        raise Stop("ما لقيت هذا الحساب مشارك مع الإدارة. تأكد إنك شاركته (مسؤول) مع حساب الإدارة المكتوب أعلاه، وإن رقم الحساب صح، وانتظر دقيقة وجرّب من جديد.")
+    cur = str(j.get("currency") or "").upper()[:3]; name = scrub(j.get("name") or acct, tok)[:80]
+    if cur not in ("USD", "IQD"): raise Stop("عملة هذا الحساب (%s) غير مدعومة (USD أو IQD فقط)." % (cur or "؟"))
+    if str(j.get("account_status") or "") != "1": raise Stop("هذا الحساب الإعلاني غير نشط (غالباً الدفع/الفاتورة بميتا). عدّل طريقة الدفع بإدارة الأعمال وجرّب من جديد.")
+    taken = set(deps.psql("SELECT external_id FROM core.ad_accounts WHERE platform = 'meta' AND unlinked_at IS NULL AND tenant_id <> :'tid'::uuid;", {"tid": tid}).split())
+    if acct in taken: raise Stop("هذا الحساب مربوط أصلاً بحساب ثاني. إذا هو حسابك تواصل مع الإدارة.")
+    want = pick_currency(deps, tid, cur_t, __import__("collections").Counter({cur: 1}), commit=False)
+    if want != cur: raise Stop("عملة هذا الحساب (%s) غير عملة حسابك بالموقع (%s). للحسابات بعملة ثانية تواصل مع الدعم." % (cur, want or "؟"))
+    ptaken = set(deps.psql("SELECT page_id FROM core.pages WHERE unlinked_at IS NULL AND tenant_id <> :'tid'::uuid;", {"tid": tid}).split())
+    pages, notes = [], []
+    for pid in (row.get("page_ids") or [])[:5]:
+        pid = str(pid)
+        if not PAGE_RE.fullmatch(pid): continue
+        if pid in ptaken: notes.append("الصفحة %s مربوطة بحساب ثاني" % pid[-6:]); continue
+        sp, p = call("/" + pid, {"fields": "id,name,instagram_business_account{id}", "access_token": tok})
+        if sp != 200 or not isinstance(p, dict) or str(p.get("id") or "") != pid: notes.append("الصفحة %s ما انقرت (شاركها مع الإدارة كمسؤول)" % pid[-6:]); continue
+        pages.append({"id": pid, "name": scrub(p.get("name") or pid, tok)[:80], "ig": str(((p.get("instagram_business_account") or {}).get("id")) or "")})
+    return {"id": acct, "name": name, "cur": cur}, pages, notes, tok, uid
+
+
+def process_share(deps, cfg, out=print, call=graph_get, now=time.time):
+    """يعالج طلب ربط بالمشاركة واحد: موافق عليه ← يربط، وإلا pending ← يتحقق وينتظر الموافقة (أو يوافق تلقائياً لو features.fb_share_auto). يرجّع True لو لقى شي."""
+    deps.psql(SHARE_SWEEP_SQL)
+    link = True; raw = deps.psql(SHARE_CLAIM_LINK_SQL).strip()
+    if not raw: link = False; raw = deps.psql(SHARE_CLAIM_CHECK_SQL).strip()
+    if not raw: return False
+    try: row = json.loads(raw.splitlines()[0])
+    except Exception: out("share claim parse failed"); return True
+    sid = str(row.get("share_id") or "")
+    if not UUID_RE.fullmatch(sid): out("bad share id"); return True
+    tok = ""
+
+    def fin(st, msg, res=None):
+        deps.psql(SHARE_FINISH_SQL, {"st": st, "msg": msg[:400], "sid": sid, "res": json.dumps(res, ensure_ascii=False) if res is not None else ""})
+    try:
+        acct, pages, notes, tok, uid = share_check(deps, cfg, row, call, now)
+        pend = {"account": acct, "pages": [{"id": p["id"], "name": p["name"]} for p in pages], "notes": notes}
+        if not link:
+            if row.get("auto"): fin("approved", "تم التحقق: %s (%s). موافقة تلقائية." % (acct["name"], acct["cur"]), pend); out("share %s checked auto" % sid[:8])
+            else:
+                fin("awaiting", "تم التحقق: الحساب «%s» (%s) وصلنا. بانتظار موافقة الإدارة (يتم عادةً خلال ساعات)." % (acct["name"], acct["cur"]), pend)
+                try: deps.psql(SHARE_ALERT_SQL, {"slug": os.environ.get("FB_SHARE_ADMIN_SLUG", "mohm"), "body": "🔗 طلب ربط فيسبوك بالمشاركة من «%s»: حساب %s (%s)%s. للموافقة: python3 ops/web-portal.py fb-approve --id %s | للرفض: fb-reject --id %s" % (scrub(row.get("name") or row.get("slug"), tok)[:60], acct["name"], acct["cur"], (" + %d صفحة" % len(pages)) if pages else "", sid[:8], sid[:8])})
+                except Exception as e: out("share alert failed: %s" % type(e).__name__)
+                out("share %s checked, awaiting approval" % sid[:8])
+            return True
+        want = pick_currency(deps, str(row["tenant_id"]), str(row.get("currency") or ""), __import__("collections").Counter({acct["cur"]: 1}))
+        if want != acct["cur"]: raise Stop("عملة الحساب تغيّرت. أرسل الطلب من جديد.")
+        deps.save_meta(str(row["slug"]), str(row["tenant_id"]), tok, uid, [acct], pages)
+        msg = "انربط الحساب «%s» (%s) و%d صفحة بفيسبوك. يصير جاهزاً بعد الفحص الدوري (خلال ساعة)." % (acct["name"], acct["cur"], len(pages)) + ((" (" + "، ".join(notes) + ")") if notes else "") + ("" if pages else " ما حددت صفحة: لازم صفحة حتى ترفع حملات فيسبوك.")
+        fin("done", msg, {**pend, "linked_at": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime())}); out("share %s linked tenant=%s" % (sid[:8], str(row.get("slug"))))
+    except Stop as e:
+        m = scrub(e, tok, cfg.get("FB_AGENCY_TOKEN")); fin("failed", m); out("share %s failed: %s" % (sid[:8], m[:100]))
+    except Exception as e:
+        fin("failed", "خطأ غير متوقع (%s). ما انربط شي، حاول من جديد." % type(e).__name__); out("share %s error: %s" % (sid[:8], type(e).__name__))
+    return True
+
+
 def main():
     cfg = load_cfg(os.environ); deps = Live(); last_sweep = 0
     print("web-linker started", flush=True)
@@ -393,6 +482,7 @@ def main():
         try:
             if time.time() - last_sweep > 60: deps.psql(SWEEP_SQL); last_sweep = time.time()
             busy = process_one(deps, cfg, out=lambda m: print(m, flush=True))
+            if not busy: busy = process_share(deps, cfg, out=lambda m: print(m, flush=True))
         except Exception as e:
             print("loop error: %s" % type(e).__name__, flush=True); busy = False
         if not busy: time.sleep(1)      # كان 3 ثواني: كل ثانية نتفقد الطلبات (العميل ينتظر)

@@ -137,6 +137,38 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 return self.send(400, pages.message_page("ما اكتمل الربط", "انتهت صلاحية المحاولة أو انستعملت. ارجع وابدأ الربط من جديد."))
             return self.send(302, "", location="/link")
 
+        SHARE_ERR = {"bad_account": "رقم الحساب الإعلاني غير صحيح (أرقام فقط، 5 إلى 25 خانة، مثل 1234567890123456).", "bad_pages": "أرقام الصفحات غير صحيحة (أرقام فقط، حتى 5 صفحات، افصل بينها بفاصلة).",
+                     "share_in_progress": "عندك طلب ربط قيد المعالجة. انتظر ينتهي أو الغِه.", "rate_limited": "طلبات كثيرة بالساعة. انتظر شوي.", "user_inactive": "الحساب غير فعّال (أو انتهت التجربة)."}
+
+        def share_page(self, note="", code=200):
+            who = self.session()
+            if not who: return self.send(302, "", location="/login")
+            if not (cfg.get("fb_share") and cfg.get("fb_agency_label")): return self.send(503, pages.message_page("غير مفعّل", "الربط بالمشاركة غير مفعّل بعد. تواصل مع الإدارة."))
+            try: last = store.share_status(who["user_id"])
+            except Exception as e:
+                log("share_status_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
+            csrf, ck = self.csrf_cookie()
+            return self.send(code, pages.fb_share_page(csrf, last, cfg.get("fb_agency_label"), cfg.get("fb_agency_profile"), note), cookies=ck)
+
+        def share_post(self, f):
+            who = self.session()
+            if not who: return self.send(302, "", location="/login")
+            if not (cfg.get("fb_share") and cfg.get("fb_agency_label")): return self.send(503, pages.message_page("غير مفعّل", "الربط بالمشاركة غير مفعّل بعد."))
+            acct = " ".join(str(f.get("account", "")).split())[:40]; pgs = [x for x in re.split(r"[,\s،]+", str(f.get("pages", ""))[:200]) if x]
+            try: store.share_begin(who["user_id"], acct, pgs)
+            except Exception as e:
+                m = str(e); k = next((k for k in self.SHARE_ERR if k in m), "")
+                log("share_begin_error %s" % (k or type(e).__name__))
+                return self.share_page(self.SHARE_ERR.get(k, "تعذّر إرسال الطلب. حاول بعد شوي."), 400 if k else 503)
+            return self.send(302, "", location="/link/facebook-share")
+
+        def share_cancel_post(self):
+            who = self.session()
+            if not who: return self.send(302, "", location="/login")
+            try: store.share_cancel(who["user_id"])
+            except Exception as e: log("share_cancel_error %s" % type(e).__name__)
+            return self.send(302, "", location="/link/facebook-share")
+
         def recent_link(self, uid, plat, minutes=15):
             """True لو آخر طلب ربط لنفس المنصة انعمل قبل أقل من 15 دقيقة (يعني العودة الثانية من المنصة بعد ما الأولى انحسبت)."""
             import datetime
@@ -152,7 +184,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
             base = (cfg.get("base_url") or "").rstrip("/")
             return {"tiktok": "/link" if (cfg.get("app_id") and base and sec.APP_ID_RE.fullmatch(cfg.get("app_id") or "")) else None,
                     "snapchat": "/link/snapchat" if (base and sec.SNAP_ID_RE.fullmatch(cfg.get("snap_client_id") or "")) else None,
-                    "meta": "/link/facebook" if (base and sec.META_ID_RE.fullmatch(cfg.get("meta_app_id") or "")) else None}
+                    "meta": "/link/facebook" if (base and sec.META_ID_RE.fullmatch(cfg.get("meta_app_id") or "")) else None,
+                    "meta_share": "/link/facebook-share" if (cfg.get("fb_share") and cfg.get("fb_agency_label")) else None}
 
         # ---- GET ----
         def do_GET(self):
@@ -192,6 +225,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             w0 = self.session()
             if w0 and w0.get("trial_expired"):                       # التجربة انتهت: كل الصفحات تقفل ما عدا الخروج (POST) وصفحة الاشتراك
                 csrf, ck = self.csrf_cookie(); return self.send(403, pages.trial_expired_page(csrf, w0.get("name")), cookies=ck)
+            if path == "/link/facebook-share": return self.share_page()
             if path in ("/link", "/link/tiktok", "/tiktok/callback", "/link/snapchat", "/snap/callback", "/link/facebook", "/facebook/callback"):
                 return self.link_routes(path)
             if path.startswith("/account/") or path.startswith("/action/"): return self.web_pages(path)
@@ -225,6 +259,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 return self.send(302, "", location="/login", cookies=["sid=; Max-Age=0" + flags])
             if path == "/signup": return self.signup(f)
             if path == "/assistant/send": return self.assistant_send(f)
+            if path == "/link/facebook-share": return self.share_post(f)
+            if path == "/link/facebook-share/cancel": return self.share_cancel_post()
             if path == "/launch/preview": return self.launch_preview(f)
             if path == "/launch/confirm": return self.launch_confirm(f)
             if path.startswith("/invite/"): return self.invite(path[len("/invite/"):], f)
@@ -480,7 +516,7 @@ def main():
     from .store import Store
     port = int(os.environ.get("WEB_PORT", "8090"))
     cfg = {"app_id": os.environ.get("TIKTOK_APP_ID", ""), "base_url": os.environ.get("WEB_BASE_URL", ""), "redirect_uri": os.environ.get("TIKTOK_REDIRECT", ""),
-           "snap_client_id": os.environ.get("SNAP_CLIENT_ID", ""), "snap_redirect": os.environ.get("SNAP_REDIRECT", ""), "meta_app_id": os.environ.get("META_APP_ID", ""), "meta_redirect": os.environ.get("META_REDIRECT", "")}
+           "snap_client_id": os.environ.get("SNAP_CLIENT_ID", ""), "snap_redirect": os.environ.get("SNAP_REDIRECT", ""), "meta_app_id": os.environ.get("META_APP_ID", ""), "meta_redirect": os.environ.get("META_REDIRECT", ""), "fb_share": os.environ.get("FB_SHARE", "") == "1", "fb_agency_label": os.environ.get("FB_AGENCY_LABEL", ""), "fb_agency_profile": os.environ.get("FB_AGENCY_PROFILE", "")}
     srv = ThreadingHTTPServer(("0.0.0.0", port), make_handler(Store(dsn), os.environ.get("WEB_COOKIE_SECURE", "1") != "0", cfg))
     srv.daemon_threads = True
     srv.serve_forever()

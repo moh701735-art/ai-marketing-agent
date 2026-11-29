@@ -96,8 +96,6 @@ class T(unittest.TestCase):
     def test_08_parser_has_new_commands(self):
         ctl.cmd_enable = lambda a, out=print: self.out.append("E%s" % a.yes); ctl.cmd_create_tenant = lambda a, out=print: self.out.append("C%s%s" % (a.slug, a.currency))
         ctl.main(["enable-web-tenants", "--yes"]); ctl.main(["create-tenant", "--slug", "x-y", "--name", "اسم"]); self.assertEqual(self.out, ["ETrue", "Cx-yIQD"])
-if __name__ == "__main__": unittest.main()
-
 class TS(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.mkdtemp(); ctl.ROOT = self.d; self.out = []; self.calls = []
@@ -137,3 +135,95 @@ class TS(unittest.TestCase):
     def test_03_parser_has_install_snap_and_extend(self):
         src = open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read(); self.assertIn('"install-snap": cmd_install_snap', src); self.assertIn('"extend": cmd_extend', src); self.assertIn('"install-meta": cmd_install_meta', src)
 
+
+FBTOK = "EAAMNH09" + "x" * 40
+
+
+class TFB(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp(); ctl.ROOT = self.d; self.out = []; self.calls = []; self.psqls = []; self.vault = []
+        ctl.LINKER_ENV = lambda: self.d + "/linker.env"; ctl.ENV = self.d + "/web.env"
+        ctl.start_container = lambda: self.calls.append("start"); ctl.sysctl = lambda *a, **k: (self.calls.append(a) or (0, "active\n", "")); ctl.time.sleep = lambda s: None
+        self.rows = ""; self.psql_rc = 0; self.psql_o = ""
+        def ps(sql, v=None, check=True):
+            self.psqls.append((sql, dict(v or {})))
+            return (self.psql_rc, self.rows if sql.startswith("SELECT tenant_id") else self.psql_o, "")
+        ctl.psql = ps; ctl._vault_put = lambda rows: self.vault.extend(rows)
+        open(ctl.LINKER_ENV(), "w").write("META_APP_ID=1960985577901430\nMETA_APP_SECRET=0123456789abcdef0123456789abcdef\n"); os.chmod(ctl.LINKER_ENV(), 0o600); open(ctl.ENV, "w").write("WEB_DB_DSN=x\n")
+        self.p = lambda *a: self.out.append(" ".join(map(str, a)))
+        self.now = lambda: 1.7e9
+    def tearDown(self): shutil.rmtree(self.d, ignore_errors=True)
+    A = type("A", (), {})
+
+    def graph(self, valid=True, app="1960985577901430", exp=1.7e9 + 60 * 86400, scopes=None, uid="10000123456789", seen=None):
+        scopes = list(ctl.FB_NEED) if scopes is None else scopes
+        def g(path, q, timeout=20):
+            if seen is not None: seen.append(path)
+            if path == "/debug_token": return 200, {"data": {"is_valid": valid, "app_id": app, "expires_at": exp, "scopes": scopes, "user_id": uid}}
+            return 200, {"id": uid, "name": "Mohammed"}
+        return g
+
+    def run_install(self, **kw):
+        a = self.A(); a.label = kw.pop("label", ""); a.profile = kw.pop("profile", ""); ans = kw.pop("ans", "https://facebook.com/mohammed.x")
+        return ctl.cmd_install_fb_agency(a, self.p, hidden=lambda m: FBTOK, ask=lambda m: ans, graph=self.graph(**kw), now=self.now)
+
+    def test_01_install_writes_secret_600_public_label_only_and_prints_no_token(self):
+        self.run_install(label="Mohammed AI", profile="https://www.facebook.com/mohammed.x")
+        le = open(ctl.LINKER_ENV()).read(); self.assertIn("FB_AGENCY_TOKEN=" + FBTOK, le); self.assertIn("FB_AGENCY_UID=10000123456789", le); self.assertIn("META_APP_SECRET=0123456789abcdef0123456789abcdef", le); self.assertEqual(oct(os.stat(ctl.LINKER_ENV()).st_mode & 0o777), "0o600")
+        we = open(ctl.ENV).read(); self.assertIn("FB_SHARE=1", we); self.assertIn("FB_AGENCY_LABEL=Mohammed AI", we); self.assertIn("FB_AGENCY_PROFILE=https://www.facebook.com/mohammed.x", we); self.assertNotIn(FBTOK, we); self.assertNotIn("META_APP_SECRET", we)
+        txt = "\n".join(self.out); self.assertNotIn(FBTOK, txt); self.assertIn("start", self.calls); self.assertIn("fb-approve", txt)
+
+    def test_02_validation_refuses_and_writes_nothing(self):
+        before = open(ctl.LINKER_ENV()).read()
+        for kw in (dict(valid=False), dict(app="999999"), dict(exp=1.7e9 + 5 * 86400), dict(scopes=["ads_read"]), dict(uid="x")):
+            with self.assertRaises(ctl.Fail, msg=str(kw)): self.run_install(label="L", profile="https://facebook.com/x", **kw)
+        for prof in ("http://facebook.com/x", "https://evil.com/x", "javascript:alert(1)", "https://facebook.com/x y"):
+            with self.assertRaises(ctl.Fail, msg=prof): self.run_install(label="L", profile=prof)
+        self.assertEqual(open(ctl.LINKER_ENV()).read(), before); self.assertNotIn("FB_SHARE", open(ctl.ENV).read()); self.assertEqual(self.vault, [])
+        a = self.A(); a.label = a.profile = ""
+        for bad in ("short", "has space token xxxxxxxxxxxxxxxxxxxx", "a;b" + "x" * 30):
+            with self.assertRaises(ctl.Fail): ctl.cmd_install_fb_agency(a, self.p, hidden=lambda m, b=bad: b, ask=lambda m: "x", graph=self.graph(), now=self.now)
+        os.remove(ctl.LINKER_ENV())
+        with self.assertRaises(ctl.Fail): self.run_install(label="L", profile="https://facebook.com/x")                                                       # بلا install-linker
+        open(ctl.LINKER_ENV(), "w").write("TIKTOK_APP_ID=1\n")
+        with self.assertRaises(ctl.Fail): self.run_install(label="L", profile="https://facebook.com/x")                                                       # بلا install-meta
+
+    def test_03_rotation_refreshes_vault_copies_of_existing_clients(self):
+        t1, t2 = "11111111-2222-3333-4444-555555555555", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"; self.rows = "%s|ref-one_1\n%s|ref-two_2\nbad|row\n" % (t1, t2)
+        self.run_install(label="L", profile="https://facebook.com/x")
+        self.assertEqual(sorted((r["tenant_id"], r["secret_ref"], r["kind"], r["value"]) for r in self.vault), sorted([(t1, "ref-one_1", "meta_user_token", FBTOK), (t2, "ref-two_2", "meta_user_token", FBTOK)]))
+        self.assertIn("جُدّد توكن 2", "\n".join(self.out)); self.assertEqual(self.psqls[0][1], {"u": "fb_10000123456789"})
+        def boom(rows): raise RuntimeError("vault down")
+        ctl._vault_put = boom
+        with self.assertRaises(ctl.Fail) as c: self.run_install(label="L", profile="https://facebook.com/x")
+        self.assertIn("أعد الأمر", str(c.exception)); self.assertNotIn(FBTOK, str(c.exception))
+
+    def test_04_status_shows_days_left_without_token(self):
+        with self.assertRaises(ctl.Fail): ctl.cmd_fb_agency_status(self.A(), self.p, now=self.now)
+        open(ctl.LINKER_ENV(), "a").write("FB_AGENCY_TOKEN=%s\nFB_AGENCY_UID=10000123456789\nFB_AGENCY_EXPIRES=%d\n" % (FBTOK, int(1.7e9 + 5 * 86400))); self.psql_o = "3\n"
+        ctl.cmd_fb_agency_status(self.A(), self.p, now=self.now); txt = "\n".join(self.out); self.assertIn("ينتهي بعد 5 يوم", txt); self.assertIn("جدّده الحين", txt); self.assertIn("3", txt); self.assertNotIn(FBTOK, txt)
+
+    def test_05_approve_reject_list_auto_are_scoped_and_safe(self):
+        a = self.A(); a.id = "AB12CD34"; self.psql_o = "ab12cd34\n"; ctl.cmd_fb_approve(a, self.p)
+        sql, v = self.psqls[-1]; self.assertIn("status = :'frm'", sql); self.assertEqual((v["st"], v["frm"], v["p"]), ("approved", "awaiting", "ab12cd34%")); self.assertIn("انوافق", self.out[-1])
+        a.reason = "حساب مو إلك"; ctl.cmd_fb_reject(a, self.p); v = self.psqls[-1][1]; self.assertEqual((v["st"], v["frm"]), ("rejected", "awaiting")); self.assertIn("حساب مو إلك", v["msg"])
+        for bad in ("", "xyz", "ab12;drop", "1234567"):
+            a.id = bad
+            with self.assertRaises(ctl.Fail): ctl.cmd_fb_approve(a, self.p)
+        a.id = "ab12cd34"; self.psql_o = ""
+        with self.assertRaises(ctl.Fail): ctl.cmd_fb_approve(a, self.p)                                                                                       # ما لقى طلب بانتظار
+        self.psql_o = "ab12cd34\nab12cd35\n"
+        with self.assertRaises(ctl.Fail): ctl.cmd_fb_approve(a, self.p)                                                                                       # غامض
+        a2 = self.A(); a2.all = False; self.psql_o = ""; ctl.cmd_fb_shares(a2, self.p); self.assertIn("ما في طلبات", self.out[-1]); self.assertEqual(self.psqls[-1][1], {"all": "0"})
+        a2.all = True; self.psql_o = "ab12cd34 | awaiting | acme | act_1 | Acme (IQD) | x"; ctl.cmd_fb_shares(a2, self.p); self.assertEqual(self.psqls[-1][1], {"all": "1"}); self.assertIn("fb-approve", self.out[-1])
+        au = self.A(); au.slug = "acme"; au.off = False; self.psql_o = "acme\n"; ctl.cmd_fb_auto(au, self.p); self.assertEqual(self.psqls[-1][1], {"v": "true", "slug": "acme"}); au.off = True; ctl.cmd_fb_auto(au, self.p); self.assertEqual(self.psqls[-1][1]["v"], "false")
+        au.slug = "Bad Slug"
+        with self.assertRaises(ctl.Fail): ctl.cmd_fb_auto(au, self.p)
+
+    def test_06_parser_has_new_commands(self):
+        src = open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read()
+        for c in ("install-fb-agency", "fb-agency-status", "fb-shares", "fb-approve", "fb-reject", "fb-auto"): self.assertIn('"%s": cmd_' % c, src, c)
+        self.assertIn("93_web_fb_shares.sql", src)
+
+
+if __name__ == "__main__": unittest.main()

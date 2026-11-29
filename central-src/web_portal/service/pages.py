@@ -272,6 +272,10 @@ def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None, links=Non
         or "<div class=\"empty\">ما كو حملات بعد.</div>"
     soon = lambda what: "<div class=\"soon\">🔧 %s بزر تسجيل الدخول قريباً.</div>" % esc(what)
     def fb_btn(have):
+        if links.get("meta_share"):
+            sh = ("<p class=\"m\">تشارك حسابك الإعلاني وصفحتك مع حساب الإدارة بفيسبوك (دقائق، بدون تسجيل دخول ولا تطبيق مطوّرين)، وتكتب رقم الحساب هنا ونربطه.</p><a class=\"b fb\" href=\"%s\">%s</a>" % (esc(links["meta_share"]), "ربط حساب فيسبوك إضافي بالمشاركة" if have else "ربط فيسبوك بالمشاركة"))
+            if links.get("meta"): sh += "<p class=\"m\">عندك دور بالتطبيق؟ <a href=\"%s\">سجّل بفيسبوك</a></p>" % esc(links["meta"])
+            return sh
         if not links.get("meta"): return "" if have else soon("ربط فيسبوك وإنستغرام")
         return ("<p class=\"m\">تسجّل بحسابك بفيسبوك، تختار حساباتك الإعلانية وصفحاتك، ونربطها. ما نشوف كلمة سرك.</p><a class=\"b fb\" href=\"%s\">%s</a>" % (esc(links["meta"]), "إضافة / تحديث الربط بفيسبوك" if have else "سجّل بفيسبوك"))
     def sn_btn(have):
@@ -289,7 +293,7 @@ def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None, links=Non
     radios = "".join("<input class=\"r\" type=\"radio\" name=\"tab\" id=\"%s\">" % i for i in ("t-all", "t-ig", "t-meta", "t-tt", "t-sn", "t-camp"))      # ولا وحدة محددة: الحسابات تنخفي لحد ما العميل يضغط أيقونة
     start = "" if accounts else ("<div class=\"c\"><h2>ابدأ بربط حساباتك</h2><p class=\"m\">اربط منصاتك حتى يقدر الموظف الذكي يرفع ويتابع حملاتك.</p>"
                                    "<div class=\"two\"><div>%s <b>تيك توك</b><br><a class=\"b\" href=\"/link\">اربط تيك توك</a></div><div>%s <b>فيسبوك وإنستغرام</b><br>%s</div><div>%s <b>سناب شات</b><br>%s</div></div></div>" % (
-                                       LOGO["tiktok"], LOGO["meta"], (("<a class=\"b fb\" href=\"%s\">سجّل بفيسبوك</a>" % esc(links["meta"])) if links.get("meta") else soon("ربط فيسبوك")), LOGO["snapchat"],
+                                       LOGO["tiktok"], LOGO["meta"], (("<a class=\"b fb\" href=\"%s\">%s</a>" % (esc(links.get("meta_share") or links["meta"]), "ربط فيسبوك بالمشاركة" if links.get("meta_share") else "سجّل بفيسبوك")) if (links.get("meta") or links.get("meta_share")) else soon("ربط فيسبوك")), LOGO["snapchat"],
                                        (("<a class=\"b snap\" href=\"%s\">اربط سناب شات</a>" % esc(links["snapchat"])) if links.get("snapchat") else soon("ربط سناب شات"))))
     body = (nav + hero + trial_banner(who.get("trial_ends_at")) + (("<div class=\"c\">%s</div>" % msg("e", note)) if note else "") + hint + (start if not accounts and st == "READY" else lcard) + radios + "<div class=\"tiles\">" + tiles + "</div>" + panels + site_blocks(rev, csrf, True))
     out = page("لوحة التحكم", body + assistant_widget(csrf, chat))
@@ -487,6 +491,37 @@ def site_blocks(rev, csrf, logged):
     if items: body += "<div class=\"rvs\">%s</div>" % "".join("<div class=\"rv\">%s<p>%s</p><span class=\"m\">%s</span></div>" % (stars_html(x.get("stars")) if x.get("stars") else "", esc(str(x.get("body"))[:300]), esc(x.get("name") or "عميل")) for x in items[:6])      # بلا نجوم لو العميل ما ذكر تقييم (ما نخترع نجوم)
     if not body: return about
     return about + "<div class=\"c\" id=\"reviews\"><h2>آراء العملاء</h2>%s</div>" % body
+
+
+SHARE_STAT = {"pending": "بالانتظار", "checking": "جاري التحقق", "awaiting": "بانتظار موافقة الإدارة", "approved": "وافقت الإدارة، جاري الربط", "linking": "جاري الربط", "done": "تم الربط", "failed": "فشل", "rejected": "رفضته الإدارة", "expired": "انتهى"}
+
+
+def fb_share_page(csrf, last, label, profile, note=""):
+    """صفحة «ربط فيسبوك بالمشاركة»: خطوات المشاركة مع حساب الإدارة + نموذج رقم الحساب (والصفحات) + حالة آخر طلب. ما نطلب أي كلمة سر."""
+    prof = str(profile or ""); link = ("https://www.facebook.com/profile.php?id=" + prof) if re.fullmatch(r"[0-9]{5,25}", prof) else prof
+    who = "<b>%s</b>%s" % (esc(label), (" (<a href=\"%s\" target=\"_blank\" rel=\"noopener noreferrer\" dir=\"ltr\">رابط حسابنا</a>)" % esc(link)) if link.startswith("https://") else "")
+    steps = ("<div class=\"c\"><h1>ربط فيسبوك بالمشاركة</h1><p class=\"m\">بدون تسجيل دخول ولا تطبيق مطوّرين: تشارك حسابك الإعلاني وصفحتك مع حساب الإدارة، وتكتب رقم الحساب أدناه.</p>%s"
+             "<h2>الخطوة 1: شارك مع %s</h2>"
+             "<p><b>إذا حسابك الإعلاني بحسابك الشخصي (الأغلب):</b></p><ol><li>افتح <b>مدير الإعلانات</b> ← الإعدادات ← <b>وصول الحساب الإعلاني</b> ← <b>إضافة أشخاص</b> ← ابحث عن حسابنا ← صلاحية <b>مسؤول (تحكم كامل)</b>.</li>"
+             "<li>صفحتك ← الإعدادات ← <b>وصول الصفحة</b> ← <b>إضافة</b> ← حسابنا ← <b>مسؤول (تحكم كامل)</b>.</li></ol>"
+             "<p><b>إذا عندك إدارة أعمال (Business Portfolio):</b> إعدادات الأعمال ← الحسابات ← الحسابات الإعلانية (وبعدها الصفحات) ← اختر الحساب ← <b>إضافة أشخاص</b> ← حسابنا ← تحكم كامل.</p>"
+             "<p class=\"m\">رقم الحساب الإعلاني تلقاه بمدير الإعلانات (الرابط يحتوي <code dir=\"ltr\">act=</code> وبعده الرقم، أو بإعدادات الحساب الإعلاني). رقم الصفحة: إعدادات الصفحة ← <b>شفافية الصفحة</b> ← معرّف الصفحة (Page ID).</p></div>") % (msg("e", note), who)
+    last = last if isinstance(last, dict) else None; stt = (last or {}).get("status"); active = stt in ("pending", "checking", "awaiting", "approved", "linking")
+    refresh = "<meta http-equiv=\"refresh\" content=\"%d\">" % (30 if stt == "awaiting" else 3) if active else ""
+    st = ""
+    if last:
+        res = last.get("result") if isinstance(last.get("result"), dict) else {}
+        a = res.get("account") if isinstance(res.get("account"), dict) else {}
+        pg = [x for x in (res.get("pages") or []) if isinstance(x, dict)]
+        st = ("<div class=\"c\"><h2>آخر طلب</h2><p>الحالة: <span class=\"t\">%s</span> · الحساب <span dir=\"ltr\">%s</span></p>%s%s%s%s</div>" % (
+            esc(SHARE_STAT.get(stt, stt)), esc(last.get("account") or ""), ("<p class=\"%s\">%s</p>" % ("o" if stt == "done" else "m", esc(last.get("message")))) if last.get("message") else "",
+            ("<p class=\"m\">الحساب: %s (%s)</p>" % (esc(a.get("name")), esc(a.get("cur")))) if a else "", ("<p class=\"m\">الصفحات: %s</p>" % esc("، ".join(str(x.get("name") or x.get("id")) for x in pg))) if pg else "",
+            ("<form method=\"post\" action=\"/link/facebook-share/cancel\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><button class=\"g\">إلغاء الطلب</button></form>" % esc(csrf)) if stt in ("pending", "awaiting") else ""))
+    form = "" if active else ("<div class=\"c\"><h2>الخطوة 2: اكتب الأرقام</h2><form method=\"post\" action=\"/link/facebook-share\" autocomplete=\"off\"><input type=\"hidden\" name=\"csrf\" value=\"%s\">"
+                              "<label>رقم الحساب الإعلاني</label><input name=\"account\" inputmode=\"numeric\" dir=\"ltr\" maxlength=\"40\" required placeholder=\"1234567890123456\">"
+                              "<label>رقم الصفحة (اختياري؛ لازم صفحة حتى ترفع حملات فيسبوك. إذا أكثر من صفحة افصل بفاصلة)</label><input name=\"pages\" inputmode=\"numeric\" dir=\"ltr\" maxlength=\"200\" placeholder=\"109876543210987\">"
+                              "<button>تحقّق واربط</button><p class=\"m\">نتحقق إن الحساب مشارك معنا، ثم الإدارة توافق على الطلب (حماية لحسابك وحسابات الغير). تصير الحسابات جاهزة بعد الفحص الدوري.</p></form></div>" % esc(csrf))
+    return page("ربط فيسبوك بالمشاركة", steps + st + form + "<p><a href=\"/\">رجوع للوحة</a></p>").replace("<title>", refresh + "<title>", 1)
 
 
 # ---------- صفحات قانونية عامة (بلا تسجيل دخول): مطلوبة بإعدادات تطبيق فيسبوك (سياسة الخصوصية، الشروط، تعليمات حذف البيانات) وقبل مراجعة التطبيق ----------

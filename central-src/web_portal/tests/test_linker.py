@@ -99,7 +99,7 @@ class T(unittest.TestCase):
         info = wl.account_info(tok, ["111"], fake); self.assertEqual(info, {"111": ("N" * 80, "IQD")}); self.assertEqual(calls[1][2], tok)
         with self.assertRaises(wl.Stop): wl.exchange("1" * 10, "secret1234", "CODE12345", lambda *a, **k: {"code": 40002, "message": "bad"})
 
-if __name__ == "__main__": unittest.main()
+
 
 SCFG = {**CFG, "SNAP_CLIENT_ID": "11111111-aaaa-bbbb-cccc-222222222222", "SNAP_CLIENT_SECRET": "snapsecretvalue_9876", "SNAP_REDIRECT": "https://app.example.test/snap/callback"}
 SA = "aaaaaaaa-1111-2222-3333-444444444444"; SB = "bbbbbbbb-1111-2222-3333-444444444444"; SC = "cccccccc-1111-2222-3333-444444444444"; SD = "dddddddd-1111-2222-3333-444444444444"
@@ -263,3 +263,92 @@ class TM(unittest.TestCase):
         a, p = wl.meta_assets("tok", g); self.assertEqual(sorted(x["id"] for x in a), ["act_1000001", "act_1000002", "act_1000003"]); self.assertEqual([x["cur"] for x in a if x["id"] == "act_1000001"], ["IQD"])
         self.assertEqual(p, [{"id": "55501", "name": "P1", "ig": "1784"}])
 
+
+
+# ---------- ربط فيسبوك بالمشاركة (هجرة 93) ----------
+ATOK = "AGENCYTOKEN_abcdefghijklmnopqrstuvwxyz"; SHID = "99999999-8888-7777-6666-555555555555"
+
+
+class ShDeps:
+    def __init__(self, link=False, auto=False, cur="IQD", taken="", ptaken="", trial=False, pages=("109876543210",)):
+        self.link = link; self.auto = auto; self.cur = cur; self.taken = taken; self.ptaken = ptaken; self.trial = trial; self.pages = list(pages); self.log = []; self.saved = None; self.fin = []; self.alerts = []; self.sweeps = 0
+    def row(self): return json.dumps({"share_id": SHID, "tenant_id": TID, "account_id": "act_1234567890123", "page_ids": self.pages, "slug": "web-demo", "currency": self.cur, "name": "Acme", "auto": self.auto})
+    def psql(self, sql, v=None):
+        v = dict(v or {}); self.log.append((sql, v))
+        if sql.startswith("UPDATE web.fb_shares SET status = 'failed'"): self.sweeps += 1; return ""
+        if sql.startswith("UPDATE web.fb_shares s SET status = 'linking'"): return self.row() if self.link else ""
+        if sql.startswith("UPDATE web.fb_shares s SET status = 'checking'"): return "" if self.link else self.row()
+        if sql.startswith("UPDATE web.fb_shares SET status = :'st'"): self.fin.append((v["st"], v["msg"], json.loads(v["res"]) if v.get("res") else None)); return ""
+        if sql.startswith("INSERT INTO web.chat_messages"): self.alerts.append(v); return ""
+        if sql.startswith("SELECT external_id FROM core.ad_accounts"): return self.taken
+        if sql.startswith("SELECT page_id FROM core.pages"): return self.ptaken
+        if "FROM core.tenants WHERE tenant_id" in sql and "trial" in sql: return "t\n" if self.trial else "f\n"
+        if sql.startswith("UPDATE core.tenants SET currency"): self.cur = v["c"]; return ""
+        return ""
+    def save_meta(self, slug, tid, tok, uid, chosen, pages): self.saved = (slug, tid, tok, uid, [dict(a) for a in chosen], [dict(p) for p in pages])
+
+
+SCFG2 = {"FB_AGENCY_TOKEN": ATOK, "FB_AGENCY_UID": "10000123456789", "FB_AGENCY_EXPIRES": "2000000000"}
+
+
+def fgraph(acct_status="1", cur="IQD", pages=None, acct_ok=True, seen=None):
+    pages = {"109876543210": {"id": "109876543210", "name": "My Page", "instagram_business_account": {"id": "17841400000000001"}}} if pages is None else pages
+    def g(path, q, timeout=30):
+        if seen is not None: seen.append((path, dict(q)))
+        assert q["access_token"] == ATOK
+        if path == "/act_1234567890123": return (200, {"id": "act_1234567890123", "name": "Acme Ads", "currency": cur, "account_status": int(acct_status)}) if acct_ok else (400, {"error": {"message": "Unsupported get request " + ATOK}})
+        pid = path[1:]
+        return (200, pages[pid]) if pid in pages else (403, {"error": {"message": "no"}})
+    return g
+
+
+class TShare(unittest.TestCase):
+    def go(self, d, g=None, cfg=SCFG2, now=lambda: 1.7e9):
+        out = []; r = wl.process_share(d, cfg, out.append, g or fgraph(), now); return r, out
+
+    def test_01_idle_returns_false_and_sweeps(self):
+        d = ShDeps(); d.row = lambda: ""; r, _ = self.go(d); self.assertFalse(r); self.assertEqual(d.sweeps, 1)
+
+    def test_02_check_ok_waits_for_owner_and_alerts_admin_without_token(self):
+        d = ShDeps(); r, out = self.go(d); self.assertTrue(r); (st, msg, res), = d.fin
+        self.assertEqual((st, res["account"]["cur"], [p["id"] for p in res["pages"]]), ("awaiting", "IQD", ["109876543210"])); self.assertIsNone(d.saved)
+        self.assertEqual(len(d.alerts), 1); self.assertIn("fb-approve --id 99999999", d.alerts[0]["body"]); self.assertEqual(d.alerts[0]["slug"], "mohm")
+        blob = json.dumps(d.log, ensure_ascii=False) + " ".join(out)
+        for secret in (ATOK, SCFG2["FB_AGENCY_UID"]): self.assertNotIn(secret, blob)
+
+    def test_03_auto_tenant_goes_straight_to_approved_no_alert(self):
+        d = ShDeps(auto=True); self.go(d); (st, msg, res), = d.fin; self.assertEqual(st, "approved"); self.assertEqual(d.alerts, []); self.assertIsNone(d.saved)
+
+    def test_04_approved_row_links_with_agency_token_and_marks_done(self):
+        d = ShDeps(link=True); self.go(d); (st, msg, res), = d.fin; self.assertEqual(st, "done"); self.assertIn("انربط", msg)
+        self.assertEqual((d.saved[0], d.saved[1], d.saved[2], d.saved[3]), ("web-demo", TID, ATOK, "10000123456789")); self.assertEqual(d.saved[4], [{"id": "act_1234567890123", "name": "Acme Ads", "cur": "IQD"}]); self.assertEqual(d.saved[5], [{"id": "109876543210", "name": "My Page", "ig": "17841400000000001"}])
+        self.assertNotIn(ATOK, json.dumps(d.fin, ensure_ascii=False))
+
+    def test_05_account_not_shared_inactive_unsupported_or_wrong_currency_fail_clean(self):
+        for kw, frag in ((dict(acct_ok=False), "مشارك"), (dict(acct_status="2"), "غير نشط"), (dict(cur="EUR"), "غير مدعومة")):
+            d = ShDeps(); self.go(d, fgraph(**kw)); (st, msg, _), = d.fin; self.assertEqual(st, "failed", kw); self.assertIn(frag, msg); self.assertNotIn(ATOK, msg); self.assertEqual(d.alerts, [])
+        d = ShDeps(cur="USD"); self.go(d, fgraph(cur="IQD")); (st, msg, _), = d.fin; self.assertEqual(st, "failed"); self.assertIn("غير عملة حسابك", msg)
+        d = ShDeps(cur="USD", trial=True); self.go(d, fgraph(cur="IQD")); (st, _, _), = d.fin; self.assertEqual(st, "awaiting"); self.assertEqual(d.cur, "USD")   # التحقق ما يغيّر عملة التجربة (ما commit)
+        d = ShDeps(link=True, cur="USD", trial=True); self.go(d, fgraph(cur="IQD")); (st, _, _), = d.fin; self.assertEqual(st, "done"); self.assertEqual(d.cur, "IQD")        # التبنّي يصير فقط عند الربط الفعلي
+
+    def test_06_taken_account_and_pages_rules(self):
+        d = ShDeps(taken="act_1234567890123\nact_9"); self.go(d); (st, msg, _), = d.fin; self.assertEqual(st, "failed"); self.assertIn("مربوط أصلاً", msg); self.assertIsNone(d.saved)
+        d = ShDeps(ptaken="109876543210"); self.go(d); (st, msg, res), = d.fin; self.assertEqual((st, res["pages"]), ("awaiting", [])); self.assertTrue(res["notes"])
+        d = ShDeps(pages=["109876543210", "209876543210"]); self.go(d); (st, msg, res), = d.fin; self.assertEqual([p["id"] for p in res["pages"]], ["109876543210"]); self.assertIn("ما انقرت", res["notes"][0])   # صفحة غير مشاركة تُتخطى
+        d = ShDeps(link=True, pages=[]); self.go(d); (st, msg, _), = d.fin; self.assertEqual(st, "done"); self.assertIn("لازم صفحة", msg)
+
+    def test_07_missing_or_expired_agency_token_refuses_without_calling_graph(self):
+        for cfg, frag in (({}, "غير مفعّل"), ({**SCFG2, "FB_AGENCY_EXPIRES": "1600000000"}, "تجديد"), ({**SCFG2, "FB_AGENCY_UID": "abc"}, "غير مفعّل")):
+            d = ShDeps(); seen = []; self.go(d, fgraph(seen=seen), cfg=cfg); (st, msg, _), = d.fin; self.assertEqual(st, "failed"); self.assertIn(frag, msg); self.assertEqual(seen, [])
+        d = ShDeps(); seen = []; self.go(d, fgraph(seen=seen), cfg={**SCFG2, "FB_AGENCY_EXPIRES": "0"}); self.assertEqual(d.fin[0][0], "awaiting")                       # بلا تاريخ انتهاء مقبول
+
+    def test_08_unexpected_error_is_clean_and_never_leaks(self):
+        def boom(path, q, timeout=30): raise RuntimeError("secret " + ATOK)
+        d = ShDeps(); r, out = self.go(d, boom); (st, msg, _), = d.fin; self.assertEqual(st, "failed"); self.assertNotIn(ATOK, msg + " ".join(out)); self.assertTrue(r)
+        d = ShDeps(link=True); d.save_meta = lambda *a: (_ for _ in ()).throw(wl.Stop("فشل حفظ")); self.go(d); (st, msg, _), = d.fin; self.assertEqual(st, "failed"); self.assertIn("فشل حفظ", msg)
+
+    def test_09_bad_claim_rows_are_ignored(self):
+        d = ShDeps(); d.row = lambda: "not json"; r, out = self.go(d); self.assertTrue(r); self.assertEqual(d.fin, [])
+        d = ShDeps(); d.row = lambda: json.dumps({"share_id": "x"}); r, out = self.go(d); self.assertTrue(r); self.assertEqual(d.fin, [])
+        d = ShDeps(); d.row = lambda: json.dumps({"share_id": SHID, "tenant_id": "bad", "account_id": "act_1234567890123", "page_ids": []}); self.go(d); self.assertEqual(d.fin[0][0], "failed")
+if __name__ == "__main__": unittest.main()

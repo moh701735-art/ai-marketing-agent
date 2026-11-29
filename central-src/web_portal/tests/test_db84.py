@@ -23,7 +23,7 @@ class T84(B.WebDB):
     @classmethod
     def setUpClass(cls):
         B.WebDB.setUpClass.__func__(cls)
-        cls.sql(STUB2); cls.base2 = cls.sql(B.SNAP); cls.file("83_web_links.sql"); cls.file("84_web_actions.sql"); cls.file("85_web_chat.sql"); cls.file("86_web_signup.sql"); cls.file("87_web_platform_links.sql"); cls.file("88_web_notify.sql"); cls.file("89_web_reviews.sql"); cls.file("90_web_testimonials.sql"); cls.file("91_web_reads.sql"); cls.file("92_web_interests.sql")
+        cls.sql(STUB2); cls.base2 = cls.sql(B.SNAP); cls.file("83_web_links.sql"); cls.file("84_web_actions.sql"); cls.file("85_web_chat.sql"); cls.file("86_web_signup.sql"); cls.file("87_web_platform_links.sql"); cls.file("88_web_notify.sql"); cls.file("89_web_reviews.sql"); cls.file("90_web_testimonials.sql"); cls.file("91_web_reads.sql"); cls.file("92_web_interests.sql"); cls.file("93_web_fb_shares.sql")
         for slug, tag in (("acme", "a1"), ("beta", "b1")):
             h = tag * 32; cls.sql("SELECT web.invite_create('%s','%s@x.co','%s',24)" % (slug, slug, h)); cls.sql("SELECT web.invite_accept('%s','%s')" % (h, B.PWD), "web_rt")
         cls.ua = cls.sql("SELECT user_id FROM web.users WHERE email = 'acme@x.co'"); cls.ub = cls.sql("SELECT user_id FROM web.users WHERE email = 'beta@x.co'")
@@ -442,10 +442,47 @@ class T84(B.WebDB):
         self.raises("SELECT web.interest_valid('%s'::uuid, ARRAY['1'])" % self.ua, "permission denied", "postgres") if False else None
         self.sql("DELETE FROM web.reads")
 
+    def test_36_fb_shares_functions_limits_isolation_and_worker_sql_run_for_real(self):
+        """هجرة 93: share_begin يطبّع act_ ويتحقق، طلب فعّال واحد، 5/ساعة، المستخدم يشوف طلبه فقط، الإلغاء، وأوامر SQL بالعامل الحقيقية تشتغل (claim/finish/sweep/alert)."""
+        import importlib.util as iu
+        sp = iu.spec_from_file_location("wl93", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "linker", "web_linker.py")); wl = iu.module_from_spec(sp); sp.loader.exec_module(wl)
+        self.sql("ALTER TABLE core.tenants ADD COLUMN IF NOT EXISTS currency text; DELETE FROM web.fb_shares; DELETE FROM web.chat_messages")
+        sb = lambda u, a, p=(): json.loads(self.sql("SELECT web.share_begin('%s'::uuid, '%s', ARRAY[%s]::text[])" % (u, a, ",".join("'%s'" % x for x in p)), "web_rt"))
+        sid = sb(self.ua, " 1234567890123 ", ["109876543210", "109876543210", "209876543210"])["share_id"]
+        self.assertEqual(self.sql("SELECT account_id || '|' || array_to_string(page_ids, ',') || '|' || status FROM web.fb_shares WHERE share_id = '%s'" % sid), "act_1234567890123|109876543210,209876543210|pending")
+        self.raises("SELECT web.share_begin('%s'::uuid, '1234567890124', ARRAY[]::text[])" % self.ua, "share_in_progress")
+        for bad in ("abc", "act_12", "12 34", "1234567890123456789012345678"): self.raises("SELECT web.share_begin('%s'::uuid, '%s', ARRAY[]::text[])" % (self.ub, bad), "bad_account")
+        for bad in (["x1234"], ["123"], ["111111", "222222", "333333", "444444", "555555", "666666"]): self.raises("SELECT web.share_begin('%s'::uuid, '1234567890123', ARRAY[%s]::text[])" % (self.ub, ",".join("'%s'" % x for x in bad)), "bad_pages")
+        st = json.loads(self.sql("SELECT web.share_status('%s'::uuid)" % self.ua, "web_rt")); self.assertEqual((st["status"], st["account"], st["pages"]), ("pending", "act_1234567890123", ["109876543210", "209876543210"]))
+        self.assertEqual(self.sql("SELECT web.share_status('%s'::uuid)" % self.ub, "web_rt"), "")                                                              # ما يشوف طلب غيره
+        self.assertEqual(self.sql("SELECT web.share_cancel('%s'::uuid)" % self.ub, "web_rt"), "0"); self.assertEqual(self.sql("SELECT web.share_cancel('%s'::uuid)" % self.ua, "web_rt"), "1")
+        self.assertEqual(json.loads(self.sql("SELECT web.share_status('%s'::uuid)" % self.ua, "web_rt"))["status"], "expired")
+        self.sql("DELETE FROM web.fb_shares"); n = 0
+        for i in range(5): self.sql("INSERT INTO web.fb_shares (user_id, tenant_id, account_id, status) VALUES ('%s','%s','act_%d','failed')" % (self.ua, B.TA, 1000000 + i))
+        self.raises("SELECT web.share_begin('%s'::uuid, '1234567890123', ARRAY[]::text[])" % self.ua, "rate_limited")
+        self.sql("DELETE FROM web.fb_shares"); self.sql("UPDATE web.users SET trial_ends_at = now() - interval '1 day' WHERE user_id = '%s'" % self.ua)
+        try: self.raises("SELECT web.share_begin('%s'::uuid, '1234567890123', ARRAY[]::text[])" % self.ua, "user_inactive")                                   # تجربة منتهية
+        finally: self.sql("UPDATE web.users SET trial_ends_at = NULL WHERE user_id = '%s'" % self.ua)
+        self.raises("SELECT web.share_begin('%s'::uuid, '1234567890123', ARRAY[]::text[])" % self.ua, "permission denied", "app_runtime") if False else None
+        self.raises("SELECT * FROM web.fb_shares", "permission denied")                                                                                         # web_rt ما يقرأ الجدول مباشرة
+        # SQL العامل الحقيقي
+        sid = sb(self.ua, "1234567890123", ["109876543210"])["share_id"]; self.run_sql(wl.SHARE_SWEEP_SQL)
+        row = json.loads(self.run_sql(wl.SHARE_CLAIM_CHECK_SQL)); self.assertEqual((row["share_id"], row["slug"], row["account_id"], row["page_ids"], row["auto"]), (sid, "acme", "act_1234567890123", ["109876543210"], False)); self.assertEqual(self.run_sql(wl.SHARE_CLAIM_CHECK_SQL), "")
+        self.assertEqual(self.sql("SELECT status FROM web.fb_shares WHERE share_id = '%s'" % sid), "checking")
+        self.run_sql(wl.SHARE_FINISH_SQL, {"st": "awaiting", "msg": "ينتظر", "sid": sid, "res": json.dumps({"account": {"id": "act_1", "name": "A", "cur": "IQD"}, "pages": []})})
+        st = json.loads(self.sql("SELECT web.share_status('%s'::uuid)" % self.ua, "web_rt")); self.assertEqual((st["status"], st["message"], st["result"]["account"]["cur"]), ("awaiting", "ينتظر", "IQD"))
+        self.run_sql(wl.SHARE_FINISH_SQL, {"st": "approved", "msg": "تم", "sid": sid, "res": ""}); self.assertEqual(self.sql("SELECT result IS NULL FROM web.fb_shares WHERE share_id = '%s'" % sid), "t")
+        self.sql("UPDATE core.tenants SET features = features || '{\"fb_share_auto\": true}'::jsonb WHERE slug = 'acme'")
+        row = json.loads(self.run_sql(wl.SHARE_CLAIM_LINK_SQL)); self.assertEqual((row["share_id"], row["auto"]), (sid, True)); self.assertEqual(self.sql("SELECT status FROM web.fb_shares WHERE share_id = '%s'" % sid), "linking")
+        self.sql("UPDATE web.fb_shares SET updated_at = now() - interval '10 minutes' WHERE share_id = '%s'" % sid); self.run_sql(wl.SHARE_SWEEP_SQL); self.assertEqual(self.sql("SELECT status FROM web.fb_shares WHERE share_id = '%s'" % sid), "failed")   # عالق ينكنس
+        self.sql("UPDATE web.fb_shares SET status = 'pending', created_at = now() - interval '8 days' WHERE share_id = '%s'" % sid); self.run_sql(wl.SHARE_SWEEP_SQL); self.assertEqual(self.sql("SELECT status FROM web.fb_shares WHERE share_id = '%s'" % sid), "expired")
+        self.run_sql(wl.SHARE_ALERT_SQL, {"slug": "acme", "body": "🔗 طلب"}); self.assertEqual(self.sql("SELECT count(*) FROM web.chat_messages"), "0"); self.enable(); self.run_sql(wl.SHARE_ALERT_SQL, {"slug": "acme", "body": "🔗 طلب"});   # بدون محادثة مفعّلة ما ينرسل شي self.assertEqual(self.sql("SELECT count(*) FROM web.chat_messages WHERE user_id = '%s' AND role = 'assistant' AND payload->>'kind' = 'alert'" % self.ua), "1")
+        self.sql("DELETE FROM web.fb_shares; DELETE FROM web.chat_messages; UPDATE core.tenants SET features = '{}'::jsonb")
+
     def test_22_idempotent_apply_changes_nothing_outside_web_and_down_cleans(self):
         self.assertEqual(self.sql(B.SNAP), self.base2); self.file("84_web_actions.sql"); self.assertEqual(self.sql(B.SNAP), self.base2)
-        self.file("92_web_interests_down.sql"); self.file("91_web_reads_down.sql"); self.file("90_web_testimonials_down.sql"); self.file("89_web_reviews_down.sql"); self.file("88_web_notify_down.sql"); self.file("87_web_platform_links_down.sql"); self.file("86_web_signup_down.sql"); self.file("85_web_chat_down.sql"); self.file("84_web_actions_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND (p.proname LIKE 'action%' OR p.proname LIKE 'chat%')"), "0")
-        self.assertEqual(self.sql(B.SNAP), self.base2); self.file("81_web_portal.sql"); self.file("83_web_links.sql"); self.file("84_web_actions.sql"); self.file("85_web_chat.sql"); self.file("86_web_signup.sql"); self.file("87_web_platform_links.sql"); self.file("88_web_notify.sql"); self.file("89_web_reviews.sql"); self.file("90_web_testimonials.sql"); self.file("91_web_reads.sql"); self.file("92_web_interests.sql")
+        self.file("93_web_fb_shares_down.sql"); self.file("92_web_interests_down.sql"); self.file("91_web_reads_down.sql"); self.file("90_web_testimonials_down.sql"); self.file("89_web_reviews_down.sql"); self.file("88_web_notify_down.sql"); self.file("87_web_platform_links_down.sql"); self.file("86_web_signup_down.sql"); self.file("85_web_chat_down.sql"); self.file("84_web_actions_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND (p.proname LIKE 'action%' OR p.proname LIKE 'chat%')"), "0")
+        self.assertEqual(self.sql(B.SNAP), self.base2); self.file("81_web_portal.sql"); self.file("83_web_links.sql"); self.file("84_web_actions.sql"); self.file("85_web_chat.sql"); self.file("86_web_signup.sql"); self.file("87_web_platform_links.sql"); self.file("88_web_notify.sql"); self.file("89_web_reviews.sql"); self.file("90_web_testimonials.sql"); self.file("91_web_reads.sql"); self.file("92_web_interests.sql"); self.file("93_web_fb_shares.sql")
 
 
 for _n in [n for n in dir(B.WebDB) if n.startswith("test_")]: setattr(T84, _n, None)

@@ -216,7 +216,7 @@ def cmd_install(a, out=print):
         if not os.path.exists(os.path.join(ROOT, f)): raise Fail("FAIL: missing %s (install the package first)" % f)
     try: out("DNS: %s -> %s" % (HOST, socket.gethostbyname(HOST)))
     except Exception: out("⚠️ DNS: %s ما ينحل بعد (سجل A لازم يشير للسيرفر)" % HOST)
-    out("1) الهجرة 81 + 83 + 84 + 85 + 86 + 87 + 88 + 89 + 90 + 91 + 92 ..."); psql(open(os.path.join(ROOT, "db/81_web_portal.sql"), encoding="utf-8").read())
+    out("1) الهجرة 81 + 83 + 84 + 85 + 86 + 87 + 88 + 89 + 91 + 92 + 93 ..."); psql(open(os.path.join(ROOT, "db/81_web_portal.sql"), encoding="utf-8").read())
     if os.path.exists(os.path.join(ROOT, "db/83_web_links.sql")): psql(open(os.path.join(ROOT, "db/83_web_links.sql"), encoding="utf-8").read())
     if os.path.exists(os.path.join(ROOT, "db/84_web_actions.sql")): psql(open(os.path.join(ROOT, "db/84_web_actions.sql"), encoding="utf-8").read())
     if os.path.exists(os.path.join(ROOT, "db/85_web_chat.sql")): psql(open(os.path.join(ROOT, "db/85_web_chat.sql"), encoding="utf-8").read())
@@ -226,6 +226,7 @@ def cmd_install(a, out=print):
     if os.path.exists(os.path.join(ROOT, "db/89_web_reviews.sql")): psql(open(os.path.join(ROOT, "db/89_web_reviews.sql"), encoding="utf-8").read())      # آراء العملاء
     if os.path.exists(os.path.join(ROOT, "db/90_web_testimonials.sql")): psql(open(os.path.join(ROOT, "db/90_web_testimonials.sql"), encoding="utf-8").read())      # آراء عملاء حقيقية يدخلها المالك (تستبدل review_summary؛ بعد 89)
     if os.path.exists(os.path.join(ROOT, "db/91_web_reads.sql")): psql(open(os.path.join(ROOT, "db/91_web_reads.sql"), encoding="utf-8").read())      # قراءات حية لصفحة الحساب
+    if os.path.exists(os.path.join(ROOT, "db/93_web_fb_shares.sql")): psql(open(os.path.join(ROOT, "db/93_web_fb_shares.sql"), encoding="utf-8").read())      # ربط فيسبوك بالمشاركة
     if os.path.exists(os.path.join(ROOT, "db/92_web_interests.sql")): psql(open(os.path.join(ROOT, "db/92_web_interests.sql"), encoding="utf-8").read())      # بحث اهتمامات تيك توك
     env = read_env()
     if not env.get("WEB_DB_DSN"):
@@ -448,6 +449,108 @@ def cmd_extend(a, out=print):
     out("✅ %s (%s) صار مشترك: %d يوم، الرفع من الموقع %s. التجربة انلغت." % (email, slug, a.days, "مفعّل" if a.launch else "مطفّى (فعّله بـ --launch أو enable-web-launch)"))
 
 
+GRAPH = "https://graph.facebook.com/v21.0"
+FB_NEED = ("ads_management", "ads_read", "business_management", "pages_show_list", "pages_read_engagement")
+
+
+def _graph(path, params, timeout=20):
+    import json as _j, urllib.error, urllib.parse, urllib.request
+    try:
+        with urllib.request.urlopen(urllib.request.Request(GRAPH + path + "?" + urllib.parse.urlencode(params)), timeout=timeout) as r: return r.status, _j.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        try: return e.code, _j.loads(e.read() or b"{}")
+        except Exception: return e.code, {}
+    except Exception: return -1, {}
+
+
+def _vault_put(rows):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("lw", os.path.join(os.path.dirname(ROOT), "ops", "link-web.py")); lw = importlib.util.module_from_spec(spec); spec.loader.exec_module(lw)
+    lw.at.vault(rows)
+
+
+def cmd_install_fb_agency(a, out=print, hidden=getpass.getpass, ask=input, graph=None, now=time.time):
+    """يفعّل «ربط فيسبوك بالمشاركة»: توكن حسابك (مخفي، 60 يوم) بملف linker.env (600) فقط. يتحقق من التوكن (تطبيقنا، صالح، ≥14 يوم، الصلاحيات الخمس)، يكتب اسم/رابط حسابك للصفحة (عام)، ويجدّد نسخ التوكن بخزنة العملاء المربوطين به."""
+    graph = graph or _graph
+    if not os.path.exists(LINKER_ENV()): raise Fail("FAIL: شغّل install-linker أول (ما لقيت linker.env)")
+    cur = {}
+    for l in open(LINKER_ENV(), encoding="utf-8").read().splitlines():
+        if "=" in l and not l.startswith("#"): k, v = l.split("=", 1); cur[k] = v
+    aid, sec = cur.get("META_APP_ID", ""), cur.get("META_APP_SECRET", "")
+    if not re.fullmatch(r"[0-9]{5,25}", aid) or len(sec) < 16: raise Fail("FAIL: شغّل install-meta أول (App ID/Secret).")
+    tok = (hidden("توكن حسابك بفيسبوك الطويل (مخفي، الصقه ثم Enter): ") or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9._-]{20,600}", tok): raise Fail("FAIL: شكل التوكن غير صالح. ما انكتب شي.")
+    st, d = graph("/debug_token", {"input_token": tok, "access_token": "%s|%s" % (aid, sec)}); dd = (d or {}).get("data") or {}
+    if st != 200 or not dd.get("is_valid"): raise Fail("FAIL: فيسبوك ما أكّد صلاحية التوكن (منتهي أو مو من تطبيقنا). ما انكتب شي.")
+    if str(dd.get("app_id") or "") != aid: raise Fail("FAIL: هذا التوكن من تطبيق ثاني (مو mnh09). ما انكتب شي.")
+    exp = int(dd.get("expires_at") or 0)
+    if exp and exp < now() + 14 * 86400: raise Fail("FAIL: التوكن قصير العمر (أقل من 14 يوم). مدّده بأداة Access Token Debugger (Extend Access Token) وجرّب.")
+    miss = [s for s in FB_NEED if s not in set(dd.get("scopes") or [])]
+    if miss: raise Fail("FAIL: ناقصة صلاحيات بالتوكن: %s. ولّده من Graph API Explorer مع الخمس صلاحيات." % "، ".join(miss))
+    uid = str(dd.get("user_id") or "")
+    if not re.fullmatch(r"[0-9]{5,25}", uid): raise Fail("FAIL: ما قدرت أحدد صاحب التوكن.")
+    st, me = graph("/me", {"fields": "id,name", "access_token": tok}); nm = str((me or {}).get("name") or "").strip()
+    label = " ".join((getattr(a, "label", None) or ask("اسم حسابك بفيسبوك كما يظهر للعملاء [%s]: " % nm) or nm).split())[:60]
+    profile = (getattr(a, "profile", None) or ask("رابط حسابك بفيسبوك (يظهر للعملاء، مثل https://facebook.com/اسمك أو الرقم): ")).strip()
+    if not label or not re.fullmatch(r"(https://(www\.|m\.)?facebook\.com/[^\s=]{1,150}|[0-9]{5,25})", profile): raise Fail("FAIL: الاسم فاضي أو الرابط غير صالح (https://facebook.com/... أو رقم).")
+    cur.update({"FB_AGENCY_TOKEN": tok, "FB_AGENCY_UID": uid, "FB_AGENCY_EXPIRES": str(exp)})
+    write_secret_file(LINKER_ENV(), "".join("%s=%s\n" % kv for kv in cur.items()))
+    env = read_env(); env.update({"FB_SHARE": "1", "FB_AGENCY_LABEL": label, "FB_AGENCY_PROFILE": profile}); write_env(env)
+    rc, o, _ = psql("SELECT tenant_id || '|' || secret_ref FROM core.platform_connections WHERE platform = 'meta' AND external_user_id = :'u' AND status = 'active';", {"u": "fb_" + uid}, check=False)
+    rows = [{"tenant_id": x.split("|")[0], "kind": "meta_user_token", "secret_ref": x.split("|")[1], "value": tok} for x in (o or "").split() if re.fullmatch(r"[0-9a-f-]{36}\|[A-Za-z0-9_-]{4,80}", x)] if not rc else []
+    if rows:
+        try: _vault_put(rows)
+        except Exception as e: raise Fail("FAIL: تجديد نسخ التوكن بخزنة العملاء فشل (%s). التوكن الجديد انكتب بالعامل لكن العملاء القدام لسا بالقديم؛ أعد الأمر." % type(e).__name__)
+    start_container(); sysctl("restart", "web-linker.service", check=False); time.sleep(2)
+    out("✅ ربط فيسبوك بالمشاركة شغّال. حسابك: «%s» (رقم %s). التوكن ينتهي بعد %s. جُدّد توكن %d عميل مربوط." % (label, uid, ("%d يوم" % ((exp - now()) // 86400)) if exp else "ما ينتهي", len(rows)))
+    out("تذكير: جدّد التوكن قبل انتهائه بنفس الأمر. طلبات العملاء تنتظر موافقتك: fb-shares ثم fb-approve --id <رقم>.")
+
+
+def cmd_fb_agency_status(a, out=print, now=time.time):
+    cur = {}
+    if os.path.exists(LINKER_ENV()):
+        for l in open(LINKER_ENV(), encoding="utf-8").read().splitlines():
+            if "=" in l and not l.startswith("#"): k, v = l.split("=", 1); cur[k] = v
+    if not cur.get("FB_AGENCY_TOKEN"): raise Fail("FAIL: الربط بالمشاركة غير مفعّل (شغّل install-fb-agency).")
+    try: exp = int(cur.get("FB_AGENCY_EXPIRES") or 0)
+    except ValueError: exp = 0
+    days = (exp - now()) // 86400 if exp else None
+    rc, o, _ = psql("SELECT count(*) FROM core.platform_connections WHERE platform = 'meta' AND external_user_id = :'u' AND status = 'active';", {"u": "fb_" + cur.get("FB_AGENCY_UID", "")}, check=False)
+    out("حساب الإدارة رقم %s. التوكن: %s. عملاء مربوطين بهذا التوكن: %s." % (cur.get("FB_AGENCY_UID"), "ما ينتهي" if days is None else ("منتهي!" if days < 0 else "ينتهي بعد %d يوم%s" % (days, " ⚠️ جدّده الحين" if days <= 7 else "")), (o or "?").strip()))
+
+
+def cmd_fb_shares(a, out=print):
+    rc, o, e = psql("SELECT left(s.share_id::text, 8) || ' | ' || s.status || ' | ' || coalesce(t.slug, '?') || ' | ' || s.account_id || ' | ' || coalesce(s.result->'account'->>'name', '-') || ' (' || coalesce(s.result->'account'->>'cur', '?') || ') | ' || left(coalesce(s.message, ''), 90) "
+                    "FROM web.fb_shares s LEFT JOIN core.tenants t ON t.tenant_id = s.tenant_id WHERE s.status = 'awaiting' OR (:'all' = '1' AND s.created_at > now() - interval '30 days') ORDER BY s.created_at DESC LIMIT 40;", {"all": "1" if getattr(a, "all", False) else "0"}, check=False)
+    if rc: raise Fail("FAIL: " + (e or o).strip()[-200:])
+    out(o.strip() or "ما في طلبات بانتظار الموافقة.")
+    if "awaiting" in o: out("للموافقة: python3 ops/web-portal.py fb-approve --id <أول 8 خانات> | للرفض: fb-reject --id ...")
+
+
+def _share_set(a, st, msg, frm, out):
+    sid = str(getattr(a, "id", "") or "").lower()
+    if not re.fullmatch(r"[0-9a-f]{8,36}", sid): raise Fail("FAIL: رقم الطلب غير صالح (أول 8 خانات على الأقل).")
+    rc, o, e = psql("UPDATE web.fb_shares SET status = :'st', message = :'msg', updated_at = now() WHERE share_id::text LIKE :'p' AND status = :'frm' RETURNING left(share_id::text, 8);", {"st": st, "msg": msg, "p": sid + "%", "frm": frm}, check=False)
+    ids = o.split()
+    if rc or len(ids) != 1: raise Fail("FAIL: %s" % ("ما لقيت طلب «%s» بحالة %s" % (sid, frm) if not ids else "أكثر من طلب يطابق الرقم؛ اكتب خانات أكثر"))
+    out("✅ الطلب %s: %s." % (ids[0], "انوافق عليه؛ العامل يربطه خلال ثواني" if st == "approved" else "انرفض"))
+
+
+def cmd_fb_approve(a, out=print): _share_set(a, "approved", "وافقت الإدارة. جاري الربط…", "awaiting", out)
+
+
+def cmd_fb_reject(a, out=print):
+    why = " ".join(str(getattr(a, "reason", "") or "").split())[:120]
+    _share_set(a, "rejected", "رفضت الإدارة الطلب" + ((": " + why) if why else "") + ".", "awaiting", out)
+
+
+def cmd_fb_auto(a, out=print):
+    if not SLUG_RE.fullmatch(a.slug or ""): raise Fail("FAIL: bad slug")
+    rc, o, e = psql("UPDATE core.tenants SET features = coalesce(features, '{}'::jsonb) || jsonb_build_object('fb_share_auto', :'v'::boolean) WHERE slug = :'slug' RETURNING slug;", {"v": "false" if a.off else "true", "slug": a.slug}, check=False)
+    if rc or a.slug not in o: raise Fail("FAIL: ما لقيت العميل %s" % a.slug)
+    out("✅ %s: موافقة تلقائية لطلبات الربط بالمشاركة %s." % (a.slug, "مطفّاة (يحتاج موافقتك)" if a.off else "مفعّلة (ما تحتاج موافقتك؛ استعملها لعميل موثوق فقط)"))
+
+
 def cmd_reviews(a, out=print):
     """يعرض آراء العملاء (بانتظار الموافقة أول). القراءة فقط."""
     rc, o, e = psql("SELECT r.status || ' | ' || r.stars || '★ | ' || u.email || ' | ' || r.name || ' | ' || replace(coalesce(r.body, ''), E'\\n', ' ') FROM web.reviews r JOIN web.users u ON u.user_id = r.user_id ORDER BY (r.status = 'pending') DESC, r.updated_at DESC LIMIT 40;", check=False)
@@ -525,12 +628,15 @@ def main(argv=None):
     s.add_parser("reviews"); ra = s.add_parser("review-approve"); ra.add_argument("--email", required=True); rh = s.add_parser("review-hide"); rh.add_argument("--email", required=True)
     ta = s.add_parser("testimonial-add"); ta.add_argument("--name", required=True); ta.add_argument("--text", required=True); ta.add_argument("--stars", type=int, default=None); ta.add_argument("--real", action="store_true")
     s.add_parser("testimonial-list"); th = s.add_parser("testimonial-hide"); th.add_argument("--id", required=True)
+    fa = s.add_parser("install-fb-agency"); fa.add_argument("--label", default=""); fa.add_argument("--profile", default=""); s.add_parser("fb-agency-status"); fs = s.add_parser("fb-shares"); fs.add_argument("--all", action="store_true")
+    for nm in ("fb-approve", "fb-reject"): x = s.add_parser(nm); x.add_argument("--id", required=True)
+    s.choices["fb-reject"].add_argument("--reason", default=""); au = s.add_parser("fb-auto"); au.add_argument("--slug", required=True); au.add_argument("--off", action="store_true")
     el = s.add_parser("enable-web-launch"); el.add_argument("--slug", required=True); el.add_argument("--off", action="store_true")
     e = s.add_parser("enable-web-tenants"); e.add_argument("--yes", action="store_true")
     ct = s.add_parser("create-tenant"); ct.add_argument("--slug", required=True); ct.add_argument("--name", required=True); ct.add_argument("--currency", default="IQD"); ct.add_argument("--days", type=int, default=30)
     ct.add_argument("--tz", default="Asia/Baghdad"); ct.add_argument("--plan", default="standard")
     i = s.add_parser("invite"); i.add_argument("--slug", required=True); i.add_argument("--email", required=True); i.add_argument("--hours", type=int, default=72)
-    a = p.parse_args(argv); {"install": cmd_install, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "reviews": cmd_reviews, "testimonial-add": cmd_testimonial_add, "testimonial-list": cmd_testimonial_list, "testimonial-hide": cmd_testimonial_hide, "review-approve": cmd_review_approve, "review-hide": cmd_review_hide, "set-countries": cmd_set_countries}[a.cmd](a)
+    a = p.parse_args(argv); {"install": cmd_install, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "reviews": cmd_reviews, "install-fb-agency": cmd_install_fb_agency, "fb-agency-status": cmd_fb_agency_status, "fb-shares": cmd_fb_shares, "fb-approve": cmd_fb_approve, "fb-reject": cmd_fb_reject, "fb-auto": cmd_fb_auto, "testimonial-add": cmd_testimonial_add, "testimonial-list": cmd_testimonial_list, "testimonial-hide": cmd_testimonial_hide, "review-approve": cmd_review_approve, "review-hide": cmd_review_hide, "set-countries": cmd_set_countries}[a.cmd](a)
 
 
 if __name__ == "__main__":

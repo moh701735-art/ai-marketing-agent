@@ -38,6 +38,12 @@ class FakeStore:
         if getattr(self, "busy", False): raise RuntimeError("request_in_progress")
         self.begun = (uid, code); self.begun_platform = platform; self.last = {"status": "pending", "message": None, "result": None, "platform": platform}
     def link_status(self, uid): return getattr(self, "last", None)
+    def share_begin(self, uid, acct, pages):
+        self._chk(); self.share_calls = getattr(self, "share_calls", []) + [(uid, acct, list(pages))]
+        if getattr(self, "share_err", None): raise RuntimeError(self.share_err)
+        self.share = {"status": "pending", "account": "act_" + acct, "pages": list(pages), "message": None, "result": None}; return {"share_id": "s1"}
+    def share_status(self, uid): self._chk(); return getattr(self, "share", None)
+    def share_cancel(self, uid): self._chk(); self.share_cancelled = getattr(self, "share_cancelled", 0) + 1; self.share = {**(getattr(self, "share", None) or {}), "status": "expired", "message": "انلغى منك."}; return 1
     def launch_enabled(self, uid): self._chk(); return bool(getattr(self, "launch_on", False))
     def chat_enabled(self, uid): self._chk(); return bool(getattr(self, "launch_on", False) or getattr(self, "chat_on", False))
     def signup_create(self, name, email, pwd, ip_hash, token_hash):
@@ -529,6 +535,45 @@ class T(unittest.TestCase):
         finally: srv.shutdown(); srv.server_close()
         c2 = Client(self.port); self.login(c2); self.assertEqual(c2.req("GET", "/link/snapchat")[0], 503); self.assertEqual(c2.req("GET", "/link/facebook")[0], 503)    # غير مفعّلة بالإعدادات
         s, b, _ = c2.req("GET", "/"); self.assertNotIn('href="/link/snapchat"', b); self.assertIn("بزر تسجيل الدخول قريباً", b); self.assertNotIn("تواصل مع الإدارة وتربطه", b)
+
+    SHCFG = {**APPCFG, "meta_app_id": "1234567890123", "fb_share": True, "fb_agency_label": "Mohammed <b>AI</b>", "fb_agency_profile": "https://www.facebook.com/mohammed.x"}
+
+    def with_share(self, cfg=None):
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), app.make_handler(self.st, cookie_secure=True, cfg=cfg or self.SHCFG)); srv.daemon_threads = True; threading.Thread(target=srv.serve_forever, daemon=True).start()
+        c = Client(srv.server_address[1]); self.login(c); return srv, c
+
+    def test_13c_facebook_share_page_form_status_cancel_and_errors(self):
+        c0 = Client(self.port); self.assertEqual(c0.req("GET", "/link/facebook-share")[0], 302)                                                           # بلا دخول
+        self.login(); self.assertEqual(self.cl.req("GET", "/link/facebook-share")[0], 503)                                                                 # غير مفعّل بالإعدادات
+        srv, c = self.with_share()
+        try:
+            s, b, h = c.req("GET", "/link/facebook-share"); self.assertEqual(s, 200)
+            self.assertIn("Mohammed &lt;b&gt;AI&lt;/b&gt;", b); self.assertNotIn("<b>AI</b>", b); self.assertIn('href="https://www.facebook.com/mohammed.x"', b); self.assertIn('rel="noopener noreferrer"', b)
+            self.assertIn('name="account"', b); self.assertIn('name="pages"', b); self.assertIn('action="/link/facebook-share"', b); self.assertNotIn("<script", b.lower()); self.assertNotIn("http-equiv=\"refresh\"", b)
+            self.assertIn("وصول الحساب الإعلاني", b); self.assertIn("Business Portfolio", b); self.assertNotIn("كلمة السر", b.split("</h1>")[1] if "</h1>" in b else b)   # ما نطلب باسورد
+            csrf = re.search(r'name="csrf" value="([^"]+)"', b).group(1)
+            self.assertEqual(c.req("POST", "/link/facebook-share", {"account": "1234567890123"})[0], 403)                                                   # بلا CSRF
+            s, _, h = c.req("POST", "/link/facebook-share", {"csrf": csrf, "account": " 1234567890123 ", "pages": "109876543210, 209876543210\n109876543210"}); self.assertEqual((s, h["location"]), (302, "/link/facebook-share"))
+            self.assertEqual(self.st.share_calls[-1], ("u-Client@Acme.com", "1234567890123", ["109876543210", "209876543210", "109876543210"]))
+            s, b, _ = c.req("GET", "/link/facebook-share"); self.assertIn("بالانتظار", b); self.assertIn('http-equiv="refresh"', b); self.assertIn("act_1234567890123", b); self.assertIn("/link/facebook-share/cancel", b); self.assertNotIn('name="account"', b)
+            self.st.share = {**self.st.share, "status": "awaiting", "message": "تم التحقق <x>", "result": {"account": {"name": "Acme <i>Ads</i>", "cur": "IQD"}, "pages": [{"id": "1", "name": "My <b>Page</b>"}]}}
+            s, b, _ = c.req("GET", "/link/facebook-share"); self.assertIn("بانتظار موافقة الإدارة", b); self.assertIn("Acme &lt;i&gt;Ads&lt;/i&gt;", b); self.assertIn("My &lt;b&gt;Page&lt;/b&gt;", b); self.assertNotIn("<i>Ads</i>", b); self.assertIn("تم التحقق &lt;x&gt;", b)
+            self.assertEqual(c.req("POST", "/link/facebook-share/cancel", {})[0], 403); s, _, h = c.req("POST", "/link/facebook-share/cancel", {"csrf": csrf}); self.assertEqual((s, h["location"]), (302, "/link/facebook-share")); self.assertEqual(self.st.share_cancelled, 1)
+            self.st.share = {**self.st.share, "status": "done", "message": "انربط الحساب"}; s, b, _ = c.req("GET", "/link/facebook-share"); self.assertIn("تم الربط", b); self.assertNotIn('http-equiv="refresh"', b); self.assertNotIn("/link/facebook-share/cancel", b); self.assertIn('name="account"', b)   # بعد الإنهاء يقدر يرسل ثاني
+            for err, code, frag in (("bad_account", 400, "رقم الحساب"), ("bad_pages", 400, "أرقام الصفحات"), ("share_in_progress", 400, "قيد المعالجة"), ("rate_limited", 400, "طلبات كثيرة"), ("user_inactive", 400, "غير فعّال"), ("boom secret", 503, "تعذّر")):
+                self.st.share_err = err; s, b, _ = c.req("POST", "/link/facebook-share", {"csrf": csrf, "account": "1234567890123"}); self.assertEqual(s, code, err); self.assertIn(frag, b); self.assertNotIn("secret", b)
+            self.st.share_err = None; self.st.down = True; self.assertEqual(c.req("GET", "/link/facebook-share")[0], 503)
+        finally: srv.shutdown(); srv.server_close()
+
+    def test_13d_share_button_on_dashboard_and_trial_gate(self):
+        srv, c = self.with_share()
+        try:
+            s, b, _ = c.req("GET", "/"); self.assertIn('href="/link/facebook-share"', b); self.assertIn("ربط فيسبوك بالمشاركة", b); self.assertIn('href="/link/facebook"', b)      # زر المشاركة أساسي، وتسجيل الدخول بديل
+            self.assertLess(b.index('href="/link/facebook-share"'), b.index('href="/link/facebook"'))
+            self.st.users["client@acme.com"]["trial_expired"] = True; s, b, _ = c.req("GET", "/link/facebook-share"); self.assertEqual(s, 403); self.st.users["client@acme.com"]["trial_expired"] = False               # التجربة المنتهية تقفل الصفحة
+        finally: srv.shutdown(); srv.server_close()
+        srv, c = self.with_share({**APPCFG, "fb_share": True, "fb_agency_label": ""}); s, b, _ = c.req("GET", "/"); self.assertNotIn('href="/link/facebook-share"', b); self.assertEqual(c.req("GET", "/link/facebook-share")[0], 503); srv.shutdown(); srv.server_close()   # بلا اسم حساب الإدارة = غير مفعّل
+        srv, c = self.with_share({**self.SHCFG, "meta_app_id": ""}); s, b, _ = c.req("GET", "/"); self.assertIn('href="/link/facebook-share"', b); self.assertNotIn('href="/link/facebook"', b); srv.shutdown(); srv.server_close()   # المشاركة تشتغل حتى بدون تسجيل الدخول
 
     def test_11e_actions_are_per_user_and_errors_mapped(self):
         tok = self.launch_ready(); self.cl.req("POST", "/launch/preview", {**self.FORM, "csrf": tok}); (aid, a), = self.st.actions.items()
