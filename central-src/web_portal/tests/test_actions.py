@@ -711,4 +711,97 @@ class TI(unittest.TestCase):
         calls.clear(); j2 = {**j, "params": {"campaign_name": "عبايه", "objective": "whatsapp"}}; msg, res = wa.register_guard(D(), "ctx", j2, False, {"campaign_id": "1883000000001", "smart_campaign_id": "1883000000002", "status": "ENABLE"}, "ok."); self.assertEqual(len([1 for q, _ in calls if q == wa.RECORD_SQL]), 1); self.assertNotIn("smart_guard", res)    # يدوية عادية: نفس السلوك القديم
 
 
+SNA = "5a1b2c3d-1111-4222-8333-444455556666"; SMA = "11111111-2222-4333-8444-555555555555"
+SNPL, _e = L.build_snap_plan({"objective": "trf", "url": "https://wa.twasuliraq.com/w/abcd1234", "budget": "10", "currency": "USD", "days": "2", "name": "سناب", "headline": "اطلب", "brand_name": "متجر", "cta": "SHOP_NOW", "media_id": SMA, "regions": ["101"], "interests": ["SLC_1"]},
+                             {"id": SNA, "name": "snap", "currency": "USD"}, {"snap_regions": [{"id": "101", "name": "بغداد"}], "snap_interests": [{"id": "SLC_1", "name": "أزياء"}], "snap_media": [{"id": SMA, "name": "فيديو"}]})
+assert SNPL, _e
+
+
+class TSN(unittest.TestCase):
+    """سناب (v35): رفع مسودة متوقفة عبر snapchat.launch_draft، وقراءات الاستهداف/المكتبة (قراءة فقط)."""
+    def run1(self, params=None, **ov):
+        kw = {"kind": "snap_launch", "ad_account": SNA, "currency": "USD", "usd": SNPL["usd"]}; kw.update(ov)
+        d = Deps(**ov.pop("deps", {})) if False else Deps(); d.k["claim"] = d.row(params or SNPL["params"], **kw); return d
+
+    def go(self, d=None, **k):
+        d = d or Deps(**k); d.k["claim"] = d.k.get("claim") or d.row(SNPL["params"], kind="snap_launch", ad_account=SNA, currency="USD", usd=SNPL["usd"]); wa.process_one(d, lambda m: None); return d
+
+    def test_01_goes_to_snapchat_op_with_empty_ad_account_and_reports_paused(self):
+        made = {"account_id": SNA, "objective": "trf", "status": "PAUSED", "currency": "USD", "campaign_id": "c-1", "adsquad_id": "s-2", "ad_id": "a-3", "creative": "created", "stage": "ad", "start_time": "2026-11-30T10:00:00.000+03:00"}
+        d = self.go(resp={"ok": True, "data": made}); (job,) = d.jobs
+        self.assertEqual((job["platform"], job["op"], job["acct"], job["idem"], job["params"]), ("snapchat", "snapchat.launch_draft", "", "wa-" + "ab" * 15, SNPL["params"]))
+        (st, msg, res), = d.finished(); self.assertEqual(st, "done"); self.assertIn("متوقفة", msg); self.assertIn("Snap Ads Manager", msg); self.assertIn("c-1", msg); self.assertIn("مجموعة s-2", msg); self.assertIn("إعلان a-3", msg); self.assertEqual(res["adsquad_id"], "s-2")
+        self.assertFalse([q for q, v in d.sql if q.startswith("SELECT api.record_campaign") or "start_watch" in q])                  # سناب: ما في حارس/تسجيل (كلها متوقفة)
+        self.assertNotIn("تسجّلت", msg)
+
+    def test_02_ok_without_ad_is_flagged_and_without_campaign_fails(self):
+        d = self.go(resp={"ok": True, "data": {"campaign_id": "c-1", "adsquad_id": "s-2", "status": "PAUSED"}}); (st, msg, _), = d.finished(); self.assertEqual(st, "done"); self.assertIn("الإعلان (الفيديو) ما انبنى", msg)
+        d = self.go(resp={"ok": True, "data": {"adsquad_id": "s-2"}}); (st, msg, _), = d.finished(); self.assertEqual(st, "failed"); self.assertIn("Snap Ads Manager", msg)
+
+    def test_03_failure_is_verbatim_and_lists_created_ids_no_rollback(self):
+        d = self.go(resp={"ok": False, "error": {"class": "invalid_params", "message": "E3017 AdSquad ineligible"}, "data": {"stage": "ad", "campaign_id": "c-1", "adsquad_id": "s-2"}})
+        (st, msg, res), = d.finished(); self.assertEqual(st, "failed"); self.assertIn("E3017", msg); self.assertIn("c-1", msg); self.assertIn("s-2", msg); self.assertIn("Snap Ads Manager", msg); self.assertIn("ما نحذف شي", msg)
+        d = self.go(resp=subprocess.TimeoutExpired("x", 1)); (st, msg, _), = d.finished(); self.assertEqual(st, "failed"); self.assertIn("Snap Ads Manager", msg)
+        d = self.go(resp=RuntimeError("down")); (st, msg, _), = d.finished(); self.assertEqual(st, "failed"); self.assertIn("Snap Ads Manager", msg)
+
+    def test_04_second_validation_and_kind_account_mismatches(self):
+        for bad in ({"activate_now": True}, {"file_id": "abcdefghij12"}, {"budget": 99999}, {"media_id": "x"}, {"account_id": "11111111-2222-4333-8444-000000000000"}, {"extra": 1}, {"regions": ["a"]}):
+            p = dict(SNPL["params"]); p.update(bad); d = self.run1(p); wa.process_one(d, lambda m: None); self.assertEqual(d.jobs, [], bad); self.assertEqual(d.finished()[0][0], "failed")
+        for ov in ({"ad_account": "7593807340588253185"}, {"ad_account": "act_1234567"}, {"ad_account": SNA.upper()}, {"idem": "x"}, {"usd": 301}, {"currency": "EUR"}):
+            d = self.run1(**ov); wa.process_one(d, lambda m: None); self.assertEqual(d.jobs, [], ov)
+        d = Deps(); d.k["claim"] = d.row(kind="snap_launch", ad_account=SNA, currency="USD", usd=SNPL["usd"]); wa.process_one(d, lambda m: None); self.assertEqual(d.jobs, [])   # معاملات تيك توك بنوع سناب
+        d = Deps(); d.k["claim"] = d.row(SNPL["params"], kind="tiktok_launch", ad_account=SNA, currency="USD", usd=SNPL["usd"]); wa.process_one(d, lambda m: None); self.assertEqual(d.jobs, [])      # العكس
+        d = self.go(ctx="ctx-abc|false"); self.assertEqual(d.jobs, []); self.assertIn("ما انرفع شي", d.finished()[0][1])
+
+    def test_05_allowed_ops_are_pinned_to_snapchat(self):
+        for op in ("snapchat.launch_draft", "snapchat.t_regions", "snapchat.t_interests", "snapchat.media_list"): self.assertEqual(wa.ALLOWED_OPS[op], "snapchat")
+        self.assertFalse([o for o in wa.ALLOWED_OPS if o.startswith("snapchat.") and o not in ("snapchat.launch_draft", "snapchat.t_regions", "snapchat.t_interests", "snapchat.media_list")])       # ما في أي عملية سناب ثانية (لا تفعيل)
+        d = Deps()
+        with self.assertRaises(RuntimeError): wa.Deps.broker(wa.Deps(), {"op": "snapchat.launch_draft", "platform": "tiktok"})
+
+
+class TSR(unittest.TestCase):
+    RID = "d0000000-0000-0000-0000-000000000001"; TID = "c0000000-0000-0000-0000-000000000001"
+
+    def run_loop(self, kind, key, broker, ctx="ctx-1|false"):
+        claim = json.dumps({"read_id": self.RID, "user_id": self.TID, "tenant_id": self.TID, "kind": kind, "key": key}); sqls = []; jobs = []
+        class D:
+            def psql(s, sql, v=None):
+                sqls.append((sql, v or {}))
+                if sql == wa.READ_CLAIM_SQL: return claim
+                if sql.startswith("SELECT (SELECT ctx"): return ctx
+                return ""
+            def broker(s, job): jobs.append(job); return broker(job)
+        wa.process_reads(D(), lambda m: None); fin = [v for q, v in sqls if q == wa.READ_FINISH_SQL][0]; return fin, jobs
+
+    REG = {"targeting_dimensions": [{"sub_request_status": "SUCCESS", "region": {"id": "101", "name": "Baghdad Governorate"}}, {"region": {"id": "102", "name": "Basra"}}, {"region": {"id": "bad id", "name": "x"}}, {"region": {"id": "101", "name": "dup"}}, {"region": {"id": "103", "name": "Unknown Place"}}, {"nope": 1}]}
+    INT = {"targeting_dimensions": [{"scls": {"id": "SLC_1", "name": "Fashion", "parentId": "x"}}, {"scls": {"id": "SLC_2", "name": "  "}}, {"scls": {"id": "evil", "name": "e"}}, {"scls": {"id": "SLC_3", "name": "Beauty"}}]}
+
+    def test_01_target_read_parses_regions_arabic_and_interests_only_valid(self):
+        def b(job): return {"ok": True, "data": self.REG if job["op"] == "snapchat.t_regions" else self.INT}
+        fin, jobs = self.run_loop("snaptarget", SNA, b); r = json.loads(fin["res"]); self.assertEqual(fin["st"], "done")
+        self.assertEqual(r["regions"], [{"id": "101", "name": "بغداد"}, {"id": "102", "name": "البصرة"}, {"id": "103", "name": "Unknown Place"}]); self.assertEqual(r["interests"], [{"id": "SLC_1", "name": "Fashion"}, {"id": "SLC_3", "name": "Beauty"}])
+        self.assertEqual([(j["platform"], j["op"], j["acct"], j["params"]) for j in jobs], [("snapchat", "snapchat.t_regions", "", {"oid": "iq"}), ("snapchat", "snapchat.t_interests", "", {"oid": "scls", "country_code": "iq"})])
+
+    def test_02_target_read_failures(self):
+        fin, _ = self.run_loop("snaptarget", SNA, lambda j: {"ok": False, "error": {"message": "snap said no"}}); self.assertEqual(fin["st"], "failed"); self.assertIn("snap said no", fin["msg"])
+        fin, _ = self.run_loop("snaptarget", SNA, lambda j: {"ok": True, "data": {"targeting_dimensions": []}}); self.assertEqual(fin["st"], "failed"); self.assertIn("محافظات", fin["msg"])      # بلا محافظات = خطأ صريح
+        fin, _ = self.run_loop("snaptarget", SNA, lambda j: {"ok": True, "data": self.REG} if j["op"] == "snapchat.t_regions" else {"ok": False, "error": {"message": "int down"}}); r = json.loads(fin["res"])
+        self.assertEqual((fin["st"], r["interests"]), ("done", [])); self.assertIn("int down", r["note"])                                                                                     # الاهتمامات فشلت: المحافظات تكفي
+        fin, jobs = self.run_loop("snaptarget", "7593807340588253185", lambda j: {"ok": True, "data": {}}); self.assertEqual(fin["st"], "failed"); self.assertEqual(jobs, [])             # مفتاح مو UUID: ما ننده Broker
+        fin, jobs = self.run_loop("snaptarget", SNA, lambda j: {"ok": True, "data": {}}, ctx=""); self.assertEqual(fin["st"], "failed"); self.assertIn("مو جاهز", fin["msg"]); self.assertEqual(jobs, [])
+
+    def test_03_media_read_ready_videos_only_newest_first(self):
+        body = {"media": [{"sub_request_status": "SUCCESS", "media": {"id": SMA, "name": "قديم", "type": "VIDEO", "media_status": "READY", "created_at": "2026-11-01T10:00:00Z"}},
+                          {"media": {"id": "22222222-3333-4444-8555-666666666666", "name": "جديد", "type": "VIDEO", "media_status": "READY", "created_at": "2026-11-20T10:00:00Z"}},
+                          {"media": {"id": "33333333-4444-4555-8666-777777777777", "name": "صورة", "type": "IMAGE", "media_status": "READY", "created_at": "2026-11-21T10:00:00Z"}},
+                          {"media": {"id": "44444444-5555-4666-8777-888888888888", "name": "معالجة", "type": "VIDEO", "media_status": "PENDING_UPLOAD", "created_at": "2026-11-22T10:00:00Z"}},
+                          {"media": {"id": "bad", "name": "x", "type": "VIDEO", "media_status": "READY"}}, {"media": {"id": "55555555-6666-4777-8888-999999999999", "type": "VIDEO", "created_at": "2026-11-10T10:00:00Z"}}]}
+        fin, jobs = self.run_loop("snapmedia", SNA, lambda j: {"ok": True, "data": body}); r = json.loads(fin["res"]); self.assertEqual(fin["st"], "done")
+        self.assertEqual([i["name"] for i in r["items"]], ["جديد", "فيديو 55555555", "قديم"]); self.assertEqual(r["total"], 3)
+        (job,) = jobs; self.assertEqual((job["platform"], job["op"], job["acct"], job["params"]), ("snapchat", "snapchat.media_list", "", {"oid": SNA, "limit": 100}))
+        fin, _ = self.run_loop("snapmedia", SNA, lambda j: {"ok": True, "data": {"media": []}}); self.assertEqual((fin["st"], json.loads(fin["res"])["items"]), ("done", []))
+        fin, _ = self.run_loop("snapmedia", SNA, lambda j: {"ok": False, "error": {"message": "(E1001) not authorized"}}); self.assertEqual(fin["st"], "failed"); self.assertIn("E1001", fin["msg"])
+
+
 if __name__ == "__main__": unittest.main()

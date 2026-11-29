@@ -60,10 +60,10 @@ class FakeStore:
     def read_request(self, uid, kind, key, ttl=120):
         self.read_calls = getattr(self, "read_calls", []) + [(uid, kind, key, ttl)]
         if getattr(self, "read_err", None): raise RuntimeError(self.read_err)
-        return {"read_id": {"campaigns": "11111111-2222-3333-4444-555555555555", "pages": "22222222-2222-3333-4444-555555555555", "interests": "33333333-2222-3333-4444-555555555555", "balance": "44444444-2222-3333-4444-555555555555", "bcbalance": "55555555-2222-3333-4444-555555555555", "menubal": "66666666-2222-3333-4444-555555555555"}[kind], "status": "pending", "reused": False}
+        return {"read_id": {"campaigns": "11111111-2222-3333-4444-555555555555", "pages": "22222222-2222-3333-4444-555555555555", "interests": "33333333-2222-3333-4444-555555555555", "balance": "44444444-2222-3333-4444-555555555555", "bcbalance": "55555555-2222-3333-4444-555555555555", "menubal": "66666666-2222-3333-4444-555555555555", "snaptarget": "77777777-2222-3333-4444-555555555555", "snapmedia": "88888888-2222-3333-4444-555555555555"}[kind], "status": "pending", "reused": False}
     def read_get(self, uid, rid):
         if getattr(self, "read_down", False): raise RuntimeError("read down")
-        kind = {"11111111-2222-3333-4444-555555555555": "campaigns", "22222222-2222-3333-4444-555555555555": "pages", "33333333-2222-3333-4444-555555555555": "interests", "44444444-2222-3333-4444-555555555555": "balance", "55555555-2222-3333-4444-555555555555": "bcbalance", "66666666-2222-3333-4444-555555555555": "menubal"}.get(rid)
+        kind = {"11111111-2222-3333-4444-555555555555": "campaigns", "22222222-2222-3333-4444-555555555555": "pages", "33333333-2222-3333-4444-555555555555": "interests", "44444444-2222-3333-4444-555555555555": "balance", "55555555-2222-3333-4444-555555555555": "bcbalance", "66666666-2222-3333-4444-555555555555": "menubal", "77777777-2222-3333-4444-555555555555": "snaptarget", "88888888-2222-3333-4444-555555555555": "snapmedia"}.get(rid)
         if not kind: return None
         return {**getattr(self, "reads", {}).get((uid, rid), {"status": "pending", "message": None, "result": None}), "kind": kind}
     def interest_valid(self, uid, ids):
@@ -100,7 +100,7 @@ class FakeStore:
         a = getattr(self, "actions", {}).get(aid)
         return {"action_id": aid, "status": a["status"], "message": a["message"], "result": a["result"], "card": a["card"], "usd_total": a["usd"]} if a and a["user"] == uid else None
     def actions_recent(self, uid, acct, n=8):
-        return [{"action_id": k, "status": v["status"], "name": v["params"]["campaign_name"], "usd_total": v["usd"], "created_at": "2026-11-28T10:00"} for k, v in getattr(self, "actions", {}).items() if v["user"] == uid and v["acct"] == acct and v["status"] != "draft"]
+        return [{"action_id": k, "status": v["status"], "name": v["params"].get("campaign_name") or v["params"].get("name"), "usd_total": v["usd"], "created_at": "2026-11-28T10:00"} for k, v in getattr(self, "actions", {}).items() if v["user"] == uid and v["acct"] == acct and v["status"] != "draft"]
     def dashboard(self, uid):
         if self.down: raise RuntimeError("down")
         return {"status": getattr(self, "tstatus", "READY"), "accounts": [{"platform": getattr(self, "dash_platform", "tiktok"), "external_id": "111", "name": "<script>alert(1)</script>", "currency": "USD", "enabled": True}] + getattr(self, "extra_accts", []), "campaigns": [{"name": "حملة \"x\"", "external_id": "9", "status": "ACTIVE", "created_at": "2026-11-28T10:00:00"}]}
@@ -676,6 +676,79 @@ class T(unittest.TestCase):
         self.login(); self.st.down = True; s, b, _ = self.cl.req("GET", "/"); self.assertIn(s, (200, 302)); self.assertNotIn("Traceback", b)
         c2 = Client(self.port); t = c2.csrf(); self.assertEqual(c2.req("POST", "/login", {"csrf": t, "email": "client@acme.com", "password": "x"})[0], 503)
 
+
+    SNID = "5a1b2c3d-1111-4222-8333-444455556666"; SNMA, SNMB = "11111111-2222-4333-8444-555555555555", "22222222-3333-4444-8555-666666666666"
+    SACCT = {"platform": "snapchat", "external_id": "5a1b2c3d-1111-4222-8333-444455556666", "name": "سناب <i>x</i>", "currency": "USD", "enabled": True}
+    SFORM = {"platform": "snapchat", "account": "5a1b2c3d-1111-4222-8333-444455556666", "objective": "trf", "url": "https://wa.twasuliraq.com/w/abcd1234", "budget": "10", "currency": "USD", "days": "2", "name": "حملة", "headline": "اطلب", "brand_name": "متجر", "cta": "SHOP_NOW", "media_id": "11111111-2222-4333-8444-555555555555"}
+    TRID, MRID = "77777777-2222-3333-4444-555555555555", "88888888-2222-3333-4444-555555555555"
+
+    def snap_reads(self, tdone=True, mdone=True):
+        tg = {"regions": [{"id": "101", "name": "بغداد"}, {"id": "102", "name": "البصرة <b>x</b>"}], "interests": [{"id": "SLC_1", "name": "أزياء"}, {"id": "SLC_2", "name": "جمال <i>"}], "note": ""}
+        md = {"items": [{"id": self.SNMA, "name": "فيديو <b>1</b>", "created": "2026-11-20T10:00:00Z"}, {"id": self.SNMB, "name": "فيديو 2", "created": "2026-11-10T10:00:00Z"}], "total": 2}
+        self.st.reads = {}
+        if tdone: self.st.reads[("u-Client@Acme.com", self.TRID)] = {"status": "done", "message": None, "result": tg}
+        if mdone: self.st.reads[("u-Client@Acme.com", self.MRID)] = {"status": "done", "message": None, "result": md}
+
+    def test_11m_snapchat_account_page_preview_confirm_isolation_and_xss(self):
+        """صفحة حساب سناب (v35): نموذج بخيارات من قراءات سناب، مراجعة «متوقفة»، عزل الحسابات، XSS."""
+        self.st.extra_accts = [self.SACCT, {**self.SACCT, "external_id": "6b2c3d4e-2222-4333-8444-555566667777", "enabled": False}]; self.login(); a = self.SNID; path = "/account/snapchat/" + a
+        s, b, _ = self.cl.req("GET", "/"); self.assertIn('href="%s"' % path, b); self.assertNotIn('href="/account/snapchat/6b2c3d4e', b)
+        self.st.launch_on = False; s, b, _ = self.cl.req("GET", path); self.assertEqual(s, 200); self.assertIn("غير مفعّل", b); self.assertNotIn('name="media_id"', b); self.assertEqual([c for c in getattr(self.st, "read_calls", []) if c[1].startswith("snap")], [])   # ما نقرأ شي بدون تفعيل
+        self.st.launch_on = True; s, b, _ = self.cl.req("GET", path); self.assertEqual(s, 200)
+        self.assertIn('data-read="%s"' % self.TRID, b); self.assertIn('data-read="%s"' % self.MRID, b); self.assertIn('data-state="pending"', b); self.assertIn("جاري قراءة المحافظات", b); self.assertIn("جاري قراءة فيديوات", b)
+        self.assertEqual([c[1:] for c in self.st.read_calls if c[1].startswith("snap")], [("snaptarget", a, 86400), ("snapmedia", a, 300)]); self.assertIn('<script src="/static/acct.js" defer></script>', b); self.assertEqual(len(re.findall(r"<script(?![^>]*\bsrc=)", b)), 0)
+        for frag in ('name="platform" value="snapchat"', 'value="%s"' % a, 'id="o-traffic"', 'id="o-video"', 'name="url"', 'name="headline"', 'name="brand_name"', 'name="cta"', 'name="age_min"', 'name="lang"', "سناب &lt;i&gt;x&lt;/i&gt;", "متوقفة", "Snap Ads Manager"): self.assertIn(frag, b, frag)
+        self.assertNotIn("<i>x</i>", b); self.assertNotIn('name="codes"', b); self.assertNotIn('name="post"', b); self.assertIn("#o-video:checked~.seg", b)
+        self.snap_reads(); self.cl.req("GET", path + "?refresh=1"); self.assertEqual(self.st.read_calls[-1][1:], ("snapmedia", a, 0))                         # زر تحديث القائمة = قراءة جديدة للفيديوات فقط
+        b = self.cl.req("GET", path)[1]
+        for frag in ('name="regions" id="sr-101" value="101"', "بغداد", "البصرة &lt;b&gt;x&lt;/b&gt;", 'name="interests" value="SLC_1"', "جمال &lt;i&gt;", 'name="media_id"', "فيديو &lt;b&gt;1&lt;/b&gt;", "2 فيديو جاهز", "تحديث القائمة"): self.assertIn(frag, b, frag)
+        self.assertNotIn("<b>x</b>", b); self.assertNotIn("<b>1</b>", b)
+        for bad in ("/account/snapchat/6b2c3d4e-2222-4333-8444-555566667777", "/account/snapchat/7c3d4e5f-3333-4444-8555-666677778888", "/account/snapchat/111", "/account/snapchat/x", "/account/meta/" + a, "/account/tiktok/" + a, "/account/snapchat/" + a.upper()): self.assertEqual(self.cl.req("GET", bad)[0], 404, bad)
+        tok = self.cl.csrf(path)
+        s, b, _ = self.cl.req("POST", "/launch/preview", {**self.SFORM, "csrf": tok, "regions": ["101", "102"], "interests": ["SLC_1"]}); self.assertEqual(s, 200, b[:300])
+        self.assertIn("متوقفة", b); self.assertNotIn("وتصرف من رصيد الحساب", b); self.assertIn("/account/snapchat/" + a, b); self.assertNotIn("/account/tiktok/", b); self.assertIn("فيديو &lt;b&gt;1&lt;/b&gt;", b)
+        (aid, ac), = self.st.actions.items(); self.assertEqual((ac["kind"], ac["acct"], ac["cur"]), ("snap_launch", a, "USD"))
+        self.assertEqual((ac["params"]["media_id"], ac["params"]["regions"], ac["params"]["interests"], ac["params"]["objective"], ac["params"]["budget"]), (self.SNMA, ["101", "102"], ["SLC_1"], "trf", 10.0)); self.assertNotIn("activate_now", ac["params"])
+        s, b, h = self.cl.req("POST", "/launch/confirm", {"csrf": tok, "action_id": aid, "token": re.search(r'name="token" value="([0-9a-f]{32})"', self.cl.req("POST", "/launch/preview", {**self.SFORM, "csrf": tok})[1]).group(1)}); self.assertIn(s, (302, 400))
+        # حقول مزوّرة / خارج القوائم
+        for bad, frag in (({"media_id": "33333333-4444-4555-8666-777777777777"}, "اختار الفيديو"), ({"media_id": ""}, "اختار الفيديو"), ({"regions": ["999"]}, "محافظة"), ({"interests": ["SLC_999"]}, "الاهتمامات"), ({"objective": "sal"}, "هدف"), ({"budget": "0.1"}, "الحد الأدنى"),
+                          ({"budget": "9999"}, "300"), ({"days": "99"}, "الأيام"), ({"url": "http://x.com"}, "https"), ({"cta": "X"}, "الإجراء"), ({"age_min": "10"}, "العمر"), ({"headline": "x" * 40}, "34")):
+            s, b, _ = self.cl.req("POST", "/launch/preview", {**self.SFORM, **bad, "csrf": tok}); self.assertEqual(s, 400, bad); self.assertIn(frag, b, bad); self.assertIn('name="media_id"', b); self.assertNotIn('name="codes"', b)
+        s, b, _ = self.cl.req("POST", "/launch/preview", {**self.SFORM, "headline": '"><script>alert(1)</script>', "csrf": tok}); self.assertEqual(s, 400); self.assertNotIn("<script>alert(1)</script>", b)
+        self.assertEqual(self.cl.req("POST", "/launch/preview", {**self.SFORM, "account": "6b2c3d4e-2222-4333-8444-555566667777", "csrf": tok})[0], 404)            # حساب موقوف/غير ملكه
+        self.assertEqual(self.cl.req("POST", "/launch/preview", {**self.SFORM, "account": "111", "csrf": tok})[0], 404); self.assertEqual(self.cl.req("POST", "/launch/preview", {**self.SFORM, "csrf": "bad"})[0], 403)
+        self.st.launch_on = False; self.assertEqual(self.cl.req("POST", "/launch/preview", {**self.SFORM, "csrf": tok})[0], 403); self.st.launch_on = True
+
+    def test_11n_snapchat_preview_waits_for_reads_and_never_trusts_form_lists(self):
+        self.st.extra_accts = [self.SACCT]; self.st.launch_on = True; self.login(); path = "/account/snapchat/" + self.SNID; self.snap_reads(False, False); self.cl.req("GET", path); tok = self.cl.csrf(path)
+        s, b, _ = self.cl.req("POST", "/launch/preview", {**self.SFORM, "csrf": tok}); self.assertEqual(s, 400); self.assertIn("لسا ما جهزت", b); self.assertEqual(getattr(self.st, "actions", {}), {})      # الفيديو ما انقرأ بعد
+        self.snap_reads(False, True); s, b, _ = self.cl.req("POST", "/launch/preview", {**self.SFORM, "csrf": tok}); self.assertEqual(s, 200)                                                       # بدون محافظات/اهتمامات = مسموح
+        s, b, _ = self.cl.req("POST", "/launch/preview", {**self.SFORM, "csrf": tok, "regions": ["101"]}); self.assertEqual(s, 400); self.assertIn("المحافظات والاهتمامات لسا", b)
+        self.st.reads = {("u-Client@Acme.com", self.MRID): {"status": "failed", "message": "E1001", "result": None}}; s, b, _ = self.cl.req("POST", "/launch/preview", {**self.SFORM, "csrf": tok}); self.assertEqual(s, 400); self.assertIn("لسا ما جهزت", b)
+        b = self.cl.req("GET", path)[1]; self.assertIn("E1001", b); self.assertIn("تحديث القائمة", b)                                                                                             # فشل صريح مع زر تحديث
+        self.st.reads = {("u-Client@Acme.com", self.MRID): {"status": "done", "message": None, "result": {"items": [], "total": 0}}, ("u-Client@Acme.com", self.TRID): {"status": "done", "message": None, "result": {"regions": [], "interests": [], "note": ""}}}
+        b = self.cl.req("GET", path)[1]; self.assertIn("ما لقيت فيديوات جاهزة", b); self.assertNotIn('name="media_id"', b)
+        s, b, _ = self.cl.req("POST", "/launch/preview", {**self.SFORM, "csrf": tok}); self.assertEqual(s, 400); self.assertIn("ما لقيت فيديوات", b)
+        self.st.read_err = "rate_limited"; self.snap_reads(); b = self.cl.req("GET", path)[1]; self.assertEqual(self.cl.req("GET", path)[0], 200)                                                  # فشل الطلب ما يكسر الصفحة
+
+    def test_11o_snapchat_read_status_endpoint_renders_fields_html(self):
+        import json as _j
+        self.st.extra_accts = [self.SACCT]; self.st.launch_on = True; self.login(); self.snap_reads(); a = self.SNID
+        for rid, frag in ((self.TRID, 'name="regions"'), (self.MRID, 'name="media_id"')):
+            s, b, _ = self.cl.req("GET", "/read/status?id=%s&a=%s" % (rid, a)); j = _j.loads(b); self.assertEqual((s, j["status"]), (200, "done")); self.assertIn(frag, j["html"]); self.assertNotIn("<b>x</b>", j["html"]); self.assertNotIn("<b>1</b>", j["html"])
+        self.assertIn("/account/snapchat/" + a + "?refresh=1", _j.loads(self.cl.req("GET", "/read/status?id=%s&a=%s" % (self.MRID, a))[1])["html"])
+        j = _j.loads(self.cl.req("GET", "/read/status?id=%s&a=%s" % (self.MRID, 'x"><script>'))[1]); self.assertNotIn("<script>", j["html"])
+        self.assertEqual(self.cl.req("GET", "/read/status?id=" + self.TRID)[0], 200)
+        cl2 = Client(self.port); self.assertEqual(cl2.req("GET", "/read/status?id=" + self.TRID)[0], 401)
+
+    def test_11p_snapchat_action_page_says_paused_and_shows_ids(self):
+        self.st.extra_accts = [self.SACCT]; self.st.launch_on = True; self.login(); self.snap_reads(); path = "/account/snapchat/" + self.SNID; self.cl.req("GET", path); tok = self.cl.csrf(path)
+        self.cl.req("POST", "/launch/preview", {**self.SFORM, "csrf": tok}); (aid, ac), = self.st.actions.items(); ac["status"] = "done"; ac["message"] = "سناب قبل الإنشاء (حملة c-1). كلها متوقفة"; ac["result"] = {"campaign_id": "c-1", "adsquad_id": "s-2", "ad_id": "a-3", "creative": "created"}
+        ac["kind"] = "snap_launch"; self.st.action_get = lambda uid, x, _o=self.st.action_get: {**_o(uid, x), "kind": "snap_launch"}
+        s, b, _ = self.cl.req("GET", "/action/" + aid); self.assertEqual(s, 200)
+        for frag in ("Snap Ads Manager", "فعّلها بنفسك", "رقم المجموعة (سناب)", "s-2", "c-1"): self.assertIn(frag, b, frag)
+        self.assertNotIn("تأكد من الحالة الفعلية (تفعيل/صرف) من تيك توك", b)
+        s, b, _ = self.cl.req("GET", path); self.assertIn("حملة", b)                                                                                                                              # recent rows تعمل بدون campaign_name
 
 class Sec(unittest.TestCase):
     def test_hash_verify(self):

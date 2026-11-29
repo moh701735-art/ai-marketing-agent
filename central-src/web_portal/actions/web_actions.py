@@ -9,7 +9,7 @@ import hashlib, json, os, re, secrets, subprocess, sys, threading, time
 
 ROOT = os.environ.get("WEB_ACTIONS_ROOT", "/opt/central")
 sys.path.insert(0, os.path.join(ROOT, "web_portal"))
-ALLOWED_OPS = {"tiktok.read_bc_balance": "tiktok", "meta.read_account": "meta", "tiktok.read_advertiser": "tiktok", "tiktok.launch_spark": "tiktok", "tiktok.pause_by_name": "tiktok", "meta.launch_whatsapp": "meta", "llm.assist": "llm", "tiktok.read_campaigns": "tiktok", "tiktok.read_report": "tiktok", "tiktok.read_instant_pages": "tiktok", "tiktok.recommend_interests": "tiktok"}   # العملية → المنصة (قائمة بيضاء بالكود فقط)
+ALLOWED_OPS = {"tiktok.read_bc_balance": "tiktok", "meta.read_account": "meta", "tiktok.read_advertiser": "tiktok", "tiktok.launch_spark": "tiktok", "tiktok.pause_by_name": "tiktok", "meta.launch_whatsapp": "meta", "llm.assist": "llm", "tiktok.read_campaigns": "tiktok", "tiktok.read_report": "tiktok", "tiktok.read_instant_pages": "tiktok", "tiktok.recommend_interests": "tiktok", "snapchat.launch_draft": "snapchat", "snapchat.t_regions": "snapchat", "snapchat.t_interests": "snapchat", "snapchat.media_list": "snapchat"}   # العملية → المنصة (قائمة بيضاء بالكود فقط)
 from service import launch   # noqa: E402  (وحدة نقية بدون شبكة)
 from actions import assistant   # noqa: E402
 
@@ -43,7 +43,7 @@ try: print(json.dumps(json.loads(urllib.request.urlopen(req, timeout=__TO__).rea
 except urllib.error.HTTPError as e: print(e.read().decode("utf-8", "replace") or json.dumps({"ok": False, "error": {"message": "http %s" % e.code}}))
 except Exception as e: print(json.dumps({"ok": False, "error": {"message": str(e)[:200]}}))
 '''.replace("__TO__", str(CALL_TIMEOUT - 20))
-KNOWN = ("campaign_id", "adgroup_id", "adset_id", "creative_id", "ad_id", "status", "readback", "interests_note", "interests_dropped", "activation_error", "budget_note", "currency", "page_title", "created_before_failure", "stage")
+KNOWN = ("campaign_id", "adgroup_id", "adset_id", "creative_id", "ad_id", "status", "readback", "interests_note", "interests_dropped", "activation_error", "budget_note", "currency", "page_title", "created_before_failure", "stage", "adsquad_id", "creative", "start_time", "end_time")
 SENSITIVE = re.compile(r"(?i)token|secret|key|password|auth|signature|ctx")
 
 
@@ -63,22 +63,26 @@ def clean_data(d):
     return json.loads(json.dumps(out, ensure_ascii=False)[:4000]) if len(json.dumps(out, ensure_ascii=False)) <= 4000 else {k: out[k] for k in out if k in KNOWN}
 
 
-def interpret(resp):
-    """يحوّل رد Broker إلى (status, message, result) بصدق: ok=true → done لكن نص يوضح أن الصرف/التفعيل الفعلي يُقرأ من تيك توك."""
+def interpret(resp, snap=False):
+    """يحوّل رد Broker إلى (status, message, result) بصدق: ok=true → done لكن نص يوضح أن الصرف/التفعيل الفعلي يُقرأ من تيك توك. snap=True: سناب (مسودة متوقفة دائماً، ما في تفعيل من الموقع)."""
     if not isinstance(resp, dict): return "failed", "رد غير مفهوم من Broker. تأكد من تيك توك قبل ما ترفع ثانية.", {}
     data = clean_data(resp.get("data"))
     if resp.get("ok"):
-        ids = ["%s %s" % (lab, scrub(data[k], 40)) for k, lab in (("campaign_id", "حملة"), ("smart_campaign_id", "حملة سمارت"), ("adgroup_id", "مجموعة"), ("adset_id", "مجموعة"), ("ad_id", "إعلان")) if data.get(k)]
+        ids = ["%s %s" % (lab, scrub(data[k], 40)) for k, lab in (("campaign_id", "حملة"), ("smart_campaign_id", "حملة سمارت"), ("adgroup_id", "مجموعة"), ("adset_id", "مجموعة"), ("adsquad_id", "مجموعة"), ("ad_id", "إعلان")) if data.get(k)]
         if not data.get("campaign_id"):
-            return "failed", "Broker قال تم بدون رقم حملة. تأكد من تيك توك قبل ما ترفع ثانية.", data
+            return "failed", "Broker قال تم بدون رقم حملة. تأكد من %s قبل ما ترفع ثانية." % ("Snap Ads Manager" if snap else "تيك توك"), data
+        if snap:
+            msg = "سناب قبل الإنشاء (%s). كلها متوقفة (PAUSED): سناب ما عنده تفعيل من الموقع، فعّلها بنفسك من Snap Ads Manager بعد ما تراجع الإعلان. ما في صرف قبل التفعيل." % "، ".join(ids)
+            if not data.get("ad_id"): msg += " ⚠️ الإعلان (الفيديو) ما انبنى: الحملة والمجموعة موجودين بدون إعلان، أكمله من Snap Ads Manager."
+            return "done", msg, data
         msg = "تيك توك قبل الإنشاء (%s)." % "، ".join(ids)
         if data.get("activation_error"): msg += " لكن التفعيل ما تم: " + scrub(data["activation_error"], 200)
         elif str(data.get("status") or "").upper() == "PAUSED": msg += " بس الحملة بقت متوقفة (ما تفعّلت). فعّلها من Ads Manager إذا تريد."
         return "done", msg, data
     e = resp.get("error") or {}
     msg = "رفض: %s%s" % (scrub(e.get("message") or "فشل غير معروف"), (" [%s]" % scrub(e.get("class"), 40)) if e.get("class") else "")
-    made = data.get("created_before_failure") or {k: data[k] for k in ("campaign_id", "adgroup_id", "adset_id", "ad_id") if data.get(k)}
-    if made: msg += " — انخلق جزء من الحملة قبل الفشل (%s). افتحها بتيك توك Ads Manager وتأكد (ما نحذف شي تلقائياً)." % scrub(json.dumps(made, ensure_ascii=False), 160)
+    made = data.get("created_before_failure") or {k: data[k] for k in ("campaign_id", "adgroup_id", "adset_id", "adsquad_id", "ad_id") if data.get(k)}
+    if made: msg += " — انخلق جزء من الحملة قبل الفشل (%s). افتحها بـ%s وتأكد (ما نحذف شي تلقائياً)." % (scrub(json.dumps(made, ensure_ascii=False), 160), "Snap Ads Manager" if snap else "تيك توك Ads Manager")
     return "failed", msg, data
 
 
@@ -159,10 +163,11 @@ def process_one(deps, out=print):
     if not UUID_RE.fullmatch(aid): out("bad action id"); return True
     tid = str(j.get("tenant_id") or "")
     if not UUID_RE.fullmatch(tid): finish(deps, aid, "failed", "بيانات الإجراء تالفة. ما انرفع شي.", {}); return True
-    meta = j.get("kind") == "meta_launch"
-    if j.get("kind") not in ("tiktok_launch", "meta_launch"): finish(deps, aid, "failed", "نوع الإجراء غير معروف. ما انرفع شي.", {}); return True
-    bad = launch.validate_meta_params(j.get("params"), j.get("usd"), j.get("currency")) if meta else launch.validate_params(j.get("params"), j.get("usd"), j.get("currency"))
-    if bad or not re.fullmatch(r"act_[0-9]{5,25}" if meta else r"[0-9]{5,25}", str(j.get("ad_account") or "")) or not re.fullmatch(r"wa-[0-9a-f]{30}", str(j.get("idem") or "")):
+    meta = j.get("kind") == "meta_launch"; snap = j.get("kind") == "snap_launch"
+    if j.get("kind") not in ("tiktok_launch", "meta_launch", "snap_launch"): finish(deps, aid, "failed", "نوع الإجراء غير معروف. ما انرفع شي.", {}); return True
+    bad = (launch.validate_snap_params if snap else launch.validate_meta_params if meta else launch.validate_params)(j.get("params"), j.get("usd"), j.get("currency"))
+    if snap and not bad and (j.get("params") or {}).get("account_id") != j.get("ad_account"): bad = "account_id"
+    if bad or not re.fullmatch(launch.UUID_RE.pattern if snap else r"act_[0-9]{5,25}" if meta else r"[0-9]{5,25}", str(j.get("ad_account") or "")) or not re.fullmatch(r"wa-[0-9a-f]{30}", str(j.get("idem") or "")):
         finish(deps, aid, "failed", "فحص الأمان رفض الطلب (%s). ما انرفع شي." % (bad or "حقل"), {}); out("rejected %s %s" % (aid[:8], bad)); return True
     try: ctx_raw = deps.psql(CTX_SQL.format(t=tid))
     except Exception as e: finish(deps, aid, "failed", "ما قدرت أجهّز سياق التنفيذ (%s). ما انرفع شي." % scrub(e, 100), {}); return True
@@ -171,11 +176,11 @@ def process_one(deps, out=print):
     if not ctx.strip() or flag != "true":
         finish(deps, aid, "failed", "الحساب مو جاهز أو الرفع من الموقع انوقف وقت التنفيذ. ما انرفع شي.", {}); out("not ready %s" % aid[:8]); return True
     out("launching %s account=%s usd=%s" % (aid[:8], j["ad_account"], j["usd"]))
-    try: resp = deps.broker({"ctx": ctx.strip(), "host": HOST, "acct": j["ad_account"], "params": j["params"], "idem": j["idem"], "platform": "meta" if meta else "tiktok", "op": "meta.launch_whatsapp" if meta else "tiktok.launch_spark"})
-    except subprocess.TimeoutExpired: finish(deps, aid, "failed", "انتهت مهلة الانتظار قبل ما نعرف النتيجة. ممكن الحملة انرفعت: تأكد من تيك توك Ads Manager قبل ما ترفع ثانية.", {}); return True
-    except Exception as e: finish(deps, aid, "failed", "تعذّر الاتصال بـBroker (%s). تأكد من تيك توك قبل ما ترفع ثانية." % scrub(e, 100), {}); return True
-    st, msg, res = interpret(resp)
-    if st == "done":
+    try: resp = deps.broker({"ctx": ctx.strip(), "host": HOST, "acct": "" if snap else j["ad_account"], "params": j["params"], "idem": j["idem"], "platform": "snapchat" if snap else "meta" if meta else "tiktok", "op": "snapchat.launch_draft" if snap else "meta.launch_whatsapp" if meta else "tiktok.launch_spark"})
+    except subprocess.TimeoutExpired: finish(deps, aid, "failed", "انتهت مهلة الانتظار قبل ما نعرف النتيجة. ممكن الحملة انرفعت: تأكد من %s قبل ما ترفع ثانية." % ("Snap Ads Manager" if snap else "تيك توك Ads Manager"), {}); return True
+    except Exception as e: finish(deps, aid, "failed", "تعذّر الاتصال بـBroker (%s). تأكد من %s قبل ما ترفع ثانية." % (scrub(e, 100), "Snap Ads Manager" if snap else "تيك توك"), {}); return True
+    st, msg, res = interpret(resp, snap)
+    if st == "done" and not snap:      # سناب: كلها متوقفة، ما في صرف ولا حارس (الحارس لتيك توك/ميتا فقط)
         try: msg, res = register_guard(deps, ctx.strip(), j, meta, res, msg, out)
         except Exception as e: msg += " ⚠️ تعذّر تسجيلها بالحارس (%s): راقبها يدوياً." % scrub(e, 80)
     finish(deps, aid, st, msg, res); out("%s %s" % (st, aid[:8])); return True
@@ -389,7 +394,7 @@ def read_ctx(deps, tid):
 
 
 def _call(deps, ctx, op, acct, params):
-    resp = deps.broker({"ctx": ctx, "host": HOST, "acct": acct, "params": params, "idem": "wr-" + secrets.token_hex(15), "platform": "meta" if op.startswith("meta.") else "tiktok", "op": op})
+    resp = deps.broker({"ctx": ctx, "host": HOST, "acct": acct, "params": params, "idem": "wr-" + secrets.token_hex(15), "platform": "meta" if op.startswith("meta.") else "snapchat" if op.startswith("snapchat.") else "tiktok", "op": op})
     if not isinstance(resp, dict) or resp.get("ok") is not True:
         e = (resp or {}).get("error") if isinstance(resp, dict) else None
         raise RuntimeError(scrub((e or {}).get("message") or (e or {}).get("class") or "رد غير مفهوم من Broker", 160))
@@ -604,6 +609,56 @@ def read_interests(deps, ctx, acct, q, workers=4):
     return {"query": q[:40], "market": label, "seeds": seeds, "items": items[:60], "total": len(items)}
 
 
+# ---- سناب (هجرة 99): قوائم الاستهداف (محافظات العراق + فئات الاهتمام) ومكتبة فيديوات الحساب. قراءة فقط؛ كل الأسماء/المعرّفات من رد سناب نفسه.
+SNAP_GOV = (("baghdad", "بغداد"), ("basra", "البصرة"), ("basrah", "البصرة"), ("ninev", "نينوى"), ("ninaw", "نينوى"), ("nainaw", "نينوى"), ("mosul", "نينوى"), ("erbil", "أربيل"), ("arbil", "أربيل"), ("irbil", "أربيل"), ("sulaym", "السليمانية"), ("sulaim", "السليمانية"),
+            ("dohuk", "دهوك"), ("duhok", "دهوك"), ("dahuk", "دهوك"), ("kirkuk", "كركوك"), ("tamim", "كركوك"), ("anbar", "الأنبار"), ("babil", "بابل"), ("babylon", "بابل"), ("karbala", "كربلاء"), ("najaf", "النجف"), ("diyala", "ديالى"), ("wasit", "واسط"), ("maysan", "ميسان"),
+            ("misan", "ميسان"), ("dhiqar", "ذي قار"), ("thiqar", "ذي قار"), ("muthanna", "المثنى"), ("qadis", "القادسية"), ("diwaniy", "القادسية"), ("salah", "صلاح الدين"), ("saladin", "صلاح الدين"), ("halabja", "حلبجة"))
+
+
+def ar_gov(name):
+    k = re.sub(r"[^a-z]", "", str(name or "").lower())
+    for en, ar in SNAP_GOV:
+        if en in k: return ar
+    return scrub(name, 40)
+
+
+def _snap_list(body, key):
+    v = body.get(key) if isinstance(body, dict) else None
+    return [x for x in v if isinstance(x, dict)] if isinstance(v, list) else []
+
+
+def read_snap_target(deps, ctx):
+    """محافظات العراق (snapchat.t_regions) + فئات الاهتمام (snapchat.t_interests، scls للعراق). فشل المحافظات = خطأ صريح؛ فشل الاهتمامات = قائمة فاضية مع ملاحظة (الحملة تنرفع بدون اهتمامات)."""
+    body = _call(deps, ctx, "snapchat.t_regions", "", {"oid": "iq"}); regions, seen = [], set()
+    for x in _snap_list(body, "targeting_dimensions"):
+        r = x.get("region") if isinstance(x.get("region"), dict) else {}; i = str(r.get("id") or "")
+        if re.fullmatch(r"[0-9]{1,12}", i) and i not in seen: seen.add(i); regions.append({"id": i, "name": ar_gov(r.get("name") or i)})
+    if not regions: raise RuntimeError("سناب ما رجّع محافظات العراق.")
+    interests, note = [], ""
+    try:
+        body = _call(deps, ctx, "snapchat.t_interests", "", {"oid": "scls", "country_code": "iq"}); seen = set()
+        for x in _snap_list(body, "targeting_dimensions"):
+            r = x.get("scls") if isinstance(x.get("scls"), dict) else {}; i = str(r.get("id") or "")
+            if re.fullmatch(r"SLC_[0-9]{1,6}", i) and i not in seen:
+                nm = scrub(r.get("name") or "", 60).strip()
+                if nm: seen.add(i); interests.append({"id": i, "name": nm})
+    except Exception as e: note = "ما قدرت أقرأ الاهتمامات: " + scrub(e, 100)
+    return {"regions": regions[:60], "interests": interests[:400], "note": note}
+
+
+def read_snap_media(deps, ctx, acct):
+    """فيديوات مكتبة حساب سناب (snapchat.media_list): الجاهزة (READY) فقط، الأحدث أول (حتى 50)."""
+    body = _call(deps, ctx, "snapchat.media_list", "", {"oid": acct, "limit": 100}); items = []
+    for x in _snap_list(body, "media"):
+        m = x.get("media") if isinstance(x.get("media"), dict) else x; i = str(m.get("id") or "")
+        if not launch.UUID_RE.fullmatch(i): continue
+        if str(m.get("type") or "VIDEO").upper() != "VIDEO": continue
+        if str(m.get("media_status") or "READY").upper() != "READY": continue
+        items.append({"id": i, "name": scrub(m.get("name") or "", 60).strip() or ("فيديو " + i[:8]), "created": scrub(m.get("created_at") or "", 25)})
+    items.sort(key=lambda it: it["created"], reverse=True)
+    return {"items": items[:50], "total": len(items)}
+
+
 def process_reads(deps, out=print):
     """يعالج قراءة وحدة. يرجع True لو لقى شي."""
     deps.psql(READ_SWEEP_SQL)
@@ -623,6 +678,10 @@ def process_reads(deps, out=print):
             res = read_campaigns(deps, ctx, key, j.get("currency")); fin("done", "", res); out("read campaigns %s n=%d" % (rid[:8], res["total"]))
         elif kind == "interests" and re.fullmatch(r"[0-9]{5,25}", str(j.get("acct") or "")) and 2 <= len(key) <= 40:
             res = read_interests(deps, ctx, str(j["acct"]), key); fin("done", "", res); out("read interests %s n=%d" % (rid[:8], res["total"]))
+        elif kind == "snaptarget" and launch.UUID_RE.fullmatch(key):
+            res = read_snap_target(deps, ctx); fin("done", "", res); out("read snaptarget %s regions=%d interests=%d" % (rid[:8], len(res["regions"]), len(res["interests"])))
+        elif kind == "snapmedia" and launch.UUID_RE.fullmatch(key):
+            res = read_snap_media(deps, ctx, key); fin("done", "", res); out("read snapmedia %s n=%d" % (rid[:8], res["total"]))
         elif kind == "menubal" and key == "all":
             res = read_menu_balances(deps, ctx, tid); fin("done", "", res); out("read menubal %s tt=%s fb=%s" % (rid[:8], res["tiktok"]["text"][:20], res["meta"]["text"][:20]))
         elif kind == "bcbalance" and key == "bc":

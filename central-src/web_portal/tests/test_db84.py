@@ -23,7 +23,7 @@ class T84(B.WebDB):
     @classmethod
     def setUpClass(cls):
         B.WebDB.setUpClass.__func__(cls)
-        cls.sql(STUB2); cls.base2 = cls.sql(B.SNAP); cls.file("83_web_links.sql"); cls.file("84_web_actions.sql"); cls.file("85_web_chat.sql"); cls.file("86_web_signup.sql"); cls.file("87_web_platform_links.sql"); cls.file("88_web_notify.sql"); cls.file("89_web_reviews.sql"); cls.file("90_web_testimonials.sql"); cls.file("91_web_reads.sql"); cls.file("92_web_interests.sql"); cls.file("93_web_fb_shares.sql"); cls.file("94_web_fb_pages.sql"); cls.file("95_web_read_balance.sql"); cls.file("96_web_read_balance_meta.sql"); cls.file("97_web_bc_balance.sql"); cls.file("98_web_menu_balances.sql")
+        cls.sql(STUB2); cls.base2 = cls.sql(B.SNAP); cls.file("83_web_links.sql"); cls.file("84_web_actions.sql"); cls.file("85_web_chat.sql"); cls.file("86_web_signup.sql"); cls.file("87_web_platform_links.sql"); cls.file("88_web_notify.sql"); cls.file("89_web_reviews.sql"); cls.file("90_web_testimonials.sql"); cls.file("91_web_reads.sql"); cls.file("92_web_interests.sql"); cls.file("93_web_fb_shares.sql"); cls.file("94_web_fb_pages.sql"); cls.file("95_web_read_balance.sql"); cls.file("96_web_read_balance_meta.sql"); cls.file("97_web_bc_balance.sql"); cls.file("98_web_menu_balances.sql"); cls.file("99_web_snap_reads.sql")
         for slug, tag in (("acme", "a1"), ("beta", "b1")):
             h = tag * 32; cls.sql("SELECT web.invite_create('%s','%s@x.co','%s',24)" % (slug, slug, h)); cls.sql("SELECT web.invite_accept('%s','%s')" % (h, B.PWD), "web_rt")
         cls.ua = cls.sql("SELECT user_id FROM web.users WHERE email = 'acme@x.co'"); cls.ub = cls.sql("SELECT user_id FROM web.users WHERE email = 'beta@x.co'")
@@ -519,7 +519,7 @@ class T84(B.WebDB):
     def test_40_install_reapply_order_keeps_existing_balance_rows(self):
         """خطأ حي: install يعيد 91 (قيد الأنواع) والجدول فيه صفوف balance من 95 ← كان يفشل. إعادة التطبيق بنفس ترتيب install لازم تنجح وتبقي الصفوف."""
         self.sql("DELETE FROM web.reads"); self.sql("SELECT web.read_request('%s'::uuid,'balance','1111111',300)" % self.ua, "web_rt")
-        for f in ("91_web_reads.sql", "92_web_interests.sql", "93_web_fb_shares.sql", "94_web_fb_pages.sql", "95_web_read_balance.sql", "96_web_read_balance_meta.sql", "97_web_bc_balance.sql", "98_web_menu_balances.sql"): self.file(f)
+        for f in ("91_web_reads.sql", "92_web_interests.sql", "93_web_fb_shares.sql", "94_web_fb_pages.sql", "95_web_read_balance.sql", "96_web_read_balance_meta.sql", "97_web_bc_balance.sql", "98_web_menu_balances.sql", "99_web_snap_reads.sql"): self.file(f)
         self.assertEqual(self.sql("SELECT count(*) FROM web.reads WHERE kind = 'balance'"), "1")
         self.assertFalse(json.loads(self.sql("SELECT web.read_request('%s'::uuid,'balance','act_1143673748321865',300)" % self.ua, "web_rt"))["reused"])         # الدالة النهائية (96) تقبل ميتا
         self.sql("DELETE FROM web.reads")
@@ -547,13 +547,43 @@ class T84(B.WebDB):
         r1 = rq("menubal", self.ua, "anything"); r2 = rq("menubal", self.ua, "all"); self.assertTrue(r2["reused"]); self.assertEqual(r1["read_id"], r2["read_id"]); self.assertEqual(self.sql("SELECT key FROM web.reads WHERE read_id = '%s'" % r1["read_id"]), "all")
         self.assertFalse(rq("menubal", self.ub, "all")["reused"])                                                                                          # لكل مستخدم قراءته
         self.raises("SELECT web.read_request('%s'::uuid,'balance','all',300)" % self.ua, "bad_read"); self.raises("SELECT web.read_request('%s'::uuid,'campaigns','bc',300)" % self.ua, "bad_read")
-        for f in ("91_web_reads.sql", "92_web_interests.sql", "93_web_fb_shares.sql", "94_web_fb_pages.sql", "95_web_read_balance.sql", "96_web_read_balance_meta.sql", "97_web_bc_balance.sql", "98_web_menu_balances.sql"): self.file(f)   # ترتيب install مع صفوف موجودة
+        for f in ("91_web_reads.sql", "92_web_interests.sql", "93_web_fb_shares.sql", "94_web_fb_pages.sql", "95_web_read_balance.sql", "96_web_read_balance_meta.sql", "97_web_bc_balance.sql", "98_web_menu_balances.sql", "99_web_snap_reads.sql"): self.file(f)   # ترتيب install مع صفوف موجودة
         self.assertEqual(self.sql("SELECT count(*) FROM web.reads WHERE kind = 'menubal'"), "2"); self.sql("DELETE FROM web.reads")
+
+    SNA, SNB, SNOFF = "5a1b2c3d-1111-4222-8333-444455556666", "6b2c3d4e-2222-4333-8444-555566667777", "7c3d4e5f-3333-4444-8555-666677778888"
+
+    def test_43_snap_reads_and_snap_launch_kind_rules(self):
+        """هجرة 99 + تعديل 84: قراءة سناب (snaptarget/snapmedia) مفتاحها UUID حساب سناب مفعّل للمستخدم نفسه فقط؛ وkind=snap_launch يقبل UUID بعملة الحساب فقط؛ إعادة تطبيق 91..99 تبقي الصفوف."""
+        self.sql("DELETE FROM web.reads"); self.enable(); h = lambda x: __import__("hashlib").sha256(x.encode()).hexdigest()
+        self.sql("INSERT INTO core.ad_accounts VALUES ('%s','snapchat','%s','سناب A','USD','ACTIVE',true,NULL), ('%s','snapchat','%s','سناب B','IQD','ACTIVE',true,NULL), ('%s','snapchat','%s','سناب off','USD','ACTIVE',false,NULL)" % (B.TA, self.SNA, B.TB, self.SNB, B.TA, self.SNOFF))
+        try:
+            rq = lambda kind, u, key, ttl=300: json.loads(self.sql("SELECT web.read_request('%s'::uuid,'%s','%s',%d)" % (u, kind, key, ttl), "web_rt"))
+            for kind in ("snaptarget", "snapmedia"):
+                r = rq(kind, self.ua, self.SNA); self.assertFalse(r["reused"]); self.assertTrue(rq(kind, self.ua, self.SNA)["reused"])
+                for u, key in ((self.ua, self.SNB), (self.ub, self.SNA), (self.ua, self.SNOFF), (self.ua, "x" * 36), (self.ua, "1111111"), (self.ua, self.SNA.upper()), (self.ua, "act_1143673748321865")):
+                    self.raises("SELECT web.read_request('%s'::uuid,'%s','%s',300)" % (u, kind, key), "account_invalid")        # حساب عميل ثاني / موقوف / شكل غلط / تيك توك / ميتا
+                self.assertFalse(rq(kind, self.ub, self.SNB)["reused"])
+            self.raises("SELECT web.read_request('%s'::uuid,'balance','%s',300)" % (self.ua, self.SNA), "account_invalid")        # سناب مو مقبول لقراءات الرصيد
+            self.raises("SELECT web.read_request('%s'::uuid,'campaigns','%s',300)" % (self.ua, self.SNA), "account_invalid")
+            for f in ("91_web_reads.sql", "92_web_interests.sql", "93_web_fb_shares.sql", "94_web_fb_pages.sql", "95_web_read_balance.sql", "96_web_read_balance_meta.sql", "97_web_bc_balance.sql", "98_web_menu_balances.sql", "99_web_snap_reads.sql"): self.file(f)   # ترتيب install
+            self.assertEqual(self.sql("SELECT count(*) FROM web.reads WHERE kind IN ('snaptarget','snapmedia')"), "4")
+            self.sql("UPDATE web.reads SET status = 'done', result = '{}'::jsonb WHERE kind = 'snapmedia'")
+            self.assertTrue(rq("snapmedia", self.ua, self.SNA, 300)["reused"]); self.assertFalse(rq("snapmedia", self.ua, self.SNA, 0)["reused"])      # ttl=0 = قراءة جديدة (زر التحديث)
+            # snap_launch
+            mk = lambda acct, kind, cur, n: self.sql("SELECT web.action_create('%s'::uuid,'%s','%s','%s'::jsonb,'[]'::jsonb,10,'%s','wa-%030x','%s')" % (self.ua, acct, kind, json.dumps({"x": 1}), cur, n, h("t")), "web_rt")
+            self.assertTrue(json.loads(mk(self.SNA, "snap_launch", "USD", 0xf101))["action_id"]); self.sql("DELETE FROM web.actions")
+            for acct, kind, cur in ((self.SNA, "snap_launch", "IQD"), (self.SNB, "snap_launch", "IQD"), (self.SNOFF, "snap_launch", "USD"), (self.SNA, "tiktok_launch", "USD"), (self.SNA, "meta_launch", "USD"), ("1111111", "snap_launch", "IQD"), ("act_1143673748321865", "snap_launch", "USD")):
+                r = self.psql("SELECT web.action_create('%s'::uuid,'%s','%s','{}'::jsonb,'[]'::jsonb,10,'%s','wa-%s','%s')" % (self.ua, acct, kind, cur, "e" * 30, h("t")), "web_rt"); self.assertNotEqual(r.returncode, 0, (acct, kind, cur)); self.assertTrue("account_invalid" in r.stderr or "violates check" in r.stderr, r.stderr)
+            self.raises("INSERT INTO web.actions (user_id, tenant_id, kind, ad_account, currency, params, card, usd_total, idem, confirm_hash, expires_at) VALUES ('%s','%s','snap_launch','NOT-A-UUID','USD','{}','[]',10,'wa-%s','%s', now())" % (self.ua, B.TA, "d" * 30, "1" * 64), "violates check constraint", None)
+            self.file("84_web_actions.sql")                                                                                       # إعادة تطبيق 84 مع صف snap_launch موجود لازم تنجح
+            self.assertEqual(self.sql("SELECT pg_get_constraintdef(oid) LIKE '%snap_launch%' FROM pg_constraint WHERE conname = 'actions_kind_check'"), "t")
+        finally:
+            self.sql("DELETE FROM web.actions; DELETE FROM web.reads; DELETE FROM core.ad_accounts WHERE platform = 'snapchat'")
 
     def test_22_idempotent_apply_changes_nothing_outside_web_and_down_cleans(self):
         self.assertEqual(self.sql(B.SNAP), self.base2); self.file("84_web_actions.sql"); self.assertEqual(self.sql(B.SNAP), self.base2)
-        self.file("98_web_menu_balances_down.sql"); self.file("97_web_bc_balance_down.sql"); self.file("96_web_read_balance_meta_down.sql"); self.file("95_web_read_balance_down.sql"); self.file("94_web_fb_pages_down.sql"); self.file("93_web_fb_shares_down.sql"); self.file("92_web_interests_down.sql"); self.file("91_web_reads_down.sql"); self.file("90_web_testimonials_down.sql"); self.file("89_web_reviews_down.sql"); self.file("88_web_notify_down.sql"); self.file("87_web_platform_links_down.sql"); self.file("86_web_signup_down.sql"); self.file("85_web_chat_down.sql"); self.file("84_web_actions_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND (p.proname LIKE 'action%' OR p.proname LIKE 'chat%')"), "0")
-        self.assertEqual(self.sql(B.SNAP), self.base2); self.file("81_web_portal.sql"); self.file("83_web_links.sql"); self.file("84_web_actions.sql"); self.file("85_web_chat.sql"); self.file("86_web_signup.sql"); self.file("87_web_platform_links.sql"); self.file("88_web_notify.sql"); self.file("89_web_reviews.sql"); self.file("90_web_testimonials.sql"); self.file("91_web_reads.sql"); self.file("92_web_interests.sql"); self.file("93_web_fb_shares.sql"); self.file("94_web_fb_pages.sql"); self.file("95_web_read_balance.sql"); self.file("96_web_read_balance_meta.sql"); self.file("97_web_bc_balance.sql"); self.file("98_web_menu_balances.sql")
+        self.file("99_web_snap_reads_down.sql"); self.file("98_web_menu_balances_down.sql"); self.file("97_web_bc_balance_down.sql"); self.file("96_web_read_balance_meta_down.sql"); self.file("95_web_read_balance_down.sql"); self.file("94_web_fb_pages_down.sql"); self.file("93_web_fb_shares_down.sql"); self.file("92_web_interests_down.sql"); self.file("91_web_reads_down.sql"); self.file("90_web_testimonials_down.sql"); self.file("89_web_reviews_down.sql"); self.file("88_web_notify_down.sql"); self.file("87_web_platform_links_down.sql"); self.file("86_web_signup_down.sql"); self.file("85_web_chat_down.sql"); self.file("84_web_actions_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND (p.proname LIKE 'action%' OR p.proname LIKE 'chat%')"), "0")
+        self.assertEqual(self.sql(B.SNAP), self.base2); self.file("81_web_portal.sql"); self.file("83_web_links.sql"); self.file("84_web_actions.sql"); self.file("85_web_chat.sql"); self.file("86_web_signup.sql"); self.file("87_web_platform_links.sql"); self.file("88_web_notify.sql"); self.file("89_web_reviews.sql"); self.file("90_web_testimonials.sql"); self.file("91_web_reads.sql"); self.file("92_web_interests.sql"); self.file("93_web_fb_shares.sql"); self.file("94_web_fb_pages.sql"); self.file("95_web_read_balance.sql"); self.file("96_web_read_balance_meta.sql"); self.file("97_web_bc_balance.sql"); self.file("98_web_menu_balances.sql"); self.file("99_web_snap_reads.sql")
 
 
 for _n in [n for n in dir(B.WebDB) if n.startswith("test_")]: setattr(T84, _n, None)

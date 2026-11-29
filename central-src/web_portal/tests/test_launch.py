@@ -190,4 +190,67 @@ class TIN(unittest.TestCase):
         p, e = L.build_plan({**self.F}, self.ACC, {"picked": self.PK}); self.assertNotIn("interest_ids", p["params"]); self.assertIn(("الجمهور", "بدون اهتمامات (استهداف عام)"), p["card"])      # بدون اختيار: عام
         p, e = L.build_plan({**self.F, "interest_pick": "1001"}, self.ACC, {"picked": self.PK}); self.assertEqual(p["params"]["interest_ids"], ["1001"])                      # قيمة وحدة كنص
 
+
+SA, MA, MB = "5a1b2c3d-1111-4222-8333-444455556666", "11111111-2222-4333-8444-555555555555", "22222222-3333-4444-8555-666666666666"
+
+
+class TSNAP(unittest.TestCase):
+    """سناب: مسودة متوقفة (زيارات/مشاهدات)، كل الاختيارات من قراءات سناب المخزنة فقط."""
+    SN = {"id": SA, "name": "حساب سناب <b>", "currency": "USD"}
+    SI = {"id": SA, "name": "سناب دينار", "currency": "IQD"}
+    OPTS = {"snap_regions": [{"id": "101", "name": "بغداد"}, {"id": "102", "name": "البصرة"}, {"id": "bad id", "name": "x"}], "snap_interests": [{"id": "SLC_%d" % i, "name": "اهتمام %d" % i} for i in range(1, 15)],
+            "snap_media": [{"id": MA, "name": "فيديو 1"}, {"id": MB, "name": "فيديو 2"}, {"id": "not-a-uuid", "name": "x"}]}
+
+    def F(self, **k):
+        d = {"objective": "trf", "url": "https://wa.twasuliraq.com/w/abcd1234", "budget": "10", "currency": "USD", "days": "2", "name": "حملة سناب", "headline": "اطلب الآن", "brand_name": "متجري", "cta": "SHOP_NOW", "media_id": MA}
+        d.update(k); return d
+
+    def test_01_trf_plan_shape_and_paused_note(self):
+        p, e = L.build_snap_plan(self.F(), self.SN, self.OPTS); self.assertIsNone(e, e)
+        self.assertEqual(p["kind"], "snap_launch"); self.assertEqual(p["usd"], 10.0); self.assertEqual(p["currency"], "USD")
+        pr = p["params"]; self.assertEqual((pr["account_id"], pr["objective"], pr["budget"], pr["days"], pr["media_id"], pr["landing_url"], pr["cta"], pr["lang"]), (SA, "trf", 10.0, 2, MA, "https://wa.twasuliraq.com/w/abcd1234", "SHOP_NOW", "ar"))
+        for bad in ("activate_now", "file_id", "pixel_id", "regions", "interests", "gender", "min_age"): self.assertNotIn(bad, pr)
+        txt = " ".join(v for _, v in p["card"]); self.assertIn("متوقفة", txt); self.assertIn("Snap Ads Manager", txt); self.assertIn("فيديو 1", txt); self.assertIn(("الدول", "العراق (كل المحافظات)"), p["card"])
+        self.assertIsNone(L.validate_snap_params(pr, p["usd"], "USD"))
+
+    def test_02_vid_has_no_url_or_cta_and_iqd_conversion(self):
+        p, e = L.build_snap_plan(self.F(objective="vid", url="", cta="SHOP_NOW", budget="25000", currency="IQD"), self.SI, self.OPTS); self.assertIsNone(e, e)
+        pr = p["params"]; self.assertEqual(pr["budget"], 25000); self.assertNotIn("landing_url", pr); self.assertNotIn("cta", pr); self.assertAlmostEqual(p["usd"], 16.08, 2)
+        self.assertIsNone(L.validate_snap_params(pr, p["usd"], "IQD"))
+        p, e = L.build_snap_plan(self.F(budget="10", currency="USD"), self.SI, self.OPTS); self.assertEqual(p["params"]["budget"], round(10 * L.FX))      # دولار ← حساب دينار
+        p, e = L.build_snap_plan(self.F(budget="31100", currency="IQD"), self.SN, self.OPTS); self.assertEqual(p["params"]["budget"], round(31100 / L.FX, 2))   # دينار ← حساب دولار
+
+    def test_03_targeting_from_server_lists_only(self):
+        p, e = L.build_snap_plan(self.F(regions=["101", "102", "101"], interests=["SLC_1", "SLC_2"], age_min="21", age_max="34", gender="female", lang="ku"), self.SN, self.OPTS); self.assertIsNone(e, e)
+        pr = p["params"]; self.assertEqual((pr["regions"], pr["interests"], pr["min_age"], pr["max_age"], pr["gender"], pr["lang"]), (["101", "102"], ["SLC_1", "SLC_2"], 21, 34, "f", "ku"))
+        self.assertIn(("الدول", "العراق — بغداد، البصرة"), p["card"]); self.assertIsNone(L.validate_snap_params(pr, p["usd"], "USD"))
+        p, e = L.build_snap_plan(self.F(regions="101", lang=""), self.SN, self.OPTS); self.assertEqual((p["params"]["regions"], p["params"]["lang"]), (["101"], ""))      # قيمة وحدة كنص + كل اللغات
+        for form, frag in (({"regions": ["999"]}, "محافظة"), ({"regions": ["bad id"]}, "محافظة"), ({"interests": ["SLC_99"]}, "الاهتمامات"), ({"interests": ["x; drop"]}, "الاهتمامات"),
+                           ({"interests": ["SLC_%d" % i for i in range(1, 12)]}, "الحد الأقصى 10"), ({"age_min": "17"}, "العمر"), ({"age_max": "51"}, "العمر"), ({"age_min": "40", "age_max": "30"}, "أصغر"),
+                           ({"gender": "x"}, "الجنس"), ({"lang": "fr"}, "اللغة")):
+            p, e = L.build_snap_plan(self.F(**form), self.SN, self.OPTS); self.assertIsNone(p, form); self.assertIn(frag, e, form)
+
+    def test_04_media_must_be_from_own_library(self):
+        for form, o, frag in (({"media_id": "33333333-4444-4555-8666-777777777777"}, self.OPTS, "اختار الفيديو"), ({"media_id": ""}, self.OPTS, "اختار الفيديو"), ({"media_id": "not-a-uuid"}, self.OPTS, "اختار الفيديو"), ({}, {**self.OPTS, "snap_media": []}, "ما لقيت فيديوات"), ({}, {}, "ما لقيت فيديوات")):
+            p, e = L.build_snap_plan(self.F(**form), self.SN, o); self.assertIsNone(p, form); self.assertIn(frag, e, form)
+
+    def test_05_money_objective_text_and_account_rules(self):
+        for form, frag in (({"objective": "sal"}, "هدف"), ({"objective": "whatsapp"}, "هدف"), ({"objective": "leads"}, "هدف"), ({"budget": "0.5"}, "الحد الأدنى"), ({"budget": "5,000"}, "فواصل"), ({"budget": "400"}, "فوق حد"), ({"budget": "5", "currency": ""}, "عملة"),
+                           ({"days": "0"}, "1 و 30"), ({"days": "31"}, "1 و 30"), ({"days": "x"}, "رقم"), ({"url": "http://a.com"}, "https"), ({"url": ""}, "https"), ({"cta": "HACK"}, "الإجراء"), ({"headline": "x" * 35}, "34"), ({"brand_name": "y" * 26}, "25"), ({"headline": "<b>"}, "< >")):
+            p, e = L.build_snap_plan(self.F(**form), self.SN, self.OPTS); self.assertIsNone(p, form); self.assertIn(frag, e, form)
+        for acct in (None, {}, {"id": "7593807340588253185", "currency": "USD"}, {"id": SA.upper(), "currency": "USD"}, {"id": SA, "currency": "EUR"}):
+            p, e = L.build_snap_plan(self.F(), acct, self.OPTS); self.assertIsNone(p, acct)
+        p, e = L.build_snap_plan(self.F(headline="", brand_name=""), {"id": SA, "name": "اسم الحساب الطويل جداً جداً جداً", "currency": "USD"}, self.OPTS); self.assertEqual((p["params"]["headline"], p["params"]["brand_name"]), ("حملة سناب", "اسم الحساب الطويل جداً جداً جداً"[:25]))   # افتراضات
+
+    def test_06_worker_validator_rejects_tamper(self):
+        p, e = L.build_snap_plan(self.F(regions=["101"], interests=["SLC_1"], age_min="21", gender="male"), self.SN, self.OPTS); base, usd = p["params"], p["usd"]; self.assertIsNone(L.validate_snap_params(base, usd, "USD"))
+        for k, v in (("activate_now", True), ("file_id", "abcdefghij12"), ("pixel_id", MA), ("evil", 1), ("account_id", "7593"), ("objective", "sal"), ("budget", 1000), ("budget", True), ("days", 0), ("days", 31), ("days", True), ("name", ""), ("name", "a\nb"), ("media_id", "x"),
+                     ("headline", ""), ("headline", "x" * 35), ("brand_name", "y" * 26), ("brand_name", "<i>"), ("landing_url", "http://a.com"), ("cta", "HACK"), ("regions", []), ("regions", ["1", "1"]), ("regions", ["x"]), ("regions", "101"), ("regions", ["1"] * 26),
+                     ("interests", []), ("interests", ["SLC_1", "SLC_1"]), ("interests", ["x"]), ("interests", ["SLC_%d" % i for i in range(1, 12)]), ("min_age", 17), ("min_age", 99), ("max_age", 10), ("gender", "a"), ("gender", "male"), ("lang", "fr")):
+            self.assertIsNotNone(L.validate_snap_params({**base, k: v}, usd, "USD"), (k, v))
+        self.assertIsNotNone(L.validate_snap_params({k: v for k, v in base.items() if k != "landing_url"}, usd, "USD")); self.assertIsNotNone(L.validate_snap_params({k: v for k, v in base.items() if k != "media_id"}, usd, "USD"))
+        for bad_usd, cur in ((0.5, "USD"), (301, "USD"), (usd, "EUR"), ("x", "USD"), (usd * 2, "USD")): self.assertIsNotNone(L.validate_snap_params(base, bad_usd, cur), (bad_usd, cur))
+        self.assertIsNotNone(L.validate_snap_params([], usd, "USD"))
+        v, _ = L.build_snap_plan(self.F(objective="vid", url=""), self.SN, self.OPTS); self.assertIsNotNone(L.validate_snap_params({**v["params"], "landing_url": "https://a.com"}, v["usd"], "USD")); self.assertIsNotNone(L.validate_snap_params({**v["params"], "cta": "MORE"}, v["usd"], "USD"))
+
 if __name__ == "__main__": unittest.main()

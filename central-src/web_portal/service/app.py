@@ -70,8 +70,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
             except ValueError: return None
             if n < 0 or n > MAX_BODY: return None
             raw = self.rfile.read(n).decode("utf-8", "replace")
-            q = urllib.parse.parse_qs(raw, keep_blank_values=True, max_num_fields=130)
-            d = {k: v[0] for k, v in q.items()}; d["countries"] = q.get("countries", []); d["interest_pick"] = q.get("interest_pick", []); d["provinces"] = q.get("provinces", [])      # الدول والاهتمامات المختارة متعددة القيم
+            q = urllib.parse.parse_qs(raw, keep_blank_values=True, max_num_fields=450)
+            d = {k: v[0] for k, v in q.items()}; d["countries"] = q.get("countries", []); d["interest_pick"] = q.get("interest_pick", []); d["provinces"] = q.get("provinces", []); d["regions"] = q.get("regions", []); d["interests"] = q.get("interests", [])      # الدول والاهتمامات والمحافظات المختارة متعددة القيم
             return d
 
         def session(self):
@@ -408,10 +408,10 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 except Exception as e: log("chat_seen_error %s" % type(e).__name__)
             return self.send(200, json.dumps({"pending": bool(chat.get("pending")), "items": items, "unread": unread}, ensure_ascii=False), "application/json; charset=utf-8", cookies=ck)
 
-        def camps_state(self, uid, acct_id, refresh=False, kind="campaigns"):
+        def camps_state(self, uid, acct_id, refresh=False, kind="campaigns", ttl=None):
             """يطلب/يعيد قراءة حية للحساب (حملات: تنعاد خلال دقيقتين وزر تحديث يفرض جديدة؛ صفحات الهبوط: 10 دقايق). أي فشل = None (الصفحة تشتغل بدونها)."""
             try:
-                r = store.read_request(uid, kind, acct_id, 0 if refresh else (600 if kind == "pages" else 120)); rid = str((r or {}).get("read_id") or "")
+                r = store.read_request(uid, kind, acct_id, 0 if (refresh and kind != "snaptarget") else ttl if ttl is not None else {"pages": 600, "snaptarget": 86400, "snapmedia": 300}.get(kind, 120)); rid = str((r or {}).get("read_id") or "")
                 g = store.read_get(uid, rid) if re.fullmatch(r"[0-9a-f-]{36}", rid) else None
                 return {**g, "read_id": rid} if isinstance(g, dict) else None
             except Exception as e:
@@ -440,7 +440,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             except Exception as e: log("read_status_error %s" % type(e).__name__); return self.send(503, "{}", "application/json; charset=utf-8")
             if not isinstance(g, dict): return self.send(404, "{}", "application/json; charset=utf-8")
             res = g.get("result"); cur = str(res.get("currency") or "") if isinstance(res, dict) else ""
-            a = (q.get("a") or [""])[0]; a = a if re.fullmatch(r"[0-9]{5,25}", a) else ""
+            a = (q.get("a") or [""])[0]; a = a if re.fullmatch(r"[0-9]{5,25}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", a) else ""
             if g.get("kind") == "menubal":
                 return self.send(200, json.dumps({"status": g.get("status"), "res": self.menu_res(res), "message": str(g.get("message") or "")[:200]}, ensure_ascii=False), "application/json; charset=utf-8")
             if g.get("kind") in ("balance", "bcbalance"):
@@ -448,6 +448,9 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if g.get("kind") == "interests":        # JSON بلا HTML: JS يرسمها بـtextContent
                 items = [{"id": str(x.get("id")), "name": str(x.get("name") or "")[:60]} for x in ((res or {}).get("items") or []) if isinstance(x, dict) and re.fullmatch(r"[0-9]{3,25}", str(x.get("id")))][:60] if isinstance(res, dict) else []
                 return self.send(200, json.dumps({"status": g.get("status"), "items": items, "market": str((res or {}).get("market") or "")[:80] if isinstance(res, dict) else "", "message": str(g.get("message") or "")[:200]}, ensure_ascii=False), "application/json; charset=utf-8")
+            if g.get("kind") in ("snaptarget", "snapmedia"):      # حقول نموذج سناب (HTML جاهز: اختيارات من قراءة سناب فقط)
+                fld = pages.snap_target_field if g.get("kind") == "snaptarget" else pages.snap_media_field
+                return self.send(200, json.dumps({"status": g.get("status"), "html": fld({**g, "read_id": rid}, a)}, ensure_ascii=False), "application/json; charset=utf-8")
             html = pages.pages_field({**g, "read_id": rid}, a) if g.get("kind") == "pages" else pages.campaigns_card({**g, "read_id": rid}, cur, a)
             return self.send(200, json.dumps({"status": g.get("status"), "html": html}, ensure_ascii=False), "application/json; charset=utf-8")
 
@@ -471,6 +474,17 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 except Exception as e:
                     log("account_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
                 csrf, ck = self.csrf_cookie(); return self.send(200, pages.meta_account_page(csrf, who, acct, enabled, recent, "", None, self.chat_of(uid) if enabled else None, pgs), cookies=ck)
+            m = re.fullmatch(r"/account/snapchat/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", path)
+            if m:
+                try:
+                    acct = self.tiktok_account(who, m.group(1), "snapchat")
+                    if not acct: return self.send(404, pages.message_page("غير موجود", "هذا الحساب مو من حساباتك."))
+                    enabled = store.launch_enabled(uid); recent = store.actions_recent(uid, m.group(1), 8) if enabled else []
+                except Exception as e:
+                    log("account_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
+                refresh = "refresh=1" in urllib.parse.urlsplit(self.path).query
+                tgt = self.camps_state(uid, m.group(1), False, "snaptarget") if enabled else None; med = self.camps_state(uid, m.group(1), refresh, "snapmedia") if enabled else None
+                csrf, ck = self.csrf_cookie(); return self.send(200, pages.snap_account_page(csrf, who, acct, enabled, recent, "", None, self.chat_of(uid) if enabled else None, tgt, med), cookies=ck)
             m = re.fullmatch(r"/account/tiktok/([0-9]{5,25})", path)
             if m:
                 try:
@@ -493,10 +507,10 @@ def make_handler(store, cookie_secure=True, cfg=None):
         def launch_preview(self, f):
             who = self.session()
             if not who: return self.send(302, "", location="/login")
-            uid = who["user_id"]; acct_id = str(f.get("account", "")); meta = f.get("platform") == "meta"
-            if not re.fullmatch(r"act_[0-9]{5,25}" if meta else r"[0-9]{5,25}", acct_id): return self.send(404, pages.message_page("غير موجود", "هذا الحساب مو من حساباتك."))
+            uid = who["user_id"]; acct_id = str(f.get("account", "")); meta = f.get("platform") == "meta"; snap = f.get("platform") == "snapchat"
+            if not re.fullmatch(launch.UUID_RE.pattern if snap else r"act_[0-9]{5,25}" if meta else r"[0-9]{5,25}", acct_id): return self.send(404, pages.message_page("غير موجود", "هذا الحساب مو من حساباتك."))
             try:
-                acct = self.tiktok_account(who, acct_id, "meta" if meta else "tiktok")
+                acct = self.tiktok_account(who, acct_id, "snapchat" if snap else "meta" if meta else "tiktok")
                 if not acct: return self.send(404, pages.message_page("غير موجود", "هذا الحساب مو من حساباتك."))
                 if not store.launch_enabled(uid): return self.send(403, pages.message_page("غير مفعّل", "الرفع من الموقع غير مفعّل لحسابك بعد."))
             except Exception as e: return self.act_error(e)
@@ -504,15 +518,25 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if meta:
                 try: opts = {**opts, "pages": store.fb_pages(uid)}
                 except Exception as e: log("fb_pages_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "تعذّر قراءة صفحاتك. حاول بعد قليل."))
+            tgt = med = None
+            if snap:      # القوائم (محافظات/اهتمامات/فيديوات) من قراءات سناب المخزنة لهذا المستخدم فقط، مو من النموذج
+                tgt = self.camps_state(uid, acct_id, False, "snaptarget"); med = self.camps_state(uid, acct_id, False, "snapmedia", 3600)
+                ok = lambda st: isinstance(st, dict) and st.get("status") == "done" and isinstance(st.get("result"), dict)
+                tr, mr = (tgt["result"] if ok(tgt) else {}), (med["result"] if ok(med) else {})
+                opts = {**opts, "snap_regions": tr.get("regions") or [], "snap_interests": tr.get("interests") or [], "snap_media": mr.get("items") or []}
+                wait = "" if ok(med) else "قائمة الفيديو لسا ما جهزت من سناب. انتظر ثواني، حدّث الصفحة، وحاول من جديد."
+                if not wait and (f.get("regions") or f.get("interests")) and not ok(tgt): wait = "قوائم المحافظات والاهتمامات لسا ما جهزت من سناب. حدّث الصفحة وحاول من جديد."
+                if wait:
+                    csrf, ck = self.csrf_cookie(); return self.send(400, pages.snap_account_page(csrf, who, acct, True, [], wait, f, None, tgt, med), cookies=ck)
             ids = [str(x).strip() for x in (f.get("interest_pick") or []) if str(x).strip()][:60]
             if ids and all(re.fullmatch(r"[0-9]{1,20}", i) for i in ids):
                 try: opts = {**opts, "picked": store.interest_valid(uid, ids)}
                 except Exception as e: log("interest_valid_error %s" % type(e).__name__); opts = {**opts, "picked": []}
             acct_in = {"id": acct_id, "name": acct.get("name"), "currency": acct.get("currency")}
-            plan, err = launch.build_meta_plan(f, acct_in, opts) if meta else launch.build_plan(f, acct_in, opts)
+            plan, err = launch.build_snap_plan(f, acct_in, opts) if snap else launch.build_meta_plan(f, acct_in, opts) if meta else launch.build_plan(f, acct_in, opts)
             if err:
                 csrf, ck = self.csrf_cookie()
-                return self.send(400, pages.meta_account_page(csrf, who, acct, True, [], err, f, None, opts.get("pages")) if meta else pages.account_page(csrf, who, acct, True, [], err, f, opts), cookies=ck)
+                return self.send(400, pages.snap_account_page(csrf, who, acct, True, [], err, f, None, tgt, med) if snap else pages.meta_account_page(csrf, who, acct, True, [], err, f, None, opts.get("pages")) if meta else pages.account_page(csrf, who, acct, True, [], err, f, opts), cookies=ck)
             token = secrets.token_hex(16); idem = "wa-" + secrets.token_hex(15)
             try: r = store.action_create(uid, acct_id, plan["params"], plan["card"], plan["usd"], plan["currency"], idem, sec.token_hash(token), plan.get("kind", "tiktok_launch"))
             except Exception as e: return self.act_error(e)

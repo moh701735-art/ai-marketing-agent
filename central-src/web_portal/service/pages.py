@@ -75,6 +75,9 @@ select option{color:#111}textarea:focus,select:focus{border-color:var(--pink);bo
 #o-traffic:checked~.f-nw,#o-awareness:checked~.f-nw,#o-engagement:checked~.f-nw{display:block}
 #o-whatsapp:checked~.f-wa,#o-whatsapp:checked~.f-sm,#o-traffic:checked~.f-url,#o-sales:checked~.f-pg,#o-leads:checked~.f-pg{display:block}
 #o-whatsapp:checked~.seg label[for=o-whatsapp],#o-traffic:checked~.seg label[for=o-traffic],#o-leads:checked~.seg label[for=o-leads],#o-sales:checked~.seg label[for=o-sales]{background:linear-gradient(90deg,#ff3d8b66,#7c3aed66);border-color:var(--pink2);box-shadow:0 8px 22px -10px var(--pink)}
+#o-video:checked~.seg label[for=o-video]{background:linear-gradient(90deg,#ff3d8b66,#7c3aed66);border-color:var(--pink2);box-shadow:0 8px 22px -10px var(--pink)}
+#o-video:focus-visible~.seg label[for=o-video]{outline:3px solid #fff}
+.scr{max-height:230px;overflow:auto;padding:6px;border:1px solid rgba(255,255,255,.18);border-radius:12px;margin:6px 0}
 #o-whatsapp:focus-visible~.seg label[for=o-whatsapp],#o-traffic:focus-visible~.seg label[for=o-traffic],#o-leads:focus-visible~.seg label[for=o-leads],#o-sales:focus-visible~.seg label[for=o-sales]{outline:3px solid #fff}
 .card dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:6px 16px}.card dt{color:var(--mut)}.card dd{margin:0;font-weight:600;overflow-wrap:anywhere}
 .warn{background:#ff3d8b1f;border:1px solid #ff3d8b66;color:#ffd3e6;padding:12px 14px;border-radius:12px;margin:12px 0}
@@ -288,8 +291,8 @@ def _acct_rows(accts):
     out = []
     for i, a in enumerate(accts):
         pl = a.get("platform")
-        link = (pl == "tiktok" and a.get("enabled") and re.fullmatch(r"[0-9]{5,25}", str(a.get("external_id") or ""))) or (pl == "meta" and a.get("enabled") and re.fullmatch(r"act_[0-9]{5,25}", str(a.get("external_id") or "")))
-        tag, attr = ("a", " href=\"/account/%s/%s\"" % ("meta" if pl == "meta" else "tiktok", esc(a.get("external_id")))) if link else ("div", "")
+        link = (pl == "tiktok" and a.get("enabled") and re.fullmatch(r"[0-9]{5,25}", str(a.get("external_id") or ""))) or (pl == "meta" and a.get("enabled") and re.fullmatch(r"act_[0-9]{5,25}", str(a.get("external_id") or ""))) or (pl == "snapchat" and a.get("enabled") and re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", str(a.get("external_id") or "")))
+        tag, attr = ("a", " href=\"/account/%s/%s\"" % ("meta" if pl == "meta" else "snapchat" if pl == "snapchat" else "tiktok", esc(a.get("external_id")))) if link else ("div", "")
         out.append("<%s class=\"row%s\"%s style=\"--i:%d\">%s<div class=\"nm\"><b>%s</b><small>%s</small></div><span class=\"chip\">%s</span><span class=\"chip %s\">%s</span>%s</%s>" % (
             tag, " lk" if link else "", attr, min(i, 14), LOGO.get(pl, LOGO["all"]), esc(a.get("name") or PLAT.get(pl, pl)), esc(a.get("external_id")), esc(a.get("currency") or "-"),
             "ok" if a.get("enabled") else "off", "مفعّل" if a.get("enabled") else "موقوف", "<span class=\"go\">فتح ‹</span>" if link else "", tag))
@@ -514,11 +517,80 @@ def meta_account_page(csrf, who, acct, enabled, recent, note="", v=None, chat=No
     return out.replace("<title>", "<noscript><meta http-equiv=\"refresh\" content=\"3\"></noscript>" + "<title>", 1) if chat and chat.get("pending") else out
 
 
+def snap_target_field(st, acct_id, v=None):
+    """المحافظات + الاهتمامات من قراءة سناب (هجرة 99). id=snt ثابت لأن acct.js يبدّله عند اكتمال القراءة. بدون قوائم = الرفع بكل العراق وبدون اهتمامات."""
+    v = v or {}
+    if not isinstance(st, dict): return "<div id=\"snt\" data-state=\"none\"><div class=\"cap\">ما قدرت أقرأ خيارات الاستهداف من سناب. حدّث الصفحة بعد شوي.</div></div>"
+    s = st.get("status")
+    if s in ("pending", "processing"): return "<div id=\"snt\" data-state=\"pending\" data-read=\"%s\" data-acct=\"%s\"><span class=\"m\">جاري قراءة المحافظات والاهتمامات من سناب…</span> <span class=\"dots\"><i></i><i></i><i></i></span></div>" % (esc(st.get("read_id")), esc(acct_id))
+    if s != "done" or not isinstance(st.get("result"), dict): return "<div id=\"snt\" data-state=\"failed\"><div class=\"cap\">ما قدرت أقرأ خيارات الاستهداف (%s). حدّث الصفحة وحاول من جديد.</div></div>" % esc(st.get("message") or "خطأ")
+    _l = lambda x: [str(x)] if isinstance(x, str) else [str(y) for y in (x or [])]
+    res = st["result"]; rsel = _l(v.get("regions")); isel = _l(v.get("interests"))
+    regs = [r for r in (res.get("regions") or []) if isinstance(r, dict) and re.fullmatch(r"[0-9]{1,12}", str(r.get("id") or ""))]
+    ints = [i for i in (res.get("interests") or []) if isinstance(i, dict) and re.fullmatch(r"SLC_[0-9]{1,6}", str(i.get("id") or ""))]
+    rg = "".join("<input type=\"checkbox\" name=\"regions\" id=\"sr-%s\" value=\"%s\"%s><label for=\"sr-%s\">%s</label>" % (esc(r["id"]), esc(r["id"]), " checked" if str(r["id"]) in rsel else "", esc(r["id"]), esc(r.get("name") or r["id"])) for r in regs)
+    it = "".join("<label class=\"ck\"><input type=\"checkbox\" name=\"interests\" value=\"%s\"%s>%s</label>" % (esc(i["id"]), " checked" if str(i["id"]) in isel else "", esc(i.get("name") or i["id"])) for i in ints)
+    return ("<div id=\"snt\" data-state=\"done\"><label>المحافظات (إذا ما اخترت شي: كل العراق)</label><div class=\"seg\">%s</div>"
+            "<label>الاهتمامات (اختياري، حتى 10)</label>%s<div class=\"cap\">%s</div></div>") % (rg or "<span class=\"m\">ما رجعت محافظات.</span>", ("<div class=\"scr chips\">%s</div>" % it) if it else "<div class=\"cap\">ما رجعت اهتمامات من سناب: تنرفع الحملة بدون اهتمامات.</div>", esc(res.get("note") or "الاهتمامات من فئات سناب نفسه. أي اهتمام تختاره يضيّق الجمهور."))
+
+
+def snap_media_field(st, acct_id, v=None):
+    """قائمة فيديوات مكتبة حساب سناب (الجاهزة فقط). الفيديو لازم يكون مرفوع مسبقاً بـSnap Ads Manager (الرفع من الموقع غير متاح بعد)."""
+    v = v or {}; refresh = "<a href=\"/account/snapchat/%s?refresh=1\">تحديث القائمة</a>" % esc(acct_id)
+    if not isinstance(st, dict): return "<div id=\"snm\" data-state=\"none\"><div class=\"cap\">ما قدرت أقرأ مكتبة الفيديو من سناب. %s</div></div>" % refresh
+    s = st.get("status")
+    if s in ("pending", "processing"): return "<div id=\"snm\" data-state=\"pending\" data-read=\"%s\" data-acct=\"%s\"><span class=\"m\">جاري قراءة فيديوات مكتبتك بسناب…</span> <span class=\"dots\"><i></i><i></i><i></i></span></div>" % (esc(st.get("read_id")), esc(acct_id))
+    if s != "done" or not isinstance(st.get("result"), dict): return "<div id=\"snm\" data-state=\"failed\"><div class=\"cap\">ما قدرت أقرأ مكتبة الفيديو (%s). %s</div></div>" % (esc(st.get("message") or "خطأ"), refresh)
+    items = [x for x in (st["result"].get("items") or []) if isinstance(x, dict) and re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", str(x.get("id") or ""))]
+    if not items: return "<div id=\"snm\" data-state=\"empty\"><div class=\"warn\">ما لقيت فيديوات جاهزة بمكتبة حسابك بسناب. ارفع الفيديو من Snap Ads Manager (Creative Library ← Media ← Upload)، وبعدين اضغط %s.</div></div>" % refresh
+    opts = "".join("<option value=\"%s\"%s>%s%s</option>" % (esc(x["id"]), " selected" if str(v.get("media_id", "")) == x["id"] or len(items) == 1 else "", esc(x.get("name") or x["id"][:8]), (" — " + esc(str(x.get("created") or "")[:10])) if x.get("created") else "") for x in items)
+    return "<div id=\"snm\" data-state=\"done\"><select name=\"media_id\" required><option value=\"\">اختر الفيديو</option>%s</select><div class=\"cap\">%d فيديو جاهز بمكتبة حسابك. إذا رفعت فيديو جديد بسناب: %s.</div></div>" % (opts, len(items), refresh)
+
+
+def snap_account_page(csrf, who, acct, enabled, recent, note="", v=None, chat=None, tgt=None, med=None):
+    """صفحة حساب سناب شات: نموذج رفع حملة (زيارات/مشاهدات فيديو) ← بطاقة مراجعة ← تأكيد. نفس ترتيب صفحات تيك توك وفيسبوك. كل الاستهداف من قوائم سناب المقروءة والفيديو من مكتبة الحساب."""
+    v = v or {}; g = lambda k, d="": esc(v.get(k, d)); sel = v.get("objective") or "trf"; aid = acct.get("external_id")
+    head = ("<div class=\"c top\"><div class=\"who\">%s<div><b>%s</b><div class=\"m\" dir=\"ltr\">%s</div></div></div><div><span class=\"chip\">%s</span> <a href=\"/\">‹ رجوع</a></div></div>" % (
+        LOGO["snapchat"], esc(acct.get("name") or aid), esc(aid), esc(acct.get("currency") or "-")))
+    if not enabled:
+        form = "<div class=\"c\"><h2>رفع حملة</h2><p class=\"m\">الرفع من الموقع غير مفعّل لحسابك بعد. تواصل مع الإدارة.</p></div>"
+    else:
+        objs = (("traffic", "trf", "زيارات للرابط"), ("video", "vid", "مشاهدات فيديو"))
+        radios = "".join("<input class=\"r\" type=\"radio\" name=\"objective\" id=\"o-%s\" value=\"%s\"%s>" % (i, k, " checked" if k == sel else "") for i, k, _ in objs)
+        seg = "<div class=\"seg\">" + "".join("<label for=\"o-%s\">%s</label>" % (i, l) for i, _, l in objs) + "</div>"
+        cur = v.get("currency") or ("IQD" if acct.get("currency") == "IQD" else "USD")
+        curseg = "<div class=\"seg\">%s%s</div>" % ("<input type=\"radio\" name=\"currency\" id=\"c-iqd\" value=\"IQD\"%s><label for=\"c-iqd\">دينار</label>" % (" checked" if cur == "IQD" else ""),
+                                                  "<input type=\"radio\" name=\"currency\" id=\"c-usd\" value=\"USD\"%s><label for=\"c-usd\">دولار</label>" % (" checked" if cur == "USD" else ""))
+        ages = lambda name: "<select name=\"%s\"><option value=\"\">الكل</option>%s</select>" % (name, "".join("<option value=\"%d\"%s>%d</option>" % (n, " selected" if str(v.get(name, "")) == str(n) else "", n) for n in range(18, 51)))
+        gsel = v.get("gender") or "all"
+        gseg = "<div class=\"seg\">%s</div>" % "".join("<input type=\"radio\" name=\"gender\" id=\"g-%s\" value=\"%s\"%s><label for=\"g-%s\">%s</label>" % (k, k, " checked" if k == gsel else "", k, l) for k, l in (("all", "الكل"), ("male", "ذكور"), ("female", "إناث")))
+        lsel = v.get("lang") if v.get("lang") is not None else "ar"
+        lang = "<select name=\"lang\">%s</select>" % "".join("<option value=\"%s\"%s>%s</option>" % (k, " selected" if k == lsel else "", l) for k, l in (("ar", "العربية"), ("", "كل اللغات"), ("en", "English"), ("ku", "کوردی")))
+        ctas = "<select name=\"cta\">%s</select>" % "".join("<option value=\"%s\"%s>%s</option>" % (k, " selected" if k == (v.get("cta") or "MORE") else "", l) for k, l in (("MORE", "المزيد"), ("LEARN_MORE", "اعرف أكثر"), ("SHOP_NOW", "تسوق الآن"), ("ORDER_NOW", "اطلب الآن"), ("SIGN_UP", "سجّل"), ("BOOK_NOW", "احجز الآن"), ("WATCH", "شاهد"), ("VIEW", "اعرض"), ("VISIT", "زيارة")))
+        form = ("<div class=\"c\"><h2>رفع حملة جديدة (سناب شات)</h2>%s<form method=\"post\" action=\"/launch/preview\" autocomplete=\"off\">%s<input type=\"hidden\" name=\"csrf\" value=\"%s\"><input type=\"hidden\" name=\"platform\" value=\"snapchat\"><input type=\"hidden\" name=\"account\" value=\"%s\">"
+                "<label>الهدف</label>%s"
+                "<div class=\"fld only f-url\"><label>رابط الوجهة (للزيارات)</label><input name=\"url\" inputmode=\"url\" dir=\"ltr\" value=\"%s\" placeholder=\"https://...\"><div class=\"cap\">سناب يرفض روابط wa.me المباشرة؛ استعمل صفحة وسيطة (مثل wa.twasuliraq.com).</div></div>"
+                "<label>الفيديو (من مكتبة حسابك بسناب)</label>%s"
+                "%s"
+                "<div class=\"two\"><div><label>العمر من</label>%s</div><div><label>إلى</label>%s</div></div><div class=\"two\"><div><label>الجنس</label>%s</div><div><label>اللغة</label>%s</div></div>"
+                "<div class=\"two\"><div><label>الميزانية الإجمالية (أرقام فقط)</label><input name=\"budget\" inputmode=\"decimal\" required dir=\"ltr\" value=\"%s\" placeholder=\"10\"></div><div><label>العملة</label>%s</div></div>"
+                "<div class=\"two\"><div><label>عدد الأيام (1 إلى 30)</label><input name=\"days\" inputmode=\"numeric\" required dir=\"ltr\" value=\"%s\" placeholder=\"1\"></div><div><label>اسم الحملة (اختياري)</label><input name=\"name\" maxlength=\"120\" value=\"%s\"></div></div>"
+                "<div class=\"two\"><div><label>عنوان الإعلان (حتى 34 حرف)</label><input name=\"headline\" maxlength=\"34\" value=\"%s\"></div><div><label>اسم البراند (حتى 25 حرف)</label><input name=\"brand_name\" maxlength=\"25\" value=\"%s\" placeholder=\"%s\"></div></div>"
+                "<div class=\"fld only f-url\"><label>زر الإجراء</label>%s</div>"
+                "<p class=\"cap\">الميزانية إجمالية للحملة كلها (مو يومية). حد الموقع 300$ للرفعة. الدولة: العراق. ℹ️ سناب ما عنده تفعيل من الموقع: الحملة والمجموعة والإعلان تنرفع <b>متوقفة</b> وأنت تفعّلها من Snap Ads Manager بعد المراجعة (ما في صرف قبل ذلك). سناب عنده حد أدنى للميزانية؛ لو رفضها يظهر لك سببه.</p>"
+                "<button>مراجعة الحملة</button></form></div>" % (msg("e", note), radios, esc(csrf), esc(aid), seg, g("url"), snap_media_field(med, aid, v), snap_target_field(tgt, aid, v), ages("age_min"), ages("age_max"), gseg, lang, g("budget"), curseg, g("days", "1"), g("name"), g("headline"), g("brand_name"), esc(str(acct.get("name") or "")[:25]), ctas))
+    body = head + form + "<div class=\"c\"><h2>آخر رفعات الموقع على هذا الحساب</h2>%s</div>" % _recent_rows(recent)
+    out = page("حساب سناب شات", body + assistant_widget(csrf, chat) + "<script src=\"/static/chat.js\" defer></script><script src=\"/static/acct.js\" defer></script>")
+    return out.replace("<title>", "<noscript><meta http-equiv=\"refresh\" content=\"3\"></noscript>" + "<title>", 1) if chat and chat.get("pending") else out
+
+
 def preview_page(csrf, acct, plan, action_id, token):
-    rows = "".join("<dt>%s</dt><dd>%s</dd>" % (esc(k), esc(v)) for k, v in plan["card"]); meta = plan.get("kind") == "meta_launch"
-    body = ("<div class=\"c card\"><h1>راجع الحملة قبل الرفع</h1><dl>%s</dl><div class=\"warn\">⚠️ بعد «تأكيد وارفع» تنرفع الحملة وتنفعّل وتصرف من رصيد الحساب. %s</div>"
+    rows = "".join("<dt>%s</dt><dd>%s</dd>" % (esc(k), esc(v)) for k, v in plan["card"]); meta = plan.get("kind") == "meta_launch"; snap = plan.get("kind") == "snap_launch"
+    warn = ("ℹ️ بعد «تأكيد وارفع» تنرفع الحملة والمجموعة والإعلان «متوقفة» (PAUSED). ما في صرف لين تفعّلها بنفسك من Snap Ads Manager بعد ما تراجعها." if snap else
+            "⚠️ بعد «تأكيد وارفع» تنرفع الحملة وتنفعّل وتصرف من رصيد الحساب. %s" % ("فيسبوك ما عنده إيقاف تلقائي للصرف: راقب الحملة من Ads Manager وطفّيها بنفسك إذا لزم." if meta else "تيك توك يوزّع الصرف على المدة وما يضمن صرف الميزانية كلها."))
+    body = ("<div class=\"c card\"><h1>راجع الحملة قبل الرفع</h1><dl>%s</dl><div class=\"warn\">%s</div>"
             "<div class=\"btns\"><form method=\"post\" action=\"/launch/confirm\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><input type=\"hidden\" name=\"action_id\" value=\"%s\"><input type=\"hidden\" name=\"token\" value=\"%s\"><button>تأكيد وارفع</button></form>"
-            "<a href=\"/account/%s/%s\">إلغاء وتعديل</a></div><p class=\"m\">المراجعة صالحة 15 دقيقة.</p></div>" % (rows, ("فيسبوك ما عنده إيقاف تلقائي للصرف: راقب الحملة من Ads Manager وطفّيها بنفسك إذا لزم." if meta else "تيك توك يوزّع الصرف على المدة وما يضمن صرف الميزانية كلها."), esc(csrf), esc(action_id), esc(token), "meta" if meta else "tiktok", esc(acct.get("external_id"))))
+            "<a href=\"/account/%s/%s\">إلغاء وتعديل</a></div><p class=\"m\">المراجعة صالحة 15 دقيقة.</p></div>" % (rows, esc(warn), esc(csrf), esc(action_id), esc(token), "snapchat" if snap else "meta" if meta else "tiktok", esc(acct.get("external_id"))))
     return page("مراجعة الحملة", body)
 
 
@@ -526,11 +598,12 @@ def action_page(a):
     st = a.get("status"); res = a.get("result") or {}
     refresh = "<meta http-equiv=\"refresh\" content=\"3\">" if st in ("confirmed", "processing") else ""
     rows = "".join("<dt>%s</dt><dd>%s</dd>" % (esc(k), esc(v)) for k, v in (a.get("card") or []))
-    lab = {"campaign_id": "رقم الحملة", "adgroup_id": "رقم المجموعة", "ad_id": "رقم الإعلان", "status": "الحالة عند تيك توك", "readback": "قراءة راجعة", "interests_note": "ملاحظة الاستهداف", "activation_error": "خطأ التفعيل", "guard": "الحارس"}
+    lab = {"campaign_id": "رقم الحملة", "adgroup_id": "رقم المجموعة", "ad_id": "رقم الإعلان", "status": "الحالة عند تيك توك", "readback": "قراءة راجعة", "interests_note": "ملاحظة الاستهداف", "activation_error": "خطأ التفعيل", "guard": "الحارس", "adsquad_id": "رقم المجموعة (سناب)", "creative": "التصميم", "start_time": "البداية", "end_time": "النهاية"}
     det = "".join("<dt>%s</dt><dd dir=\"ltr\">%s</dd>" % (esc(lab.get(k, k)), esc(res[k] if not isinstance(res[k], (dict, list)) else str(res[k])[:300])) for k in list(lab) + sorted(x for x in res if x not in lab) if res.get(k) not in (None, ""))
     kind = {"done": "o", "failed": "e"}.get(st, "m")
     stline = "<p class=\"%s\"><b>%s</b>%s</p>" % (kind, esc(ACT_STAT.get(st, st)), (" — " + esc(a.get("message"))) if a.get("message") else "")
-    note = "<p class=\"m\">تأكد من الحالة الفعلية (تفعيل/صرف) من تيك توك Ads Manager أو بوت تليجرام: «تمت» تعني أن تيك توك قبل الإنشاء، مو ضمان وصول الصرف.</p>" if st == "done" else ""
+    snap = a.get("kind") == "snap_launch"
+    note = ("<p class=\"m\">سناب: الحملة والمجموعة والإعلان انرفعوا كمسودة «متوقفة». افتح Snap Ads Manager، راجع الإعلان، وفعّلها بنفسك. ما في صرف قبل التفعيل.</p>" if snap else "<p class=\"m\">تأكد من الحالة الفعلية (تفعيل/صرف) من تيك توك Ads Manager أو بوت تليجرام: «تمت» تعني أن تيك توك قبل الإنشاء، مو ضمان وصول الصرف.</p>") if st == "done" else ""
     body = ("<div class=\"c card\"><h1>رفع الحملة</h1>%s%s%s<dl>%s</dl><p><a href=\"/\">‹ رجوع للوحة</a></p></div>" % (stline, ("<dl>%s</dl>" % det) if det else "", note, rows))
     return page("رفع الحملة", body).replace("<title>", refresh + "<title>", 1)
 

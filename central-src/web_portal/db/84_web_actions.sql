@@ -25,9 +25,9 @@ CREATE TABLE IF NOT EXISTS web.actions (
   expires_at timestamptz NOT NULL);
 -- فيسبوك (v18+): نوع إجراء جديد وحساب act_… (تعديل القيود بشكل idempotent لجدول موجود)
 ALTER TABLE web.actions DROP CONSTRAINT IF EXISTS actions_kind_check;
-ALTER TABLE web.actions ADD CONSTRAINT actions_kind_check CHECK (kind IN ('tiktok_launch','meta_launch'));
+ALTER TABLE web.actions ADD CONSTRAINT actions_kind_check CHECK (kind IN ('tiktok_launch','meta_launch','snap_launch'));
 ALTER TABLE web.actions DROP CONSTRAINT IF EXISTS actions_ad_account_check;
-ALTER TABLE web.actions ADD CONSTRAINT actions_ad_account_check CHECK (ad_account ~ '^([0-9]{5,25}|act_[0-9]{5,25})$');
+ALTER TABLE web.actions ADD CONSTRAINT actions_ad_account_check CHECK (ad_account ~ '^([0-9]{5,25}|act_[0-9]{5,25}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$');   -- + سناب (UUID، v35)
 CREATE UNIQUE INDEX IF NOT EXISTS web_actions_idem_uq ON web.actions (idem);
 CREATE INDEX IF NOT EXISTS web_actions_user_idx ON web.actions (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS web_actions_status_idx ON web.actions (status, created_at) WHERE status IN ('confirmed','processing');
@@ -61,8 +61,8 @@ BEGIN
   IF v_tid IS NULL THEN RAISE EXCEPTION 'user_inactive' USING ERRCODE = '28000'; END IF;
   IF NOT web.launch_enabled(p_user) THEN RAISE EXCEPTION 'launch_disabled' USING ERRCODE = '42501'; END IF;
   v_ctx := web.user_ctx(p_user);
-  IF p_kind NOT IN ('tiktok_launch','meta_launch') THEN RAISE EXCEPTION 'account_invalid' USING ERRCODE = '22023'; END IF;
-  IF NOT EXISTS (SELECT 1 FROM api.list_ad_accounts(v_ctx) a WHERE a.platform::text = CASE WHEN p_kind = 'meta_launch' THEN 'meta' ELSE 'tiktok' END AND a.external_id = p_account AND a.enabled AND upper(a.currency) = upper(p_cur)) THEN
+  IF p_kind NOT IN ('tiktok_launch','meta_launch','snap_launch') THEN RAISE EXCEPTION 'account_invalid' USING ERRCODE = '22023'; END IF;
+  IF NOT EXISTS (SELECT 1 FROM api.list_ad_accounts(v_ctx) a WHERE a.platform::text = CASE p_kind WHEN 'meta_launch' THEN 'meta' WHEN 'snap_launch' THEN 'snapchat' ELSE 'tiktok' END AND a.external_id = p_account AND a.enabled AND upper(a.currency) = upper(p_cur)) THEN
     RAISE EXCEPTION 'account_invalid' USING ERRCODE = '22023'; END IF;
   IF (SELECT count(*) FROM web.actions WHERE user_id = p_user AND created_at > now() - interval '1 hour') >= 10 THEN RAISE EXCEPTION 'rate_limited' USING ERRCODE = '54000'; END IF;
   IF EXISTS (SELECT 1 FROM web.actions WHERE tenant_id = v_tid AND status IN ('confirmed','processing') AND updated_at > now() - interval '20 minutes') THEN RAISE EXCEPTION 'action_in_progress' USING ERRCODE = '55000'; END IF;
@@ -97,7 +97,7 @@ LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, web AS $$
 CREATE OR REPLACE FUNCTION web.actions_recent(p_user uuid, p_account text, p_n int) RETURNS jsonb
 LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, web AS $$
   SELECT coalesce(jsonb_agg(x ORDER BY x->>'created_at' DESC), '[]'::jsonb) FROM (
-    SELECT jsonb_build_object('action_id', a.action_id, 'status', a.status, 'message', a.message, 'usd_total', a.usd_total, 'created_at', a.created_at, 'name', a.params->>'campaign_name') AS x
+    SELECT jsonb_build_object('action_id', a.action_id, 'status', a.status, 'message', a.message, 'usd_total', a.usd_total, 'created_at', a.created_at, 'name', coalesce(a.params->>'campaign_name', a.params->>'name')) AS x
     FROM web.actions a JOIN web.users u ON u.user_id = a.user_id AND u.status = 'active'
     WHERE a.user_id = p_user AND (p_account IS NULL OR a.ad_account = p_account) AND a.status <> 'draft' ORDER BY a.created_at DESC LIMIT least(greatest(p_n, 1), 30)) s $$;
 

@@ -327,3 +327,142 @@ def validate_meta_params(params, usd, acct_currency):
         if k in params and (not isinstance(params[k], int) or isinstance(params[k], bool) or not 18 <= params[k] <= 65): return k
     if "genders" in params and params["genders"] not in (["1"], ["2"]): return "genders"
     return None
+
+
+# ---------------- سناب شات: مسودة حملة كاملة (حملة + مجموعة + إعلان) عبر snapchat.launch_draft ----------------
+# الـBroker يفرض PAUSED على كل شي ولا في عملية تفعيل لسناب: الموقع يرفع «مسودة متوقفة» فقط ويقول هذا بصراحة (ما نجاح وهمي).
+# الأهداف: زيارات (trf) ومشاهدات فيديو (vid). المبيعات تحتاج بكسل بأحداث شراء (سناب يرفض E3017)، والعملاء المحتملون يحتاجون نموذج عملاء: مو مدعومين هنا.
+SNAP_OBJECTIVES = {"trf": "زيارات للرابط", "vid": "مشاهدات فيديو"}
+SNAP_CTAS = {"MORE": "المزيد", "LEARN_MORE": "اعرف أكثر", "SHOP_NOW": "تسوق الآن", "ORDER_NOW": "اطلب الآن", "SIGN_UP": "سجّل", "BOOK_NOW": "احجز الآن", "WATCH": "شاهد", "VIEW": "اعرض", "VISIT": "زيارة"}
+SNAP_LANGS = {"ar": "العربية", "en": "English", "ku": "کوردی", "": "كل اللغات"}
+SNAP_GENDER = {"all": "a", "male": "m", "female": "f"}
+UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+SNAP_REGION_RE = re.compile(r"^[0-9]{1,12}$")
+SNAP_INT_RE = re.compile(r"^SLC_[0-9]{1,6}$")
+SNAP_ALLOWED = {"account_id", "name", "objective", "budget", "days", "regions", "min_age", "max_age", "gender", "lang", "interests", "landing_url", "headline", "brand_name", "cta", "media_id"}
+SNAP_MAX_REGIONS, SNAP_MAX_INTERESTS = 25, 10
+
+
+def _many(v):
+    v = v or []
+    return [v] if isinstance(v, str) else list(v)
+
+
+def build_snap_plan(form, acct, opts=None):
+    """form: objective(trf|vid) url budget currency days name headline brand cta media_id regions[] interests[] age_min age_max gender lang. acct: {'id': UUID, 'name','currency'}.
+    opts (من قراءات الموقع الموثوقة، مو من النموذج): snap_regions [{id,name}], snap_interests [{id,name}], snap_media [{id,name}]. يرجع (plan, error) حيث plan = {kind:'snap_launch', params, usd, currency, card}."""
+    opts = opts or {}
+    if not acct or not UUID_RE.fullmatch(str(acct.get("id") or "")): return None, "حساب سناب غير صالح."
+    acur = str(acct.get("currency") or "").upper()
+    if acur not in ("USD", "IQD"): return None, "عملة هذا الحساب (%s) غير مدعومة للرفع من الموقع." % (acur or "؟")
+    obj = str(form.get("objective") or "trf")
+    if obj not in SNAP_OBJECTIVES: return None, "اختار هدف الحملة (زيارات أو مشاهدات فيديو)."
+    v, err = money(form.get("budget"), form.get("currency"))
+    if err: return None, err
+    ucur = str(form.get("currency")).upper(); usd = usd_of(v, ucur)
+    if usd < MIN_USD: return None, "الميزانية أقل من الحد الأدنى (%d دولار تقريباً)." % MIN_USD
+    if usd > CAP_USD: return None, "الميزانية (%.2f$ تقريباً) فوق حد الموقع %d$ للرفعة الواحدة. للمبالغ الأكبر استعمل بوت تليجرام." % (usd, CAP_USD)
+    try: days = int(str(form.get("days") or "").strip().translate(AR_DIGITS))
+    except Exception: return None, "عدد الأيام لازم رقم (1 إلى 30)."
+    if not 1 <= days <= 30: return None, "عدد الأيام لازم بين 1 و 30."
+    if ucur == acur: budget = round(v) if acur == "IQD" else round(v, 2)
+    elif acur == "IQD": budget = round(usd * FX)
+    else: budget = round(v / FX, 2)
+    name = clean_text(form.get("name"), 120) or "حملة موقع"
+    # ---- الفيديو: لازم من مكتبة حسابك (قراءة سناب الأخيرة للمستخدم نفسه)
+    media = {str(m.get("id")): clean_text(m.get("name"), 60) for m in (opts.get("snap_media") or []) if isinstance(m, dict) and UUID_RE.fullmatch(str(m.get("id") or ""))}
+    mid = str(form.get("media_id") or "").strip()
+    if not media: return None, "ما لقيت فيديوات جاهزة بمكتبة حسابك بسناب. ارفع الفيديو من Snap Ads Manager (Creative Library / Media) وارجع، وبعدين اضغط «تحديث القائمة»."
+    if mid not in media: return None, "اختار الفيديو من القائمة (من مكتبة حسابك)."
+    # ---- النص
+    headline = clean_text(form.get("headline"), 60); brand = clean_text(form.get("brand_name"), 40) or clean_text(acct.get("name"), 25)
+    if re.search(r"[<>]", headline + brand): return None, "العنوان واسم البراند بدون رموز < >."
+    if len(headline) > 34: return None, "عنوان الإعلان حتى 34 حرف (عندك %d)." % len(headline)
+    if len(brand) > 25: return None, "اسم البراند حتى 25 حرف (عندك %d). اكتب اسم أقصر." % len(brand)
+    if not headline: headline = name[:34]
+    if not brand: return None, "اكتب اسم البراند (حتى 25 حرف)."
+    cta = str(form.get("cta") or "MORE")
+    if cta not in SNAP_CTAS: return None, "اختيار زر الإجراء غير صالح."
+    params = {"account_id": str(acct["id"]), "name": name, "objective": obj, "budget": budget, "days": days, "headline": headline, "brand_name": brand, "media_id": mid}
+    extra = ""
+    if obj == "trf":
+        u = str(form.get("url") or "").strip()
+        if not URL_RE.fullmatch(u): return None, "اكتب رابط الوجهة كاملاً يبدأ بـ https://"
+        params["landing_url"] = u; params["cta"] = cta; extra = "الرابط: " + u
+    # ---- الاستهداف (العراق فقط يفرضه Broker؛ المحافظات والاهتمامات لازم من قوائم سناب المقروءة)
+    regs = {str(x.get("id")): clean_text(x.get("name"), 40) for x in (opts.get("snap_regions") or []) if isinstance(x, dict) and SNAP_REGION_RE.fullmatch(str(x.get("id") or ""))}
+    pick = list(dict.fromkeys(str(x).strip() for x in _many(form.get("regions")) if str(x).strip()))
+    if len(pick) > SNAP_MAX_REGIONS: return None, "حد المحافظات %d." % SNAP_MAX_REGIONS
+    if any(r not in regs for r in pick): return None, "محافظة غير صالحة أو انتهت قائمتها. حدّث الصفحة واختار من جديد."
+    if pick: params["regions"] = pick
+    ints = {str(x.get("id")): clean_text(x.get("name"), 60) for x in (opts.get("snap_interests") or []) if isinstance(x, dict) and SNAP_INT_RE.fullmatch(str(x.get("id") or ""))}
+    ipick = list(dict.fromkeys(str(x).strip() for x in _many(form.get("interests")) if str(x).strip()))
+    if len(ipick) > SNAP_MAX_INTERESTS: return None, "الحد الأقصى %d اهتمامات بسناب (اخترت %d)." % (SNAP_MAX_INTERESTS, len(ipick))
+    if any(i not in ints for i in ipick): return None, "بعض الاهتمامات المختارة غير صالحة أو انتهت قائمتها. حدّث الصفحة واختار من جديد."
+    if ipick: params["interests"] = ipick
+    ages = {}
+    for k in ("age_min", "age_max"):
+        raw = str(form.get(k) or "").strip().translate(AR_DIGITS)
+        if raw:
+            if not re.fullmatch(r"[0-9]{2}", raw) or not 18 <= int(raw) <= 50: return None, "العمر لازم بين 18 و 50 (سناب ما يدعم أعلى من 50 كحد)."
+            ages[k] = int(raw)
+    if len(ages) == 2 and ages["age_min"] > ages["age_max"]: return None, "العمر «من» لازم يكون أصغر أو يساوي «إلى»."
+    if "age_min" in ages: params["min_age"] = ages["age_min"]
+    if "age_max" in ages: params["max_age"] = ages["age_max"]
+    gender = str(form.get("gender") or "all")
+    if gender not in SNAP_GENDER: return None, "اختيار الجنس غير صالح."
+    if gender != "all": params["gender"] = SNAP_GENDER[gender]
+    lang = str(form.get("lang") if form.get("lang") is not None else "ar")
+    if lang not in SNAP_LANGS: return None, "اختيار اللغة غير صالح."
+    params["lang"] = lang
+    card = [
+        ("الحساب", "%s (%s)" % (clean_text(acct.get("name"), 60) or acct["id"], acur)), ("المنصة", "سناب شات"), ("الهدف", SNAP_OBJECTIVES[obj]),
+        ("الميزانية الإجمالية", "%s %s ≈ %.2f$ (إجمالي، مو يومي)" % (("{:,}".format(int(round(v))) if ucur == "IQD" else "%.2f" % v), "دينار" if ucur == "IQD" else "دولار", usd)),
+        ("بعملة الحساب", "%s %s" % (("{:,}".format(int(budget)) if acur == "IQD" else "%.2f" % budget), acur)),
+        ("المدة", "%d يوم" % days), ("الاسم", name), ("الفيديو", media[mid] or mid[:8]), ("العنوان", headline + " | البراند: " + brand)]
+    if extra: card.append(("التفاصيل", extra + " | الزر: " + SNAP_CTAS[cta]))
+    card.append(("الدول", "العراق" + ((" — " + "، ".join(regs[r] for r in pick[:8]) + (" …" if len(pick) > 8 else "")) if pick else " (كل المحافظات)")))
+    card.append(("العمر", (("من %s" % ages["age_min"] if "age_min" in ages else "") + (" إلى %s" % ages["age_max"] if "age_max" in ages else "")).strip() if ages else "كل الأعمار"))
+    card.append(("الجنس", {"all": "الكل", "male": "ذكور", "female": "إناث"}[gender])); card.append(("اللغة", SNAP_LANGS[lang]))
+    card.append(("الاهتمامات", ("%d: %s%s" % (len(ipick), "، ".join(ints[i] for i in ipick[:5]), " …" if len(ipick) > 5 else "")) if ipick else "بدون (استهداف عام)"))
+    card.append(("بعد التأكيد", "تنرفع الحملة والمجموعة والإعلان كلها «متوقفة» (سناب ما عنده تفعيل من الموقع). ما في أي صرف قبل ما تفعّلها بنفسك من Snap Ads Manager بعد ما تراجع الإعلان."))
+    return {"kind": "snap_launch", "params": params, "usd": usd, "currency": acur, "card": card}, None
+
+
+def validate_snap_params(params, usd, acct_currency):
+    """فحص ثاني للعامل قبل الـBroker (الشكل فقط؛ القوائم مفحوصة وقت المراجعة من قراءات المستخدم)."""
+    if not isinstance(params, dict): return "معاملات غير صالحة"
+    extra = sorted(set(params) - SNAP_ALLOWED)
+    if extra: return "مفاتيح غير مسموحة: " + "، ".join(str(k)[:30] for k in extra[:5])
+    if "activate_now" in params: return "activate_now"
+    try: usd = float(usd)
+    except Exception: return "usd"
+    if not MIN_USD <= usd <= CAP_USD: return "المبلغ خارج الحدود"
+    if acct_currency not in ("USD", "IQD"): return "عملة"
+    b = params.get("budget")
+    if not isinstance(b, (int, float)) or isinstance(b, bool) or b <= 0: return "budget"
+    if acct_currency == "IQD" and not 0.8 * usd * FX <= b <= 1.2 * usd * FX: return "الميزانية لا تطابق المبلغ"
+    if acct_currency == "USD" and not 0.8 * usd <= b <= 1.2 * usd: return "الميزانية لا تطابق المبلغ"
+    if not UUID_RE.fullmatch(str(params.get("account_id") or "")): return "account_id"
+    if params.get("objective") not in SNAP_OBJECTIVES: return "objective"
+    d = params.get("days")
+    if not isinstance(d, int) or isinstance(d, bool) or not 1 <= d <= 30: return "days"
+    if not isinstance(params.get("name"), str) or not 1 <= len(params["name"]) <= 120 or CTRL.search(params["name"]): return "name"
+    if not UUID_RE.fullmatch(str(params.get("media_id") or "")): return "media_id"
+    hd, br = params.get("headline"), params.get("brand_name")
+    if not isinstance(hd, str) or not 1 <= len(hd) <= 34 or CTRL.search(hd) or re.search(r"[<>]", hd): return "headline"
+    if not isinstance(br, str) or not 1 <= len(br) <= 25 or CTRL.search(br) or re.search(r"[<>]", br): return "brand_name"
+    if params["objective"] == "trf":
+        if not URL_RE.fullmatch(str(params.get("landing_url") or "")): return "landing_url"
+        if params.get("cta") not in SNAP_CTAS: return "cta"
+    elif "landing_url" in params or "cta" in params: return "مفاتيح غير متوافقة مع المشاهدات"
+    rg = params.get("regions")
+    if rg is not None and (not isinstance(rg, list) or not 1 <= len(rg) <= SNAP_MAX_REGIONS or any(not isinstance(x, str) or not SNAP_REGION_RE.fullmatch(x) for x in rg) or len(set(rg)) != len(rg)): return "regions"
+    it = params.get("interests")
+    if it is not None and (not isinstance(it, list) or not 1 <= len(it) <= SNAP_MAX_INTERESTS or any(not isinstance(x, str) or not SNAP_INT_RE.fullmatch(x) for x in it) or len(set(it)) != len(it)): return "interests"
+    for k in ("min_age", "max_age"):
+        if k in params and (not isinstance(params[k], int) or isinstance(params[k], bool) or not 18 <= params[k] <= 50): return k
+    if "min_age" in params and "max_age" in params and params["min_age"] > params["max_age"]: return "age_range"
+    if "gender" in params and params["gender"] not in ("m", "f"): return "gender"
+    if params.get("lang") not in SNAP_LANGS: return "lang"
+    return None
