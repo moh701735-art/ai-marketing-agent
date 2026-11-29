@@ -416,10 +416,10 @@ def stars_html(n):
 
 
 def site_blocks(rev, csrf, logged):
-    """شرح مختصر + تقييم النجوم والآراء (+ نموذج التقييم لو المستخدم داخل). rev = {'summary': {...}, 'mine': {...}|None} أو None (فشل القراءة: ما ينعرض شي ويشتغل الموقع)."""
+    """شرح مختصر + آراء العملاء (يدخلها المالك فقط؛ ما في نموذج تقييم بالموقع). rev = {'summary': {...}, 'mine': {...}|None} أو None (فشل القراءة: ما ينعرض شي ويشتغل الموقع)."""
     about = "<div class=\"c\"><h2>شنو هو الموقع؟</h2><div class=\"about\">%s</div></div>" % "".join("<div><b>%s %s</b><span>%s</span></div>" % (i, esc(t), esc(d)) for i, t, d in ABOUT)
     if not isinstance(rev, dict) or not isinstance(rev.get("summary"), dict): return about
-    s = rev["summary"]; mine = rev.get("mine") if isinstance(rev.get("mine"), dict) else None
+    s = rev["summary"]
     try: cnt = max(0, int(s.get("count") or 0))
     except Exception: cnt = 0
     body = ""
@@ -429,15 +429,6 @@ def site_blocks(rev, csrf, logged):
         except Exception: avg = 0.0
         body += "<div class=\"avg\"><b>%.1f</b>%s<span class=\"m\">من 5 · %d تقييم</span></div>" % (avg, stars_html(avg), cnt)
     if items: body += "<div class=\"rvs\">%s</div>" % "".join("<div class=\"rv\">%s<p>%s</p><span class=\"m\">%s</span></div>" % (stars_html(x.get("stars")) if x.get("stars") else "", esc(str(x.get("body"))[:300]), esc(x.get("name") or "عميل")) for x in items[:6])      # بلا نجوم لو العميل ما ذكر تقييم (ما نخترع نجوم)
-    if not cnt and not items and logged: body += "<p class=\"m\">ما في آراء معتمدة بعد. كن أول من يقيّم الموقع.</p>"
-    if logged:
-        if mine:
-            stt = {"approved": "معتمد وظاهر للزوار", "pending": "بانتظار موافقة الإدارة", "hidden": "مخفي من الإدارة"}.get(mine.get("status"), "")
-            body += "<p class=\"m\">تقييمك: %s · %s</p>" % (stars_html(mine.get("stars")), esc(stt))
-        opts = "".join("<option value=\"%d\"%s>%s</option>" % (n, " selected" if (mine or {}).get("stars") == n or (not mine and n == 5) else "", "★" * n + " " + lab) for n, lab in ((5, "ممتاز"), (4, "جيد جداً"), (3, "جيد"), (2, "مقبول"), (1, "ضعيف")))
-        body += ("<form method=\"post\" action=\"/review\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><label>%s</label><select name=\"stars\">%s</select>"
-                 "<label>رأيك بالموقع (اختياري، 300 حرف)</label><textarea name=\"body\" rows=\"3\" maxlength=\"300\">%s</textarea><button>%s</button>"
-                 "<p class=\"m\">الرأي يظهر للزوار بعد موافقة الإدارة. اكتب تجربتك الحقيقية فقط.</p></form>" % (esc(csrf), "تقييمك" if not mine else "عدّل تقييمك", opts, esc((mine or {}).get("body") or ""), "إرسال التقييم" if not mine else "حفظ التعديل"))
     if not body: return about
     return about + "<div class=\"c\" id=\"reviews\"><h2>آراء العملاء</h2>%s</div>" % body
 

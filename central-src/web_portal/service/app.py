@@ -209,7 +209,6 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 return self.send(302, "", location="/login", cookies=["sid=; Max-Age=0" + flags])
             if path == "/signup": return self.signup(f)
             if path == "/assistant/send": return self.assistant_send(f)
-            if path == "/review": return self.review_post(f)
             if path == "/launch/preview": return self.launch_preview(f)
             if path == "/launch/confirm": return self.launch_confirm(f)
             if path.startswith("/invite/"): return self.invite(path[len("/invite/"):], f)
@@ -243,22 +242,9 @@ def make_handler(store, cookie_secure=True, cfg=None):
 
         def rev_of(self, uid=None):
             """ملخص الآراء المعتمدة (+ تقييم المستخدم نفسه). أي فشل = None (الصفحة تنعرض بلا قسم الآراء)."""
-            try: return {"summary": store.review_summary(), "mine": store.review_mine(uid) if uid else None}
+            try: return {"summary": store.review_summary()}
             except Exception as e:
                 log("review_read_error %s" % type(e).__name__); return None
-
-        def review_post(self, f):
-            who = self.session()
-            if not who: return self.send(302, "", location="/login")
-            st = str(f.get("stars", "")).strip(); body = str(f.get("body", ""))[:600]
-            if not re.fullmatch(r"[1-5]", st): return self.send(400, pages.message_page("ما انحفظ", "اختر عدد النجوم (1 إلى 5)."))
-            try: store.review_submit(who["user_id"], int(st), body)
-            except Exception as e:
-                m = str(e); log("review_submit_error %s" % ("rate" if "rate_limited" in m else "bad" if "bad_review" in m else type(e).__name__))
-                if "rate_limited" in m: return self.send(429, pages.message_page("انتظر شوي", "عدّلت تقييمك قبل لحظات. جرّب بعد دقيقة."))
-                if "bad_review" in m: return self.send(400, pages.message_page("ما انحفظ", "الرأي أطول من 300 حرف أو غير صالح."))
-                return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
-            return self.send(302, "", location="/#reviews")
 
         def client_ip(self):
             xff = self.headers.get("X-Forwarded-For", "")           # Caddy يضع IP الزائر (آخر قيمة)؛ بدونه نستعمل عنوان الاتصال

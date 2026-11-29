@@ -407,13 +407,10 @@ class T(unittest.TestCase):
         self.assertIn("آراء العملاء", b); self.assertIn("جزاك الله خير", b); self.assertNotIn('class="avg"', b); self.assertNotIn("☆", b); self.assertNotIn("★", b.split("آراء العملاء")[1])
         self.st.rev = {"count": 3, "avg": 4.67, "items": [{"name": "علي <b>", "stars": 5, "body": "ممتاز <script>x</script>"}, {"name": "سارة", "stars": 4, "body": ""}]}
         self.st.rev_down = True; s, b, _ = self.cl.req("GET", "/login"); self.assertEqual(s, 200); self.assertIn("شنو هو الموقع؟", b); self.assertNotIn("آراء العملاء", b); self.st.rev_down = False
-        self.st.extra_accts = [self.ACCT]; self.login(); tok = self.cl.csrf("/"); s, b, _ = self.cl.req("GET", "/"); self.assertIn('action="/review"', b); self.assertIn('id="reviews"', b); self.assertIn("إرسال التقييم", b)
-        self.st.rev = {"count": 0, "avg": None, "items": []}; self.st.rev_mine = {"stars": 4, "body": "رأيي", "status": "pending"}; b = self.cl.req("GET", "/")[1]; self.assertIn("بانتظار موافقة الإدارة", b); self.assertIn("حفظ التعديل", b); self.assertIn(">رأيي</textarea>", b)
-        s, _, h = self.cl.req("POST", "/review", {"csrf": tok, "stars": "5", "body": "ممتاز"}); self.assertEqual((s, h.get("location")), (302, "/#reviews")); self.assertEqual(self.st.rev_sent[1:], (5, "ممتاز"))
-        for bad in ("0", "6", "x", ""): self.assertEqual(self.cl.req("POST", "/review", {"csrf": tok, "stars": bad, "body": "x"})[0], 400, bad)
-        self.assertEqual(self.cl.req("POST", "/review", {"csrf": "bad", "stars": "5"})[0], 403)
-        self.st.rev_err = "rate_limited"; self.assertEqual(self.cl.req("POST", "/review", {"csrf": tok, "stars": "5"})[0], 429); self.st.rev_err = "bad_review"; self.assertEqual(self.cl.req("POST", "/review", {"csrf": tok, "stars": "5"})[0], 400); self.st.rev_err = None
-        self.cl.req("POST", "/logout", {"csrf": tok}); self.assertEqual(self.cl.req("POST", "/review", {"csrf": self.cl.csrf("/login"), "stars": "5"})[0], 302)      # بلا جلسة: يروح للدخول
+        self.st.extra_accts = [self.ACCT]; self.login(); tok = self.cl.csrf("/"); s, b, _ = self.cl.req("GET", "/")
+        self.assertIn("شنو هو الموقع؟", b); self.assertIn("آراء العملاء", b); self.assertNotIn('action="/review"', b); self.assertNotIn("إرسال التقييم", b); self.assertNotIn("<textarea name=\"body\"", b)      # ما في نموذج تقييم بالموقع
+        self.assertEqual(self.cl.req("POST", "/review", {"csrf": tok, "stars": "5", "body": "x"})[0], 404); self.assertFalse(hasattr(self.st, "rev_sent"))                           # ولا مسار إرسال
+        self.st.rev = {"count": 0, "avg": None, "items": []}; self.assertNotIn("آراء العملاء", self.cl.req("GET", "/")[1]); self.assertNotIn("كن أول", self.cl.req("GET", "/")[1])      # بلا آراء: ما يظهر شي ولا دعوة للتقييم
 
     def test_13_snapchat_and_facebook_login_buttons_and_oauth_roundtrip(self):
         cfg2 = {**APPCFG, "snap_client_id": "11111111-aaaa-bbbb-cccc-222222222222", "meta_app_id": "1234567890123"}
