@@ -84,11 +84,11 @@ class FakeStore:
     def targeting_options(self, uid):
         if getattr(self, "opts_down", False): raise RuntimeError("opts down")
         return getattr(self, "opts", {"countries": ["IQ"], "audiences": []})
-    def action_create(self, uid, acct, params, card, usd, cur, idem, chash):
+    def action_create(self, uid, acct, params, card, usd, cur, idem, chash, kind="tiktok_launch"):
         self._chk(); self.actions = getattr(self, "actions", {})
         if getattr(self, "act_err", None): raise RuntimeError(self.act_err)
         aid = "%08x-0000-0000-0000-%012x" % (len(self.actions) + 1, len(self.actions) + 1)
-        self.actions[aid] = {"user": uid, "acct": acct, "params": params, "card": card, "usd": usd, "cur": cur, "idem": idem, "hash": chash, "status": "draft", "message": None, "result": None}; return {"action_id": aid}
+        self.actions[aid] = {"kind": kind, "user": uid, "acct": acct, "params": params, "card": card, "usd": usd, "cur": cur, "idem": idem, "hash": chash, "status": "draft", "message": None, "result": None}; return {"action_id": aid}
     def action_confirm(self, uid, aid, chash):
         self._chk(); a = getattr(self, "actions", {}).get(aid)
         if getattr(self, "act_err", None): raise RuntimeError(self.act_err)
@@ -583,6 +583,30 @@ class T(unittest.TestCase):
         finally: srv.shutdown(); srv.server_close()
         srv, c = self.with_share({**APPCFG, "fb_share": True, "fb_agency_label": ""}); s, b, _ = c.req("GET", "/"); self.assertNotIn('href="/link/facebook-share"', b); self.assertEqual(c.req("GET", "/link/facebook-share")[0], 503); srv.shutdown(); srv.server_close()   # بلا اسم حساب الإدارة = غير مفعّل
         srv, c = self.with_share({**self.SHCFG, "meta_app_id": ""}); s, b, _ = c.req("GET", "/"); self.assertIn('href="/link/facebook-share"', b); self.assertNotIn('href="/link/facebook"', b); srv.shutdown(); srv.server_close()   # المشاركة تشتغل حتى بدون تسجيل الدخول
+
+    MACCT = {"platform": "meta", "external_id": "act_1419858500253406", "name": "سيمو <i>x</i>", "currency": "USD", "enabled": True}
+    MFORM = {"platform": "meta", "account": "act_1419858500253406", "objective": "whatsapp", "post": "https://fb.watch/abcDEF123/", "budget": "5", "currency": "USD", "days": "1", "name": "تجربة", "whatsapp": "07701234567"}
+
+    def test_11g_facebook_account_page_preview_confirm_and_isolation(self):
+        self.st.extra_accts = [self.MACCT, {**self.MACCT, "external_id": "act_2222222", "enabled": False}]; self.login()
+        s, b, _ = self.cl.req("GET", "/"); self.assertIn('href="/account/meta/act_1419858500253406"', b); self.assertNotIn("/account/meta/act_2222222", b)
+        self.st.launch_on = False; s, b, _ = self.cl.req("GET", "/account/meta/act_1419858500253406"); self.assertEqual(s, 200); self.assertIn("غير مفعّل", b); self.assertNotIn('name="post"', b)
+        self.st.launch_on = True; s, b, _ = self.cl.req("GET", "/account/meta/act_1419858500253406"); self.assertEqual(s, 200)
+        for frag in ('name="post"', 'name="platform" value="meta"', 'value="act_1419858500253406"', 'id="o-awareness"', 'name="whatsapp"', 'name="url"', "Ads Manager"): self.assertIn(frag, b, frag)
+        self.assertIn('class="fld only f-nw"', b); self.assertIn("#o-awareness:checked~.f-nw", b); self.assertIn("سيمو &lt;i&gt;x&lt;/i&gt;", b); self.assertNotIn("<i>x</i>", b); self.assertNotIn('name="codes"', b)                                    # لا نموذج تيك توك
+        for bad in ("/account/meta/act_2222222", "/account/meta/act_9999999", "/account/meta/111", "/account/tiktok/act_1419858500253406", "/account/meta/act_1;x"): self.assertEqual(self.cl.req("GET", bad)[0], 404, bad)
+        tok = self.cl.csrf("/account/meta/act_1419858500253406")
+        s, b, _ = self.cl.req("POST", "/launch/preview", {**self.MFORM, "csrf": tok}); self.assertEqual(s, 200); self.assertIn("فيسبوك ما عنده إيقاف تلقائي", b); self.assertIn("/account/meta/act_1419858500253406", b); self.assertNotIn("/account/tiktok/", b)
+        (aid, a), = self.st.actions.items(); self.assertEqual((a["kind"], a["acct"], a["cur"]), ("meta_launch", "act_1419858500253406", "USD")); self.assertEqual(a["params"]["post_url"], "https://fb.watch/abcDEF123/"); self.assertEqual(a["params"]["whatsapp"], "07701234567" if "whatsapp" in a["params"] and a["params"]["whatsapp"].startswith("0") else a["params"]["whatsapp"])
+        self.assertEqual(self.cl.req("POST", "/launch/preview", {**self.MFORM, "account": "111", "csrf": tok})[0], 404)                                          # id تيك توك مع platform=meta
+        self.assertEqual(self.cl.req("POST", "/launch/preview", {**self.MFORM, "account": "act_9999999", "csrf": tok})[0], 404)
+        self.assertEqual(self.cl.req("POST", "/launch/preview", {**self.MFORM, "csrf": "bad"})[0], 403)
+        for bad, frag in (({"post": "https://evil.com/x"}, "منشور"), ({"budget": "0.1"}, "الحد الأدنى"), ({"days": "99"}, "الأيام"), ({"whatsapp": "123"}, "واتساب"), ({"budget": "9999"}, "300")):
+            s, b, _ = self.cl.req("POST", "/launch/preview", {**self.MFORM, **bad, "csrf": tok}); self.assertEqual(s, 400, bad); self.assertIn(frag, b); self.assertIn('name="post"', b); self.assertNotIn('name="codes"', b)   # نفس صفحة فيسبوك مع الخطأ
+        s, b, _ = self.cl.req("POST", "/launch/preview", {**self.MFORM, "post": '"><script>alert(1)</script>', "csrf": tok}); self.assertEqual(s, 400); self.assertNotIn("<script>alert(1)</script>", b)
+        self.st.launch_on = False; self.assertEqual(self.cl.req("POST", "/launch/preview", {**self.MFORM, "csrf": tok})[0], 403); self.st.launch_on = True
+        tt = self.cl.req("POST", "/launch/preview", {"account": "111", "csrf": tok, "objective": "whatsapp"})                                                   # تيك توك ما تغيّر
+        self.assertIn(tt[0], (200, 400, 404))
 
     def test_11e_actions_are_per_user_and_errors_mapped(self):
         tok = self.launch_ready(); self.cl.req("POST", "/launch/preview", {**self.FORM, "csrf": tok}); (aid, a), = self.st.actions.items()

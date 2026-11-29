@@ -69,6 +69,7 @@ select option{color:#111}textarea:focus,select:focus{border-color:var(--pink);bo
 .seg input:checked+label{background:linear-gradient(90deg,#ff3d8b66,#7c3aed66);border-color:var(--pink2);box-shadow:0 8px 22px -10px var(--pink)}
 .seg input:focus-visible+label{outline:3px solid #fff}
 .only{display:none}
+#o-traffic:checked~.f-nw,#o-awareness:checked~.f-nw,#o-engagement:checked~.f-nw{display:block}
 #o-whatsapp:checked~.f-wa,#o-whatsapp:checked~.f-sm,#o-traffic:checked~.f-url,#o-sales:checked~.f-pg,#o-leads:checked~.f-pg{display:block}
 #o-whatsapp:checked~.seg label[for=o-whatsapp],#o-traffic:checked~.seg label[for=o-traffic],#o-leads:checked~.seg label[for=o-leads],#o-sales:checked~.seg label[for=o-sales]{background:linear-gradient(90deg,#ff3d8b66,#7c3aed66);border-color:var(--pink2);box-shadow:0 8px 22px -10px var(--pink)}
 #o-whatsapp:focus-visible~.seg label[for=o-whatsapp],#o-traffic:focus-visible~.seg label[for=o-traffic],#o-leads:focus-visible~.seg label[for=o-leads],#o-sales:focus-visible~.seg label[for=o-sales]{outline:3px solid #fff}
@@ -238,8 +239,8 @@ def _acct_rows(accts):
     out = []
     for i, a in enumerate(accts):
         pl = a.get("platform")
-        link = pl == "tiktok" and a.get("enabled") and re.fullmatch(r"[0-9]{5,25}", str(a.get("external_id") or ""))
-        tag, attr = ("a", " href=\"/account/tiktok/%s\"" % esc(a.get("external_id"))) if link else ("div", "")
+        link = (pl == "tiktok" and a.get("enabled") and re.fullmatch(r"[0-9]{5,25}", str(a.get("external_id") or ""))) or (pl == "meta" and a.get("enabled") and re.fullmatch(r"act_[0-9]{5,25}", str(a.get("external_id") or "")))
+        tag, attr = ("a", " href=\"/account/%s/%s\"" % ("meta" if pl == "meta" else "tiktok", esc(a.get("external_id")))) if link else ("div", "")
         out.append("<%s class=\"row%s\"%s style=\"--i:%d\">%s<div class=\"nm\"><b>%s</b><small>%s</small></div><span class=\"chip\">%s</span><span class=\"chip %s\">%s</span>%s</%s>" % (
             tag, " lk" if link else "", attr, min(i, 14), LOGO.get(pl, LOGO["all"]), esc(a.get("name") or PLAT.get(pl, pl)), esc(a.get("external_id")), esc(a.get("currency") or "-"),
             "ok" if a.get("enabled") else "off", "مفعّل" if a.get("enabled") else "موقوف", "<span class=\"go\">فتح ‹</span>" if link else "", tag))
@@ -406,11 +407,43 @@ def account_page(csrf, who, acct, enabled, recent, note="", v=None, opts=None, c
     return out.replace("<title>", "<noscript><meta http-equiv=\"refresh\" content=\"3\"></noscript>" + "<title>", 1) if chat and chat.get("pending") else out
 
 
+def meta_account_page(csrf, who, acct, enabled, recent, note="", v=None, chat=None):
+    """صفحة حساب فيسبوك/إنستغرام: نموذج رفع حملة من منشور فيديو/ريل (نفس شكل صفحة تيك توك) ← بطاقة مراجعة ← تأكيد. نفس build_meta_plan اللي يستعمله الموظف الذكي."""
+    v = v or {}; g = lambda k, d="": esc(v.get(k, d)); sel = v.get("objective") or "whatsapp"
+    head = ("<div class=\"c top\"><div class=\"who\">%s<div><b>%s</b><div class=\"m\" dir=\"ltr\">%s</div></div></div><div><span class=\"chip\">%s</span> <a href=\"/\">‹ رجوع</a></div></div>" % (
+        LOGO["meta"], esc(acct.get("name") or acct.get("external_id")), esc(acct.get("external_id")), esc(acct.get("currency") or "-")))
+    if not enabled:
+        form = "<div class=\"c\"><h2>رفع حملة</h2><p class=\"m\">الرفع من الموقع غير مفعّل لحسابك بعد. تواصل مع الإدارة.</p></div>"
+    else:
+        objs = (("whatsapp", "رسائل واتساب"), ("traffic", "زيارات للموقع"), ("awareness", "وعي (وصول)"), ("engagement", "تفاعل"))
+        radios = "".join("<input class=\"r\" type=\"radio\" name=\"objective\" id=\"o-%s\" value=\"%s\"%s>" % (k, k, " checked" if k == sel else "") for k, _ in objs)
+        seg = "<div class=\"seg\">" + "".join("<label for=\"o-%s\">%s</label>" % (k, l) for k, l in objs) + "</div>"
+        cur = v.get("currency") or ("IQD" if acct.get("currency") == "IQD" else "USD")
+        curseg = "<div class=\"seg\">%s%s</div>" % ("<input type=\"radio\" name=\"currency\" id=\"c-iqd\" value=\"IQD\"%s><label for=\"c-iqd\">دينار</label>" % (" checked" if cur == "IQD" else ""),
+                                                  "<input type=\"radio\" name=\"currency\" id=\"c-usd\" value=\"USD\"%s><label for=\"c-usd\">دولار</label>" % (" checked" if cur == "USD" else ""))
+        ages = lambda name: "<select name=\"%s\"><option value=\"\">الكل</option>%s</select>" % (name, "".join("<option value=\"%d\"%s>%d</option>" % (n, " selected" if str(v.get(name, "")) == str(n) else "", n) for n in range(18, 66)))
+        gsel = v.get("gender") or "all"
+        gseg = "<div class=\"seg\">%s</div>" % "".join("<input type=\"radio\" name=\"gender\" id=\"g-%s\" value=\"%s\"%s><label for=\"g-%s\">%s</label>" % (k, k, " checked" if k == gsel else "", k, l) for k, l in (("all", "الكل"), ("male", "ذكور"), ("female", "إناث")))
+        form = ("<div class=\"c\"><h2>رفع حملة جديدة (فيسبوك/إنستغرام)</h2>%s<form method=\"post\" action=\"/launch/preview\" autocomplete=\"off\">%s<input type=\"hidden\" name=\"csrf\" value=\"%s\"><input type=\"hidden\" name=\"platform\" value=\"meta\"><input type=\"hidden\" name=\"account\" value=\"%s\">"
+                "<label>الهدف</label>%s"
+                "<label>رابط منشور الفيديو/الريل من صفحتك (فيسبوك)</label><input name=\"post\" inputmode=\"url\" dir=\"ltr\" required maxlength=\"800\" value=\"%s\" placeholder=\"https://fb.watch/xxxx أو https://www.facebook.com/...\"><div class=\"cap\">لازم المنشور من صفحة مربوطة بهذا الحساب. إنستغرام يشتغل تلقائياً بنفس الحملة.</div>"
+                "<div class=\"two\"><div><label>الميزانية الإجمالية (أرقام فقط)</label><input name=\"budget\" inputmode=\"decimal\" required dir=\"ltr\" value=\"%s\" placeholder=\"10\"></div><div><label>العملة</label>%s</div></div>"
+                "<div class=\"two\"><div><label>عدد الأيام (1 إلى 30)</label><input name=\"days\" inputmode=\"numeric\" required dir=\"ltr\" value=\"%s\" placeholder=\"1\"></div><div><label>اسم الحملة (اختياري)</label><input name=\"name\" maxlength=\"120\" value=\"%s\"></div></div>"
+                "<div class=\"fld only f-wa\"><label>رقم واتساب (للرسائل)</label><input name=\"whatsapp\" inputmode=\"tel\" dir=\"ltr\" value=\"%s\" placeholder=\"0770XXXXXXX\"></div>"
+                "<div class=\"fld only f-url\"><label>رابط الموقع (للزيارات)</label><input name=\"url\" inputmode=\"url\" dir=\"ltr\" value=\"%s\" placeholder=\"https://...\"></div>"
+                "<div class=\"fld only f-nw\"><div class=\"two\"><div><label>العمر من</label>%s</div><div><label>إلى</label>%s</div></div><label>الجنس</label>%s</div>"
+                "<p class=\"cap\">الميزانية إجمالية للحملة كلها (مو يومية). حد الموقع 300$ للرفعة. الدولة: العراق. العمر والجنس يطبّقون على الزيارات والوعي والتفاعل (مو رسائل واتساب). ⚠️ فيسبوك ما عنده إيقاف تلقائي للصرف: بعد التأكيد تنفعّل الحملة مباشرة وتصرف، فراقبها من Ads Manager. راح تشوف بطاقة مراجعة قبل أي صرف.</p>"
+                "<button>مراجعة الحملة</button></form></div>" % (msg("e", note), radios, esc(csrf), esc(acct.get("external_id")), seg, g("post"), g("budget"), curseg, g("days", "1"), g("name"), g("whatsapp"), g("url"), ages("age_min"), ages("age_max"), gseg))
+    body = head + form + "<div class=\"c\"><h2>آخر رفعات الموقع على هذا الحساب</h2>%s</div>" % _recent_rows(recent)
+    out = page("حساب فيسبوك", body + assistant_widget(csrf, chat) + "<script src=\"/static/chat.js\" defer></script>")
+    return out.replace("<title>", "<noscript><meta http-equiv=\"refresh\" content=\"3\"></noscript>" + "<title>", 1) if chat and chat.get("pending") else out
+
+
 def preview_page(csrf, acct, plan, action_id, token):
-    rows = "".join("<dt>%s</dt><dd>%s</dd>" % (esc(k), esc(v)) for k, v in plan["card"])
-    body = ("<div class=\"c card\"><h1>راجع الحملة قبل الرفع</h1><dl>%s</dl><div class=\"warn\">⚠️ بعد «تأكيد وارفع» تنرفع الحملة وتنفعّل وتصرف من رصيد الحساب. تيك توك يوزّع الصرف على المدة وما يضمن صرف الميزانية كلها.</div>"
+    rows = "".join("<dt>%s</dt><dd>%s</dd>" % (esc(k), esc(v)) for k, v in plan["card"]); meta = plan.get("kind") == "meta_launch"
+    body = ("<div class=\"c card\"><h1>راجع الحملة قبل الرفع</h1><dl>%s</dl><div class=\"warn\">⚠️ بعد «تأكيد وارفع» تنرفع الحملة وتنفعّل وتصرف من رصيد الحساب. %s</div>"
             "<div class=\"btns\"><form method=\"post\" action=\"/launch/confirm\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><input type=\"hidden\" name=\"action_id\" value=\"%s\"><input type=\"hidden\" name=\"token\" value=\"%s\"><button>تأكيد وارفع</button></form>"
-            "<a href=\"/account/tiktok/%s\">إلغاء وتعديل</a></div><p class=\"m\">المراجعة صالحة 15 دقيقة.</p></div>" % (rows, esc(csrf), esc(action_id), esc(token), esc(acct.get("external_id"))))
+            "<a href=\"/account/%s/%s\">إلغاء وتعديل</a></div><p class=\"m\">المراجعة صالحة 15 دقيقة.</p></div>" % (rows, ("فيسبوك ما عنده إيقاف تلقائي للصرف: راقب الحملة من Ads Manager وطفّيها بنفسك إذا لزم." if meta else "تيك توك يوزّع الصرف على المدة وما يضمن صرف الميزانية كلها."), esc(csrf), esc(action_id), esc(token), "meta" if meta else "tiktok", esc(acct.get("external_id"))))
     return page("مراجعة الحملة", body)
 
 

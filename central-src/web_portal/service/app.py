@@ -278,10 +278,10 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 if k in msg: log("action_error %s" % k); return self.send(code, pages.message_page("ما تم", text))
             log("action_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
 
-        def tiktok_account(self, who, acct_id):
+        def tiktok_account(self, who, acct_id, platform="tiktok"):
             dash = store.dashboard(who["user_id"])
             for a in (dash or {}).get("accounts") or []:
-                if a.get("platform") == "tiktok" and str(a.get("external_id")) == acct_id and a.get("enabled"): return a
+                if a.get("platform") == platform and str(a.get("external_id")) == acct_id and a.get("enabled"): return a
             return None
 
         def chat_of(self, uid):
@@ -422,6 +422,15 @@ def make_handler(store, cookie_secure=True, cfg=None):
             who = self.session()
             if not who: return self.send(302, "", location="/login")
             uid = who["user_id"]
+            m = re.fullmatch(r"/account/meta/(act_[0-9]{5,25})", path)
+            if m:
+                try:
+                    acct = self.tiktok_account(who, m.group(1), "meta")
+                    if not acct: return self.send(404, pages.message_page("غير موجود", "هذا الحساب مو من حساباتك."))
+                    enabled = store.launch_enabled(uid); recent = store.actions_recent(uid, m.group(1), 8) if enabled else []
+                except Exception as e:
+                    log("account_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
+                csrf, ck = self.csrf_cookie(); return self.send(200, pages.meta_account_page(csrf, who, acct, enabled, recent, "", None, self.chat_of(uid) if enabled else None), cookies=ck)
             m = re.fullmatch(r"/account/tiktok/([0-9]{5,25})", path)
             if m:
                 try:
@@ -444,10 +453,10 @@ def make_handler(store, cookie_secure=True, cfg=None):
         def launch_preview(self, f):
             who = self.session()
             if not who: return self.send(302, "", location="/login")
-            uid = who["user_id"]; acct_id = str(f.get("account", ""))
-            if not re.fullmatch(r"[0-9]{5,25}", acct_id): return self.send(404, pages.message_page("غير موجود", "هذا الحساب مو من حساباتك."))
+            uid = who["user_id"]; acct_id = str(f.get("account", "")); meta = f.get("platform") == "meta"
+            if not re.fullmatch(r"act_[0-9]{5,25}" if meta else r"[0-9]{5,25}", acct_id): return self.send(404, pages.message_page("غير موجود", "هذا الحساب مو من حساباتك."))
             try:
-                acct = self.tiktok_account(who, acct_id)
+                acct = self.tiktok_account(who, acct_id, "meta" if meta else "tiktok")
                 if not acct: return self.send(404, pages.message_page("غير موجود", "هذا الحساب مو من حساباتك."))
                 if not store.launch_enabled(uid): return self.send(403, pages.message_page("غير مفعّل", "الرفع من الموقع غير مفعّل لحسابك بعد."))
             except Exception as e: return self.act_error(e)
@@ -456,11 +465,13 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if ids and all(re.fullmatch(r"[0-9]{1,20}", i) for i in ids):
                 try: opts = {**opts, "picked": store.interest_valid(uid, ids)}
                 except Exception as e: log("interest_valid_error %s" % type(e).__name__); opts = {**opts, "picked": []}
-            plan, err = launch.build_plan(f, {"id": acct_id, "name": acct.get("name"), "currency": acct.get("currency")}, opts)
+            acct_in = {"id": acct_id, "name": acct.get("name"), "currency": acct.get("currency")}
+            plan, err = launch.build_meta_plan(f, acct_in, opts) if meta else launch.build_plan(f, acct_in, opts)
             if err:
-                csrf, ck = self.csrf_cookie(); return self.send(400, pages.account_page(csrf, who, acct, True, [], err, f, opts), cookies=ck)
+                csrf, ck = self.csrf_cookie()
+                return self.send(400, pages.meta_account_page(csrf, who, acct, True, [], err, f, None) if meta else pages.account_page(csrf, who, acct, True, [], err, f, opts), cookies=ck)
             token = secrets.token_hex(16); idem = "wa-" + secrets.token_hex(15)
-            try: r = store.action_create(uid, acct_id, plan["params"], plan["card"], plan["usd"], plan["currency"], idem, sec.token_hash(token))
+            try: r = store.action_create(uid, acct_id, plan["params"], plan["card"], plan["usd"], plan["currency"], idem, sec.token_hash(token), plan.get("kind", "tiktok_launch"))
             except Exception as e: return self.act_error(e)
             csrf, ck = self.csrf_cookie()
             return self.send(200, pages.preview_page(csrf, acct, plan, r["action_id"], token), cookies=ck)
