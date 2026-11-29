@@ -554,14 +554,43 @@ def cmd_fb_reject(a, out=print):
     _share_set(a, "rejected", "رفضت الإدارة الطلب" + ((": " + why) if why else "") + ".", "awaiting", out)
 
 
-EMAIL_RE = re.compile(r"[^@\s'\";<>]+@[^@\s'\";<>]+\.[A-Za-z]{2,20}")
+FB_EMAIL_RE = re.compile(r"[^@\s'\";<>]+@[^@\s'\";<>]+\.[A-Za-z]{2,20}")
+
+
+def cmd_fb_agency_probe(a, out=print, graph=None, now=time.time):
+    """تشخيص للقراءة فقط: شنو يشوف توكن الإدارة فعلاً؟ (صلاحيات granular، الحسابات الإعلانية، البزنسات) + قراءة حساب محدد وسبب الخطأ من ميتا. ما يطبع التوكن أبداً."""
+    graph = graph or _graph; cur = {}
+    if os.path.exists(LINKER_ENV()):
+        for l in open(LINKER_ENV(), encoding="utf-8").read().splitlines():
+            if "=" in l and not l.startswith("#"): k, v = l.split("=", 1); cur[k] = v
+    tok, aid, sec = cur.get("FB_AGENCY_TOKEN", ""), cur.get("META_APP_ID", ""), cur.get("META_APP_SECRET", "")
+    if not tok: raise Fail("FAIL: الربط بالمشاركة غير مفعّل (install-fb-agency).")
+    acct = str(getattr(a, "account", "") or "").strip()
+    if acct and not re.fullmatch(r"(act_)?[0-9]{5,25}", acct): raise Fail("FAIL: رقم الحساب غير صالح.")
+    safe = lambda x: str(x).replace(tok, "***")[:160]
+    st, d = graph("/debug_token", {"input_token": tok, "access_token": "%s|%s" % (aid, sec)}); dd = (d or {}).get("data") or {}
+    exp = int(dd.get("expires_at") or 0)
+    out("التوكن: صالح=%s، ينتهي بعد %s، المستخدم %s" % (dd.get("is_valid"), ("%d يوم" % ((exp - now()) // 86400)) if exp else "ما ينتهي", dd.get("user_id")))
+    out("الصلاحيات: " + (", ".join(dd.get("scopes") or []) or "-"))
+    for g in (dd.get("granular_scopes") or [])[:12]: out("  granular %s -> %d أصل: %s" % (g.get("scope"), len(g.get("target_ids") or []), ", ".join(str(x) for x in (g.get("target_ids") or [])[:8])))
+    if not dd.get("granular_scopes"): out("  (ما في granular_scopes: التوكن مو مقيّد بأصول محددة)")
+    st, d = graph("/me/adaccounts", {"fields": "id,name,currency,account_status", "limit": 100, "access_token": tok}); rows = (d or {}).get("data") or []
+    out("حسابات إعلانية يشوفها التوكن مباشرة (http %s): %d" % (st, len(rows)))
+    for r in rows[:30]: out("  %s | %s | %s | status=%s" % (r.get("id"), safe(r.get("name") or ""), r.get("currency"), r.get("account_status")))
+    st, d = graph("/me/businesses", {"fields": "id,name", "limit": 50, "access_token": tok}); bz = (d or {}).get("data") or []
+    out("بزنسات (http %s): %d" % (st, len(bz)))
+    for b in bz[:15]: out("  %s | %s" % (b.get("id"), safe(b.get("name") or "")))
+    if acct:
+        acct = acct if acct.startswith("act_") else "act_" + acct
+        st, d = graph("/" + acct, {"fields": "id,name,currency,account_status", "access_token": tok}); er = (d or {}).get("error") or {}
+        out("قراءة %s: http %s %s" % (acct, st, ("OK " + safe(d.get("name") or "")) if st == 200 else "code=%s sub=%s msg=%s" % (er.get("code"), er.get("error_subcode"), safe(er.get("message") or ""))))
 
 
 def cmd_fb_agency_email(a, out=print):
     """يضبط/يمسح إيميلك الظاهر للعملاء بصفحة «الربط بالمشاركة» (إدارة الأعمال بميتا تطلب إيميل). عام (web.env)، مو سر. يعيد تشغيل الموقع فقط."""
     if bool(getattr(a, "clear", False)) == bool(getattr(a, "email", None)): raise Fail("FAIL: استعمل --email <الإيميل> أو --clear (واحد منهما).")
     em = "" if getattr(a, "clear", False) else str(a.email).strip()
-    if em and not EMAIL_RE.fullmatch(em): raise Fail("FAIL: الإيميل غير صالح.")
+    if em and not FB_EMAIL_RE.fullmatch(em): raise Fail("FAIL: الإيميل غير صالح.")
     env = read_env()
     if em: env["FB_AGENCY_EMAIL"] = em
     else: env.pop("FB_AGENCY_EMAIL", None)
@@ -655,13 +684,13 @@ def main(argv=None):
     s.add_parser("testimonial-list"); th = s.add_parser("testimonial-hide"); th.add_argument("--id", required=True)
     fa = s.add_parser("install-fb-agency"); fa.add_argument("--label", default=""); fa.add_argument("--profile", default=""); s.add_parser("fb-agency-status"); fs = s.add_parser("fb-shares"); fs.add_argument("--all", action="store_true")
     for nm in ("fb-approve", "fb-reject"): x = s.add_parser(nm); x.add_argument("--id", required=True)
-    s.choices["fb-reject"].add_argument("--reason", default=""); fe = s.add_parser("fb-agency-email"); fe.add_argument("--email", default=""); fe.add_argument("--clear", action="store_true"); au = s.add_parser("fb-auto"); au.add_argument("--slug", required=True); au.add_argument("--off", action="store_true")
+    s.choices["fb-reject"].add_argument("--reason", default=""); fp = s.add_parser("fb-agency-probe"); fp.add_argument("--account", default=""); fe = s.add_parser("fb-agency-email"); fe.add_argument("--email", default=""); fe.add_argument("--clear", action="store_true"); au = s.add_parser("fb-auto"); au.add_argument("--slug", required=True); au.add_argument("--off", action="store_true")
     el = s.add_parser("enable-web-launch"); el.add_argument("--slug", required=True); el.add_argument("--off", action="store_true")
     e = s.add_parser("enable-web-tenants"); e.add_argument("--yes", action="store_true")
     ct = s.add_parser("create-tenant"); ct.add_argument("--slug", required=True); ct.add_argument("--name", required=True); ct.add_argument("--currency", default="IQD"); ct.add_argument("--days", type=int, default=30)
     ct.add_argument("--tz", default="Asia/Baghdad"); ct.add_argument("--plan", default="standard")
     i = s.add_parser("invite"); i.add_argument("--slug", required=True); i.add_argument("--email", required=True); i.add_argument("--hours", type=int, default=72)
-    a = p.parse_args(argv); {"install": cmd_install, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "reviews": cmd_reviews, "install-fb-agency": cmd_install_fb_agency, "fb-agency-email": cmd_fb_agency_email, "fb-agency-status": cmd_fb_agency_status, "fb-shares": cmd_fb_shares, "fb-approve": cmd_fb_approve, "fb-reject": cmd_fb_reject, "fb-auto": cmd_fb_auto, "testimonial-add": cmd_testimonial_add, "testimonial-list": cmd_testimonial_list, "testimonial-hide": cmd_testimonial_hide, "review-approve": cmd_review_approve, "review-hide": cmd_review_hide, "set-countries": cmd_set_countries}[a.cmd](a)
+    a = p.parse_args(argv); {"install": cmd_install, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "reviews": cmd_reviews, "install-fb-agency": cmd_install_fb_agency, "fb-agency-email": cmd_fb_agency_email, "fb-agency-probe": cmd_fb_agency_probe, "fb-agency-status": cmd_fb_agency_status, "fb-shares": cmd_fb_shares, "fb-approve": cmd_fb_approve, "fb-reject": cmd_fb_reject, "fb-auto": cmd_fb_auto, "testimonial-add": cmd_testimonial_add, "testimonial-list": cmd_testimonial_list, "testimonial-hide": cmd_testimonial_hide, "review-approve": cmd_review_approve, "review-hide": cmd_review_hide, "set-countries": cmd_set_countries}[a.cmd](a)
 
 
 if __name__ == "__main__":

@@ -418,7 +418,8 @@ def share_check(deps, cfg, row, call=graph_get, now=time.time):
     if not (ACCT_RE.fullmatch(acct) and UUID_RE.fullmatch(tid)): raise Stop("طلب غير صالح.")
     st, j = call("/" + acct, {"fields": "id,name,currency,account_status", "access_token": tok})
     if st != 200 or not isinstance(j, dict) or str(j.get("id") or "") not in (acct, acct[4:]):
-        raise Stop("ما لقيت هذا الحساب مشارك مع الإدارة. تأكد إنك شاركته (مسؤول) مع حساب الإدارة المكتوب أعلاه، وإن رقم الحساب صح، وانتظر دقيقة وجرّب من جديد.")
+        e = Stop("ما لقيت هذا الحساب مشارك مع الإدارة. تأكد إنك شاركته (مسؤول) مع حساب الإدارة المكتوب أعلاه، وإن رقم الحساب صح، وانتظر دقيقة وجرّب من جديد."); er = (j or {}).get("error") if isinstance(j, dict) else None
+        e.detail = "graph http=%s code=%s sub=%s msg=%s" % (st, (er or {}).get("code"), (er or {}).get("error_subcode"), scrub((er or {}).get("message") or "", tok)[:120]); raise e
     cur = str(j.get("currency") or "").upper()[:3]; name = scrub(j.get("name") or acct, tok)[:80]
     if cur not in ("USD", "IQD"): raise Stop("عملة هذا الحساب (%s) غير مدعومة (USD أو IQD فقط)." % (cur or "؟"))
     if str(j.get("account_status") or "") != "1": raise Stop("هذا الحساب الإعلاني غير نشط (غالباً الدفع/الفاتورة بميتا). عدّل طريقة الدفع بإدارة الأعمال وجرّب من جديد.")
@@ -469,7 +470,7 @@ def process_share(deps, cfg, out=print, call=graph_get, now=time.time):
         msg = "انربط الحساب «%s» (%s) و%d صفحة بفيسبوك. يصير جاهزاً بعد الفحص الدوري (خلال ساعة)." % (acct["name"], acct["cur"], len(pages)) + ((" (" + "، ".join(notes) + ")") if notes else "") + ("" if pages else " ما حددت صفحة: لازم صفحة حتى ترفع حملات فيسبوك.")
         fin("done", msg, {**pend, "linked_at": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime())}); out("share %s linked tenant=%s" % (sid[:8], str(row.get("slug"))))
     except Stop as e:
-        m = scrub(e, tok, cfg.get("FB_AGENCY_TOKEN")); fin("failed", m); out("share %s failed: %s" % (sid[:8], m[:100]))
+        m = scrub(e, tok, cfg.get("FB_AGENCY_TOKEN")); fin("failed", m); out("share %s failed: %s %s" % (sid[:8], m[:100], scrub(getattr(e, "detail", ""), tok, cfg.get("FB_AGENCY_TOKEN"))))
     except Exception as e:
         fin("failed", "خطأ غير متوقع (%s). ما انربط شي، حاول من جديد." % type(e).__name__); out("share %s error: %s" % (sid[:8], type(e).__name__))
     return True

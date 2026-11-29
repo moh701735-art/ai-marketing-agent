@@ -260,9 +260,22 @@ class TFB(unittest.TestCase):
             with self.assertRaises(ctl.Fail, msg=bad): ctl.cmd_fb_agency_email(a, self.p)
             self.assertEqual(open(ctl.ENV).read(), before)
 
+    def test_05c_probe_prints_visibility_without_token(self):
+        open(ctl.LINKER_ENV(), "a").write("FB_AGENCY_TOKEN=%s\nFB_AGENCY_UID=10000123456789\nFB_AGENCY_EXPIRES=%d\n" % (FBTOK, int(1.7e9 + 50 * 86400)))
+        def g(path, q, timeout=20):
+            assert q.get("input_token", q.get("access_token")) in (FBTOK, "1960985577901430|0123456789abcdef0123456789abcdef") or q["access_token"] == FBTOK
+            if path == "/debug_token": return 200, {"data": {"is_valid": True, "expires_at": 1.7e9 + 50 * 86400, "user_id": "10000123456789", "scopes": ["ads_read"], "granular_scopes": [{"scope": "ads_management", "target_ids": ["111", "222"]}]}}
+            if path == "/me/adaccounts": return 200, {"data": [{"id": "act_111", "name": "Mine " + FBTOK, "currency": "IQD", "account_status": 1}]}
+            if path == "/me/businesses": return 200, {"data": [{"id": "9", "name": "FGHYU"}]}
+            if path == "/act_1526606992870077": return 400, {"error": {"code": 100, "error_subcode": 33, "message": "Unsupported get request " + FBTOK}}
+        a = self.A(); a.account = "1526606992870077"; ctl.cmd_fb_agency_probe(a, self.p, graph=g, now=self.now); txt = "\n".join(self.out)
+        self.assertNotIn(FBTOK, txt); self.assertIn("granular ads_management -> 2 أصل: 111, 222", txt); self.assertIn("act_111 | Mine ***", txt); self.assertIn("FGHYU", txt); self.assertIn("code=100 sub=33", txt); self.assertIn("act_1526606992870077", txt)
+        a.account = "bad;id"
+        with self.assertRaises(ctl.Fail): ctl.cmd_fb_agency_probe(a, self.p, graph=g, now=self.now)
+
     def test_06_parser_has_new_commands(self):
         src = open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read()
-        for c in ("install-fb-agency", "fb-agency-email", "fb-agency-status", "fb-shares", "fb-approve", "fb-reject", "fb-auto"): self.assertIn('"%s": cmd_' % c, src, c)
+        for c in ("install-fb-agency", "fb-agency-email", "fb-agency-probe", "fb-agency-status", "fb-shares", "fb-approve", "fb-reject", "fb-auto"): self.assertIn('"%s": cmd_' % c, src, c)
         self.assertIn("93_web_fb_shares.sql", src)
 
 

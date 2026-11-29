@@ -331,6 +331,12 @@ class TShare(unittest.TestCase):
         d = ShDeps(cur="USD", trial=True); self.go(d, fgraph(cur="IQD")); (st, _, _), = d.fin; self.assertEqual(st, "awaiting"); self.assertEqual(d.cur, "USD")   # التحقق ما يغيّر عملة التجربة (ما commit)
         d = ShDeps(link=True, cur="USD", trial=True); self.go(d, fgraph(cur="IQD")); (st, _, _), = d.fin; self.assertEqual(st, "done"); self.assertEqual(d.cur, "IQD")        # التبنّي يصير فقط عند الربط الفعلي
 
+    def test_05b_graph_failure_detail_goes_to_log_not_to_client(self):
+        d = ShDeps(); out = []
+        g = lambda path, q, timeout=30: (400, {"error": {"code": 100, "error_subcode": 33, "message": "Unsupported get request " + ATOK}})
+        wl.process_share(d, SCFG2, out.append, g, lambda: 1.7e9); (st, msg, _), = d.fin; log = " ".join(out)
+        self.assertEqual(st, "failed"); self.assertIn("code=100 sub=33", log); self.assertNotIn(ATOK, log + msg); self.assertNotIn("code=100", msg)
+
     def test_06_taken_account_and_pages_rules(self):
         d = ShDeps(taken="act_1234567890123\nact_9"); self.go(d); (st, msg, _), = d.fin; self.assertEqual(st, "failed"); self.assertIn("مربوط أصلاً", msg); self.assertIsNone(d.saved)
         d = ShDeps(ptaken="109876543210"); self.go(d); (st, msg, res), = d.fin; self.assertEqual((st, res["pages"]), ("awaiting", [])); self.assertTrue(res["notes"])
