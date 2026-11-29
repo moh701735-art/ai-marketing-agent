@@ -17,8 +17,14 @@ class T(unittest.TestCase):
         self.assertTrue(sw.report([(ACC, "a")], ME, ORGS, {})[-1].startswith("  ERR"))
 
     def test_read_only_guard(self):
-        self.assertEqual(sw.ALLOWED, ("snapchat.me", "snapchat.orgs", "snapchat.adaccount"))
+        self.assertEqual(sw.ALLOWED, ("snapchat.me", "snapchat.orgs", "snapchat.adaccount", "snapchat.campaigns"))
         self.assertIn('job["allowed"]', sw.PY); self.assertFalse([w for w in ("create_", "update_", "delete", "launch", "status\"") if w in "".join(sw.ALLOWED)])
+
+    def test_campaign_list_printed(self):
+        det = {ACC: {"ok": True, "data": {"adaccounts": [{"adaccount": {"organization_id": ORG, "status": "ACTIVE"}}]}}}
+        cp = {ACC: {"ok": True, "data": {"campaigns": [{"campaign": {"id": "1d6030f6-67ab", "name": "حملة", "status": "PAUSED", "created_at": "2026-11-29T18:44:03.000Z"}}, {"campaign": {"id": "old-1", "name": "قديمة", "status": "ACTIVE", "created_at": "2026-01-01T00:00:00Z"}}]}}}
+        txt = "\n".join(sw.report([(ACC, "x")], ME, ORGS, det, cp)); self.assertIn("(snap says): 2", txt); self.assertIn("CAMP 1d6030f6-67ab  حملة  status=PAUSED", txt); self.assertLess(txt.index("1d6030f6"), txt.index("old-1"))
+        txt = "\n".join(sw.report([(ACC, "x")], ME, ORGS, det, {ACC: {"ok": False, "error": {"message": "E1002"}}})); self.assertIn("campaigns: ERR", txt)
 
 
 if __name__ == "__main__": unittest.main()
