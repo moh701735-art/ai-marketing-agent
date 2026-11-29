@@ -49,6 +49,13 @@ class FakeStore:
         self._chk(); self.chat = getattr(self, "chat", {"pending": False, "messages": []})
         if getattr(self, "chat_err", None): raise RuntimeError(self.chat_err)
         self.chat["messages"].append({"msg_id": len(self.chat["messages"]) + 1, "role": "user", "body": body, "status": "pending", "payload": None}); self.chat["pending"] = True; return {"msg_id": 1}
+    def read_request(self, uid, kind, key, ttl=120):
+        self.read_calls = getattr(self, "read_calls", []) + [(uid, kind, key, ttl)]
+        if getattr(self, "read_err", None): raise RuntimeError(self.read_err)
+        return {"read_id": "11111111-2222-3333-4444-555555555555", "status": "pending", "reused": False}
+    def read_get(self, uid, rid):
+        if getattr(self, "read_down", False): raise RuntimeError("read down")
+        return getattr(self, "reads", {}).get((uid, rid), {"status": "pending", "message": None, "result": None}) if rid == "11111111-2222-3333-4444-555555555555" else None
     def review_summary(self):
         if getattr(self, "rev_down", False): raise RuntimeError("rev down")
         return getattr(self, "rev", {"count": 0, "avg": None, "items": []})
@@ -411,6 +418,29 @@ class T(unittest.TestCase):
         self.assertIn("شنو هو الموقع؟", b); self.assertIn("آراء العملاء", b); self.assertNotIn('action="/review"', b); self.assertNotIn("إرسال التقييم", b); self.assertNotIn("<textarea name=\"body\"", b)      # ما في نموذج تقييم بالموقع
         self.assertEqual(self.cl.req("POST", "/review", {"csrf": tok, "stars": "5", "body": "x"})[0], 404); self.assertFalse(hasattr(self.st, "rev_sent"))                           # ولا مسار إرسال
         self.st.rev = {"count": 0, "avg": None, "items": []}; self.assertNotIn("آراء العملاء", self.cl.req("GET", "/")[1]); self.assertNotIn("كن أول", self.cl.req("GET", "/")[1])      # بلا آراء: ما يظهر شي ولا دعوة للتقييم
+
+    def test_11l_account_campaigns_card_states_status_endpoint_and_isolation(self):
+        """بطاقة «حملات هذا الحساب»: جاري القراءة/عدد وحالة وصرف/لا حملات/فشل صريح؛ /read/status للمستخدم نفسه فقط؛ بدون سكربت inline؛ فشل القراءة ما يكسر الصفحة."""
+        import json as _j
+        RID = "11111111-2222-3333-4444-555555555555"; acct = self.ACCT["external_id"]; self.st.extra_accts = [self.ACCT]; self.st.launch_on = True; self.login()
+        s, b, _ = self.cl.req("GET", "/account/tiktok/" + acct); self.assertEqual(s, 200); self.assertIn('id="camps"', b); self.assertIn('data-state="pending"', b); self.assertIn('data-read="%s"' % RID, b); self.assertIn("جاري قراءة الحملات", b)
+        self.assertIn('<script src="/static/acct.js" defer></script>', b); self.assertEqual(len(re.findall(r"<script(?![^>]*\bsrc=)", b)), 0); self.assertEqual(self.st.read_calls[-1][1:], ("campaigns", acct, 120))
+        self.cl.req("GET", "/account/tiktok/%s?refresh=1" % acct); self.assertEqual(self.st.read_calls[-1][3], 0)                                         # زر تحديث = قراءة جديدة
+        res = {"currency": "IQD", "total": 3, "on": 1, "off": 1, "other": 1, "metrics": True, "updated": "2000-01-01T00:00:00Z", "items": [
+            {"name": "عبايه <b>1</b>", "code": "on", "label": "شغّالة", "spend": 12500.0, "results": 10.0, "cpr": 1250.0}, {"name": "ثانية", "code": "off", "label": "متوقفة", "spend": None, "results": None, "cpr": None}, {"name": "ثالثة", "code": "warn", "label": "الميزانية خلصت", "spend": 5.0, "results": 0.0, "cpr": None}]}
+        self.st.reads = {("u-Client@Acme.com", RID): {"status": "done", "message": None, "result": res}}
+        b = self.cl.req("GET", "/account/tiktok/" + acct)[1]
+        for t in ("3 حملة", "1 شغّالة", "1 متوقفة/منتهية", "1 غير ذلك", "عبايه &lt;b&gt;1&lt;/b&gt;", "12,500 د.ع", "سعر النتيجة 1,250 د.ع", "الصرف — ·", "الميزانية خلصت", "الصرف من بداية الحملة"): self.assertIn(t, b, t)
+        self.assertNotIn("<b>1</b>", b)
+        self.st.reads[next(iter(self.st.reads))] = {"status": "done", "message": None, "result": {"currency": "IQD", "total": 0, "items": [], "updated": "2000-01-01T00:00:00Z"}}; self.assertIn("ما في أي حملة بهذا الحساب", self.cl.req("GET", "/account/tiktok/" + acct)[1])
+        self.st.reads[next(iter(self.st.reads))] = {"status": "failed", "message": "Access token expired <x>", "result": None}; b = self.cl.req("GET", "/account/tiktok/" + acct)[1]; self.assertIn("ما قدرت أقرأ الحملات: Access token expired &lt;x&gt;", b); self.assertIn("?refresh=1", b)
+        self.st.read_err = "rate_limited"; s, b, _ = self.cl.req("GET", "/account/tiktok/" + acct); self.assertEqual(s, 200); self.assertIn("قراءة الحملات غير متاحة", b); self.assertIn("رفع حملة جديدة", b); self.st.read_err = None      # فشل القراءة: الصفحة والنموذج يشتغلون
+        # نقطة الحالة
+        key = next(iter(self.st.reads)); self.st.reads[key] = {"status": "done", "message": None, "result": res}
+        s, b, h = self.cl.req("GET", "/read/status?id=%s&a=%s" % (RID, acct)); d = _j.loads(b); self.assertEqual((s, d["status"]), (200, "done")); self.assertIn("12,500 د.ع", d["html"]); self.assertIn('id="camps"', d["html"]); self.assertIn("/account/tiktok/%s?refresh=1" % acct, d["html"])
+        self.assertEqual(self.cl.req("GET", "/read/status?id=bad")[0], 400); self.assertEqual(self.cl.req("GET", "/read/status?id=99999999-2222-3333-4444-555555555555")[0], 404)          # غير موجود/مو لك = 404
+        _, js, h = self.cl.req("GET", "/static/acct.js"); self.assertIn("javascript", h["content-type"]); self.assertIn("/read/status", js); self.assertNotIn("eval(", js)
+        self.cl.req("POST", "/logout", {"csrf": self.cl.csrf("/")}); self.assertEqual(self.cl.req("GET", "/read/status?id=" + RID)[0], 401)
 
     def test_13_snapchat_and_facebook_login_buttons_and_oauth_roundtrip(self):
         cfg2 = {**APPCFG, "snap_client_id": "11111111-aaaa-bbbb-cccc-222222222222", "meta_app_id": "1234567890123"}

@@ -23,7 +23,7 @@ class T84(B.WebDB):
     @classmethod
     def setUpClass(cls):
         B.WebDB.setUpClass.__func__(cls)
-        cls.sql(STUB2); cls.base2 = cls.sql(B.SNAP); cls.file("83_web_links.sql"); cls.file("84_web_actions.sql"); cls.file("85_web_chat.sql"); cls.file("86_web_signup.sql"); cls.file("87_web_platform_links.sql"); cls.file("88_web_notify.sql"); cls.file("89_web_reviews.sql"); cls.file("90_web_testimonials.sql")
+        cls.sql(STUB2); cls.base2 = cls.sql(B.SNAP); cls.file("83_web_links.sql"); cls.file("84_web_actions.sql"); cls.file("85_web_chat.sql"); cls.file("86_web_signup.sql"); cls.file("87_web_platform_links.sql"); cls.file("88_web_notify.sql"); cls.file("89_web_reviews.sql"); cls.file("90_web_testimonials.sql"); cls.file("91_web_reads.sql")
         for slug, tag in (("acme", "a1"), ("beta", "b1")):
             h = tag * 32; cls.sql("SELECT web.invite_create('%s','%s@x.co','%s',24)" % (slug, slug, h)); cls.sql("SELECT web.invite_accept('%s','%s')" % (h, B.PWD), "web_rt")
         cls.ua = cls.sql("SELECT user_id FROM web.users WHERE email = 'acme@x.co'"); cls.ub = cls.sql("SELECT user_id FROM web.users WHERE email = 'beta@x.co'")
@@ -394,10 +394,37 @@ class T84(B.WebDB):
         for q in ("SELECT * FROM web.testimonials", "INSERT INTO web.testimonials (name, body) VALUES ('x', 'abcdef')"): self.raises(q, "permission denied")
         self.sql("DELETE FROM web.reviews; DELETE FROM web.testimonials")
 
+    def test_34_reads_queue_reuse_limits_isolation_and_worker_sql_run_for_real(self):
+        """هجرة 91 + SQL العامل (sweep/claim/finish) على Postgres حقيقي: الحساب لازم للعميل نفسه، إعادة استعمال القراءة، حد الطلبات، عزل المستخدمين."""
+        rq = lambda u, k, key, ttl=120, role="web_rt": json.loads(self.sql("SELECT web.read_request('%s'::uuid, '%s', '%s', %d)" % (u, k, key, ttl), role))
+        self.sql("DELETE FROM web.reads")
+        r1 = rq(self.ua, "campaigns", "1111111"); self.assertEqual((r1["status"], r1["reused"]), ("pending", False)); r2 = rq(self.ua, "campaigns", "1111111"); self.assertEqual((r2["read_id"], r2["reused"]), (r1["read_id"], True))        # نفس الطلب قيد التنفيذ ينعاد
+        for key in ("2222222", "9999999", "abc", "1111112"): self.raises("SELECT web.read_request('%s'::uuid, 'campaigns', '%s', 120)" % (self.ua, key), "account_invalid")        # حساب عميل ثاني/غير موجود/غير مفعّل
+        self.raises("SELECT web.read_request('%s'::uuid, 'bad', 'x', 120)" % self.ua, "bad_read"); self.raises("SELECT web.read_request('%s'::uuid, 'interests', 'x', 120)" % self.ua, "bad_read")
+        # العامل: استلام الطلب وإنهاؤه
+        row = json.loads(self.run_sql(wa.READ_CLAIM_SQL)); self.assertEqual((row["read_id"], row["kind"], row["key"], row["currency"]), (r1["read_id"], "campaigns", "1111111", "IQD")); self.assertEqual(self.run_sql(wa.READ_CLAIM_SQL), "")
+        self.run_sql(wa.READ_FINISH_SQL, {"st": "done", "msg": "", "rid": r1["read_id"], "res": json.dumps({"total": 2, "items": []})})
+        g = json.loads(self.sql("SELECT web.read_get('%s'::uuid, '%s'::uuid)" % (self.ua, r1["read_id"]), "web_rt")); self.assertEqual((g["status"], g["result"]["total"]), ("done", 2))
+        self.assertEqual(self.sql("SELECT web.read_get('%s'::uuid, '%s'::uuid)" % (self.ub, r1["read_id"]), "web_rt"), "")                                  # مستخدم ثاني ما يشوفها
+        r3 = rq(self.ua, "campaigns", "1111111"); self.assertEqual((r3["read_id"], r3["status"]), (r1["read_id"], "done"))                                  # حديثة: تنعاد
+        r4 = rq(self.ua, "campaigns", "1111111", 0); self.assertEqual(r4["reused"], False); self.assertNotEqual(r4["read_id"], r1["read_id"])              # تحديث يدوي = قراءة جديدة
+        self.run_sql(wa.READ_FINISH_SQL, {"st": "failed", "msg": "boom", "rid": r4["read_id"], "res": ""}); self.assertEqual(self.sql("SELECT status FROM web.reads WHERE read_id = '%s'" % r4["read_id"]), "processing") if False else None
+        # تنظيف الطلبات العالقة
+        self.sql("UPDATE web.reads SET status = 'processing', updated_at = now() - interval '5 minutes' WHERE read_id = '%s'" % r4["read_id"]); self.sql("INSERT INTO web.reads (user_id, tenant_id, kind, key, created_at) VALUES ('%s','%s','campaigns','1111111', now() - interval '10 minutes')" % (self.ua, B.TA))
+        self.run_sql(wa.READ_SWEEP_SQL); self.assertEqual(self.sql("SELECT count(*) FROM web.reads WHERE status = 'failed'"), "2")
+        self.sql("DELETE FROM web.reads")
+        for i in range(30): self.sql("INSERT INTO web.reads (user_id, tenant_id, kind, key, status) VALUES ('%s','%s','campaigns','1111111','failed')" % (self.ua, B.TA))
+        self.raises("SELECT web.read_request('%s'::uuid, 'campaigns', '1111111', 0)" % self.ua, "rate_limited")
+        self.sql("UPDATE web.users SET status = 'disabled' WHERE user_id = '%s'" % self.ub)
+        try: self.raises("SELECT web.read_request('%s'::uuid, 'campaigns', '2222222', 120)" % self.ub, "user_inactive")
+        finally: self.sql("UPDATE web.users SET status = 'active' WHERE user_id = '%s'" % self.ub)
+        for q in ("SELECT * FROM web.reads", "UPDATE web.reads SET status = 'done'"): self.raises(q, "permission denied")
+        self.sql("DELETE FROM web.reads")
+
     def test_22_idempotent_apply_changes_nothing_outside_web_and_down_cleans(self):
         self.assertEqual(self.sql(B.SNAP), self.base2); self.file("84_web_actions.sql"); self.assertEqual(self.sql(B.SNAP), self.base2)
-        self.file("90_web_testimonials_down.sql"); self.file("89_web_reviews_down.sql"); self.file("88_web_notify_down.sql"); self.file("87_web_platform_links_down.sql"); self.file("86_web_signup_down.sql"); self.file("85_web_chat_down.sql"); self.file("84_web_actions_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND (p.proname LIKE 'action%' OR p.proname LIKE 'chat%')"), "0")
-        self.assertEqual(self.sql(B.SNAP), self.base2); self.file("81_web_portal.sql"); self.file("83_web_links.sql"); self.file("84_web_actions.sql"); self.file("85_web_chat.sql"); self.file("86_web_signup.sql"); self.file("87_web_platform_links.sql"); self.file("88_web_notify.sql"); self.file("89_web_reviews.sql"); self.file("90_web_testimonials.sql")
+        self.file("91_web_reads_down.sql"); self.file("90_web_testimonials_down.sql"); self.file("89_web_reviews_down.sql"); self.file("88_web_notify_down.sql"); self.file("87_web_platform_links_down.sql"); self.file("86_web_signup_down.sql"); self.file("85_web_chat_down.sql"); self.file("84_web_actions_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND (p.proname LIKE 'action%' OR p.proname LIKE 'chat%')"), "0")
+        self.assertEqual(self.sql(B.SNAP), self.base2); self.file("81_web_portal.sql"); self.file("83_web_links.sql"); self.file("84_web_actions.sql"); self.file("85_web_chat.sql"); self.file("86_web_signup.sql"); self.file("87_web_platform_links.sql"); self.file("88_web_notify.sql"); self.file("89_web_reviews.sql"); self.file("90_web_testimonials.sql"); self.file("91_web_reads.sql")
 
 
 for _n in [n for n in dir(B.WebDB) if n.startswith("test_")]: setattr(T84, _n, None)

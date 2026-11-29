@@ -54,6 +54,10 @@ class Store:
     def actions_recent(self, uid, acct, n=8): return self._js(self._one("SELECT web.actions_recent(%s::uuid, %s, %s)", (uid, acct, n))) or []
     def targeting_options(self, uid): return self._js(self._one("SELECT web.targeting_options(%s::uuid)", (uid,))) or {"countries": ["IQ"], "audiences": []}
 
+    # ---- قراءات حية لصفحة الحساب (هجرة 91)
+    def read_request(self, uid, kind, key, ttl=120): return self._js(self._one("SELECT web.read_request(%s::uuid, %s, %s, %s)", (uid, kind, key, ttl)))
+    def read_get(self, uid, rid): return self._js(self._one("SELECT web.read_get(%s::uuid, %s::uuid)", (uid, rid)))
+
     # ---- آراء العملاء (هجرة 89)
     def review_summary(self): return self._js(self._one("SELECT web.review_summary()")) or {"count": 0, "avg": None, "items": []}
     def review_mine(self, uid): return self._js(self._one("SELECT web.review_mine(%s::uuid)", (uid,)))

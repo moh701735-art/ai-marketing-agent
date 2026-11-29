@@ -460,4 +460,76 @@ class TN(unittest.TestCase):
         self.assertIn("a.status = 'done'", wa.NOTIFY_SQL); self.assertIn("web.chat_enabled", wa.NOTIFY_SEND_SQL)
 
 
+class TR(unittest.TestCase):
+    """قراءة حملات الحساب (v31a): تحويل رد تيك توك، حالات الحملة، حلقة العامل بـ deps مزيّفة. قراءة فقط."""
+    TID = "c0000000-0000-0000-0000-000000000001"; RID = "d0000000-0000-0000-0000-000000000001"
+
+    def mk(self, camps_pages, report=None, report_fail=False, camp_err=None):
+        calls = []
+        class D:
+            def psql(s, sql, v=None): return ""
+            def broker(s, job):
+                calls.append((job["op"], job["params"]))
+                if job["op"] == "tiktok.read_campaigns":
+                    if camp_err: return {"ok": False, "error": {"message": camp_err}}
+                    pg = job["params"]["page"]; return {"ok": True, "data": {"data": {"list": camps_pages[pg - 1], "page_info": {"total_page": len(camps_pages)}}}}
+                if report_fail and len(job["params"]["metrics"]) > 1: return {"ok": False, "error": {"message": "bad metric"}}
+                if report is None: return {"ok": False, "error": {"message": "x"}}
+                return {"ok": True, "data": {"data": {"list": [{"dimensions": {"campaign_id": k}, "metrics": m} for k, m in report.items()]}}}
+        return D(), calls
+
+    def test_status_table(self):
+        T = wa.tt_status
+        self.assertEqual(T("ENABLE", "CAMPAIGN_STATUS_DELIVERY_OK")[0], "on"); self.assertEqual(T("DISABLE", "CAMPAIGN_STATUS_DISABLE")[0], "off"); self.assertEqual(T("ENABLE", "CAMPAIGN_STATUS_BUDGET_EXCEED")[0], "warn")
+        self.assertEqual(T("ENABLE", "CAMPAIGN_STATUS_TIME_DONE")[0], "done"); self.assertEqual(T("ENABLE", "CAMPAIGN_STATUS_NOT_START")[0], "wait"); self.assertEqual(T("DISABLE", "CAMPAIGN_STATUS_DELETE")[0], "gone")
+        self.assertEqual(T("ENABLE", "CAMPAIGN_STATUS_AUDIT_DENY")[0], "warn"); self.assertEqual(T("ENABLE", "")[0], "on"); self.assertEqual(T("", "")[0], "wait")
+
+    def test_read_campaigns_counts_order_and_honest_missing_numbers(self):
+        c = lambda i, n, op, sec="CAMPAIGN_STATUS_DELIVERY_OK": {"campaign_id": str(i), "campaign_name": n, "operation_status": op, "secondary_status": sec, "objective_type": "LEAD_GENERATION"}
+        pages = [[c(1000001, "A", "ENABLE"), c(1000002, "B", "DISABLE", "CAMPAIGN_STATUS_DISABLE"), c(1000003, "C", "ENABLE"), c(1000004, "محذوفة", "DISABLE", "CAMPAIGN_STATUS_DELETE"), {"campaign_id": "bad", "campaign_name": "x"}]]
+        d, calls = self.mk(pages, {"1000001": {"spend": "5000", "impressions": "900", "clicks": "20", "result": "10"}, "1000002": {"spend": "300", "result": "0"}})
+        r = wa.read_campaigns(d, "ctx", "7593807340588253185", "IQD")
+        self.assertEqual((r["total"], r["on"], r["off"], r["other"], r["metrics"], r["currency"]), (3, 2, 1, 0, True, "IQD"))
+        self.assertEqual([x["id"] for x in r["items"]], ["1000001", "1000003", "1000002"])                                   # الشغّالة أول (الأعلى صرفاً أول)
+        a, c3, b = r["items"]; self.assertEqual((a["spend"], a["results"], a["cpr"]), (5000.0, 10.0, 500.0)); self.assertEqual((c3["spend"], c3["results"], c3["cpr"]), (None, None, None)); self.assertIsNone(b["cpr"])      # ما في رقم = None (ما نخترع)
+        self.assertEqual([op for op, _ in calls], ["tiktok.read_campaigns", "tiktok.read_report"]); self.assertEqual(calls[1][1]["data_level"], "AUCTION_CAMPAIGN"); self.assertEqual(calls[1][1]["query_lifetime"], "true")
+
+    def test_pagination_and_report_fallback_and_total_failure(self):
+        pg = [[{"campaign_id": str(2000000 + i), "campaign_name": "n", "operation_status": "ENABLE"} for i in range(100)], [{"campaign_id": "2000100", "campaign_name": "m", "operation_status": "ENABLE"}]]
+        d, calls = self.mk(pg, {"2000000": {"spend": "1"}}, report_fail=True); r = wa.read_campaigns(d, "c", "7593807340588253185", "USD")
+        self.assertEqual((r["total"], r["metrics"]), (101, True)); self.assertEqual(len([1 for op, _ in calls if op == "tiktok.read_campaigns"]), 2); self.assertEqual([p["metrics"] for op, p in calls if op == "tiktok.read_report"], [["spend", "impressions", "clicks", "result"], ["spend"]])
+        self.assertEqual((len(r["items"]), r["truncated"]), (100, True))
+        d, _ = self.mk([[{"campaign_id": "3000000", "campaign_name": "n", "operation_status": "ENABLE"}]], None); r = wa.read_campaigns(d, "c", "7593807340588253185", "USD"); self.assertEqual((r["total"], r["metrics"], r["items"][0]["spend"]), (1, False, None))
+        d, _ = self.mk([], camp_err="Access token expired"); 
+        with self.assertRaises(RuntimeError) as e: wa.read_campaigns(d, "c", "7593807340588253185", "USD")
+        self.assertIn("Access token expired", str(e.exception))
+        d, _ = self.mk([[]]); r = wa.read_campaigns(d, "c", "7593807340588253185", "USD"); self.assertEqual((r["total"], r["items"]), (0, []))                       # ما في حملات
+
+    def run_loop(self, claim, ctx="ctx-1|false", broker=None):
+        log = []; sqls = []
+        class D:
+            def psql(s, sql, v=None):
+                sqls.append((sql, v or {}))
+                if sql == wa.READ_CLAIM_SQL: return claim
+                if sql.startswith("SELECT (SELECT ctx"): return ctx
+                return ""
+            def broker(s, job): return broker(job) if broker else {"ok": True, "data": {"data": {"list": []}}}
+        busy = wa.process_reads(D(), log.append); return busy, sqls, log
+
+    def test_process_reads_success_notready_timeout_and_garbage(self):
+        claim = json.dumps({"read_id": self.RID, "user_id": self.TID, "tenant_id": self.TID, "kind": "campaigns", "key": "7593807340588253185", "currency": "IQD"})
+        busy, sq, log = self.run_loop(claim); fin = [v for q, v in sq if q == wa.READ_FINISH_SQL][0]; self.assertTrue(busy); self.assertEqual((fin["st"], json.loads(fin["res"])["total"]), ("done", 0)); self.assertEqual(fin["rid"], self.RID)
+        busy, sq, _ = self.run_loop(claim, ctx=""); fin = [v for q, v in sq if q == wa.READ_FINISH_SQL][0]; self.assertEqual(fin["st"], "failed"); self.assertIn("مو جاهز", fin["msg"]); self.assertEqual(fin["res"], "")        # ما جاهز: رسالة صادقة
+        def to(job): raise subprocess.TimeoutExpired("x", 1)
+        busy, sq, _ = self.run_loop(claim, broker=to); fin = [v for q, v in sq if q == wa.READ_FINISH_SQL][0]; self.assertEqual(fin["st"], "failed"); self.assertIn("مهلة", fin["msg"])
+        busy, sq, _ = self.run_loop(claim, broker=lambda j: {"ok": False, "error": {"message": "Permission denied sk-ant-abcdefghijk"}}); fin = [v for q, v in sq if q == wa.READ_FINISH_SQL][0]; self.assertIn("Permission denied", fin["msg"])
+        self.assertFalse(self.run_loop("")[0]); busy, sq, log = self.run_loop("not json"); self.assertTrue(busy); self.assertFalse([1 for q, _ in sq if q == wa.READ_FINISH_SQL])
+        bad = json.dumps({"read_id": "x", "tenant_id": self.TID, "kind": "campaigns", "key": "1"}); busy, sq, log = self.run_loop(bad); self.assertFalse([1 for q, _ in sq if q == wa.READ_FINISH_SQL])
+        iv = json.dumps({"read_id": self.RID, "tenant_id": self.TID, "kind": "interests", "key": "عبايات"}); busy, sq, _ = self.run_loop(iv); self.assertEqual([v for q, v in sq if q == wa.READ_FINISH_SQL][0]["st"], "failed")
+
+    def test_only_read_ops_for_reads(self):
+        self.assertEqual(wa.ALLOWED_OPS["tiktok.read_campaigns"], "tiktok"); self.assertEqual(wa.ALLOWED_OPS["tiktok.read_report"], "tiktok")
+        for q in (wa.READ_CLAIM_SQL, wa.READ_FINISH_SQL, wa.READ_SWEEP_SQL): self.assertNotRegex(q, r"(?i)core\.campaigns|api\.|set_campaign_status")
+
+
 if __name__ == "__main__": unittest.main()

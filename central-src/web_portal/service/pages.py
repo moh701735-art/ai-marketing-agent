@@ -307,7 +307,43 @@ def _recent_rows(recent):
         "ok" if r.get("status") == "done" else "off" if r.get("status") == "failed" else "", esc(ACT_STAT.get(r.get("status"), r.get("status")))) for i, r in enumerate(recent))
 
 
-def account_page(csrf, who, acct, enabled, recent, note="", v=None, opts=None, chat=None):
+def _money(v, cur):
+    if v is None: return "—"
+    return ("{:,}".format(int(round(v))) + " د.ع") if cur == "IQD" else "$%.2f" % v
+
+
+def _ago(iso):
+    import datetime
+    try:
+        t = datetime.datetime.fromisoformat(str(iso).replace("Z", "+00:00")); m = int((datetime.datetime.now(datetime.timezone.utc) - t).total_seconds() // 60)
+    except Exception: return ""
+    return "الحين" if m < 1 else "قبل %d دقيقة" % m if m < 60 else "قبل %d ساعة" % (m // 60)
+
+
+def campaigns_card(st, cur, acct_id):
+    """بطاقة «حملات الحساب» مثل Ads Manager: العدد، شغّالة/متوقفة، وكل حملة بحالتها وصرفها ونتائجها. st = {'status','message','result','read_id','updated_at'} أو None (القراءة غير متاحة). id=camps ثابت لأن JS يبدّلها."""
+    ttl = "<h2>حملات هذا الحساب</h2>"
+    refresh = "<a class=\"g\" href=\"/account/tiktok/%s?refresh=1\">تحديث</a>" % esc(acct_id)
+    if not isinstance(st, dict): return "<div class=\"c\" id=\"camps\" data-state=\"none\">%s<p class=\"m\">قراءة الحملات غير متاحة حالياً. حاول بعد شوي.</p></div>" % ttl
+    s = st.get("status")
+    if s in ("pending", "processing"):
+        return "<div class=\"c\" id=\"camps\" data-state=\"pending\" data-read=\"%s\" data-acct=\"%s\">%s<p class=\"m rd\">جاري قراءة الحملات من تيك توك… ثواني.</p><span class=\"dots\"><i></i><i></i><i></i></span></div>" % (esc(st.get("read_id")), esc(acct_id), ttl)
+    if s != "done" or not isinstance(st.get("result"), dict):
+        return "<div class=\"c\" id=\"camps\" data-state=\"failed\">%s<div class=\"warn\">ما قدرت أقرأ الحملات: %s</div><p>%s</p></div>" % (ttl, esc(st.get("message") or "خطأ غير معروف"), refresh)
+    r = st["result"]; cur = (r.get("currency") or cur or "")[:3]; items = [x for x in (r.get("items") or []) if isinstance(x, dict)]
+    if not items:
+        return "<div class=\"c\" id=\"camps\" data-state=\"done\">%s<div class=\"empty\">ما في أي حملة بهذا الحساب.</div><p class=\"m\">آخر تحديث: %s · %s</p></div>" % (ttl, esc(_ago(r.get("updated"))), refresh)
+    head = "<p class=\"m\"><b>%d حملة</b> · <span class=\"chip ok\">%d شغّالة</span> <span class=\"chip off\">%d متوقفة/منتهية</span>%s</p>" % (
+        int(r.get("total") or 0), int(r.get("on") or 0), int(r.get("off") or 0), (" <span class=\"chip\">%d غير ذلك</span>" % int(r.get("other") or 0)) if r.get("other") else "")
+    rows = "".join("<div class=\"row\" style=\"--i:%d\">%s<div class=\"nm\"><b>%s</b><small>%s</small></div><span class=\"chip %s\">%s</span></div>" % (
+        min(i, 14), LOGO["camp"], esc(x.get("name")), esc("الصرف %s · النتائج %s%s" % (_money(x.get("spend"), cur), "—" if x.get("results") is None else int(x["results"]), (" · سعر النتيجة %s" % _money(x.get("cpr"), cur)) if x.get("cpr") is not None else "")),
+        "ok" if x.get("code") == "on" else "off" if x.get("code") in ("off", "done") else "", esc(x.get("label"))) for i, x in enumerate(items))
+    note = "" if r.get("metrics") else "<p class=\"m\">أرقام الصرف والنتائج غير متوفرة حالياً من تيك توك.</p>"
+    more = "<p class=\"m\">عرضت أول 100 حملة.</p>" if r.get("truncated") else ""
+    return "<div class=\"c\" id=\"camps\" data-state=\"done\">%s%s%s%s%s<p class=\"m\">الصرف من بداية الحملة · آخر تحديث: %s · %s</p></div>" % (ttl, head, rows, note, more, esc(_ago(r.get("updated"))), refresh)
+
+
+def account_page(csrf, who, acct, enabled, recent, note="", v=None, opts=None, chat=None, camps=None, acct_id=""):
     v = v or {}; opts = opts or {"countries": ["IQ"], "audiences": []}
     g = lambda k, d="": esc(v.get(k, d))
     sel = v.get("objective") or "whatsapp"
@@ -341,8 +377,8 @@ def account_page(csrf, who, acct, enabled, recent, note="", v=None, opts=None, c
                 "<div class=\"fld only f-url\"><label>رابط الوجهة (للزيارات)</label><input name=\"url\" inputmode=\"url\" dir=\"ltr\" value=\"%s\" placeholder=\"https://...\"></div>"
                 "<p class=\"cap\">الميزانية إجمالية للحملة كلها (مو يومية). حد الموقع 300$ للرفعة. اللغة: العربية. راح تشوف بطاقة مراجعة قبل أي صرف.</p>"
                 "<button>مراجعة الحملة</button></form></div>" % (msg("e", note), radios, esc(csrf), esc(acct.get("external_id")), seg, g("codes"), g("budget"), curseg, g("days", "1"), g("name"), g("whatsapp"), ages("age_min"), ages("age_max"), gseg, cseg, asel, g("url")))
-    body = head + form + "<div class=\"c\"><h2>آخر رفعات الموقع على هذا الحساب</h2>%s</div>" % _recent_rows(recent)
-    out = page("حساب تيك توك", body + assistant_widget(csrf, chat))
+    body = head + campaigns_card(camps, acct.get("currency"), acct_id or acct.get("external_id")) + form + "<div class=\"c\"><h2>آخر رفعات الموقع على هذا الحساب</h2>%s</div>" % _recent_rows(recent)
+    out = page("حساب تيك توك", body + assistant_widget(csrf, chat) + "<script src=\"/static/acct.js\" defer></script>")
     return out.replace("<title>", "<noscript><meta http-equiv=\"refresh\" content=\"3\"></noscript>" + "<title>", 1) if chat and chat.get("pending") else out
 
 

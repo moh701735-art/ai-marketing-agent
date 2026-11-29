@@ -9,7 +9,7 @@ import hashlib, json, os, re, secrets, subprocess, sys, threading, time
 
 ROOT = os.environ.get("WEB_ACTIONS_ROOT", "/opt/central")
 sys.path.insert(0, os.path.join(ROOT, "web_portal"))
-ALLOWED_OPS = {"tiktok.launch_spark": "tiktok", "tiktok.pause_by_name": "tiktok", "meta.launch_whatsapp": "meta", "llm.assist": "llm"}   # العملية → المنصة (قائمة بيضاء بالكود فقط)
+ALLOWED_OPS = {"tiktok.launch_spark": "tiktok", "tiktok.pause_by_name": "tiktok", "meta.launch_whatsapp": "meta", "llm.assist": "llm", "tiktok.read_campaigns": "tiktok", "tiktok.read_report": "tiktok"}   # العملية → المنصة (قائمة بيضاء بالكود فقط)
 from service import launch   # noqa: E402  (وحدة نقية بدون شبكة)
 from actions import assistant   # noqa: E402
 
@@ -319,6 +319,115 @@ def process_notify(deps, out=print):
     return sent
 
 
+# ---- قراءات حية لصفحة الحساب (هجرة 91): حملات الحساب كما بـAds Manager. عمليات قراءة فقط (tiktok.read_campaigns + tiktok.read_report)، ما في أي كتابة.
+READ_SWEEP_SQL = ("UPDATE web.reads SET status = 'failed', message = 'انقطعت القراءة. حدّث الصفحة وحاول من جديد.', updated_at = now() WHERE status = 'processing' AND updated_at < now() - interval '3 minutes';\n"
+                  "UPDATE web.reads SET status = 'failed', message = 'ما اشتغلت القراءة (العامل كان متوقف). حاول من جديد.', updated_at = now() WHERE status = 'pending' AND created_at < now() - interval '5 minutes';")
+READ_CLAIM_SQL = ("UPDATE web.reads r SET status = 'processing', updated_at = now() WHERE r.read_id = (SELECT q.read_id FROM web.reads q WHERE q.status = 'pending' ORDER BY q.created_at LIMIT 1 FOR UPDATE SKIP LOCKED) "
+                  "RETURNING jsonb_build_object('read_id', r.read_id, 'user_id', r.user_id, 'tenant_id', r.tenant_id, 'kind', r.kind, 'key', r.key, "
+                  "'currency', (SELECT a.currency FROM core.ad_accounts a WHERE r.kind = 'campaigns' AND a.tenant_id = r.tenant_id AND a.platform::text = 'tiktok' AND a.external_id = r.key LIMIT 1))::text;")
+READ_FINISH_SQL = "UPDATE web.reads SET status = :'st', message = :'msg', result = nullif(:'res', '')::jsonb, updated_at = now() WHERE read_id = :'rid'::uuid AND status = 'processing';"
+OFF_RE = re.compile(r"DISABLE|PAUSE|DELETE|BUDGET_EXCEED|TIME_DONE|NOT_START|NOT_ENOUGH|AUDIT|BALANCE|REJECT|DENY", re.I)
+
+
+def tt_body(resp):
+    """جسم رد تيك توك من غلاف Broker: resp.data.data (أو resp.data إذا ما في تعشيش)."""
+    d = resp.get("data") if isinstance(resp, dict) else None
+    if isinstance(d, dict) and isinstance(d.get("data"), dict): d = d["data"]
+    return d if isinstance(d, dict) else {}
+
+
+def tt_status(op, sec):
+    """(رمز، نص عربي) لحالة الحملة. نعتمد operation_status وsecondary_status من تيك توك بدون تخمين."""
+    s = "%s %s" % (op or "", sec or "")
+    if "DELETE" in s.upper(): return "gone", "محذوفة"
+    if "TIME_DONE" in s.upper(): return "done", "انتهت"
+    if "BUDGET_EXCEED" in s.upper(): return "warn", "الميزانية خلصت"
+    if "NOT_START" in s.upper(): return "wait", "لسا ما بدت"
+    if re.search(r"AUDIT|REJECT|DENY", s, re.I): return "warn", "قيد المراجعة/مرفوضة"
+    if "BALANCE" in s.upper() or "NOT_ENOUGH" in s.upper(): return "warn", "الرصيد ما يكفي"
+    if re.search(r"DISABLE|PAUSE", s, re.I): return "off", "متوقفة"
+    if str(op or "").upper() == "ENABLE": return "on", "شغّالة"
+    return "wait", scrub(sec or op or "غير معروفة", 30)
+
+
+def _num(v):
+    try: return float(v)
+    except Exception: return None
+
+
+def read_ctx(deps, tid):
+    """ctx من نوع job للعميل READY (للقراءة ما نشترط web_launch)."""
+    raw = deps.psql(CTX_SQL.format(t=tid)); ctx, sep, _flag = raw.rpartition("|")
+    if not sep or not ctx.strip(): raise RuntimeError("حسابك لسا مو جاهز للقراءة (يتجهّز بالفحص الدوري خلال ساعة).")
+    return ctx.strip()
+
+
+def _call(deps, ctx, op, acct, params):
+    resp = deps.broker({"ctx": ctx, "host": HOST, "acct": acct, "params": params, "idem": "wr-" + secrets.token_hex(15), "platform": "tiktok", "op": op})
+    if not isinstance(resp, dict) or resp.get("ok") is not True:
+        e = (resp or {}).get("error") if isinstance(resp, dict) else None
+        raise RuntimeError(scrub((e or {}).get("message") or (e or {}).get("class") or "رد غير مفهوم من Broker", 160))
+    return tt_body(resp)
+
+
+def read_campaigns(deps, ctx, acct, currency, now=None):
+    """يقرأ كل حملات الحساب من تيك توك (حالة + ميزانية) ثم الصرف والنتائج من بداية الحملة. الأرقام اللي ما رجعت = None (ما نخترع)."""
+    import datetime
+    items, page = [], 1
+    while page <= 5:
+        body = _call(deps, ctx, "tiktok.read_campaigns", acct, {"page": page, "page_size": 100})
+        lst = [x for x in (body.get("list") or []) if isinstance(x, dict)]; items += lst
+        tp = (body.get("page_info") or {}).get("total_page") or 1
+        if len(lst) < 100 or page >= int(tp or 1): break
+        page += 1
+    day = (now or datetime.datetime.now(datetime.timezone.utc)).strftime("%Y-%m-%d"); rep, metrics_ok = {}, False
+    for metrics in (["spend", "impressions", "clicks", "result"], ["spend"]):
+        try: body = _call(deps, ctx, "tiktok.read_report", acct, {"report_type": "BASIC", "data_level": "AUCTION_CAMPAIGN", "dimensions": ["campaign_id"], "metrics": metrics, "query_lifetime": "true", "start_date": day, "end_date": day, "page_size": 1000})
+        except Exception: continue
+        for x in body.get("list") or []:
+            if not isinstance(x, dict): continue
+            cid = str((x.get("dimensions") or {}).get("campaign_id") or ""); m = x.get("metrics") or {}
+            if cid: rep[cid] = {k: _num(m.get(k)) for k in ("spend", "impressions", "clicks", "result")}
+        metrics_ok = True; break
+    out = []
+    for c in items:
+        cid = str(c.get("campaign_id") or "")
+        if not re.fullmatch(r"[0-9]{4,25}", cid): continue
+        code, label = tt_status(c.get("operation_status"), c.get("secondary_status"))
+        if code == "gone": continue
+        m = rep.get(cid) or {}; sp, rs = m.get("spend"), m.get("result")
+        out.append({"id": cid, "name": scrub(c.get("campaign_name") or "بدون اسم", 80), "code": code, "label": label, "objective": scrub(c.get("objective_type") or "", 30),
+                    "spend": sp, "results": rs, "impressions": m.get("impressions"), "clicks": m.get("clicks"), "cpr": (round(sp / rs, 2) if sp is not None and rs and rs > 0 else None)})
+    rank = {"on": 0, "warn": 1, "wait": 2, "off": 3, "done": 4}
+    out.sort(key=lambda x: (rank.get(x["code"], 5), -(x["spend"] or 0)))
+    cnt = lambda k: len([x for x in out if x["code"] == k])
+    return {"updated": (now or datetime.datetime.now(datetime.timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ"), "currency": str(currency or "")[:3], "total": len(out), "on": cnt("on"), "off": cnt("off") + cnt("done"),
+            "other": len(out) - cnt("on") - cnt("off") - cnt("done"), "metrics": metrics_ok, "truncated": len(out) > 100, "items": out[:100]}
+
+
+def process_reads(deps, out=print):
+    """يعالج قراءة وحدة. يرجع True لو لقى شي."""
+    deps.psql(READ_SWEEP_SQL)
+    row = deps.psql(READ_CLAIM_SQL)
+    if not row: return False
+    try: j = json.loads(row.splitlines()[0])
+    except Exception: out("read claim parse failed"); return True
+    rid, tid, kind, key = str(j.get("read_id") or ""), str(j.get("tenant_id") or ""), str(j.get("kind") or ""), str(j.get("key") or "")
+    if not (UUID_RE.fullmatch(rid) and UUID_RE.fullmatch(tid)): out("bad read ids"); return True
+
+    def fin(st, msg, res=None):
+        try: deps.psql(READ_FINISH_SQL, {"st": st, "msg": msg[:300], "rid": rid, "res": json.dumps(res, ensure_ascii=False) if res is not None else ""})
+        except Exception as e: out("read finish failed: %s" % scrub(e, 160))
+    try:
+        ctx = read_ctx(deps, tid)
+        if kind == "campaigns" and re.fullmatch(r"[0-9]{5,25}", key):
+            res = read_campaigns(deps, ctx, key, j.get("currency")); fin("done", "", res); out("read campaigns %s n=%d" % (rid[:8], res["total"]))
+        else: fin("failed", "نوع القراءة غير مدعوم بعد.")
+    except subprocess.TimeoutExpired: fin("failed", "انتهت مهلة الانتظار من تيك توك. حاول بعد شوي.")
+    except Exception as e: fin("failed", scrub(e, 200)); out("read failed %s: %s" % (rid[:8], scrub(e, 120)))
+    return True
+
+
 ASSIST_DOWN = "\n\n(الذكاء الاصطناعي مو متاح حالياً. حاول بعد شوي، وبقية الأوامر شغالة.)"
 
 
@@ -441,7 +550,8 @@ def main():
             time.sleep(hot if busy or time.monotonic() - warm < 60 else idle)
     threading.Thread(target=loop, args=(process_chat, "chat", 0.8, 0.25), daemon=True).start()      # المحادثة بخيطها: ما تنتظر رفعة طويلة
     threading.Thread(target=loop, args=(process_signup, "signup", 1.5, 0.3), daemon=True).start()
-    threading.Thread(target=loop, args=(process_notify, "notify", 30, 5), daemon=True).start()      # تنبيهات الحارس بالموقع (قراءة DB فقط)
+    threading.Thread(target=loop, args=(process_notify, "notify", 30, 5), daemon=True).start()
+    threading.Thread(target=loop, args=(process_reads, "reads", 0.8, 0.2), daemon=True).start()      # قراءة حملات الحساب لصفحة الموقع (بخيطها حتى ما تنتظر رفعة طويلة)      # تنبيهات الحارس بالموقع (قراءة DB فقط)
     loop(process_one, "actions")
 
 

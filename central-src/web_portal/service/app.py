@@ -19,6 +19,8 @@ BAD_INVITE = {
 def log(msg):
     sys.stderr.write(msg + "\n"); sys.stderr.flush()   # بدون رموز ولا كلمات سر: فقط مرجع الهاش (أول 8 خانات) والحالة
 SESSION_HOURS = 72
+try: ACCT_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "acct.js"), encoding="utf-8").read()
+except OSError: ACCT_JS = ""
 try: CHAT_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "chat.js"), encoding="utf-8").read()
 except OSError: CHAT_JS = ""      # بدون الملف: المحادثة تشتغل بالنموذج العادي (بدون رد فوري)
 HEADERS = {
@@ -149,6 +151,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 except Exception: ok = False
                 return self.send(200 if ok else 503, "ok" if ok else "db", "text/plain")
             if path == "/static/chat.js": return self.send(200 if CHAT_JS else 404, CHAT_JS, "application/javascript; charset=utf-8")
+            if path == "/static/acct.js": return self.send(200 if ACCT_JS else 404, ACCT_JS, "application/javascript; charset=utf-8")
+            if path == "/read/status": return self.read_status()
             if path == "/assistant/poll": return self.assistant_poll()
             if path == "/login":
                 csrf, ck = self.csrf_cookie(); return self.send(200, pages.login_page(csrf, rev=self.rev_of()), cookies=ck)
@@ -321,6 +325,28 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 except Exception as e: log("chat_seen_error %s" % type(e).__name__)
             return self.send(200, json.dumps({"pending": bool(chat.get("pending")), "items": items, "unread": unread}, ensure_ascii=False), "application/json; charset=utf-8", cookies=ck)
 
+        def camps_state(self, uid, acct_id, refresh=False):
+            """يطلب/يعيد قراءة حملات الحساب (نفس القراءة تنعاد خلال دقيقتين، وزر تحديث يفرض قراءة جديدة). أي فشل = None (الصفحة تشتغل بدونها)."""
+            try:
+                r = store.read_request(uid, "campaigns", acct_id, 0 if refresh else 120); rid = str((r or {}).get("read_id") or "")
+                g = store.read_get(uid, rid) if re.fullmatch(r"[0-9a-f-]{36}", rid) else None
+                return {**g, "read_id": rid} if isinstance(g, dict) else None
+            except Exception as e:
+                log("read_error %s" % ("rate" if "rate_limited" in str(e) else type(e).__name__)); return None
+
+        def read_status(self):
+            who = self.session()
+            if not who: return self.send(401, "{}", "application/json; charset=utf-8")
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query); rid = (q.get("id") or [""])[0]
+            if not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", rid): return self.send(400, "{}", "application/json; charset=utf-8")
+            try: g = store.read_get(who["user_id"], rid)
+            except Exception as e: log("read_status_error %s" % type(e).__name__); return self.send(503, "{}", "application/json; charset=utf-8")
+            if not isinstance(g, dict): return self.send(404, "{}", "application/json; charset=utf-8")
+            res = g.get("result"); cur = str(res.get("currency") or "") if isinstance(res, dict) else ""
+            a = (q.get("a") or [""])[0]; a = a if re.fullmatch(r"[0-9]{5,25}", a) else ""
+            html = pages.campaigns_card({**g, "read_id": rid}, cur, a)
+            return self.send(200, json.dumps({"status": g.get("status"), "html": html}, ensure_ascii=False), "application/json; charset=utf-8")
+
         def opts_of(self, uid):
             try: o = store.targeting_options(uid)
             except Exception as e:
@@ -339,7 +365,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
                     enabled = store.launch_enabled(uid); recent = store.actions_recent(uid, m.group(1), 8) if enabled else []
                 except Exception as e:
                     log("account_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
-                csrf, ck = self.csrf_cookie(); return self.send(200, pages.account_page(csrf, who, acct, enabled, recent, "", None, self.opts_of(uid) if enabled else None, self.chat_of(uid) if enabled else None), cookies=ck)
+                refresh = "refresh=1" in urllib.parse.urlsplit(self.path).query
+                csrf, ck = self.csrf_cookie(); return self.send(200, pages.account_page(csrf, who, acct, enabled, recent, "", None, self.opts_of(uid) if enabled else None, self.chat_of(uid) if enabled else None, self.camps_state(uid, m.group(1), refresh), m.group(1)), cookies=ck)
             m = re.fullmatch(r"/action/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", path)
             if m:
                 try: a = store.action_get(uid, m.group(1))
