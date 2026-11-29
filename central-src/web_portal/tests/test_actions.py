@@ -573,6 +573,32 @@ class TR(unittest.TestCase):
         self.assertEqual(seen, [])                                                                                                                       # بدون bc_id/حساب: ما ننده Broker
         busy, sq, _ = self.run_loop(json.dumps({"read_id": self.RID, "user_id": self.TID, "tenant_id": self.TID, "kind": "bcbalance", "key": "x"}), broker=mk({}), psql_extra={wa.BC_SQL: "7001234567|1234567"}); self.assertEqual([v for q, v in sq if q == wa.READ_FINISH_SQL][0]["st"], "failed")
 
+    def test_menu_balances_three_fields_bc_or_sum_usd_only_and_honest_gaps(self):
+        claim = json.dumps({"read_id": self.RID, "user_id": self.TID, "tenant_id": self.TID, "kind": "menubal", "key": "all"}); calls = []
+        TT1, TT2, FB1, FB2 = "7593807340588253185", "7593807340588253186", "act_1419858500253406", "act_1143673748321865"
+        accts = "\n".join(["tiktok|%s|IQD" % TT1, "tiktok|%s|USD" % TT2, "meta|%s|USD" % FB1, "meta|%s|USD" % FB2, "snapchat|aaaaaaaa-1111|USD", "tiktok|abc|USD", "meta|act_1|USD"])
+        def broker(bc=True, fb_fail=False):
+            def b(job):
+                calls.append((job["op"], job["acct"]))
+                if job["op"] == "tiktok.read_bc_balance": return {"ok": True, "data": {"data": {"currency": "IQD", "valid_account_balance": 19469}}}
+                if job["op"] == "tiktok.read_advertiser": return {"ok": True, "data": {"data": {"list": [{"advertiser_id": job["acct"], "balance": 100 if job["acct"] == TT1 else 2.5, "currency": "IQD" if job["acct"] == TT1 else "USD"}]}}}
+                if job["op"] == "meta.read_account":
+                    if fb_fail: return {"ok": False, "error": {"message": "(#200) nope"}}
+                    return {"ok": True, "data": {"currency": "USD", "account_status": 3 if job["acct"] == FB2 else 1, "balance": "1250", "amount_spent": "5000"}}
+            return b
+        def run(bc_sql, **k):
+            busy, sq, _ = self.run_loop(claim, broker=broker(**k), psql_extra={wa.MENU_ACCTS_SQL: accts, wa.BC_SQL: bc_sql}); fin = [v for q, v in sq if q == wa.READ_FINISH_SQL][0]; return fin, json.loads(fin["res"] or "{}")
+        fin, r = run("7001234567|%s" % TT1)                                                                                                            # عنده BC
+        self.assertEqual(fin["st"], "done"); self.assertEqual(r["tiktok"]["text"], "19,469 IQD (رصيد الوكالة)"); self.assertEqual((r["tiktok"]["n"], r["tiktok"]["src"]), (2, "bc"))
+        self.assertEqual(r["meta"]["text"], "مستحق 25.00 USD · 1 غير مسدّد"); self.assertEqual(r["meta"]["n"], 2); self.assertEqual(r["snap"]["text"], "1 حساب · الرصيد غير متاح بعد")
+        self.assertFalse([c for c in calls if c[0] == "tiktok.read_advertiser"])                                                                         # BC: ما نقرأ الحسابات
+        calls.clear(); fin, r = run("|%s" % TT1)                                                                                                         # بلا BC: مجموع الحسابات
+        self.assertEqual(r["tiktok"]["text"], "100 IQD · 2.50 USD"); self.assertEqual(r["tiktok"]["src"], "accounts"); self.assertEqual(sorted(c[1] for c in calls if c[0] == "tiktok.read_advertiser"), [TT1, TT2])
+        calls.clear(); fin, r = run("7001234567|%s" % TT1, fb_fail=True); self.assertEqual(r["meta"]["text"], "غير متاح")                                   # فشل فيسبوك: غير متاح (ما نخمّن)
+        for op, acct in calls: self.assertIn(op, wa.ALLOWED_OPS)
+        busy, sq, _ = self.run_loop(claim, broker=broker(), psql_extra={wa.MENU_ACCTS_SQL: "", wa.BC_SQL: "|"}); r = json.loads([v for q, v in sq if q == wa.READ_FINISH_SQL][0]["res"])
+        self.assertEqual((r["tiktok"]["text"], r["meta"]["text"], r["snap"]["text"]), ("غير مربوط",) * 3)
+
     def test_only_read_ops_for_reads(self):
         self.assertEqual(wa.ALLOWED_OPS["tiktok.read_campaigns"], "tiktok"); self.assertEqual(wa.ALLOWED_OPS["tiktok.read_report"], "tiktok")
         for q in (wa.READ_CLAIM_SQL, wa.READ_FINISH_SQL, wa.READ_SWEEP_SQL): self.assertNotRegex(q, r"(?i)core\.campaigns|api\.|set_campaign_status")

@@ -60,10 +60,10 @@ class FakeStore:
     def read_request(self, uid, kind, key, ttl=120):
         self.read_calls = getattr(self, "read_calls", []) + [(uid, kind, key, ttl)]
         if getattr(self, "read_err", None): raise RuntimeError(self.read_err)
-        return {"read_id": {"campaigns": "11111111-2222-3333-4444-555555555555", "pages": "22222222-2222-3333-4444-555555555555", "interests": "33333333-2222-3333-4444-555555555555", "balance": "44444444-2222-3333-4444-555555555555", "bcbalance": "55555555-2222-3333-4444-555555555555"}[kind], "status": "pending", "reused": False}
+        return {"read_id": {"campaigns": "11111111-2222-3333-4444-555555555555", "pages": "22222222-2222-3333-4444-555555555555", "interests": "33333333-2222-3333-4444-555555555555", "balance": "44444444-2222-3333-4444-555555555555", "bcbalance": "55555555-2222-3333-4444-555555555555", "menubal": "66666666-2222-3333-4444-555555555555"}[kind], "status": "pending", "reused": False}
     def read_get(self, uid, rid):
         if getattr(self, "read_down", False): raise RuntimeError("read down")
-        kind = {"11111111-2222-3333-4444-555555555555": "campaigns", "22222222-2222-3333-4444-555555555555": "pages", "33333333-2222-3333-4444-555555555555": "interests", "44444444-2222-3333-4444-555555555555": "balance", "55555555-2222-3333-4444-555555555555": "bcbalance"}.get(rid)
+        kind = {"11111111-2222-3333-4444-555555555555": "campaigns", "22222222-2222-3333-4444-555555555555": "pages", "33333333-2222-3333-4444-555555555555": "interests", "44444444-2222-3333-4444-555555555555": "balance", "55555555-2222-3333-4444-555555555555": "bcbalance", "66666666-2222-3333-4444-555555555555": "menubal"}.get(rid)
         if not kind: return None
         return {**getattr(self, "reads", {}).get((uid, rid), {"status": "pending", "message": None, "result": None}), "kind": kind}
     def interest_valid(self, uid, ids):
@@ -627,48 +627,26 @@ class T(unittest.TestCase):
         self.st.pages_list = [{"id": "109876543210", "name": "x"}]
 
     def test_11i_site_menu_three_lines_details_balances_about_contact(self):
-        s, b, _ = self.cl.req("GET", "/login"); self.assertNotIn('class="burger"', b); self.assertNotIn("07811317191", b.split("</h1>")[-1].split("support")[-1]) if False else None   # بلا دخول: لا قائمة
-        self.assertNotIn('id="menu"', b)
-        self.st.extra_accts = [self.MACCT, {**self.ACCT, "external_id": "7593807340588999", "name": "حساب <b>تيك</b>", "currency": "IQD"}]; self.login()
-        s, b, _ = self.cl.req("GET", "/")
-        for frag in ('class="burger"', 'href="#menu"', 'id="menu"', "https://wa.me/9647811317191", 'href="tel:07811317191"', "07811317191", "من نحن", "الأرصدة", "حسابي", "client@acme.com", "الخصوصية", 'action="/logout"', '<script src="/static/menu.js" defer>'): self.assertIn(frag, b, frag)
-        self.assertEqual(b.count("<i></i>"), 3)                                                                                               # ثلاث خطوط
-        self.assertIn("حساب &lt;b&gt;تيك&lt;/b&gt;", b); self.assertNotIn("<b>تيك</b>", b); self.assertIn('data-read="44444444-2222-3333-4444-555555555555"', b); self.assertIn("جاري القراءة", b); self.assertIn("سيمو &lt;i&gt;x&lt;/i&gt;", b); self.assertIn("act_1419858500253406", b)
-        kinds = [(c[1], c[2]) for c in self.st.read_calls if c[1] == "balance"]; self.assertTrue(all(k == "balance" for k, _ in kinds)); self.assertIn("7593807340588999", [k for _, k in kinds]); self.assertIn("act_1419858500253406", [k for _, k in kinds])
-        s, b2, _ = self.cl.req("GET", "/link/facebook-share"); self.assertEqual(s, 503)                                                         # غير مفعّل بالإعدادات: الصفحة نفسها ما تغيّرت
-        s, b3, _ = self.cl.req("GET", "/account/tiktok/7593807340588999"); self.assertEqual(s, 200); self.assertIn('class="burger"', b3); self.assertIn("/#menu", b3); self.assertNotIn("menu.js", b3)   # الصفحات الثانية: قائمة بلا أرصدة حية
+        s, b, _ = self.cl.req("GET", "/login"); self.assertNotIn('class="burger"', b); self.assertNotIn('id="menu"', b)                                   # بلا دخول: لا قائمة
+        self.st.extra_accts = [self.MACCT, self.ACCT]; self.login(); s, b, _ = self.cl.req("GET", "/"); rid = "66666666-2222-3333-4444-555555555555"
+        for frag in ('class="burger"', 'href="#menu"', 'id="menu"', "https://wa.me/9647811317191", 'href="tel:07811317191"', "07811317191", "من نحن", "الأرصدة", "حسابي", "client@acme.com", "الخصوصية", 'action="/logout"', '<script src="/static/menu.js" defer>', 'data-read="%s"' % rid, "جاري القراءة"): self.assertIn(frag, b, frag)
+        self.assertEqual(b.count("<i></i>"), 3)                                                                                                       # ثلاث خطوط
+        m = b.split('id="menu"')[1]; self.assertEqual(m.count('class="mrow"'), 3); self.assertLess(m.index("فيسبوك"), m.index("تيك توك")); self.assertLess(m.index("تيك توك"), m.index("سناب شات"))   # ثلاث حقول: فيسبوك، تيك توك، سناب شات
+        self.assertEqual([(c[1], c[2]) for c in self.st.read_calls if c[1] == "menubal"][0], ("menubal", "all"))
+        s, b3, _ = self.cl.req("GET", "/account/tiktok/7593807340588253185"); self.assertEqual(s, 200); self.assertIn('class="burger"', b3); self.assertIn("/#menu", b3); self.assertNotIn("menu.js", b3)
         s, js, h = self.cl.req("GET", "/static/menu.js"); self.assertEqual(s, 200); self.assertIn("textContent", js); self.assertNotIn("innerHTML", js)
         self.assertIn("script-src 'self'", self.cl.req("GET", "/")[2]["content-security-policy"])
 
-    def test_11k_meta_balance_text_status_due_spent(self):
-        self.st.extra_accts = [self.MACCT]; self.login(); rid = "44444444-2222-3333-4444-555555555555"; me = ("u-Client@Acme.com", rid)
-        self.st.reads = {me: {"status": "done", "message": None, "result": {"kind": "meta", "due": 12.5, "spent": 300.0, "currency": "USD", "status": "نشط"}}}
-        t = lambda: json.loads(self.cl.req("GET", "/read/status?id=" + rid)[1])["text"]
-        self.assertEqual(t(), "نشط · مستحق 12.50 USD · صرف كلي 300.00 USD")
-        self.st.reads[me] = {"status": "done", "message": None, "result": {"kind": "meta", "due": None, "spent": None, "currency": "IQD", "status": "غير مسدّد (مشكلة دفع)"}}; self.assertEqual(t(), "غير مسدّد (مشكلة دفع)")     # عملة غير دولار: ما نعرض رقم
-        self.st.reads[me] = {"status": "done", "message": None, "result": {"kind": "meta", "due": None, "spent": None, "currency": "", "status": ""}}; self.assertEqual(t(), "غير متاح")
-
-    def test_11m_business_center_only_row_for_agency_tenants(self):
-        self.st.extra_accts = [self.ACCT, {**self.ACCT, "external_id": "7593807340588999", "name": "حساب عميل"}]; self.login()
-        s, b, _ = self.cl.req("GET", "/"); self.assertIn("حساب عميل", b.split('id="menu"')[1])                                                # بلا BC: حسابات
-        self.st.bc_on = True; self.st.read_calls = []; rid = "55555555-2222-3333-4444-555555555555"
+    def test_11j_menu_balances_three_fields_status_json_and_degrade(self):
+        self.st.extra_accts = [self.ACCT]; self.login(); rid = "66666666-2222-3333-4444-555555555555"; me = ("u-Client@Acme.com", rid)
+        res = {"tiktok": {"n": 3, "text": "IQD 19,469 (رصيد الوكالة)"}, "meta": {"n": 1, "text": "مستحق 12.50 USD"}, "snap": {"n": 0, "text": "غير مربوط <b>"}}
+        self.st.reads = {me: {"status": "done", "message": None, "result": res}}
+        j = json.loads(self.cl.req("GET", "/read/status?id=" + rid)[1]); self.assertEqual((j["status"], j["res"]["tiktok"], j["res"]["meta"]), ("done", "IQD 19,469 (رصيد الوكالة)", "مستحق 12.50 USD"))
         s, b, _ = self.cl.req("GET", "/"); m = b.split('id="menu"')[1]
-        self.assertIn("رصيد الوكالة", m); self.assertIn("Business Center", m); self.assertNotIn("حساب عميل", m); self.assertNotIn("boost&lt;b&gt;pro&lt;/b&gt;13", m); self.assertIn('data-read="%s"' % rid, m)
-        self.assertEqual([(c[1], c[2]) for c in self.st.read_calls], [("bcbalance", "bc")]); self.assertEqual(m.count('class="mrow"'), 1)
-        self.st.reads = {("u-Client@Acme.com", rid): {"status": "done", "message": None, "result": {"kind": "bc", "balance": 4321.5, "frozen": 100.0, "currency": "USD"}}}
-        self.assertEqual(json.loads(self.cl.req("GET", "/read/status?id=" + rid)[1])["text"], "4,321.50 USD · مجمّد 100.00 USD"); s, b, _ = self.cl.req("GET", "/"); self.assertIn("4,321.50 USD", b)
-        self.st.reads[("u-Client@Acme.com", rid)] = {"status": "done", "message": None, "result": {"kind": "bc", "balance": None, "frozen": None, "currency": ""}}; self.assertEqual(json.loads(self.cl.req("GET", "/read/status?id=" + rid)[1])["text"], "غير متاح")
-        self.st.read_err = "boom"; s, b, _ = self.cl.req("GET", "/"); self.assertEqual(s, 200); self.assertIn("غير متاح", b.split('id="menu"')[1]); self.st.read_err = None
-
-    def test_11j_balance_status_json_and_failed_reads_degrade(self):
-        self.st.extra_accts = [self.ACCT]; self.login(); rid = "44444444-2222-3333-4444-555555555555"
-        self.st.reads = {("u-Client@Acme.com", rid): {"status": "done", "message": None, "result": {"balance": 1234567.0, "currency": "IQD"}}}
-        s, b, _ = self.cl.req("GET", "/read/status?id=" + rid + "&b=1"); j = json.loads(b); self.assertEqual((j["status"], j["text"]), ("done", "1,234,567 IQD"))
-        self.st.reads[("u-Client@Acme.com", rid)] = {"status": "done", "message": None, "result": {"balance": None, "currency": "USD"}}; self.assertEqual(json.loads(self.cl.req("GET", "/read/status?id=" + rid)[1])["text"], "غير متاح")
-        self.st.reads[("u-Client@Acme.com", rid)] = {"status": "done", "message": None, "result": {"balance": 12.5, "currency": "USD"}}; self.assertEqual(json.loads(self.cl.req("GET", "/read/status?id=" + rid)[1])["text"], "12.50 USD")
-        s, b, _ = self.cl.req("GET", "/"); self.assertIn("12.50 USD", b); self.assertNotIn("جاري القراءة", b)                                    # القراءة جاهزة: تظهر فوراً بالقائمة
-        self.st.reads[("u-Client@Acme.com", rid)] = {"status": "failed", "message": "x", "result": None}; s, b, _ = self.cl.req("GET", "/"); self.assertIn("غير متاح", b)
-        self.st.read_err = "boom"; s, b, _ = self.cl.req("GET", "/"); self.assertEqual(s, 200); self.assertIn("غير متاح", b); self.st.read_err = None                  # فشل الطابور ما يوقّف الصفحة
+        self.assertIn("IQD 19,469 (رصيد الوكالة)", m); self.assertIn("مستحق 12.50 USD", m); self.assertIn("غير مربوط &lt;b&gt;", m); self.assertNotIn("<b>", m.split("غير مربوط")[1][:20]); self.assertNotIn("جاري القراءة", m); self.assertNotIn("menu.js", b)   # جاهزة: تظهر فوراً بلا JS
+        self.st.reads[me] = {"status": "done", "message": None, "result": {"tiktok": {"text": ""}, "meta": None}}; j = json.loads(self.cl.req("GET", "/read/status?id=" + rid)[1]); self.assertEqual((j["res"]["tiktok"], j["res"]["meta"], j["res"]["snap"]), ("غير متاح",) * 3)
+        self.st.reads[me] = {"status": "failed", "message": "x", "result": None}; s, b, _ = self.cl.req("GET", "/"); self.assertEqual(b.split('id="menu"')[1].count("غير متاح"), 3)
+        self.st.read_err = "boom"; s, b, _ = self.cl.req("GET", "/"); self.assertEqual(s, 200); self.assertEqual(b.split('id="menu"')[1].count("غير متاح"), 3); self.st.read_err = None            # فشل الطابور ما يوقّف الصفحة
 
     def test_11l_dashboard_campaigns_active_inactive_choices_and_links(self):
         self.st.extra_accts = [self.ACCT, self.MACCT]

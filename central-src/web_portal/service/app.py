@@ -244,7 +244,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 else: note = "" if dash else "حسابك غير متاح حالياً."
                 accts, camps, status = (dash.get("accounts") or [], dash.get("campaigns") or [], dash.get("status")) if dash else ([], [], None)
                 who = {**who, "status": status}; pages.CTX.who = who; pages.CTX.csrf = csrf
-                pages.CTX.bal = self.bal_state(who["user_id"], accts)
+                pages.CTX.bal = self.menu_bal(who["user_id"])
                 return self.send(200, pages.dashboard_page(csrf, who, accts, camps, note, self.chat_of(who["user_id"]), self.link_buttons(), self.rev_of(who["user_id"])), cookies=ck)
             return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
 
@@ -290,33 +290,23 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 if a.get("platform") == platform and str(a.get("external_id")) == acct_id and a.get("enabled"): return a
             return None
 
-        def bal_state(self, uid, accts):
-            """أرصدة أول 8 حسابات تيك توك مفعّلة (قراءة حية بالطابور؛ تنعاد 5 دقايق). أي فشل = الحساب يظهر «غير متاح» والموقع يشتغل."""
-            out = []
-            try: bc = store.bc_configured(uid)
-            except Exception as e: log("bc_configured_error %s" % type(e).__name__); bc = False
-            if bc:                                          # عميل عنده Business Center (الوكالة): نعرض رصيده فقط، مو كل الحسابات
-                row = {"id": "Business Center", "name": "رصيد الوكالة", "read_id": "", "text": None, "bc": True}
-                try:
-                    r = store.read_request(uid, "bcbalance", "bc", 300); rid = str((r or {}).get("read_id") or ""); g = store.read_get(uid, rid) if re.fullmatch(r"[0-9a-f-]{36}", rid) else None
-                    if isinstance(g, dict) and g.get("status") == "done": row["text"] = self.bal_text(g.get("result")) or "غير متاح"
-                    elif isinstance(g, dict) and g.get("status") == "failed": row["text"] = "غير متاح"
-                    else: row["read_id"] = rid
-                except Exception as e:
-                    log("bc_bal_error %s" % ("rate" if "rate_limited" in str(e) else type(e).__name__)); row["text"] = "غير متاح"
-                return [row]
-            tt = [x for x in (accts or []) if x.get("platform") == "tiktok" and x.get("enabled") and re.fullmatch(r"[0-9]{5,25}", str(x.get("external_id") or ""))][:8]
-            fb = [x for x in (accts or []) if x.get("platform") == "meta" and x.get("enabled") and re.fullmatch(r"act_[0-9]{5,25}", str(x.get("external_id") or ""))][:8]
-            for a in tt + fb:
-                row = {"id": str(a["external_id"]), "name": a.get("name"), "read_id": "", "text": None, "meta": a in fb}
-                try:
-                    r = store.read_request(uid, "balance", row["id"], 300); rid = str((r or {}).get("read_id") or ""); g = store.read_get(uid, rid) if re.fullmatch(r"[0-9a-f-]{36}", rid) else None
-                    if isinstance(g, dict) and g.get("status") == "done": row["text"] = self.bal_text(g.get("result")) or "غير متاح"
-                    elif isinstance(g, dict) and g.get("status") == "failed": row["text"] = "غير متاح"
-                    else: row["read_id"] = rid
-                except Exception as e:
-                    log("bal_error %s" % ("rate" if "rate_limited" in str(e) else type(e).__name__)); row["text"] = "غير متاح"
-                out.append(row)
+        def menu_bal(self, uid):
+            """أرصدة قائمة الموقع (فيسبوك/تيك توك/سناب شات) بقراءة وحدة بالطابور (تنعاد 5 دقايق). أي فشل = «غير متاح» والموقع يشتغل."""
+            try:
+                r = store.read_request(uid, "menubal", "all", 300); rid = str((r or {}).get("read_id") or ""); g = store.read_get(uid, rid) if re.fullmatch(r"[0-9a-f-]{36}", rid) else None
+                if isinstance(g, dict) and g.get("status") == "done": return {"read_id": "", "res": self.menu_res(g.get("result"))}
+                if isinstance(g, dict) and g.get("status") == "failed": return {"read_id": "", "res": {}}
+                return {"read_id": rid, "res": None}
+            except Exception as e:
+                log("menu_bal_error %s" % ("rate" if "rate_limited" in str(e) else type(e).__name__)); return {"read_id": "", "res": {}}
+
+        @staticmethod
+        def menu_res(res):
+            out = {}
+            for k in ("tiktok", "meta", "snap"):
+                v = (res or {}).get(k) if isinstance(res, dict) else None
+                t = str(v.get("text") or "") if isinstance(v, dict) else ""
+                out[k] = t[:120] or "غير متاح"
             return out
 
         @staticmethod
@@ -451,6 +441,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if not isinstance(g, dict): return self.send(404, "{}", "application/json; charset=utf-8")
             res = g.get("result"); cur = str(res.get("currency") or "") if isinstance(res, dict) else ""
             a = (q.get("a") or [""])[0]; a = a if re.fullmatch(r"[0-9]{5,25}", a) else ""
+            if g.get("kind") == "menubal":
+                return self.send(200, json.dumps({"status": g.get("status"), "res": self.menu_res(res), "message": str(g.get("message") or "")[:200]}, ensure_ascii=False), "application/json; charset=utf-8")
             if g.get("kind") in ("balance", "bcbalance"):
                 return self.send(200, json.dumps({"status": g.get("status"), "text": self.bal_text(res) or "غير متاح", "message": str(g.get("message") or "")[:200]}, ensure_ascii=False), "application/json; charset=utf-8")
             if g.get("kind") == "interests":        # JSON بلا HTML: JS يرسمها بـtextContent

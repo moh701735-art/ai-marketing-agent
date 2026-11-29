@@ -118,7 +118,7 @@ select option{color:#111}textarea:focus,select:focus{border-color:var(--pink);bo
 .menu .sheet{position:absolute;top:0;right:0;bottom:0;width:min(400px,100vw);overflow:auto;padding:16px 16px 40px;background:linear-gradient(160deg,#0b1f6bf2,#241a6bf5);border-left:1px solid rgba(255,255,255,.2);animation:swap .5s cubic-bezier(.2,.7,.2,1) both}
 .menu .hd{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}.menu .hd a{color:#fff;font-size:1.6rem;text-decoration:none;line-height:1}
 .menu h3{margin:18px 0 8px;font-size:1rem;color:var(--pink2)}.menu .kv{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:.92rem}.menu .kv dt{color:var(--mut)}.menu .kv dd{margin:0;overflow-wrap:anywhere}
-.menu .mrow{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:9px 11px;margin:6px 0;border-radius:12px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12)}.menu .mrow small{display:block;color:var(--mut);direction:ltr;text-align:right}.menu .bv{font-weight:700;white-space:normal;max-width:62%;text-align:left;font-size:.9rem}
+.menu .mrow{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:9px 11px;margin:6px 0;border-radius:12px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12)}.menu .pl{display:flex;align-items:center;gap:10px}.menu .pl svg{width:26px;height:26px;flex:none}.menu .mrow small{display:block;color:var(--mut);direction:ltr;text-align:right}.menu .bv{font-weight:700;white-space:normal;max-width:62%;text-align:left;font-size:.9rem}
 .menu a.wa{display:flex;align-items:center;justify-content:center;gap:10px;margin:8px 0;padding:13px;border-radius:14px;background:#25D366;color:#042;font-weight:700;text-decoration:none}.menu a.wa svg{width:26px;height:26px}.menu a.tel{display:block;text-align:center;margin:4px 0;font-weight:700;direction:ltr}
 .b.fb{background:linear-gradient(90deg,#1877F2,#0b5bd3);color:#fff}.b.snap{background:#FFFC00;color:#111;box-shadow:0 10px 26px -10px #FFFC00aa}
 .hp{position:absolute;opacity:0;pointer-events:none;width:1px;height:1px;overflow:hidden}
@@ -160,19 +160,15 @@ def menu_html():
     if bal is None:
         balh = "<h3>الأرصدة</h3><p class=\"m\">الأرصدة تظهر باللوحة الرئيسية. <a href=\"/#menu\">افتحها</a></p>"
     else:
-        rows = ""
-        for b in bal:
-            done = b.get("text") is not None
-            rows += ("<div class=\"mrow\"%s><div><b>%s</b><small>%s</small></div><span class=\"bv\"%s>%s</span></div>" % (
-                (" data-read=\"%s\"" % esc(b["read_id"])) if b.get("read_id") else "", esc(b.get("name") or b.get("id")), esc(b.get("id")), " data-done=\"1\"" if done else "", esc(b.get("text") if done else "جاري القراءة…")))
-        isbc = any(b.get("bc") for b in bal)
-        balh = "<h3>الأرصدة</h3>%s<p class=\"m\">%s</p>" % (rows or "<p class=\"m\">ما عندك حسابات مربوطة بعد.</p>",
-               "رصيد الـBusiness Center (الوكالة) يُقرأ حياً من تيك توك." if isbc else "تُقرأ حياً من الحسابات (أول 8 لكل منصة). تيك توك: الرصيد. فيسبوك: «المستحق» = مبلغ الصرف اللي ينتظر الدفع (مو رصيد مسبق)، ويظهر بالدولار فقط.")
+        res = bal.get("res"); rid = bal.get("read_id") or ""
+        rows = "".join("<div class=\"mrow\"><div class=\"pl\">%s<b>%s</b></div><span class=\"bv\" data-p=\"%s\">%s</span></div>" % (LOGO[lg], esc(nm), k, esc((res or {}).get(k) or "غير متاح") if res is not None else "جاري القراءة…")
+                       for k, nm, lg in (("meta", "فيسبوك", "meta"), ("tiktok", "تيك توك", "tiktok"), ("snap", "سناب شات", "snapchat")))
+        balh = "<h3>الأرصدة</h3><div class=\"mrows\"%s>%s</div><p class=\"m\">تُقرأ حياً. تيك توك: رصيد الوكالة (Business Center) أو مجموع الحسابات. فيسبوك: «المستحق» = الصرف اللي ينتظر الدفع (مو رصيد مسبق). سناب: الرصيد غير مقروء بعد.</p>" % ((" data-read=\"%s\"" % esc(rid)) if rid else "", rows)
     about = ("<h3>من نحن</h3><p class=\"m\">منصة تساعد أصحاب الأعمال يربطون حساباتهم الإعلانية (تيك توك، فيسبوك/إنستغرام، سناب شات) ويرفعون ويتابعون حملاتهم من مكان واحد بمساعدة موظف ذكي، بخطوات واضحة وحدود أمان للصرف. "
              "<a href=\"/privacy\">الخصوصية</a> · <a href=\"/terms\">الشروط</a></p>")
     contact = ("<h3>تواصل معنا مباشرة</h3><a class=\"wa\" href=\"https://wa.me/%s\" target=\"_blank\" rel=\"noopener noreferrer\">%s<span>واتساب: %s</span></a><a class=\"tel\" href=\"tel:%s\">%s</a>" % (SUPPORT_WA, SUPPORT_ICON, CONTACT_PHONE, CONTACT_PHONE, CONTACT_PHONE))
     out = ("<form method=\"post\" action=\"/logout\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><button class=\"g\">تسجيل الخروج</button></form>" % esc(csrf)) if csrf else ""
-    js = "<script src=\"/static/menu.js\" defer></script>" if bal else ""
+    js = "<script src=\"/static/menu.js\" defer></script>" if (bal and bal.get("read_id")) else ""
     return ("<a class=\"burger\" href=\"#menu\" aria-label=\"القائمة\"><i></i><i></i><i></i></a><div class=\"menu\" id=\"menu\"><a class=\"back\" href=\"#\" aria-label=\"إغلاق\"></a><div class=\"sheet\"><div class=\"hd\"><b>القائمة</b><a href=\"#\" aria-label=\"إغلاق\">×</a></div>%s%s%s%s%s</div></div>%s" % (acct, balh, about, contact, out, js))
 
 

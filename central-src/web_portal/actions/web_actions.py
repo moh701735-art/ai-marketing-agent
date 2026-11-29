@@ -470,6 +470,47 @@ def read_bc_balance(deps, ctx, tid):
     return {"kind": "bc", "balance": pick("valid_account_balance", "account_balance", "cash_balance", "balance"), "frozen": pick("frozen_balance"), "currency": scrub(info.get("currency") or "", 5)[:3].upper(), "keys": sorted(str(k)[:30] for k in list(info)[:20])}
 
 
+MENU_ACCTS_SQL = ("SELECT a.platform::text || '|' || a.external_id || '|' || coalesce(a.currency, '') FROM core.ad_accounts a WHERE a.tenant_id = :'tid'::uuid AND a.enabled AND a.unlinked_at IS NULL ORDER BY a.platform::text, a.external_id;")
+
+
+def _fmt_money(v, cur):
+    return ("{:,.0f} {}" if cur == "IQD" else "{:,.2f} {}").format(v, cur).strip()
+
+
+def read_menu_balances(deps, ctx, tid):
+    """أرصدة قائمة الموقع بثلاث حقول (فيسبوك/تيك توك/سناب شات). تيك توك: رصيد الـBusiness Center إذا مضبوط وإلا مجموع أرصدة الحسابات (أول 6)؛ فيسبوك: «المستحق» بالدولار (أول 6)؛ سناب: عدد الحسابات فقط (رصيده غير مقروء بعد). كل شي نصوص جاهزة، والمفقود «غير متاح» (ما نخمّن)."""
+    from concurrent.futures import ThreadPoolExecutor
+    rows = [l.split("|") for l in (deps.psql(MENU_ACCTS_SQL, {"tid": tid}) or "").splitlines() if l.count("|") == 2]
+    tt = [r[1] for r in rows if r[0] == "tiktok" and re.fullmatch(r"[0-9]{5,25}", r[1])]; fb = [r[1] for r in rows if r[0] == "meta" and re.fullmatch(r"act_[0-9]{5,25}", r[1])]; sn = [r for r in rows if r[0] == "snapchat"]
+    def safe(f, *a):
+        try: return f(*a)
+        except Exception as e: return e
+    out = {}
+    # تيك توك
+    if not tt: out["tiktok"] = {"n": 0, "text": "غير مربوط"}
+    else:
+        bc = safe(read_bc_balance, deps, ctx, tid)
+        if isinstance(bc, dict):
+            out["tiktok"] = {"n": len(tt), "text": (_fmt_money(bc["balance"], bc["currency"]) + " (رصيد الوكالة)") if bc.get("balance") is not None else "غير متاح", "src": "bc"}
+        elif isinstance(bc, RuntimeError) and "مو مضبوط" in str(bc):
+            with ThreadPoolExecutor(max_workers=4) as ex: res = list(ex.map(lambda a: safe(read_balance, deps, ctx, a), tt[:6]))
+            sums = {}
+            for r in res:
+                if isinstance(r, dict) and r.get("balance") is not None and r.get("currency"): sums[r["currency"]] = sums.get(r["currency"], 0) + r["balance"]
+            t = " · ".join(_fmt_money(v, c) for c, v in sorted(sums.items()))
+            out["tiktok"] = {"n": len(tt), "text": (t + (" (من أول 6 حسابات)" if len(tt) > 6 else "")) if t else "غير متاح", "src": "accounts"}
+        else: out["tiktok"] = {"n": len(tt), "text": "غير متاح", "src": "bc"}
+    # فيسبوك
+    if not fb: out["meta"] = {"n": 0, "text": "غير مربوط"}
+    else:
+        with ThreadPoolExecutor(max_workers=4) as ex: res = list(ex.map(lambda a: safe(read_balance_meta, deps, ctx, a), fb[:6]))
+        ok = [r for r in res if isinstance(r, dict)]; due = [r["due"] for r in ok if r.get("due") is not None]; bad = len([r for r in ok if str(r.get("status") or "").startswith("غير مسدّد")])
+        parts = (["مستحق " + _fmt_money(sum(due), "USD")] if due else []) + (["%d غير مسدّد" % bad] if bad else [])
+        out["meta"] = {"n": len(fb), "text": (" · ".join(parts) if parts else ("الرصيد من Ads Manager" if ok else "غير متاح")) + (" (من أول 6)" if len(fb) > 6 else ""), "src": "accounts"}
+    out["snap"] = {"n": len(sn), "text": ("%d حساب · الرصيد غير متاح بعد" % len(sn)) if sn else "غير مربوط"}
+    return out
+
+
 META_ACCT_STATUS = {1: "نشط", 2: "معطّل", 3: "غير مسدّد (مشكلة دفع)", 7: "قيد المراجعة", 9: "فترة سماح", 100: "إغلاق مؤقت", 101: "مغلق"}
 
 
@@ -582,6 +623,8 @@ def process_reads(deps, out=print):
             res = read_campaigns(deps, ctx, key, j.get("currency")); fin("done", "", res); out("read campaigns %s n=%d" % (rid[:8], res["total"]))
         elif kind == "interests" and re.fullmatch(r"[0-9]{5,25}", str(j.get("acct") or "")) and 2 <= len(key) <= 40:
             res = read_interests(deps, ctx, str(j["acct"]), key); fin("done", "", res); out("read interests %s n=%d" % (rid[:8], res["total"]))
+        elif kind == "menubal" and key == "all":
+            res = read_menu_balances(deps, ctx, tid); fin("done", "", res); out("read menubal %s tt=%s fb=%s" % (rid[:8], res["tiktok"]["text"][:20], res["meta"]["text"][:20]))
         elif kind == "bcbalance" and key == "bc":
             res = read_bc_balance(deps, ctx, tid); fin("done", "", res); out("read bc balance %s ok=%s keys=%s" % (rid[:8], res["balance"] is not None, ",".join(res["keys"])[:100]))
         elif kind == "balance" and re.fullmatch(r"act_[0-9]{5,25}", key):

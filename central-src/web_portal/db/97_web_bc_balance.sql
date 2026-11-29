@@ -3,7 +3,7 @@
 \set ON_ERROR_STOP on
 SET ROLE app_owner;
 ALTER TABLE web.reads DROP CONSTRAINT IF EXISTS reads_kind_check;
-ALTER TABLE web.reads ADD CONSTRAINT reads_kind_check CHECK (kind IN ('campaigns','interests','pages','balance','bcbalance'));
+ALTER TABLE web.reads ADD CONSTRAINT reads_kind_check CHECK (kind IN ('campaigns','interests','pages','balance','bcbalance','menubal'));
 
 CREATE OR REPLACE FUNCTION web.read_request(p_user uuid, p_kind text, p_key text, p_ttl int) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, web AS $$
@@ -11,7 +11,7 @@ DECLARE v_tid uuid; v_key text := btrim(coalesce(p_key, '')); v_id uuid; v_st te
 BEGIN
   SELECT u.tenant_id INTO v_tid FROM web.users u WHERE u.user_id = p_user AND u.status = 'active';
   IF v_tid IS NULL THEN RAISE EXCEPTION 'user_inactive' USING ERRCODE = '28000'; END IF;
-  IF p_kind NOT IN ('campaigns','interests','pages','balance','bcbalance') THEN RAISE EXCEPTION 'bad_read' USING ERRCODE = '22023'; END IF;
+  IF p_kind NOT IN ('campaigns','interests','pages','balance','bcbalance','menubal') THEN RAISE EXCEPTION 'bad_read' USING ERRCODE = '22023'; END IF;
   IF p_kind = 'bcbalance' THEN v_key := 'bc'; ELSIF v_key = 'bc' THEN RAISE EXCEPTION 'bad_read' USING ERRCODE = '22023'; END IF;
   IF p_kind = 'bcbalance' THEN NULL;
   ELSIF p_kind IN ('campaigns','pages','balance') THEN
