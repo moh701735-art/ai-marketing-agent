@@ -56,12 +56,30 @@ class T84(B.WebDB):
         self.sql("UPDATE core.tenants SET features = '{}'::jsonb"); self.assertEqual((lv(), ce()), ("t", "t"))
         self.sql("UPDATE core.tenants SET features = '{\"tiktok\": true}'::jsonb"); self.assertEqual(lv(), "t")
         self.enable(on=False); self.assertEqual((lv(), ce()), ("f", "f")); self.enable(on=True); self.assertEqual(lv(), "t")
-        self.sql("UPDATE core.tenants SET features = '{\"trial\": true}'::jsonb"); self.assertEqual(lv(), "f")                  # حساب تجربة ما يرفع أبداً حتى لو READY
+        self.sql("UPDATE core.tenants SET features = '{\"trial\": true}'::jsonb"); self.assertEqual(lv(), "t")                  # v38: حساب التجربة يرفع (بسقوف أقل) إذا READY
+        ls = lambda: self.sql("SELECT web.launch_state('%s'::uuid)" % self.ua, "web_rt"); self.assertEqual(ls(), "ok")
+        self.sql("UPDATE core.tenants SET features = '{}'::jsonb, status = 'TESTING' WHERE slug = 'acme'")
+        try: self.assertEqual(ls(), "preparing"); self.assertEqual(lv(), "f")                                                              # يتجهّز تلقائياً (مو «مطفّى»)
+        finally: self.sql("UPDATE core.tenants SET status = 'READY' WHERE slug = 'acme'")
+        self.enable(on=False); self.assertEqual(ls(), "off"); self.enable(on=True)
         self.sql("UPDATE core.tenants SET features = '{}'::jsonb, status = 'NEEDS_REVIEW' WHERE slug = 'acme'")
         try: self.assertEqual(lv(), "f")                                                                  # مو READY = لا (حتى بدون العلم)
         finally: self.sql("UPDATE core.tenants SET status = 'READY' WHERE slug = 'acme'")
         self.sql("UPDATE core.tenants SET features = '{}'::jsonb"); self.assertTrue(self.create())          # يقدر يسوي مسودة
         self.assertEqual(self.sql("SELECT web.launch_enabled('%s'::uuid)" % self.ub, "web_rt"), "t")         # عميل ثاني بدون علم = مفعّل أيضاً (لكن حساباته منفصلة)
+
+    def test_10c_trial_caps_50_per_launch_and_100_per_day(self):
+        h = lambda x: __import__("hashlib").sha256(x.encode()).hexdigest(); n[0] += 1; base = 0xcc000 + n[0] * 10
+        mk = lambda usd, i, user=None: self.sql("SELECT web.action_create('%s'::uuid,'1111111','tiktok_launch','{}'::jsonb,'[]'::jsonb,%s,'IQD','wa-%030x','%s')" % (user or self.ua, usd, base + i, h("t")), "web_rt")
+        self.sql("UPDATE core.tenants SET features = '{\"trial\": true}'::jsonb WHERE slug = 'acme'")
+        self.assertEqual(self.sql("SELECT web.is_trial('%s'::uuid)" % self.ua), "t"); self.raises("SELECT web.is_trial('%s'::uuid)" % self.ua, "permission denied"); self.assertEqual(json.loads(self.sql("SELECT web.targeting_options('%s'::uuid)" % self.ua, "web_rt"))["trial"], True)
+        a1 = json.loads(mk(50, 1))["action_id"]; self.raises("SELECT web.action_create('%s'::uuid,'1111111','tiktok_launch','{}'::jsonb,'[]'::jsonb,50.01,'IQD','wa-%030x','%s')" % (self.ua, base + 2, h("t")), "trial_cap")
+        self.assertEqual(json.loads(self.confirm(a1, "t"))["status"], "confirmed"); self.sql("UPDATE web.actions SET status = 'done'")
+        a2 = json.loads(mk(40, 3))["action_id"]; self.assertEqual(json.loads(self.confirm(a2, "t"))["status"], "confirmed"); self.sql("UPDATE web.actions SET status = 'done'")      # 90 من 100
+        a3 = json.loads(mk(20, 4))["action_id"]; self.raises("SELECT web.action_confirm('%s'::uuid,'%s'::uuid,'%s')" % (self.ua, a3, h("x")), "action_invalid"); self.assertEqual(self.st(a3), "draft")
+        r = self.psql("SELECT web.action_confirm('%s'::uuid,'%s'::uuid,'%s')" % (self.ua, a3, h("t")), "web_rt"); self.assertNotEqual(r.returncode, 0); self.assertIn("daily_cap", r.stderr)            # 110 > 100
+        self.sql("UPDATE core.tenants SET features = '{}'::jsonb WHERE slug = 'acme'"); self.assertEqual(self.sql("SELECT web.is_trial('%s'::uuid)" % self.ua), "f")
+        a4 = json.loads(mk(200, 5))["action_id"]; self.assertTrue(a4)                                                                          # المشترك: حتى 300 للرفعة
 
     def test_11_not_ready_tenant_cannot_launch(self):
         self.enable(); self.sql("UPDATE core.tenants SET status = 'NEEDS_REVIEW' WHERE slug = 'acme'")
@@ -125,7 +143,7 @@ class T84(B.WebDB):
         self.assertEqual(json.loads(self.sql("SELECT web.actions_recent('%s'::uuid,'9999999',10)" % self.ua, "web_rt")), [])
 
     def test_21b_targeting_options_fallback_and_real_functions(self):
-        self.assertEqual(json.loads(self.sql("SELECT web.targeting_options('%s'::uuid)" % self.ua, "web_rt")), {"countries": ["IQ"], "audiences": []})        # الدوال الحية غير موجودة: الافتراضي
+        self.assertEqual(json.loads(self.sql("SELECT web.targeting_options('%s'::uuid)" % self.ua, "web_rt")), {"countries": ["IQ"], "audiences": [], "trial": False})        # الدوال الحية غير موجودة: الافتراضي
         self.sql("CREATE SCHEMA IF NOT EXISTS smart_audience; CREATE OR REPLACE FUNCTION smart_audience.saved_list(p_ctx text) RETURNS TABLE (id bigint, name text, interests jsonb) LANGUAGE sql AS $f$ SELECT 7::bigint, 'جمهور 1'::text, '[[111,\"a\"]]'::jsonb $f$;"
                  "CREATE OR REPLACE FUNCTION api.tenant_countries(p_ctx text) RETURNS text[] LANGUAGE sql AS $f$ SELECT ARRAY['IQ','SA','bad','KW'] $f$;"
                  "ALTER FUNCTION smart_audience.saved_list(text) OWNER TO app_owner; GRANT USAGE ON SCHEMA smart_audience TO app_owner; ALTER FUNCTION api.tenant_countries(text) OWNER TO app_owner;")      # مثل الحي: دوال app_owner
@@ -275,7 +293,7 @@ class T84(B.WebDB):
         self.assertEqual(self.sql("SELECT status FROM web.users WHERE user_id = '%s'" % uid), "active"); self.assertTrue(self.sql("SELECT trial_ends_at > now() + interval '71 hours' FROM web.users WHERE user_id = '%s'" % uid) == "t")
         # التجربة: المحادثة مفعّلة بلا رفع؛ الرفع مطفّى؛ session_get يرجع حالة التجربة؛ بعد الانتهاء كل شي يقفل
         self.sql("UPDATE core.tenants SET status = 'READY' WHERE slug = '%s'" % slug)
-        self.assertEqual(self.sql("SELECT web.chat_enabled('%s')" % uid), "t"); self.assertEqual(self.sql("SELECT web.launch_enabled('%s')" % uid), "f")
+        self.assertEqual(self.sql("SELECT web.chat_enabled('%s')" % uid), "t"); self.assertEqual(self.sql("SELECT web.launch_enabled('%s')" % uid), "t")      # v38: التجربة ترفع (بسقوف أقل)
         self.sql("SELECT web.chat_send('%s'::uuid, 'سؤال')" % uid, "web_rt")
         sh = "9" * 64; self.sql("SELECT web.session_create('%s'::uuid, '%s', 24)" % (uid, sh), "web_rt"); s = json.loads(self.sql("SELECT web.session_get('%s')" % sh, "web_rt")); self.assertIs(s["trial_expired"], False); self.assertTrue(s["trial_ends_at"])
         self.sql("UPDATE web.users SET trial_ends_at = now() - interval '1 minute' WHERE user_id = '%s'" % uid)
@@ -484,7 +502,7 @@ class T84(B.WebDB):
         self.raises("SELECT * FROM web.fb_shares", "permission denied")                                                                                         # web_rt ما يقرأ الجدول مباشرة
         # SQL العامل الحقيقي
         sid = sb(self.ua, "1234567890123", ["109876543210"])["share_id"]; self.run_sql(wl.SHARE_SWEEP_SQL)
-        row = json.loads(self.run_sql(wl.SHARE_CLAIM_CHECK_SQL)); self.assertEqual((row["share_id"], row["slug"], row["account_id"], row["page_ids"], row["auto"]), (sid, "acme", "act_1234567890123", ["109876543210"], False)); self.assertEqual(self.run_sql(wl.SHARE_CLAIM_CHECK_SQL), "")
+        row = json.loads(self.run_sql(wl.SHARE_CLAIM_CHECK_SQL)); self.assertEqual((row["share_id"], row["slug"], row["account_id"], row["page_ids"], row["auto"]), (sid, "acme", "act_1234567890123", ["109876543210"], True)); self.assertEqual(self.run_sql(wl.SHARE_CLAIM_CHECK_SQL), "")
         self.assertEqual(self.sql("SELECT status FROM web.fb_shares WHERE share_id = '%s'" % sid), "checking")
         self.run_sql(wl.SHARE_FINISH_SQL, {"st": "awaiting", "msg": "ينتظر", "sid": sid, "res": json.dumps({"account": {"id": "act_1", "name": "A", "cur": "IQD"}, "pages": []})})
         st = json.loads(self.sql("SELECT web.share_status('%s'::uuid)" % self.ua, "web_rt")); self.assertEqual((st["status"], st["message"], st["result"]["account"]["cur"]), ("awaiting", "ينتظر", "IQD"))
@@ -596,6 +614,17 @@ class T84(B.WebDB):
             self.assertEqual(self.sql("SELECT pg_get_constraintdef(oid) LIKE '%snap_launch%' FROM pg_constraint WHERE conname = 'actions_kind_check'"), "t")
         finally:
             self.sql("DELETE FROM web.actions; DELETE FROM web.reads; DELETE FROM core.ad_accounts WHERE platform = 'snapchat'")
+
+    def test_44_backfill_sql_picks_only_missing_name_or_currency_and_fills_empty_only(self):
+        A = "7700356402708611092"; B2 = "7700356402708611093"
+        self.sql("INSERT INTO core.ad_accounts VALUES ('%s','tiktok','%s','%s','','ENABLE',true,NULL), ('%s','tiktok','%s','اسم موجود','IQD','ENABLE',true,NULL)" % (B.TA, A, A, B.TA, B2))
+        try:
+            rows = [json.loads(x) for x in self.run_sql(wa.BACKFILL_SQL).splitlines() if x.strip()]; self.assertEqual([(r["tenant_id"], r["acct"]) for r in rows], [(B.TA, A)])               # الكامل ما ينسحب
+            self.run_sql(wa.BACKFILL_UPD_SQL, {"n": "متجر زيد", "c": "USD", "t": B.TA, "a": A}); self.assertEqual(self.sql("SELECT name || '|' || currency FROM core.ad_accounts WHERE external_id = '%s'" % A), "متجر زيد|USD")
+            self.run_sql(wa.BACKFILL_UPD_SQL, {"n": "غيره", "c": "IQD", "t": B.TA, "a": B2}); self.assertEqual(self.sql("SELECT name || '|' || currency FROM core.ad_accounts WHERE external_id = '%s'" % B2), "اسم موجود|IQD")     # ما يغيّر الموجود
+            self.run_sql(wa.BACKFILL_UPD_SQL, {"n": "", "c": "EUR", "t": B.TA, "a": A}); self.assertEqual(self.sql("SELECT name || '|' || currency FROM core.ad_accounts WHERE external_id = '%s'" % A), "متجر زيد|USD")
+            self.assertEqual(self.run_sql(wa.BACKFILL_SQL), "")
+        finally: self.sql("DELETE FROM core.ad_accounts WHERE external_id IN ('%s','%s')" % (A, B2))
 
     def test_22_idempotent_apply_changes_nothing_outside_web_and_down_cleans(self):
         self.assertEqual(self.sql(B.SNAP), self.base2); self.file("84_web_actions.sql"); self.assertEqual(self.sql(B.SNAP), self.base2)

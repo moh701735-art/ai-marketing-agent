@@ -1,4 +1,4 @@
-import hashlib, importlib.util, json, os, re, subprocess, sys, unittest
+import time, hashlib, importlib.util, json, os, re, subprocess, sys, unittest
 H = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.join(H, "..")
 os.environ["WEB_ACTIONS_ROOT"] = ROOT; sys.path.insert(0, ROOT)
 spec = importlib.util.spec_from_file_location("wa", os.path.join(ROOT, "actions", "web_actions.py")); wa = importlib.util.module_from_spec(spec); spec.loader.exec_module(wa)
@@ -362,10 +362,10 @@ class TA(unittest.TestCase):
 
 
 
-    def test_11_trial_account_chats_but_cannot_launch_or_pause(self):
+    def test_11_account_not_ready_chats_but_cannot_launch_or_pause_yet(self):
         for text in ("ارفع حملة على حساب boostpro13 محادثات واتساب 07701234567 ميزانية 25000 دينار يوم واحد AbCdEf123456", "طفّي حملة زوز"):
             d, q = self.go(text, launch=False); self.finish(q); self.assertEqual((d.created, d.jobs), ([], []), text); (r,) = d.replies
-            self.assertEqual((r["body"], r["st"]), (wa.TRIAL_NO_LAUNCH, "done")); self.assertIn("واتساب", r["body"])
+            self.assertEqual((r["body"], r["st"]), (wa.TRIAL_NO_LAUNCH, "done")); self.assertIn("تلقائياً", r["body"])
 
     def test_12_trial_ai_uses_service_tenant_ctx_only_for_llm_assist(self):
         d, q = self.go("شنو الفرق بين CPM وCPC؟", launch=False); self.finish(q); (job,) = d.jobs
@@ -803,6 +803,52 @@ class TSR(unittest.TestCase):
         (job,) = jobs; self.assertEqual((job["platform"], job["op"], job["acct"], job["params"]), ("snapchat", "snapchat.media_list", "", {"oid": SNA, "limit": 100}))
         fin, _ = self.run_loop("snapmedia", SNA, lambda j: {"ok": True, "data": {"media": []}}); self.assertEqual((fin["st"], json.loads(fin["res"])["items"]), ("done", []))
         fin, _ = self.run_loop("snapmedia", SNA, lambda j: {"ok": False, "error": {"message": "(E1001) not authorized"}}); self.assertEqual(fin["st"], "failed"); self.assertIn("E1001", fin["msg"])
+
+
+class TBF(unittest.TestCase):
+    """v38: تعبئة اسم/عملة حسابات تيك توك الناقصة (قراءة فقط ثم تحديث الفاضي فقط)."""
+    T1 = "c0000000-0000-0000-0000-000000000001"; ACCT = "7700356402708611092"
+
+    def run_bf(self, body, rows=None, err=None, ctx="ctx-1|", now=None):
+        wa._BACKFILL_TRIED.clear(); sqls = []; jobs = []
+        class D:
+            def psql(s, sql, v=None):
+                sqls.append((sql, v or {}))
+                if sql == wa.BACKFILL_SQL: return "\n".join(rows if rows is not None else [json.dumps({"tenant_id": TBF.T1, "acct": TBF.ACCT})])
+                if sql.startswith("SELECT (SELECT ctx"): return ctx
+                return ""
+            def broker(s, job):
+                jobs.append(job)
+                if err: raise err
+                return body
+        out = []; busy = wa.process_backfill(D(), out.append, now=now or time.time); return busy, sqls, jobs, out
+
+    def test_fills_name_and_currency_read_only(self):
+        busy, sq, jobs, out = self.run_bf({"ok": True, "data": {"data": {"list": [{"advertiser_id": self.ACCT, "name": "متجر <b>س</b>", "currency": "usd", "status": "STATUS_ENABLE"}]}}})
+        self.assertTrue(busy); (job,) = jobs; self.assertEqual((job["platform"], job["op"], job["acct"], job["params"]), ("tiktok", "tiktok.read_advertiser", self.ACCT, {}))
+        (upd,) = [v for q, v in sq if q == wa.BACKFILL_UPD_SQL]; self.assertEqual((upd["c"], upd["t"], upd["a"]), ("USD", self.T1, self.ACCT)); self.assertIn("متجر", upd["n"])
+        self.assertIn("coalesce(currency, '') = ''", wa.BACKFILL_UPD_SQL); self.assertIn("IN ('', external_id)", wa.BACKFILL_UPD_SQL)          # يعبّي الفاضي فقط، ما يغيّر قيمة موجودة
+        self.assertIn("a.external_id ~ '^[0-9]{5,25}$'", wa.BACKFILL_SQL); self.assertNotIn("DELETE", wa.BACKFILL_UPD_SQL.upper())
+
+    def test_unreadable_unknown_currency_and_errors_change_nothing(self):
+        for body in ({"ok": True, "data": {"data": {"list": [{"advertiser_id": self.ACCT, "currency": "EUR"}]}}}, {"ok": True, "data": {"data": {"list": []}}}):
+            busy, sq, jobs, out = self.run_bf(body); self.assertTrue(busy); self.assertFalse([1 for q, v in sq if q == wa.BACKFILL_UPD_SQL], body)
+        busy, sq, jobs, out = self.run_bf({"ok": False, "error": {"message": "no permission"}}); self.assertTrue(busy); self.assertFalse([1 for q, v in sq if q == wa.BACKFILL_UPD_SQL]); self.assertTrue([o for o in out if "failed" in o])
+        busy, sq, jobs, out = self.run_bf({"ok": True}, ctx=""); self.assertTrue(busy); self.assertEqual(jobs, [])                                  # مو جاهز: ما ننده Broker
+        busy, sq, jobs, out = self.run_bf({}, rows=[]); self.assertFalse(busy)
+        busy, sq, jobs, out = self.run_bf({}, rows=["garbage", json.dumps({"tenant_id": "bad", "acct": "12"})]); self.assertFalse(busy); self.assertEqual(jobs, [])
+
+    def test_retry_cooldown_per_account(self):
+        wa._BACKFILL_TRIED.clear(); calls = []
+        class D:
+            def psql(s, sql, v=None):
+                if sql == wa.BACKFILL_SQL: return json.dumps({"tenant_id": TBF.T1, "acct": TBF.ACCT})
+                if sql.startswith("SELECT (SELECT ctx"): return "ctx-1|"
+                return ""
+            def broker(s, job): calls.append(1); return {"ok": True, "data": {"data": {"list": [{"advertiser_id": TBF.ACCT, "currency": "IQD"}]}}}
+        t = [1000.0]; now = lambda: t[0]
+        self.assertTrue(wa.process_backfill(D(), lambda m: None, now=now)); self.assertFalse(wa.process_backfill(D(), lambda m: None, now=now)); self.assertEqual(len(calls), 1)
+        t[0] += 601; self.assertTrue(wa.process_backfill(D(), lambda m: None, now=now)); self.assertEqual(len(calls), 2)
 
 
 if __name__ == "__main__": unittest.main()

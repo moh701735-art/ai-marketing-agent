@@ -50,7 +50,28 @@ DECLARE v_ctx text; v_facts jsonb;
 BEGIN
   v_ctx := web.user_ctx(p_user); IF v_ctx IS NULL THEN RETURN false; END IF;
   v_facts := api.readiness_facts(v_ctx);
-  RETURN coalesce(v_facts->>'status', '') = 'READY' AND coalesce(v_facts->'features'->>'web_launch', '') <> 'false' AND coalesce(v_facts->'features'->>'trial', '') <> 'true';   -- حسابات التجربة ما ترفع أبداً
+  RETURN coalesce(v_facts->>'status', '') = 'READY' AND coalesce(v_facts->'features'->>'web_launch', '') <> 'false';      -- v38: حتى التجربة ترفع (بسقوف أقل: web.is_trial)
+END $$;
+
+-- حساب تجربة مجانية؟ (features.trial=true) ← سقوف الرفع أقل (50$ للرفعة، 100$ باليوم)
+CREATE OR REPLACE FUNCTION web.is_trial(p_user uuid) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, private, web AS $$
+DECLARE v_ctx text;
+BEGIN
+  v_ctx := web.user_ctx(p_user); IF v_ctx IS NULL THEN RETURN false; END IF;
+  RETURN coalesce(api.readiness_facts(v_ctx)->'features'->>'trial', '') = 'true';
+END $$;
+
+-- حالة الرفع لصفحات الموقع: ok (جاهز) | preparing (الحساب READY بعد؛ يتجهّز تلقائياً) | off (مطفّى صراحةً web_launch=false)
+CREATE OR REPLACE FUNCTION web.launch_state(p_user uuid) RETURNS text
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, private, web AS $$
+DECLARE v_ctx text; v_facts jsonb;
+BEGIN
+  v_ctx := web.user_ctx(p_user); IF v_ctx IS NULL THEN RETURN 'off'; END IF;
+  v_facts := api.readiness_facts(v_ctx);
+  IF coalesce(v_facts->'features'->>'web_launch', '') = 'false' THEN RETURN 'off'; END IF;
+  IF coalesce(v_facts->>'status', '') = 'READY' THEN RETURN 'ok'; END IF;
+  RETURN 'preparing';
 END $$;
 
 CREATE OR REPLACE FUNCTION web.action_create(p_user uuid, p_account text, p_kind text, p_params jsonb, p_card jsonb, p_usd numeric, p_cur text, p_idem text, p_confirm_hash text) RETURNS jsonb
@@ -61,6 +82,7 @@ BEGIN
   IF v_tid IS NULL THEN RAISE EXCEPTION 'user_inactive' USING ERRCODE = '28000'; END IF;
   IF NOT web.launch_enabled(p_user) THEN RAISE EXCEPTION 'launch_disabled' USING ERRCODE = '42501'; END IF;
   v_ctx := web.user_ctx(p_user);
+  IF p_usd > 50 AND web.is_trial(p_user) THEN RAISE EXCEPTION 'trial_cap' USING ERRCODE = '54000'; END IF;
   IF p_kind NOT IN ('tiktok_launch','meta_launch','snap_launch') THEN RAISE EXCEPTION 'account_invalid' USING ERRCODE = '22023'; END IF;
   IF NOT EXISTS (SELECT 1 FROM api.list_ad_accounts(v_ctx) a WHERE a.platform::text = CASE p_kind WHEN 'meta_launch' THEN 'meta' WHEN 'snap_launch' THEN 'snapchat' ELSE 'tiktok' END AND a.external_id = p_account AND a.enabled AND upper(a.currency) = upper(p_cur)) THEN
     RAISE EXCEPTION 'account_invalid' USING ERRCODE = '22023'; END IF;
@@ -73,7 +95,7 @@ END $$;
 
 CREATE OR REPLACE FUNCTION web.action_confirm(p_user uuid, p_action uuid, p_confirm_hash text) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, private, web AS $$
-DECLARE v_tid uuid; v_usd numeric; v_sum numeric;
+DECLARE v_tid uuid; v_usd numeric; v_sum numeric; v_cap numeric := 500;
 BEGIN
   SELECT u.tenant_id INTO v_tid FROM web.users u WHERE u.user_id = p_user AND u.status = 'active';
   IF v_tid IS NULL THEN RAISE EXCEPTION 'user_inactive' USING ERRCODE = '28000'; END IF;
@@ -81,7 +103,8 @@ BEGIN
   SELECT a.usd_total INTO v_usd FROM web.actions a WHERE a.action_id = p_action AND a.user_id = p_user AND a.status = 'draft' AND a.expires_at > now() AND a.confirm_hash = p_confirm_hash;
   IF v_usd IS NULL THEN RAISE EXCEPTION 'action_invalid' USING ERRCODE = '22023'; END IF;
   SELECT coalesce(sum(a.usd_total), 0) INTO v_sum FROM web.actions a WHERE a.tenant_id = v_tid AND a.status IN ('confirmed','processing','done') AND a.updated_at > now() - interval '24 hours';
-  IF v_sum + v_usd > 500 THEN RAISE EXCEPTION 'daily_cap' USING ERRCODE = '54000'; END IF;
+  IF web.is_trial(p_user) THEN v_cap := 100; END IF;
+  IF v_sum + v_usd > v_cap THEN RAISE EXCEPTION 'daily_cap' USING ERRCODE = '54000'; END IF;
   IF EXISTS (SELECT 1 FROM web.actions WHERE tenant_id = v_tid AND action_id <> p_action AND status IN ('confirmed','processing') AND updated_at > now() - interval '20 minutes') THEN RAISE EXCEPTION 'action_in_progress' USING ERRCODE = '55000'; END IF;
   UPDATE web.actions SET status = 'confirmed', updated_at = now() WHERE action_id = p_action AND user_id = p_user AND status = 'draft' AND expires_at > now() AND confirm_hash = p_confirm_hash;
   IF NOT FOUND THEN RAISE EXCEPTION 'action_invalid' USING ERRCODE = '22023'; END IF;
@@ -113,17 +136,19 @@ BEGIN
   BEGIN
     EXECUTE 'SELECT coalesce(jsonb_agg(jsonb_build_object(''id'', v.id, ''name'', v.name, ''interests'', v.interests)), ''[]''::jsonb) FROM smart_audience.saved_list($1) v' INTO v_a USING v_ctx;
   EXCEPTION WHEN OTHERS THEN v_a := '[]'::jsonb; END;
-  RETURN jsonb_build_object('countries', v_c, 'audiences', v_a);
+  RETURN jsonb_build_object('countries', v_c, 'audiences', v_a, 'trial', web.is_trial(p_user));
 END $$;
 
 ALTER FUNCTION web.user_ctx(uuid) OWNER TO app_owner;
 ALTER FUNCTION web.launch_enabled(uuid) OWNER TO app_owner;
+ALTER FUNCTION web.is_trial(uuid) OWNER TO app_owner;
+ALTER FUNCTION web.launch_state(uuid) OWNER TO app_owner;
 ALTER FUNCTION web.targeting_options(uuid) OWNER TO app_owner;
 ALTER FUNCTION web.action_create(uuid, text, text, jsonb, jsonb, numeric, text, text, text) OWNER TO app_owner;
 ALTER FUNCTION web.action_confirm(uuid, uuid, text) OWNER TO app_owner;
 ALTER FUNCTION web.action_get(uuid, uuid) OWNER TO app_owner;
 ALTER FUNCTION web.actions_recent(uuid, text, int) OWNER TO app_owner;
-REVOKE ALL ON FUNCTION web.user_ctx(uuid), web.launch_enabled(uuid), web.targeting_options(uuid), web.action_create(uuid, text, text, jsonb, jsonb, numeric, text, text, text), web.action_confirm(uuid, uuid, text), web.action_get(uuid, uuid), web.actions_recent(uuid, text, int) FROM PUBLIC;
+REVOKE ALL ON FUNCTION web.user_ctx(uuid), web.is_trial(uuid), web.launch_state(uuid), web.launch_enabled(uuid), web.targeting_options(uuid), web.action_create(uuid, text, text, jsonb, jsonb, numeric, text, text, text), web.action_confirm(uuid, uuid, text), web.action_get(uuid, uuid), web.actions_recent(uuid, text, int) FROM PUBLIC;
 RESET ROLE;
-GRANT EXECUTE ON FUNCTION web.launch_enabled(uuid), web.targeting_options(uuid), web.action_create(uuid, text, text, jsonb, jsonb, numeric, text, text, text), web.action_confirm(uuid, uuid, text), web.action_get(uuid, uuid), web.actions_recent(uuid, text, int) TO web_rt;
+GRANT EXECUTE ON FUNCTION web.launch_state(uuid), web.launch_enabled(uuid), web.targeting_options(uuid), web.action_create(uuid, text, text, jsonb, jsonb, numeric, text, text, text), web.action_confirm(uuid, uuid, text), web.action_get(uuid, uuid), web.actions_recent(uuid, text, int) TO web_rt;
 -- web.user_ctx داخلي فقط (ما يُمنح لـweb_rt). العامل (ops/web-actions.py) يشتغل بصلاحية postgres عبر docker exec مثل عامل الربط.

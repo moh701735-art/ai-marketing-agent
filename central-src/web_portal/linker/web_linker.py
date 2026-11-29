@@ -213,6 +213,17 @@ class Live:
 
     def psql(self, sql, v=None): return self.at.psql(self.db, sql, v or {}, tx=False)
 
+    def kick_readiness(self, out=print):
+        """بعد ربط ناجح: نشغّل فحص الجاهزية فوراً (بالخلفية، مرة كل 3 دقايق كحد أقصى) بدل انتظار الفحص الدوري، حتى يقدر العميل يرفع خلال دقائق. فشلها ما يأثر على الربط."""
+        import subprocess
+        script = os.path.join(ROOT, "deploy", "run-readiness.sh"); lock = os.environ.get("WEB_READINESS_LOCK", "/tmp/web-readiness.kick")
+        if not os.path.exists(script): out("readiness kick skipped: no script"); return False
+        try:
+            if os.path.exists(lock) and time.time() - os.path.getmtime(lock) < 180: out("readiness kick skipped: cooldown"); return False
+            open(lock, "w").write(str(int(time.time())))
+            subprocess.Popen(["bash", script], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True); out("readiness kick started"); return True
+        except Exception as e: out("readiness kick failed: %s" % type(e).__name__); return False
+
     def do_link(self, slug, tid, token, chosen, info):
         import contextlib, io
         buf = io.StringIO()
@@ -270,6 +281,14 @@ def load_cfg(env=None):
     return d
 
 
+def kick(deps, out=print):
+    """تشغيل فحص الجاهزية بعد الربط (إن وُجدت الدالة بالـdeps). أي فشل = تجاهل."""
+    f = getattr(deps, "kick_readiness", None)
+    if f:
+        try: f(out)
+        except Exception as e: out("readiness kick error: %s" % type(e).__name__)
+
+
 def process_one(deps, cfg, out=print, exch=exchange, info_fn=account_info, snap_ex=snap_exchange, snap_list=snap_accounts, meta_ex=meta_exchange, meta_list=meta_assets):
     """يعالج طلباً واحداً. يرجّع True لو كان فيه طلب (حتى لو فشل)، False لو ما كو شي."""
     raw = deps.psql(CLAIM_SQL).strip()
@@ -281,6 +300,7 @@ def process_one(deps, cfg, out=print, exch=exchange, info_fn=account_info, snap_
     platform = parts[5] if len(parts) > 5 else "tiktok"
     def done(status, msg, res=None):
         deps.psql(FINISH_SQL, {"st": status, "msg": msg, "res": json.dumps(res or {}, ensure_ascii=False), "rid": rid})
+        if status == "done": kick(deps, out)
     if platform == "snapchat": return process_snap(deps, cfg, rid, tid, code, slug, cur, out, done, snap_ex, snap_list)
     if platform == "meta": return process_meta(deps, cfg, rid, tid, code, slug, cur, out, done, meta_ex, meta_list)
     if platform != "tiktok":
@@ -289,7 +309,7 @@ def process_one(deps, cfg, out=print, exch=exchange, info_fn=account_info, snap_
     try:
         if not (UUID_RE.fullmatch(rid) and UUID_RE.fullmatch(tid) and SLUG_RE.fullmatch(slug) and CODE_RE.fullmatch(code)): raise Stop("طلب غير صالح.")
         already = deps.psql("SELECT count(*) FROM core.ad_accounts WHERE tenant_id = :'tid'::uuid AND platform = 'tiktok' AND unlinked_at IS NULL;", {"tid": tid}).strip()
-        if already != "0": raise Stop("عندك حساب تيك توك مربوط أصلاً. لتغييره تواصل مع الإدارة (إعادة التفويض تبطل التوكن الحالي).")
+        if already != "0": raise Stop("عندك حساب تيك توك مربوط أصلاً وما تحتاج تربطه مرة ثانية (إعادة التفويض تبطل التوكن الحالي).")
         token, granted = exch(cfg["TIKTOK_APP_ID"], cfg["TIKTOK_APP_SECRET"], code)
         if not granted: raise Stop("ما وصلنا أي حساب إعلاني من تيك توك. ارجع وبالصفحة اختر حسابات وفعّل كل الصلاحيات.")
         info = info_fn(token, granted)
@@ -309,12 +329,12 @@ def process_one(deps, cfg, out=print, exch=exchange, info_fn=account_info, snap_
         deps.do_link(slug, tid, token, chosen, info)
         res = {"linked": [{"id": a, "name": info[a][0], "currency": info[a][1]} for a in chosen], "skipped_taken": len(skipped_taken), "skipped_currency": len(skipped_cur), "skipped_unreadable": len(granted) - len(readable)}
         note = "انربط %d حساب." % len(chosen) + (" (تخطّيت %d لأنها مربوطة بحساب ثاني)" % len(skipped_taken) if skipped_taken else "") + (" (تخطّيت %d لاختلاف العملة)" % len(skipped_cur) if skipped_cur else "")
-        done("done", note + " حسابك يصير جاهزاً بعد الفحص الدوري (خلال ساعة).", res)
+        done("done", note + " جاري تجهيز حسابك تلقائياً: يصير جاهزاً للرفع خلال دقائق (حدّث اللوحة).", res)
         out("linked req=%s tenant=%s accounts=%d" % (rid[:8], slug, len(chosen)))
     except Stop as e:
         done("failed", scrub(e, token, code, cfg.get("TIKTOK_APP_SECRET"))); out("failed req=%s: %s" % (rid[:8], scrub(e, token, code, cfg.get("TIKTOK_APP_SECRET"))))
     except Exception as e:
-        done("failed", "خطأ غير متوقع، ما انربط شي. تواصل مع الإدارة."); out("error req=%s: %s" % (rid[:8], type(e).__name__))
+        done("failed", "خطأ غير متوقع، ما انربط شي. حاول من جديد بعد شوي."); out("error req=%s: %s" % (rid[:8], type(e).__name__))
     return True
 
 
@@ -341,7 +361,7 @@ def process_snap(deps, cfg, rid, tid, code, slug, cur, out, done, ex, lst):
         deps.save_snap(slug, tid, tok, chosen, uid)
         res = {"linked": [{"id": a["id"], "name": a["name"], "currency": a["cur"]} for a in chosen], "skipped_taken": skipped_taken, "skipped_currency": skipped_cur, "skipped_unsupported": unsupported}
         note = "انربط %d حساب سناب." % len(chosen) + (" (تخطّيت %d لأنها مربوطة بحساب ثاني)" % skipped_taken if skipped_taken else "") + (" (تخطّيت %d لاختلاف العملة)" % skipped_cur if skipped_cur else "")
-        done("done", note + " حسابك يصير جاهزاً بعد الفحص الدوري (خلال ساعة).", res); out("linked snap req=%s tenant=%s accounts=%d" % (rid[:8], slug, len(chosen)))
+        done("done", note + " جاري تجهيز حسابك تلقائياً: يصير جاهزاً للرفع خلال دقائق (حدّث اللوحة).", res); out("linked snap req=%s tenant=%s accounts=%d" % (rid[:8], slug, len(chosen)))
     except Stop as e:
         m = scrub(e, (tok or {}).get("a"), (tok or {}).get("r"), code, cfg.get("SNAP_CLIENT_SECRET")); done("failed", m); out("failed snap req=%s: %s" % (rid[:8], m))
     except Exception as e:
@@ -377,7 +397,7 @@ def process_meta(deps, cfg, rid, tid, code, slug, cur, out, done, ex, lst):
         until = datetime.datetime.fromtimestamp(exp, datetime.timezone.utc).strftime("%Y-%m-%d") if exp else ""
         res = {"linked": [{"id": a["id"], "name": a["name"], "currency": a["cur"]} for a in chosen], "pages": len(pages), "expires": until, "skipped_taken": sk_taken, "skipped_currency": sk_cur, "skipped_inactive": sk_inactive, "skipped_unsupported": sk_unsup}
         note = "انربط %d حساب إعلاني و%d صفحة بفيسبوك." % (len(chosen), len(pages)) + (" (تخطّيت %d غير نشط)" % sk_inactive if sk_inactive else "") + (" (تخطّيت %d لأنها مربوطة بحساب ثاني)" % sk_taken if sk_taken else "") + (" (تخطّيت %d لاختلاف العملة)" % sk_cur if sk_cur else "")
-        done("done", note + (" الربط يصلح لحد %s (جدّده قبلها بنفس الزر)." % until if until else "") + " حسابك يصير جاهزاً بعد الفحص الدوري (خلال ساعة).", res)
+        done("done", note + (" الربط يصلح لحد %s (جدّده قبلها بنفس الزر)." % until if until else "") + " جاري تجهيز حسابك تلقائياً: يصير جاهزاً للرفع خلال دقائق (حدّث اللوحة).", res)
         out("linked meta req=%s tenant=%s accounts=%d pages=%d" % (rid[:8], slug, len(chosen), len(pages)))
     except Stop as e:
         m = scrub(e, tok, code, cfg.get("META_APP_SECRET")); done("failed", m); out("failed meta req=%s: %s" % (rid[:8], m))
@@ -393,7 +413,7 @@ SHARE_SWEEP_SQL = ("UPDATE web.fb_shares SET status = 'failed', message = 'ان�
 _SHARE_ROW = ("RETURNING jsonb_build_object('share_id', s.share_id, 'tenant_id', s.tenant_id, 'account_id', s.account_id, 'page_ids', to_jsonb(s.page_ids), "
               "'slug', (SELECT t.slug FROM core.tenants t WHERE t.tenant_id = s.tenant_id), 'currency', (SELECT coalesce(t.currency, '') FROM core.tenants t WHERE t.tenant_id = s.tenant_id), "
               "'name', (SELECT coalesce(t.display_name, t.slug) FROM core.tenants t WHERE t.tenant_id = s.tenant_id), "
-              "'auto', coalesce((SELECT (t.features->>'fb_share_auto')::boolean FROM core.tenants t WHERE t.tenant_id = s.tenant_id), false))::text;")
+              "'auto', coalesce((SELECT (t.features->>'fb_share_auto')::boolean FROM core.tenants t WHERE t.tenant_id = s.tenant_id), true))::text;")      # v38: موافقة تلقائية لكل العملاء (ما في موافقة إدارة)؛ تُطفّأ فقط بـfb_share_auto=false
 SHARE_CLAIM_LINK_SQL = ("UPDATE web.fb_shares s SET status = 'linking', updated_at = now() WHERE s.share_id = (SELECT q.share_id FROM web.fb_shares q WHERE q.status = 'approved' ORDER BY q.updated_at LIMIT 1 FOR UPDATE SKIP LOCKED) " + _SHARE_ROW)
 SHARE_CLAIM_CHECK_SQL = ("UPDATE web.fb_shares s SET status = 'checking', updated_at = now() WHERE s.share_id = (SELECT q.share_id FROM web.fb_shares q WHERE q.status = 'pending' ORDER BY q.created_at LIMIT 1 FOR UPDATE SKIP LOCKED) " + _SHARE_ROW)
 SHARE_FINISH_SQL = "UPDATE web.fb_shares SET status = :'st', message = :'msg', result = nullif(:'res', '')::jsonb, updated_at = now() WHERE share_id = :'sid'::uuid;"
@@ -404,10 +424,10 @@ ACCT_RE = re.compile(r"act_[0-9]{5,25}"); PAGE_RE = re.compile(r"[0-9]{5,25}")
 
 def agency_creds(cfg, now=time.time):
     tok, uid = str(cfg.get("FB_AGENCY_TOKEN") or ""), str(cfg.get("FB_AGENCY_UID") or "")
-    if len(tok) < 20 or not re.fullmatch(r"[0-9]{5,25}", uid): raise Stop("الربط بالمشاركة غير مفعّل بعد. تواصل مع الإدارة.")
+    if len(tok) < 20 or not re.fullmatch(r"[0-9]{5,25}", uid): raise Stop("الربط بالمشاركة متوقف مؤقتاً عندنا. حاول بعد شوي.")
     try: exp = int(cfg.get("FB_AGENCY_EXPIRES") or 0)
     except ValueError: exp = 0
-    if exp and exp < now(): raise Stop("ربط الإدارة بفيسبوك محتاج تجديد. تواصل مع الإدارة.")
+    if exp and exp < now(): raise Stop("الربط بفيسبوك متوقف مؤقتاً عندنا للتجديد (وصلنا إشعار). حاول بعد شوي.")
     return tok, uid
 
 
@@ -440,7 +460,7 @@ def share_check(deps, cfg, row, call=graph_get, now=time.time):
 
 
 def process_share(deps, cfg, out=print, call=graph_get, now=time.time):
-    """يعالج طلب ربط بالمشاركة واحد: موافق عليه ← يربط، وإلا pending ← يتحقق وينتظر الموافقة (أو يوافق تلقائياً لو features.fb_share_auto). يرجّع True لو لقى شي."""
+    """يعالج طلب ربط بالمشاركة واحد: موافق عليه ← يربط، وإلا pending ← يتحقق وينتظر الموافقة (أو يوافق تلقائياً افتراضياً؛ يحتاج موافقتك فقط لو features.fb_share_auto=false). يرجّع True لو لقى شي."""
     deps.psql(SHARE_SWEEP_SQL)
     link = True; raw = deps.psql(SHARE_CLAIM_LINK_SQL).strip()
     if not raw: link = False; raw = deps.psql(SHARE_CLAIM_CHECK_SQL).strip()
@@ -453,6 +473,7 @@ def process_share(deps, cfg, out=print, call=graph_get, now=time.time):
 
     def fin(st, msg, res=None):
         deps.psql(SHARE_FINISH_SQL, {"st": st, "msg": msg[:400], "sid": sid, "res": json.dumps(res, ensure_ascii=False) if res is not None else ""})
+        if st == "done": kick(deps, out)
     try:
         acct, pages, notes, tok, uid = share_check(deps, cfg, row, call, now)
         pend = {"account": acct, "pages": [{"id": p["id"], "name": p["name"]} for p in pages], "notes": notes}
@@ -467,7 +488,7 @@ def process_share(deps, cfg, out=print, call=graph_get, now=time.time):
         want = pick_currency(deps, str(row["tenant_id"]), str(row.get("currency") or ""), __import__("collections").Counter({acct["cur"]: 1}))
         if want != acct["cur"]: raise Stop("عملة الحساب تغيّرت. أرسل الطلب من جديد.")
         deps.save_meta(str(row["slug"]), str(row["tenant_id"]), tok, uid, [acct], pages)
-        msg = "انربط الحساب «%s» (%s) و%d صفحة بفيسبوك. يصير جاهزاً بعد الفحص الدوري (خلال ساعة)." % (acct["name"], acct["cur"], len(pages)) + ((" (" + "، ".join(notes) + ")") if notes else "") + ("" if pages else " ما حددت صفحة: لازم صفحة حتى ترفع حملات فيسبوك.")
+        msg = "انربط الحساب «%s» (%s) و%d صفحة بفيسبوك. جاري تجهيز الحساب تلقائياً: يصير جاهزاً للرفع خلال دقائق." % (acct["name"], acct["cur"], len(pages)) + ((" (" + "، ".join(notes) + ")") if notes else "") + ("" if pages else " ما حددت صفحة: لازم صفحة حتى ترفع حملات فيسبوك.")
         fin("done", msg, {**pend, "linked_at": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime())}); out("share %s linked tenant=%s" % (sid[:8], str(row.get("slug"))))
     except Stop as e:
         m = scrub(e, tok, cfg.get("FB_AGENCY_TOKEN")); fin("failed", m); out("share %s failed: %s %s" % (sid[:8], m[:100], scrub(getattr(e, "detail", ""), tok, cfg.get("FB_AGENCY_TOKEN"))))

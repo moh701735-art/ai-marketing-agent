@@ -154,7 +154,7 @@ def handle(text, accounts, opts, state):
     n = norm(txt)
     if re.search(r"^(?:الغاء|الغي|الغ|كنسل|cancel|لا تكمل|خلاص|انسى)\b", n):
         return {"state": {}, "reply": "تمام، ألغيت. كل شي ينقال من جديد 👍"}
-    if not accounts: return {"state": {}, "reply": "ما لقيت حساب إعلاني مفعّل بحسابك. تواصل مع الإدارة."}
+    if not accounts: return {"state": {}, "reply": "ما لقيت حساب إعلاني مفعّل بحسابك. اربط حسابك من اللوحة (زر الربط) وارجع."}
     m = re.search(r"(?:طف[يى]|اطف[يى]|أطف[يى]|وقف|أوقف|ايقاف|إيقاف)\s+(?:لي\s+|لنا\s+)?(?:ال)?حمل[ةه]\s+(.+)", re.sub("[ً-ٟـ]", "", txt), re.S)      # بدون تشكيل: «طفّي» بالشدّة (مثل نص المساعدة) كانت ما تنقرى
     if m and not state.get("form") and re.search(FB_WORDS, n) and not re.search(TT_WORDS, n):
         return {"state": {}, "reply": "إيقاف حملات فيسبوك من الموقع ما انبنى بعد. تقدر توقفها من Ads Manager أو بوت تليجرام (/fbactivate…). إيقاف تيك توك شغّال."}
@@ -172,8 +172,8 @@ def handle(text, accounts, opts, state):
     if plat is None:
         return {"state": {"form": form}, "reply": "على أي منصة تريد ترفع الحملة؟ اكتب «تيك توك» أو «فيسبوك»."}
     form["platform"] = plat
-    if plat == "meta" and not fb: return {"state": {}, "reply": "ما لقيت حساب فيسبوك مفعّل بحسابك. تواصل مع الإدارة."}
-    if plat == "tiktok" and not tt: return {"state": {}, "reply": "ما لقيت حساب تيك توك مفعّل بحسابك. تواصل مع الإدارة."}
+    if plat == "meta" and not fb: return {"state": {}, "reply": "ما لقيت حساب فيسبوك مفعّل بحسابك. اربط حساب فيسبوك من اللوحة وارجع."}
+    if plat == "tiktok" and not tt: return {"state": {}, "reply": "ما لقيت حساب تيك توك مفعّل بحسابك. اربط حساب تيك توك من اللوحة وارجع."}
     pool = fb if plat == "meta" else tt
     if form.get("account_id") and not any(a["id"] == form["account_id"] for a in pool): form.pop("account_id", None)
     if "account_id" not in form and len(pool) == 1: form["account_id"] = pool[0]["id"]

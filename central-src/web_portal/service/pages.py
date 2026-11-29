@@ -139,6 +139,13 @@ SUPPORT_ICON = ("<svg viewBox=\"0 0 32 32\" role=\"img\" aria-label=\"WhatsApp\"
 SUPPORT = ("<a class=\"support\" href=\"https://wa.me/%s?text=%%D8%%A3%%D8%%AD%%D8%%AA%%D8%%A7%%D8%%AC%%20%%D8%%AF%%D8%%B9%%D9%%85\" target=\"_blank\" rel=\"noopener noreferrer\" aria-label=\"الدعم عبر واتساب\">%s<span>الدعم</span></a>" % (SUPPORT_WA, SUPPORT_ICON))
 
 
+def launch_off_note():
+    """سبب عدم ظهور نموذج الرفع (يضبطه app.py: CTX.launch_why = preparing|off). ما في «تواصل مع الإدارة»: الحساب يتجهّز تلقائياً بعد الربط."""
+    if getattr(CTX, "launch_why", "") == "preparing":
+        return "<div class=\"warn\">⏳ جاري تجهيز حسابك للرفع تلقائياً (يأخذ دقائق بعد ربط حسابك الإعلاني). حدّث الصفحة بعد شوي. إذا ما اربطت حساب إعلاني بعد، ارجع للوحة واربطه.</div><p class=\"m\"><a href=\"\">تحديث الصفحة</a> · <a href=\"/\">‹ رجوع للوحة</a></p>"
+    return "<p class=\"m\">الرفع من الموقع متوقف لحسابك حالياً.</p>"
+
+
 CTX = __import__("threading").local()     # سياق الطلب الحالي (يضبطه app.py لكل طلب): who/csrf/bal. فاضي = ما في قائمة (صفحات الدخول/التسجيل)
 CONTACT_PHONE = "07811317191"
 
@@ -262,7 +269,7 @@ def link_page(csrf, last, can_start, enabled, note=""):
         body += ("<p class=\"m\">راح تروح لصفحة تيك توك الرسمية، وتختار حساباتك الإعلانية وتوافق، ونرجع بك. ما نشوف كلمة سرك ولا نخزنها.</p>"
                  "<a class=\"b\" href=\"/link/tiktok\">اربط تيك توك</a>")
     elif not enabled:
-        body += "<p class=\"m\">الربط من الموقع غير مفعّل بعد. تواصل مع الإدارة.</p>"
+        body += "<p class=\"m\">الربط من الموقع غير متاح لهالمنصة حالياً. جرّب منصة ثانية أو حاول بعد شوي.</p>"
     body += "<p><a href=\"/\">رجوع للوحة</a></p></div>"
     return page("ربط الحسابات", body).replace("<title>", refresh + "<title>", 1)
 
@@ -320,6 +327,19 @@ def campaigns_panel(campaigns, accounts):
             "<p class=\"m\">آخر %d حملة من سجل النظام (الحالة آخر ما سجّله النظام). للحالة الحية والصرف والنتائج افتح الحساب.</p>" % (len(on), len(off), lst(on, "ما كو حملات نشطة."), lst(off, "ما كو حملات غير نشطة."), len(camps)))
 
 
+def onboarding_card(accounts, st, campaigns):
+    """«ابدأ بـ3 خطوات»: ربط حساب ← جاهزية تلقائية ← أول حملة. تختفي بعد أول حملة. لا تواصل مع أحد بأي خطوة."""
+    if campaigns: return ""
+    linked = bool(accounts); ready = st == "READY"
+    first = next((a for a in accounts if a.get("enabled") and a.get("platform") in ("tiktok", "meta", "snapchat")), None)
+    href = ("/account/%s/%s" % ({"meta": "meta", "snapchat": "snapchat"}.get(first.get("platform"), "tiktok"), esc(first.get("external_id")))) if first else ""
+    row = lambda ok, wait, text: "<li class=\"%s\"><b>%s</b> %s</li>" % ("ok" if ok else "", "✅" if ok else ("⏳" if wait else "⬜"), text)
+    s1 = row(linked, False, "اربط حسابك الإعلاني (تيك توك أو فيسبوك أو سناب) من الأزرار تحت." if not linked else "حسابك الإعلاني مربوط.")
+    s2 = row(ready, linked and not ready, "الحساب يتجهّز تلقائياً خلال دقائق (ما تحتاج تراسل أحد)." if not ready else "حسابك جاهز للرفع.")
+    s3 = row(False, False, ("ارفع أول حملة: <a href=\"%s\">افتح حسابك</a> واختار الهدف. تظهر لك بطاقة مراجعة قبل أي صرف." % href) if (ready and href) else "ارفع أول حملة بعد ما يجهز الحساب.")
+    return "<div class=\"c\"><h2>ابدأ بـ3 خطوات</h2><ul class=\"steps\" style=\"list-style:none;padding:0;margin:.4rem 0\">%s%s%s</ul></div>" % (s1, s2, s3)
+
+
 def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None, links=None, rev=None):
     links = links or {}
     name = who.get("name") or ""
@@ -332,8 +352,9 @@ def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None, links=Non
     hint = ""
     if st and st != "READY":
         hint = "<div class=\"c\"><p class=\"m\" style=\"margin:0\">%s</p></div>" % (
-            "حسابك قيد الإعداد: يصير جاهزاً بعد ربط حساب إعلاني ونجاح الفحوصات (الربط من الموقع يجي بالمرحلة الجاية)." if st in ("TESTING", "CONFIGURATION_REQUIRED") else "تواصل مع الإدارة.")
+            "حسابك قيد الإعداد: اربط حسابك الإعلاني (تيك توك أو فيسبوك أو سناب) ويصير جاهزاً للرفع تلقائياً خلال دقائق." if st in ("TESTING", "CONFIGURATION_REQUIRED") else "حسابك يتجهّز؛ حدّث الصفحة بعد شوي.")
     hero = "<div class=\"hero\"><h1>أهلاً، <span>%s</span></h1><div>%s</div></div>" % (esc(name), chip)
+    hint = onboarding_card(accounts, st, campaigns) + hint
     fb = [a for a in accounts if a.get("platform") == "meta"]; tt = [a for a in accounts if a.get("platform") == "tiktok"]; sn = [a for a in accounts if a.get("platform") == "snapchat"]
     lcard = "" if tt else "<div class=\"c\"><h2>ربط الحسابات</h2><p class=\"m\">ما عندك حساب تيك توك مربوط.</p><a class=\"b\" href=\"/link\">اربط تيك توك</a></div>"
     def tile(i, tid, key, label, n):
@@ -441,7 +462,7 @@ def account_page(csrf, who, acct, enabled, recent, note="", v=None, opts=None, c
     head = ("<div class=\"c top\"><div class=\"who\">%s<div><b>%s</b><div class=\"m\" dir=\"ltr\">%s</div></div></div><div><span class=\"chip\">%s</span> <a href=\"/\">‹ رجوع</a></div></div>" % (
         LOGO["tiktok"], esc(acct.get("name") or acct.get("external_id")), esc(acct.get("external_id")), esc(acct.get("currency") or "-")))
     if not enabled:
-        form = "<div class=\"c\"><h2>رفع حملة</h2><p class=\"m\">الرفع من الموقع غير مفعّل لحسابك بعد. تواصل مع الإدارة.</p></div>"
+        form = "<div class=\"c\"><h2>رفع حملة</h2>%s</div>" % launch_off_note()
     else:
         radios = "".join("<input class=\"r\" type=\"radio\" name=\"objective\" id=\"o-%s\" value=\"%s\"%s>" % (k, k, " checked" if k == sel else "") for k, _ in OBJ_OPTS)
         seg = "<div class=\"seg\">" + "".join("<label for=\"o-%s\">%s</label>" % (k, l) for k, l in OBJ_OPTS) + "</div>"
@@ -487,7 +508,7 @@ def meta_account_page(csrf, who, acct, enabled, recent, note="", v=None, chat=No
     head = ("<div class=\"c top\"><div class=\"who\">%s<div><b>%s</b><div class=\"m\" dir=\"ltr\">%s</div></div></div><div><span class=\"chip\">%s</span> <a href=\"/\">‹ رجوع</a></div></div>" % (
         LOGO["meta"], esc(acct.get("name") or acct.get("external_id")), esc(acct.get("external_id")), esc(acct.get("currency") or "-")))
     if not enabled:
-        form = "<div class=\"c\"><h2>رفع حملة</h2><p class=\"m\">الرفع من الموقع غير مفعّل لحسابك بعد. تواصل مع الإدارة.</p></div>"
+        form = "<div class=\"c\"><h2>رفع حملة</h2>%s</div>" % launch_off_note()
     else:
         objs = (("whatsapp", "رسائل واتساب"), ("traffic", "زيارات للموقع"), ("awareness", "وعي (وصول)"), ("engagement", "تفاعل"))
         radios = "".join("<input class=\"r\" type=\"radio\" name=\"objective\" id=\"o-%s\" value=\"%s\"%s>" % (k, k, " checked" if k == sel else "") for k, _ in objs)
@@ -554,7 +575,7 @@ def snap_account_page(csrf, who, acct, enabled, recent, note="", v=None, chat=No
     head = ("<div class=\"c top\"><div class=\"who\">%s<div><b>%s</b><div class=\"m\" dir=\"ltr\">%s</div></div></div><div><span class=\"chip\">%s</span> <a href=\"/\">‹ رجوع</a></div></div>" % (
         LOGO["snapchat"], esc(acct.get("name") or aid), esc(aid), esc(acct.get("currency") or "-")))
     if not enabled:
-        form = "<div class=\"c\"><h2>رفع حملة</h2><p class=\"m\">الرفع من الموقع غير مفعّل لحسابك بعد. تواصل مع الإدارة.</p></div>"
+        form = "<div class=\"c\"><h2>رفع حملة</h2>%s</div>" % launch_off_note()
     else:
         objs = (("traffic", "trf", "زيارات للرابط"), ("video", "vid", "مشاهدات فيديو"))
         radios = "".join("<input class=\"r\" type=\"radio\" name=\"objective\" id=\"o-%s\" value=\"%s\"%s>" % (i, k, " checked" if k == sel else "") for i, k, _ in objs)
@@ -675,7 +696,7 @@ def site_blocks(rev, csrf, logged):
     return about + "<div class=\"c\" id=\"reviews\"><h2>آراء العملاء</h2>%s</div>" % body
 
 
-SHARE_STAT = {"pending": "بالانتظار", "checking": "جاري التحقق", "awaiting": "بانتظار موافقة الإدارة", "approved": "وافقت الإدارة، جاري الربط", "linking": "جاري الربط", "done": "تم الربط", "failed": "فشل", "rejected": "رفضته الإدارة", "expired": "انتهى"}
+SHARE_STAT = {"pending": "بالانتظار", "checking": "جاري التحقق", "awaiting": "بانتظار موافقة الإدارة", "approved": "تم التحقق، جاري الربط", "linking": "جاري الربط", "done": "تم الربط", "failed": "فشل", "rejected": "رفضته الإدارة", "expired": "انتهى"}
 
 
 def fb_share_page(csrf, last, label, profile, note="", email=""):
@@ -705,7 +726,7 @@ def fb_share_page(csrf, last, label, profile, note="", email=""):
     form = "" if active else ("<div class=\"c\"><h2>الخطوة 2: اكتب الأرقام</h2><form method=\"post\" action=\"/link/facebook-share\" autocomplete=\"off\"><input type=\"hidden\" name=\"csrf\" value=\"%s\">"
                               "<label>رقم الحساب الإعلاني</label><input name=\"account\" inputmode=\"numeric\" dir=\"ltr\" maxlength=\"40\" required placeholder=\"1234567890123456\">"
                               "<label>رقم الصفحة (اختياري؛ لازم صفحة حتى ترفع حملات فيسبوك. إذا أكثر من صفحة افصل بفاصلة)</label><input name=\"pages\" inputmode=\"numeric\" dir=\"ltr\" maxlength=\"200\" placeholder=\"109876543210987\">"
-                              "<button>تحقّق واربط</button><p class=\"m\">نتحقق إن الحساب مشارك معنا، ثم الإدارة توافق على الطلب (حماية لحسابك وحسابات الغير). تصير الحسابات جاهزة بعد الفحص الدوري.</p></form></div>" % esc(csrf))
+                              "<button>تحقّق واربط</button><p class=\"m\">نتحقق إن الحساب مشارك معنا، ثم نربطه تلقائياً بدون أي موافقة. تصير الحسابات جاهزة للرفع خلال دقائق.</p></form></div>" % esc(csrf))
     return page("ربط فيسبوك بالمشاركة", steps + st + form + "<p><a href=\"/\">رجوع للوحة</a></p>").replace("<title>", refresh + "<title>", 1)
 
 

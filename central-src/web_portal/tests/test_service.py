@@ -47,6 +47,7 @@ class FakeStore:
     def share_status(self, uid): self._chk(); return getattr(self, "share", None)
     def share_cancel(self, uid): self._chk(); self.share_cancelled = getattr(self, "share_cancelled", 0) + 1; self.share = {**(getattr(self, "share", None) or {}), "status": "expired", "message": "انلغى منك."}; return 1
     def launch_enabled(self, uid): self._chk(); return bool(getattr(self, "launch_on", False))
+    def launch_state(self, uid): self._chk(); return "ok" if getattr(self, "launch_on", False) else getattr(self, "launch_why", "off")
     def chat_enabled(self, uid): self._chk(); return bool(getattr(self, "launch_on", False) or getattr(self, "chat_on", False))
     def signup_create(self, name, email, pwd, ip_hash, token_hash, phone=""):
         self._chk(); self.signups = getattr(self, "signups", {})
@@ -215,7 +216,7 @@ class T(unittest.TestCase):
         self.assertEqual(sec.invite_hash("a" * 43), sec.token_hash("a" * 43)); self.assertNotIn(sec.new_invite_code()[0], "ilou")
 
     def test_09f_dashboard_status_and_error_logging(self):
-        self.st.tstatus = "TESTING"; self.login(); s, b, _ = self.cl.req("GET", "/"); self.assertEqual(s, 200); self.assertIn("قيد الإعداد", b); self.assertIn("ربط حساب إعلاني", b)
+        self.st.tstatus = "TESTING"; self.login(); s, b, _ = self.cl.req("GET", "/"); self.assertEqual(s, 200); self.assertIn("قيد الإعداد", b); self.assertIn("اربط حسابك الإعلاني", b)
         self.st.tstatus = "READY"; s, b, _ = self.cl.req("GET", "/"); self.assertIn("جاهز", b); self.assertNotIn("قيد الإعداد", b)
         logs = []; orig = app.log; app.log = logs.append
         try:
@@ -251,7 +252,7 @@ class T(unittest.TestCase):
         self.login(); s, b, _ = self.cl.req("GET", "/link"); self.assertIn("عندك حساب تيك توك مربوط", b); self.assertNotIn("/link/tiktok", b)   # FakeStore.dashboard فيه حساب تيك توك
         srv = ThreadingHTTPServer(("127.0.0.1", 0), app.make_handler(self.st, cookie_secure=True, cfg={})); srv.daemon_threads = True; threading.Thread(target=srv.serve_forever, daemon=True).start()
         try:
-            c2 = Client(srv.server_address[1]); self.login(c2); s, b, _ = c2.req("GET", "/link"); self.assertIn("غير مفعّل", b); self.assertEqual(c2.req("GET", "/link/tiktok")[0], 503)
+            c2 = Client(srv.server_address[1]); self.login(c2); s, b, _ = c2.req("GET", "/link"); self.assertIn("غير متاح", b); self.assertEqual(c2.req("GET", "/link/tiktok")[0], 503)
         finally: srv.shutdown(); srv.server_close()
 
     def test_09j_bridge_redirect_uri_and_state_prefix(self):
@@ -276,7 +277,7 @@ class T(unittest.TestCase):
         self.assertEqual(self.cl.req("GET", "/account/tiktok/7593807340588253185")[0], 302)                       # بدون جلسة
         self.st.extra_accts = [self.ACCT]; self.login(); self.assertEqual(self.cl.req("GET", "/account/tiktok/7593807340588259999")[0], 404)   # مو من حساباته
         self.assertEqual(self.cl.req("GET", "/account/tiktok/abc")[0], 404)
-        s, b, _ = self.cl.req("GET", "/account/tiktok/7593807340588253185"); self.assertEqual(s, 200); self.assertIn("غير مفعّل لحسابك", b); self.assertNotIn('action="/launch/preview"', b)
+        s, b, _ = self.cl.req("GET", "/account/tiktok/7593807340588253185"); self.assertEqual(s, 200); self.assertIn("متوقف لحسابك", b); self.assertNotIn('action="/launch/preview"', b)
         self.st.launch_on = True; s, b, _ = self.cl.req("GET", "/account/tiktok/7593807340588253185"); self.assertIn('action="/launch/preview"', b); self.assertNotIn("<b>pro</b>", b); self.assertIn("boost&lt;b&gt;pro&lt;/b&gt;13", b)
 
     def test_11c_preview_validation_creates_nothing(self):
@@ -592,7 +593,7 @@ class T(unittest.TestCase):
     def test_11g_facebook_account_page_preview_confirm_and_isolation(self):
         self.st.extra_accts = [self.MACCT, {**self.MACCT, "external_id": "act_2222222", "enabled": False}]; self.login()
         s, b, _ = self.cl.req("GET", "/"); self.assertIn('href="/account/meta/act_1419858500253406"', b); self.assertNotIn("/account/meta/act_2222222", b)
-        self.st.launch_on = False; s, b, _ = self.cl.req("GET", "/account/meta/act_1419858500253406"); self.assertEqual(s, 200); self.assertIn("غير مفعّل", b); self.assertNotIn('name="post"', b)
+        self.st.launch_on = False; s, b, _ = self.cl.req("GET", "/account/meta/act_1419858500253406"); self.assertEqual(s, 200); self.assertIn("متوقف لحسابك", b); self.assertNotIn('name="post"', b)
         self.st.launch_on = True; s, b, _ = self.cl.req("GET", "/account/meta/act_1419858500253406"); self.assertEqual(s, 200)
         for frag in ('name="post"', 'name="platform" value="meta"', 'value="act_1419858500253406"', 'id="o-awareness"', 'name="whatsapp"', 'name="url"', "Ads Manager"): self.assertIn(frag, b, frag)
         self.assertIn('class="fld only f-nw"', b); self.assertIn("#o-awareness:checked~.f-nw", b); self.assertIn("سيمو &lt;i&gt;x&lt;/i&gt;", b); self.assertNotIn("<i>x</i>", b); self.assertNotIn('name="codes"', b)                                    # لا نموذج تيك توك
@@ -700,7 +701,7 @@ class T(unittest.TestCase):
         """صفحة حساب سناب (v35): نموذج بخيارات من قراءات سناب، مراجعة «متوقفة»، عزل الحسابات، XSS."""
         self.st.extra_accts = [self.SACCT, {**self.SACCT, "external_id": "6b2c3d4e-2222-4333-8444-555566667777", "enabled": False}]; self.login(); a = self.SNID; path = "/account/snapchat/" + a
         s, b, _ = self.cl.req("GET", "/"); self.assertIn('href="%s"' % path, b); self.assertNotIn('href="/account/snapchat/6b2c3d4e', b)
-        self.st.launch_on = False; s, b, _ = self.cl.req("GET", path); self.assertEqual(s, 200); self.assertIn("غير مفعّل", b); self.assertNotIn('name="media_id"', b); self.assertEqual([c for c in getattr(self.st, "read_calls", []) if c[1].startswith("snap")], [])   # ما نقرأ شي بدون تفعيل
+        self.st.launch_on = False; s, b, _ = self.cl.req("GET", path); self.assertEqual(s, 200); self.assertIn("متوقف لحسابك", b); self.assertNotIn('name="media_id"', b); self.assertEqual([c for c in getattr(self.st, "read_calls", []) if c[1].startswith("snap")], [])   # ما نقرأ شي بدون تفعيل
         self.st.launch_on = True; s, b, _ = self.cl.req("GET", path); self.assertEqual(s, 200)
         self.assertIn('data-read="%s"' % self.TRID, b); self.assertIn('data-read="%s"' % self.MRID, b); self.assertIn('data-state="pending"', b); self.assertIn("جاري قراءة المحافظات", b); self.assertIn("جاري قراءة فيديوات", b)
         self.assertEqual([c[1:] for c in self.st.read_calls if c[1].startswith("snap")], [("snaptarget", a, 86400), ("snapmedia", a, 300)]); self.assertIn('<script src="/static/acct.js" defer></script>', b); self.assertEqual(len(re.findall(r"<script(?![^>]*\bsrc=)", b)), 0)
@@ -770,6 +771,16 @@ class Sec(unittest.TestCase):
         self.assertIn("غير متطابقتين", sec.password_problem("gm2026x", "gm2026y"))
 
 class Pages(unittest.TestCase):
+    def test_onboarding_checklist_states(self):
+        c = pages.onboarding_card; T = {"platform": "tiktok", "external_id": "7593807340588253185", "enabled": True, "name": "<b>x</b>"}
+        a = c([], "TESTING", []); self.assertIn("ابدأ بـ3 خطوات", a); self.assertEqual(a.count("⬜"), 3); self.assertIn("ما تحتاج تراسل أحد", a); self.assertNotIn("<a href=\"/account", a)
+        b = c([T], "TESTING", []); self.assertIn("✅", b); self.assertIn("⏳", b); self.assertNotIn("<a href=\"/account", b)                              # مربوط، يتجهّز
+        r = c([T], "READY", []); self.assertEqual(r.count("✅"), 2); self.assertIn('href="/account/tiktok/7593807340588253185"', r); self.assertNotIn("تواصل", r)
+        self.assertEqual(c([T], "READY", [{"name": "x"}]), "")                                                                                     # أول حملة انرفعت: تختفي
+        m = c([{"platform": "meta", "external_id": "act_1234567", "enabled": True}], "READY", []); self.assertIn("/account/meta/act_1234567", m)
+        sn = c([{"platform": "snapchat", "external_id": "5a1b2c3d-1111-4222-8333-444455556666", "enabled": True}], "READY", []); self.assertIn("/account/snapchat/5a1b2c3d", sn)
+        d = pages.dashboard_page("c", {"name": "x", "email": "a@b.co", "status": "TESTING"}, [], [], links={}); self.assertIn("ابدأ بـ3 خطوات", d)
+
     def test_escape_everywhere(self):
         s = pages.dashboard_page("c", {"name": "<i>n</i>", "email": "a@b.co\"><x>", "status": "READY"}, [{"platform": "tiktok", "name": "<x>", "external_id": "1", "currency": "<c>", "enabled": True}], [{"name": "<y>", "external_id": "<z>", "status": "<s>", "created_at": "<d>"}], "<note>")
         for bad in ("<i>", "<x>", "<c>", "<y>", "<z>", "<s>", "<d>", "<note>", '"><x>'): self.assertNotIn(bad, s)

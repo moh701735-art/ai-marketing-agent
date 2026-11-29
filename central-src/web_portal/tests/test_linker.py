@@ -33,10 +33,37 @@ def run(deps, granted=("7001", "7002"), info=None, exch_err=None, code=CODE):
     return r, out, ids
 
 
+class TKick(unittest.TestCase):
+    """v38: بعد ربط ناجح نشغّل فحص الجاهزية فوراً (حتى يرفع العميل خلال دقائق)، وبلا موافقة إدارة بفيسبوك افتراضياً."""
+    def test_kick_after_done_only_and_never_breaks_link(self):
+        d = Deps(); d.kicks = []; d.kick_readiness = lambda out=print: d.kicks.append(1); r, out, ids = run(d); self.assertEqual((d.finish()[0][0], d.kicks), ("done", [1]))
+        d = Deps(); d.kicks = []; d.kick_readiness = lambda out=print: d.kicks.append(1); r, out, ids = run(d, exch_err="خطأ"); self.assertEqual((d.finish()[0][0], d.kicks), ("failed", []))      # الفشل ما يشغّل شي
+        d = Deps(); d.kick_readiness = lambda out=print: (_ for _ in ()).throw(RuntimeError("boom")); r, out, ids = run(d); self.assertEqual(d.finish()[0][0], "done"); self.assertTrue([o for o in out if "kick error" in o])   # فشل التشغيل ما يكسر الربط
+        d = Deps(); r, out, ids = run(d); self.assertEqual(d.finish()[0][0], "done")                                                                                           # deps بلا الدالة (اختبارات/نسخ قديمة)
+
+    def test_live_kick_script_cooldown_and_missing_script(self):
+        import tempfile, subprocess as sp
+        root = tempfile.mkdtemp(); os.makedirs(root + "/deploy"); live = wl.Live.__new__(wl.Live); log = []
+        old = (wl.ROOT, os.environ.get("WEB_READINESS_LOCK"), sp.Popen); wl.ROOT = root; os.environ["WEB_READINESS_LOCK"] = root + "/lock"; calls = []
+        sp.Popen = lambda *a, **k: calls.append((a, k))
+        try:
+            self.assertFalse(live.kick_readiness(log.append)); self.assertEqual(calls, [])                                     # ما في سكربت
+            open(root + "/deploy/run-readiness.sh", "w").write("#!/bin/bash\n"); self.assertTrue(live.kick_readiness(log.append)); self.assertEqual(len(calls), 1); self.assertEqual(calls[0][0][0], ["bash", root + "/deploy/run-readiness.sh"])
+            self.assertFalse(live.kick_readiness(log.append)); self.assertEqual(len(calls), 1); self.assertTrue([m for m in log if "cooldown" in m])           # 3 دقايق انتظار
+            os.utime(root + "/lock", (1, 1)); self.assertTrue(live.kick_readiness(log.append)); self.assertEqual(len(calls), 2)
+        finally:
+            wl.ROOT = old[0]; sp.Popen = old[2]
+            if old[1] is None: os.environ.pop("WEB_READINESS_LOCK", None)
+            else: os.environ["WEB_READINESS_LOCK"] = old[1]
+
+    def test_facebook_share_auto_approval_is_default(self):
+        self.assertIn("), true))::text", wl.SHARE_CLAIM_CHECK_SQL); self.assertNotIn("), false))::text", wl.SHARE_CLAIM_CHECK_SQL)
+
+
 class T(unittest.TestCase):
     def test_01_success_links_all_matching_currency(self):
         d = Deps(); r, out, ids = run(d); self.assertTrue(r); st, msg, res = d.finish()[0]; self.assertEqual(st, "done"); self.assertEqual([a["id"] for a in res["linked"]], ids)
-        self.assertEqual(d.linked[:2], ("web-demo", TID)); self.assertEqual(d.linked[3], ids); self.assertIn("خلال ساعة", msg)
+        self.assertEqual(d.linked[:2], ("web-demo", TID)); self.assertEqual(d.linked[3], ids); self.assertIn("خلال دقائق", msg)
         self.assertNotIn(TOKEN, json.dumps(d.log, ensure_ascii=False)); self.assertNotIn(CFG["TIKTOK_APP_SECRET"], json.dumps(d.log)); self.assertTrue(all(TOKEN not in o and CODE not in o for o in out))
 
     def test_02_no_work(self):
@@ -129,7 +156,7 @@ def acct(i, cur="IQD", name=None): return {"id": "%08x-0000-0000-0000-0000000000
 
 class TS(unittest.TestCase):
     def test_01_snapchat_success_links_and_never_logs_secrets(self):
-        d = SDeps(); r, out = srun(d, [acct(1), acct(2)]); self.assertTrue(r); (st, msg, res), = d.finish(); self.assertEqual(st, "done"); self.assertEqual(len(res["linked"]), 2); self.assertIn("خلال ساعة", msg)
+        d = SDeps(); r, out = srun(d, [acct(1), acct(2)]); self.assertTrue(r); (st, msg, res), = d.finish(); self.assertEqual(st, "done"); self.assertEqual(len(res["linked"]), 2); self.assertIn("خلال دقائق", msg)
         self.assertEqual((d.saved[0], d.saved[1], d.saved[4]), ("web-demo", TID, "snapuser1234567890")); self.assertEqual(d.saved[2]["r"], STOK["r"])
         blob = json.dumps(d.log, ensure_ascii=False) + " ".join(out)
         for secret in (STOK["a"], STOK["r"], SCFG["SNAP_CLIENT_SECRET"], CODE): self.assertNotIn(secret, blob, secret)
@@ -344,7 +371,7 @@ class TShare(unittest.TestCase):
         d = ShDeps(link=True, pages=[]); self.go(d); (st, msg, _), = d.fin; self.assertEqual(st, "done"); self.assertIn("لازم صفحة", msg)
 
     def test_07_missing_or_expired_agency_token_refuses_without_calling_graph(self):
-        for cfg, frag in (({}, "غير مفعّل"), ({**SCFG2, "FB_AGENCY_EXPIRES": "1600000000"}, "تجديد"), ({**SCFG2, "FB_AGENCY_UID": "abc"}, "غير مفعّل")):
+        for cfg, frag in (({}, "متوقف مؤقتاً"), ({**SCFG2, "FB_AGENCY_EXPIRES": "1600000000"}, "تجديد"), ({**SCFG2, "FB_AGENCY_UID": "abc"}, "متوقف مؤقتاً")):
             d = ShDeps(); seen = []; self.go(d, fgraph(seen=seen), cfg=cfg); (st, msg, _), = d.fin; self.assertEqual(st, "failed"); self.assertIn(frag, msg); self.assertEqual(seen, [])
         d = ShDeps(); seen = []; self.go(d, fgraph(seen=seen), cfg={**SCFG2, "FB_AGENCY_EXPIRES": "0"}); self.assertEqual(d.fin[0][0], "awaiting")                       # بلا تاريخ انتهاء مقبول
 

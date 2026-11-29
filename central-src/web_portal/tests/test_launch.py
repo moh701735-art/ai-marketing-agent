@@ -203,6 +203,26 @@ class TVIEWS(unittest.TestCase):
         p, e = L.build_plan({**F, "mode": "smart"}, self.ACC); self.assertNotIn("smart", p["params"])                           # سمارت لواتساب فقط
 
 
+class TTRIAL(unittest.TestCase):
+    """v38: حسابات التجربة ترفع بسقف 50$ للرفعة (المشتركون 300$)."""
+    ACC = {"id": "7593807340588253185", "name": "x", "currency": "USD"}
+    F = {"objective": "views", "codes": "AbCdEf123456789", "currency": "USD", "days": "1"}
+
+    def test_trial_cap_50_vs_300_all_builders(self):
+        self.assertEqual((L.cap_of({"trial": True}), L.cap_of({}), L.cap_of(None)), (50, 300, 300))
+        p, e = L.build_plan({**self.F, "budget": "50"}, self.ACC, {"trial": True}); self.assertIsNone(e)
+        p, e = L.build_plan({**self.F, "budget": "51"}, self.ACC, {"trial": True}); self.assertIsNone(p); self.assertIn("التجربة المجانية 50$", e); self.assertIn("اشترك", e)
+        p, e = L.build_plan({**self.F, "budget": "51"}, self.ACC, {}); self.assertIsNone(e)                                           # المشترك
+        p, e = L.build_plan({**self.F, "budget": "301"}, self.ACC, {}); self.assertIn("فوق حد الموقع 300$", e)
+        mf = {"objective": "whatsapp", "post": "https://fb.watch/abc123/", "budget": "51", "currency": "USD", "days": "1", "whatsapp": "07701234567"}
+        p, e = L.build_meta_plan(mf, {"id": "act_1234567", "name": "f", "currency": "USD"}, {"trial": True}); self.assertIsNone(p); self.assertIn("التجربة", e)
+        p, e = L.build_meta_plan(mf, {"id": "act_1234567", "name": "f", "currency": "USD"}, {}); self.assertIsNone(e)
+        sf = {"objective": "vid", "budget": "51", "currency": "USD", "days": "1", "headline": "x", "brand_name": "y", "media_id": MA}
+        o = {"snap_media": [{"id": MA, "name": "v"}], "snap_regions": [], "snap_interests": []}
+        p, e = L.build_snap_plan({**sf, "objective": "vid"}, {"id": SA, "name": "s", "currency": "USD"}, {**o, "trial": True}); self.assertIsNone(p); self.assertIn("التجربة", e)
+        p, e = L.build_snap_plan({**sf, "objective": "vid"}, {"id": SA, "name": "s", "currency": "USD"}, o); self.assertIsNone(e, e)
+
+
 SA, MA, MB = "5a1b2c3d-1111-4222-8333-444455556666", "11111111-2222-4333-8444-555555555555", "22222222-3333-4444-8555-666666666666"
 
 

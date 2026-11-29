@@ -28,7 +28,7 @@ CLAIM_SQL = ("UPDATE web.actions a SET status = 'processing', updated_at = now()
              "RETURNING jsonb_build_object('action_id', a.action_id, 'kind', a.kind, 'tenant_id', a.tenant_id, 'ad_account', a.ad_account, 'currency', a.currency, 'usd', a.usd_total, 'idem', a.idem, 'params', a.params)::text;")
 FINISH_SQL = "UPDATE web.actions SET status = :'st', message = :'msg', result = :'res'::jsonb, updated_at = now() WHERE action_id = :'aid'::uuid AND status = 'processing';"
 CTX_SQL = ("SELECT (SELECT ctx FROM api.job_contexts_for_status(ARRAY['READY'], 200) j WHERE j.tenant_id = '{t}' LIMIT 1) || '|' || "
-           "coalesce((SELECT CASE WHEN features->>'trial' = 'true' THEN 'false' ELSE features->>'web_launch' END FROM core.tenants WHERE tenant_id = '{t}'), '');")
+           "coalesce((SELECT features->>'web_launch' FROM core.tenants WHERE tenant_id = '{t}'), '');")
 
 # مشغّل Broker: يشتغل داخل صورة Broker (المفتاح من ملف الأسرار المركّب للقراءة فقط، ما يطلع للمضيف).
 PY = r'''
@@ -235,8 +235,8 @@ def format_pause(resp, name):
     return (t or "ما صار أي إيقاف للحملة «%s»." % nm) + note
 
 
-TRIAL_NO_LAUNCH = ("الرفع وإيقاف الحملات من الموقع غير متاح بالتجربة المجانية. تقدر تربط حساباتك وتشوف حملاتك وتسألني أي سؤال. "
-                   "للاشتراك وفتح الرفع، تواصل مع الدعم عبر أيقونة واتساب بالزاوية العليا.")
+TRIAL_NO_LAUNCH = ("حسابك لسا يتجهّز للرفع: اربط حسابك الإعلاني (تيك توك أو فيسبوك أو سناب) من اللوحة، وبعدها يصير جاهزاً تلقائياً خلال دقائق وتقدر ترفع وتطفّي حملاتك من هنا. "
+                   "بالوقت هذا اسألني أي سؤال.")
 ASSIST_SERVICE_SLUG = os.environ.get("WEB_ASSIST_TENANT", "mohm")      # عملاء التجربة (بلا تليجرام/رفع): نداء الذكاء الاصطناعي يمر بسياق هذا الزبون الخدمي، ومحصور بعملية llm.assist فقط
 
 
@@ -456,6 +456,40 @@ def read_balance(deps, ctx, acct):
     body = _call(deps, ctx, "tiktok.read_advertiser", acct, {})
     info = _find_adv(body) or {}
     return {"balance": _num(info.get("balance")), "currency": scrub(info.get("currency") or "", 5)[:3].upper(), "status": scrub(info.get("status") or "", 30)}
+
+
+# ---- تعبئة اسم/عملة حسابات تيك توك الناقصة (v38): حساب بلا عملة ما ينرفع عليه («عملة غير مدعومة»). قراءة tiktok.read_advertiser ثم تحديث الحقول الفاضية فقط (ما نغيّر قيمة موجودة).
+BACKFILL_SQL = ("SELECT jsonb_build_object('tenant_id', a.tenant_id, 'acct', a.external_id)::text FROM core.ad_accounts a JOIN web.users u ON u.tenant_id = a.tenant_id "
+                "WHERE a.platform::text = 'tiktok' AND a.unlinked_at IS NULL AND a.enabled AND a.external_id ~ '^[0-9]{5,25}$' AND (coalesce(a.currency, '') = '' OR coalesce(a.name, '') IN ('', a.external_id)) "
+                "GROUP BY a.tenant_id, a.external_id ORDER BY a.external_id LIMIT 20;")
+BACKFILL_UPD_SQL = ("UPDATE core.ad_accounts SET name = CASE WHEN coalesce(name, '') IN ('', external_id) AND :'n' <> '' THEN :'n' ELSE name END, "
+                    "currency = CASE WHEN coalesce(currency, '') = '' AND :'c' IN ('USD','IQD') THEN :'c' ELSE currency END "
+                    "WHERE tenant_id = :'t'::uuid AND platform::text = 'tiktok' AND external_id = :'a' AND unlinked_at IS NULL;")
+_BACKFILL_TRIED = {}
+
+
+def read_adv_meta(deps, ctx, acct):
+    """(اسم، عملة) المعلن من tiktok.read_advertiser (قراءة فقط). الناقص = ''."""
+    info = _find_adv(_call(deps, ctx, "tiktok.read_advertiser", acct, {})) or {}
+    return scrub(info.get("name") or info.get("advertiser_name") or "", 80).strip(), scrub(info.get("currency") or "", 5)[:3].upper()
+
+
+def process_backfill(deps, out=print, now=time.time, retry=600):
+    """يعبّي اسم/عملة حساب ناقص واحد بكل دورة (كل حساب نجرّبه مرة كل 10 دقايق). يرجع True لو لقى شي."""
+    rows = [r for r in deps.psql(BACKFILL_SQL).splitlines() if r.strip()]
+    for raw in rows:
+        try: j = json.loads(raw)
+        except Exception: continue
+        tid, acct = str(j.get("tenant_id") or ""), str(j.get("acct") or "")
+        if not (UUID_RE.fullmatch(tid) and re.fullmatch(r"[0-9]{5,25}", acct)) or now() - _BACKFILL_TRIED.get(acct, 0) < retry: continue
+        _BACKFILL_TRIED[acct] = now()
+        try:
+            n, c = read_adv_meta(deps, read_ctx(deps, tid), acct)
+            if not n and c not in ("USD", "IQD"): out("backfill %s: nothing readable" % acct[-6:]); return True
+            deps.psql(BACKFILL_UPD_SQL, {"n": n, "c": c, "t": tid, "a": acct}); out("backfill %s name=%s cur=%s" % (acct[-6:], bool(n), c or "-"))
+        except Exception as e: out("backfill failed %s: %s" % (acct[-6:], scrub(e, 120)))
+        return True
+    return False
 
 
 BC_SQL = ("SELECT coalesce((SELECT btrim(f.bc_id::text) FROM api.fund_settings(:'ctx') f LIMIT 1), '') || '|' || coalesce((SELECT a.external_id FROM core.ad_accounts a WHERE a.tenant_id = :'tid'::uuid AND a.platform::text = 'tiktok' "
@@ -821,6 +855,7 @@ def main():
     threading.Thread(target=loop, args=(process_chat, "chat", 0.8, 0.25), daemon=True).start()      # المحادثة بخيطها: ما تنتظر رفعة طويلة
     threading.Thread(target=loop, args=(process_signup, "signup", 1.5, 0.3), daemon=True).start()
     threading.Thread(target=loop, args=(process_notify, "notify", 30, 5), daemon=True).start()
+    threading.Thread(target=loop, args=(process_backfill, "backfill", 120, 20), daemon=True).start()      # تعبئة اسم/عملة الحسابات الناقصة
     threading.Thread(target=loop, args=(process_reads, "reads", 0.8, 0.2), daemon=True).start()      # قراءة حملات الحساب لصفحة الموقع (بخيطها حتى ما تنتظر رفعة طويلة)      # تنبيهات الحارس بالموقع (قراءة DB فقط)
     loop(process_one, "actions")
 

@@ -102,7 +102,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                     log("link_error %s: %s" % (type(e).__name__, str(e).replace("\n", " ")[:200])); return self.send(503, pages.link_page(csrf, None, False, enabled, "خطأ مؤقت، حاول بعد قليل."), cookies=ck)
                 linked = bool(dash and any(a.get("platform") == "tiktok" for a in (dash.get("accounts") or [])))
                 busy = bool(last and last.get("status") in ("pending", "processing"))
-                note = "عندك حساب تيك توك مربوط. لتغييره تواصل مع الإدارة." if linked else ""
+                note = "عندك حساب تيك توك مربوط وما تحتاج تربطه مرة ثانية." if linked else ""
                 return self.send(200, pages.link_page(csrf, last, not linked and not busy, enabled, note), cookies=ck)
             snap_id, meta_id = cfg.get("snap_client_id") or "", cfg.get("meta_app_id") or ""
             on = {"tiktok": enabled, "snapchat": bool(base and sec.SNAP_ID_RE.fullmatch(snap_id)), "meta": bool(base and sec.META_ID_RE.fullmatch(meta_id))}
@@ -283,6 +283,14 @@ def make_handler(store, cookie_secure=True, cfg=None):
             for k, (code, text) in self.ACT_ERR.items():
                 if k in msg: log("action_error %s" % k); return self.send(code, pages.message_page("ما تم", text))
             log("action_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
+
+        def launch_on(self, uid):
+            """هل نموذج الرفع شغال؟ ويضبط سبب الإغلاق لصفحات الحساب (preparing = الحساب يتجهّز تلقائياً بعد الربط، off = مطفّى صراحةً)."""
+            st = getattr(store, "launch_state", None)
+            try: s = st(uid) if st else ("ok" if store.launch_enabled(uid) else "off")
+            except Exception as e: log("launch_state_error %s" % type(e).__name__); raise
+            pages.CTX.launch_why = s
+            return s == "ok"
 
         def tiktok_account(self, who, acct_id, platform="tiktok"):
             dash = store.dashboard(who["user_id"])
@@ -471,7 +479,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 try:
                     acct = self.tiktok_account(who, m.group(1), "meta")
                     if not acct: return self.send(404, pages.message_page("غير موجود", "هذا الحساب مو من حساباتك."))
-                    enabled = store.launch_enabled(uid); recent = store.actions_recent(uid, m.group(1), 8) if enabled else []
+                    enabled = self.launch_on(uid); recent = store.actions_recent(uid, m.group(1), 8) if enabled else []
                     pgs = store.fb_pages(uid) if enabled else []
                 except Exception as e:
                     log("account_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
@@ -481,7 +489,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 try:
                     acct = self.tiktok_account(who, m.group(1), "snapchat")
                     if not acct: return self.send(404, pages.message_page("غير موجود", "هذا الحساب مو من حساباتك."))
-                    enabled = store.launch_enabled(uid); recent = store.actions_recent(uid, m.group(1), 8) if enabled else []
+                    enabled = self.launch_on(uid); recent = store.actions_recent(uid, m.group(1), 8) if enabled else []
                 except Exception as e:
                     log("account_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
                 refresh = "refresh=1" in urllib.parse.urlsplit(self.path).query
@@ -492,7 +500,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 try:
                     acct = self.tiktok_account(who, m.group(1))
                     if not acct: return self.send(404, pages.message_page("غير موجود", "هذا الحساب مو من حساباتك."))
-                    enabled = store.launch_enabled(uid); recent = store.actions_recent(uid, m.group(1), 8) if enabled else []
+                    enabled = self.launch_on(uid); recent = store.actions_recent(uid, m.group(1), 8) if enabled else []
                 except Exception as e:
                     log("account_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
                 refresh = "refresh=1" in urllib.parse.urlsplit(self.path).query

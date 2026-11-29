@@ -7,6 +7,7 @@ import re
 
 FX = 1555
 CAP_USD = 300        # سقف الموقع لكل رفع (Broker سقفه 1000$؛ تليجرام يطلب تأكيداً فوق 300$)
+TRIAL_CAP_USD = 50   # سقف الرفعة الواحدة لحسابات التجربة المجانية (والسقف اليومي 100$ بقاعدة البيانات)
 MIN_USD = 1
 MAX_CODES = 5            # حد Broker (spark.validate): 1..5 أكواد
 OBJECTIVES = {"whatsapp": "محادثات واتساب", "traffic": "زيارات للموقع", "leads": "عملاء محتملين", "sales": "مبيعات", "views": "مشاهدات فيديو"}
@@ -21,6 +22,17 @@ ALLOWED_PARAMS = {"objective", "budget", "budget_mode", "days", "spark_codes", "
                   "countries", "age_min", "age_max", "gender", "interest_ids", "interest_names", "use_interests", "page_name", "smart"}
 COUNTRY_AR = {"IQ": "العراق", "SA": "السعودية", "KW": "الكويت", "AE": "الإمارات", "QA": "قطر", "BH": "البحرين", "OM": "عُمان", "JO": "الأردن", "EG": "مصر", "SY": "سوريا", "LB": "لبنان", "YE": "اليمن", "TR": "تركيا", "IR": "إيران", "PS": "فلسطين", "LY": "ليبيا", "TN": "تونس", "DZ": "الجزائر", "MA": "المغرب", "SD": "السودان", "MR": "موريتانيا", "SO": "الصومال", "DJ": "جيبوتي", "KM": "جزر القمر"}
 GENDERS = {"all": "الكل", "male": "ذكور", "female": "إناث"}
+
+
+def cap_of(opts):
+    """سقف الرفعة بالدولار: التجربة 50$، المشتركون 300$."""
+    return TRIAL_CAP_USD if (opts or {}).get("trial") else CAP_USD
+
+
+def over_cap_msg(usd, opts):
+    cap = cap_of(opts)
+    if (opts or {}).get("trial"): return "الميزانية (%.2f$ تقريباً) فوق حد التجربة المجانية %d$ للرفعة الواحدة. اشترك لترفع حتى %d$." % (usd, cap, CAP_USD)
+    return "الميزانية (%.2f$ تقريباً) فوق حد الموقع %d$ للرفعة الواحدة. للمبالغ الأكبر استعمل بوت تليجرام." % (usd, cap)
 
 
 def clean_text(v, n):
@@ -100,7 +112,7 @@ def build_plan(form, acct, opts=None):
     ucur = str(form.get("currency")).upper()
     usd = usd_of(v, ucur)
     if usd < MIN_USD: return None, "الميزانية أقل من الحد الأدنى (%d دولار تقريباً)." % MIN_USD
-    if usd > CAP_USD: return None, "الميزانية (%.2f$ تقريباً) فوق حد الموقع %d$ للرفعة الواحدة. للمبالغ الأكبر استعمل بوت تليجرام." % (usd, CAP_USD)
+    if usd > cap_of(opts): return None, over_cap_msg(usd, opts)
     try: days = int(str(form.get("days") or "").strip().translate(AR_DIGITS))
     except Exception: return None, "عدد الأيام لازم رقم (1 إلى 30)."
     if not 1 <= days <= 30: return None, "عدد الأيام لازم بين 1 و 30."
@@ -249,7 +261,7 @@ def build_meta_plan(form, acct, opts=None):
     if err: return None, err
     ucur = str(form.get("currency")).upper(); usd = usd_of(v, ucur)
     if usd < MIN_USD: return None, "الميزانية أقل من الحد الأدنى (%d دولار تقريباً)." % MIN_USD
-    if usd > CAP_USD: return None, "الميزانية (%.2f$ تقريباً) فوق حد الموقع %d$ للرفعة الواحدة. للمبالغ الأكبر استعمل بوت تليجرام." % (usd, CAP_USD)
+    if usd > cap_of(opts): return None, over_cap_msg(usd, opts)
     try: days = int(str(form.get("days") or "").strip().translate(AR_DIGITS))
     except Exception: return None, "عدد الأيام لازم رقم (1 إلى 30)."
     if not 1 <= days <= 30: return None, "عدد الأيام لازم بين 1 و 30."
@@ -364,7 +376,7 @@ def build_snap_plan(form, acct, opts=None):
     if err: return None, err
     ucur = str(form.get("currency")).upper(); usd = usd_of(v, ucur)
     if usd < MIN_USD: return None, "الميزانية أقل من الحد الأدنى (%d دولار تقريباً)." % MIN_USD
-    if usd > CAP_USD: return None, "الميزانية (%.2f$ تقريباً) فوق حد الموقع %d$ للرفعة الواحدة. للمبالغ الأكبر استعمل بوت تليجرام." % (usd, CAP_USD)
+    if usd > cap_of(opts): return None, over_cap_msg(usd, opts)
     try: days = int(str(form.get("days") or "").strip().translate(AR_DIGITS))
     except Exception: return None, "عدد الأيام لازم رقم (1 إلى 30)."
     if not 1 <= days <= 30: return None, "عدد الأيام لازم بين 1 و 30."
