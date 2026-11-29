@@ -398,7 +398,9 @@ class T84(B.WebDB):
         """هجرة 91 + SQL العامل (sweep/claim/finish) على Postgres حقيقي: الحساب لازم للعميل نفسه، إعادة استعمال القراءة، حد الطلبات، عزل المستخدمين."""
         rq = lambda u, k, key, ttl=120, role="web_rt": json.loads(self.sql("SELECT web.read_request('%s'::uuid, '%s', '%s', %d)" % (u, k, key, ttl), role))
         self.sql("DELETE FROM web.reads")
-        r1 = rq(self.ua, "campaigns", "1111111"); self.assertEqual((r1["status"], r1["reused"]), ("pending", False)); r2 = rq(self.ua, "campaigns", "1111111"); self.assertEqual((r2["read_id"], r2["reused"]), (r1["read_id"], True))        # نفس الطلب قيد التنفيذ ينعاد
+        r1 = rq(self.ua, "campaigns", "1111111"); self.assertEqual((r1["status"], r1["reused"]), ("pending", False)); r2 = rq(self.ua, "campaigns", "1111111"); self.assertEqual((r2["read_id"], r2["reused"]), (r1["read_id"], True))
+        rp = rq(self.ua, "pages", "1111111"); self.assertNotEqual(rp["read_id"], r1["read_id"]); self.assertEqual(json.loads(self.sql("SELECT web.read_get('%s'::uuid, '%s'::uuid)" % (self.ua, rp["read_id"]), "web_rt"))["kind"], "pages")      # صفحات الهبوط: نفس شروط الحساب
+        self.raises("SELECT web.read_request('%s'::uuid, 'pages', '2222222', 120)" % self.ua, "account_invalid"); self.sql("DELETE FROM web.reads WHERE read_id = '%s'" % rp["read_id"])        # نفس الطلب قيد التنفيذ ينعاد
         for key in ("2222222", "9999999", "abc", "1111112"): self.raises("SELECT web.read_request('%s'::uuid, 'campaigns', '%s', 120)" % (self.ua, key), "account_invalid")        # حساب عميل ثاني/غير موجود/غير مفعّل
         self.raises("SELECT web.read_request('%s'::uuid, 'bad', 'x', 120)" % self.ua, "bad_read"); self.raises("SELECT web.read_request('%s'::uuid, 'interests', 'x', 120)" % self.ua, "bad_read")
         # العامل: استلام الطلب وإنهاؤه

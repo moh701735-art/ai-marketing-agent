@@ -325,10 +325,10 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 except Exception as e: log("chat_seen_error %s" % type(e).__name__)
             return self.send(200, json.dumps({"pending": bool(chat.get("pending")), "items": items, "unread": unread}, ensure_ascii=False), "application/json; charset=utf-8", cookies=ck)
 
-        def camps_state(self, uid, acct_id, refresh=False):
-            """يطلب/يعيد قراءة حملات الحساب (نفس القراءة تنعاد خلال دقيقتين، وزر تحديث يفرض قراءة جديدة). أي فشل = None (الصفحة تشتغل بدونها)."""
+        def camps_state(self, uid, acct_id, refresh=False, kind="campaigns"):
+            """يطلب/يعيد قراءة حية للحساب (حملات: تنعاد خلال دقيقتين وزر تحديث يفرض جديدة؛ صفحات الهبوط: 10 دقايق). أي فشل = None (الصفحة تشتغل بدونها)."""
             try:
-                r = store.read_request(uid, "campaigns", acct_id, 0 if refresh else 120); rid = str((r or {}).get("read_id") or "")
+                r = store.read_request(uid, kind, acct_id, 0 if refresh else (600 if kind == "pages" else 120)); rid = str((r or {}).get("read_id") or "")
                 g = store.read_get(uid, rid) if re.fullmatch(r"[0-9a-f-]{36}", rid) else None
                 return {**g, "read_id": rid} if isinstance(g, dict) else None
             except Exception as e:
@@ -344,7 +344,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if not isinstance(g, dict): return self.send(404, "{}", "application/json; charset=utf-8")
             res = g.get("result"); cur = str(res.get("currency") or "") if isinstance(res, dict) else ""
             a = (q.get("a") or [""])[0]; a = a if re.fullmatch(r"[0-9]{5,25}", a) else ""
-            html = pages.campaigns_card({**g, "read_id": rid}, cur, a)
+            html = pages.pages_field({**g, "read_id": rid}, a) if g.get("kind") == "pages" else pages.campaigns_card({**g, "read_id": rid}, cur, a)
             return self.send(200, json.dumps({"status": g.get("status"), "html": html}, ensure_ascii=False), "application/json; charset=utf-8")
 
         def opts_of(self, uid):
@@ -366,7 +366,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 except Exception as e:
                     log("account_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
                 refresh = "refresh=1" in urllib.parse.urlsplit(self.path).query
-                csrf, ck = self.csrf_cookie(); return self.send(200, pages.account_page(csrf, who, acct, enabled, recent, "", None, self.opts_of(uid) if enabled else None, self.chat_of(uid) if enabled else None, self.camps_state(uid, m.group(1), refresh), m.group(1)), cookies=ck)
+                csrf, ck = self.csrf_cookie(); return self.send(200, pages.account_page(csrf, who, acct, enabled, recent, "", None, self.opts_of(uid) if enabled else None, self.chat_of(uid) if enabled else None, self.camps_state(uid, m.group(1), refresh), m.group(1), self.camps_state(uid, m.group(1), False, "pages") if enabled else None), cookies=ck)
             m = re.fullmatch(r"/action/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", path)
             if m:
                 try: a = store.action_get(uid, m.group(1))

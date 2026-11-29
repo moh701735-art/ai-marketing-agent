@@ -18,7 +18,7 @@ URL_RE = re.compile(r"^https://[^\s<>\"'`]{4,900}$")
 AR_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
 # المفاتيح المسموح بها فقط بطلب Broker (العامل يرفض غيرها)
 ALLOWED_PARAMS = {"objective", "budget", "budget_mode", "days", "spark_codes", "campaign_name", "activate_now", "whatsapp_number", "landing_url",
-                  "countries", "age_min", "age_max", "gender", "interest_ids", "interest_names", "use_interests"}
+                  "countries", "age_min", "age_max", "gender", "interest_ids", "interest_names", "use_interests", "page_name"}
 COUNTRY_AR = {"IQ": "العراق", "SA": "السعودية", "KW": "الكويت", "AE": "الإمارات", "QA": "قطر", "BH": "البحرين", "OM": "عُمان", "JO": "الأردن", "EG": "مصر", "SY": "سوريا", "LB": "لبنان", "YE": "اليمن", "TR": "تركيا", "IR": "إيران", "PS": "فلسطين", "LY": "ليبيا", "TN": "تونس", "DZ": "الجزائر", "MA": "المغرب", "SD": "السودان", "MR": "موريتانيا", "SO": "الصومال", "DJ": "جيبوتي", "KM": "جزر القمر"}
 GENDERS = {"all": "الكل", "male": "ذكور", "female": "إناث"}
 
@@ -119,6 +119,9 @@ def build_plan(form, acct, opts=None):
         u = str(form.get("url") or "").strip()
         if not URL_RE.fullmatch(u): return None, "اكتب رابط الوجهة كاملاً يبدأ بـ https://"
         params["landing_url"] = u; extra = "الرابط: " + u
+    elif obj in ("sales", "leads"):
+        pg = clean_text(form.get("page_name"), 80)       # صفحة الهبوط (Instant Page) من صفحات الحساب؛ الـBroker يختارها بالاسم ويرفض لو غير موجودة/متعددة بدون اسم
+        if pg: params["page_name"] = pg; extra = "صفحة الهبوط: " + pg
     elif form.get("whatsapp") or form.get("url"):
         pass   # حقول زائدة لهدف ما يستعملها: نتجاهلها (ما تروح للـBroker)
     # ---- الاستهداف (نفس معاملات بوتات تليجرام؛ Broker يفرض قفل الدول والباقي)
@@ -187,6 +190,7 @@ def validate_params(params, usd, acct_currency):
     if not isinstance(params.get("campaign_name"), str) or not 1 <= len(params["campaign_name"]) <= 120 or CTRL.search(params["campaign_name"]): return "campaign_name"
     if params["objective"] == "whatsapp" and not re.fullmatch(r"07[3-9][0-9]{8}", str(params.get("whatsapp_number") or "")): return "whatsapp_number"
     if params["objective"] == "traffic" and not URL_RE.fullmatch(str(params.get("landing_url") or "")): return "landing_url"
+    if "page_name" in params and (params["objective"] not in ("sales", "leads") or not isinstance(params["page_name"], str) or not 1 <= len(params["page_name"]) <= 80 or CTRL.search(params["page_name"])): return "page_name"
     cs = params.get("countries")
     if cs is not None and (not isinstance(cs, list) or not 1 <= len(cs) <= 12 or any(not isinstance(c, str) or not re.fullmatch(r"[A-Z]{2}", c) for c in cs)): return "countries"
     for k in ("age_min", "age_max"):

@@ -9,7 +9,7 @@ import hashlib, json, os, re, secrets, subprocess, sys, threading, time
 
 ROOT = os.environ.get("WEB_ACTIONS_ROOT", "/opt/central")
 sys.path.insert(0, os.path.join(ROOT, "web_portal"))
-ALLOWED_OPS = {"tiktok.launch_spark": "tiktok", "tiktok.pause_by_name": "tiktok", "meta.launch_whatsapp": "meta", "llm.assist": "llm", "tiktok.read_campaigns": "tiktok", "tiktok.read_report": "tiktok"}   # العملية → المنصة (قائمة بيضاء بالكود فقط)
+ALLOWED_OPS = {"tiktok.launch_spark": "tiktok", "tiktok.pause_by_name": "tiktok", "meta.launch_whatsapp": "meta", "llm.assist": "llm", "tiktok.read_campaigns": "tiktok", "tiktok.read_report": "tiktok", "tiktok.read_instant_pages": "tiktok"}   # العملية → المنصة (قائمة بيضاء بالكود فقط)
 from service import launch   # noqa: E402  (وحدة نقية بدون شبكة)
 from actions import assistant   # noqa: E402
 
@@ -324,7 +324,7 @@ READ_SWEEP_SQL = ("UPDATE web.reads SET status = 'failed', message = 'انقطع
                   "UPDATE web.reads SET status = 'failed', message = 'ما اشتغلت القراءة (العامل كان متوقف). حاول من جديد.', updated_at = now() WHERE status = 'pending' AND created_at < now() - interval '5 minutes';")
 READ_CLAIM_SQL = ("UPDATE web.reads r SET status = 'processing', updated_at = now() WHERE r.read_id = (SELECT q.read_id FROM web.reads q WHERE q.status = 'pending' ORDER BY q.created_at LIMIT 1 FOR UPDATE SKIP LOCKED) "
                   "RETURNING jsonb_build_object('read_id', r.read_id, 'user_id', r.user_id, 'tenant_id', r.tenant_id, 'kind', r.kind, 'key', r.key, "
-                  "'currency', (SELECT a.currency FROM core.ad_accounts a WHERE r.kind = 'campaigns' AND a.tenant_id = r.tenant_id AND a.platform::text = 'tiktok' AND a.external_id = r.key LIMIT 1))::text;")
+                  "'currency', (SELECT a.currency FROM core.ad_accounts a WHERE r.kind IN ('campaigns','pages') AND a.tenant_id = r.tenant_id AND a.platform::text = 'tiktok' AND a.external_id = r.key LIMIT 1))::text;")
 READ_FINISH_SQL = "UPDATE web.reads SET status = :'st', message = :'msg', result = nullif(:'res', '')::jsonb, updated_at = now() WHERE read_id = :'rid'::uuid AND status = 'processing';"
 OFF_RE = re.compile(r"DISABLE|PAUSE|DELETE|BUDGET_EXCEED|TIME_DONE|NOT_START|NOT_ENOUGH|AUDIT|BALANCE|REJECT|DENY", re.I)
 
@@ -405,6 +405,25 @@ def read_campaigns(deps, ctx, acct, currency, now=None):
             "other": len(out) - cnt("on") - cnt("off") - cnt("done"), "metrics": metrics_ok, "truncated": len(out) > 100, "items": out[:100]}
 
 
+def read_pages(deps, ctx, acct):
+    """صفحات الهبوط (Instant Pages) المنشورة بالحساب: أسماء فقط (الـBroker يختار الصفحة بالاسم عبر page_name). شكل رد تيك توك غير مثبّت حياً، فنقرأ أول حقل اسم موجود، وما نخترع: لو ما طلع اسم نرجّع قائمة فاضية مع مفاتيح الحقول (للتشخيص)."""
+    last = None; body = {}
+    for params in ({"page": 1, "page_size": 100}, {}):
+        try: body = _call(deps, ctx, "tiktok.read_instant_pages", acct, params); last = None; break
+        except Exception as e: last = e
+    if last is not None: raise last
+    names, keys = [], set()
+    for x in (body.get("list") or body.get("pages") or body.get("page_list") or []):
+        if not isinstance(x, dict): continue
+        keys |= set(str(k)[:30] for k in list(x)[:20])
+        st = str(x.get("status") or x.get("page_status") or "")
+        if st and not re.search(r"PUBLISH|ACTIVE|ENABLE|NORMAL", st, re.I): continue
+        nm = next((str(x[k]).strip() for k in ("page_name", "title", "name", "page_title") if x.get(k) and str(x.get(k)).strip()), "")
+        nm = scrub(nm, 80).strip()
+        if nm and nm not in names: names.append(nm)
+    return {"pages": names[:60], "raw_keys": sorted(keys)[:20], "total": len(names)}
+
+
 def process_reads(deps, out=print):
     """يعالج قراءة وحدة. يرجع True لو لقى شي."""
     deps.psql(READ_SWEEP_SQL)
@@ -422,6 +441,8 @@ def process_reads(deps, out=print):
         ctx = read_ctx(deps, tid)
         if kind == "campaigns" and re.fullmatch(r"[0-9]{5,25}", key):
             res = read_campaigns(deps, ctx, key, j.get("currency")); fin("done", "", res); out("read campaigns %s n=%d" % (rid[:8], res["total"]))
+        elif kind == "pages" and re.fullmatch(r"[0-9]{5,25}", key):
+            res = read_pages(deps, ctx, key); fin("done", "", res); out("read pages %s n=%d keys=%s" % (rid[:8], res["total"], ",".join(res["raw_keys"])[:80]))
         else: fin("failed", "نوع القراءة غير مدعوم بعد.")
     except subprocess.TimeoutExpired: fin("failed", "انتهت مهلة الانتظار من تيك توك. حاول بعد شوي.")
     except Exception as e: fin("failed", scrub(e, 200)); out("read failed %s: %s" % (rid[:8], scrub(e, 120)))

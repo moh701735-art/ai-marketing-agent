@@ -108,4 +108,22 @@ class T(unittest.TestCase):
         self.assertTrue(L.validate_meta_params(pr, 301, "USD")); self.assertTrue(L.validate_meta_params(pr, usd, "EUR")); self.assertTrue(L.validate_meta_params([], usd, "USD"))
 
 
+
+class TPG(unittest.TestCase):
+    ACC = {"id": "7593807340588253185", "name": "x", "currency": "IQD"}
+    F = {"codes": "AbCdEf123456789", "budget": "40000", "currency": "IQD", "days": "1"}
+
+    def test_page_name_only_for_sales_and_leads(self):
+        for obj in ("sales", "leads"):
+            p, e = L.build_plan({**self.F, "objective": obj, "page_name": "  حسن باش\n"}, self.ACC); self.assertIsNone(e); self.assertEqual(p["params"]["page_name"], "حسن باش"); self.assertIn(("التفاصيل", "صفحة الهبوط: حسن باش"), p["card"]); self.assertIsNone(L.validate_params(p["params"], p["usd"], "IQD"))
+        p, _ = L.build_plan({**self.F, "objective": "sales"}, self.ACC); self.assertNotIn("page_name", p["params"])                                    # بلا اختيار: الـBroker يقرر ويرفض بقائمة الصفحات
+        p, _ = L.build_plan({**self.F, "objective": "whatsapp", "whatsapp": "07701234567", "page_name": "x"}, self.ACC); self.assertNotIn("page_name", p["params"])
+        p, _ = L.build_plan({**self.F, "objective": "traffic", "url": "https://example.com", "page_name": "x"}, self.ACC); self.assertNotIn("page_name", p["params"])
+
+    def test_validate_rejects_bad_page_name(self):
+        p, _ = L.build_plan({**self.F, "objective": "sales", "page_name": "صفحتي"}, self.ACC)
+        for bad in ("", "x" * 81, 5, "a\x00b"): self.assertEqual(L.validate_params({**p["params"], "page_name": bad}, p["usd"], "IQD"), "page_name", repr(bad))
+        q, _ = L.build_plan({**self.F, "objective": "traffic", "url": "https://example.com"}, self.ACC); self.assertEqual(L.validate_params({**q["params"], "page_name": "x"}, q["usd"], "IQD"), "page_name")      # لهدف غير مبيعات/عملاء
+        long, _ = L.build_plan({**self.F, "objective": "sales", "page_name": "ي" * 200}, self.ACC); self.assertEqual(len(long["params"]["page_name"]), 80)
+
 if __name__ == "__main__": unittest.main()

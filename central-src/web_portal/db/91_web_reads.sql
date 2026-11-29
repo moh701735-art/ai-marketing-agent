@@ -15,6 +15,8 @@ CREATE TABLE IF NOT EXISTS web.reads (
   message text,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now());
+ALTER TABLE web.reads DROP CONSTRAINT IF EXISTS reads_kind_check;
+ALTER TABLE web.reads ADD CONSTRAINT reads_kind_check CHECK (kind IN ('campaigns','interests','pages'));
 CREATE INDEX IF NOT EXISTS web_reads_queue_idx ON web.reads (status, created_at) WHERE status IN ('pending','processing');
 CREATE INDEX IF NOT EXISTS web_reads_user_idx ON web.reads (user_id, kind, key, created_at DESC);
 REVOKE ALL ON web.reads FROM PUBLIC;
@@ -26,8 +28,8 @@ DECLARE v_tid uuid; v_key text := btrim(coalesce(p_key, '')); v_id uuid; v_st te
 BEGIN
   SELECT u.tenant_id INTO v_tid FROM web.users u WHERE u.user_id = p_user AND u.status = 'active';
   IF v_tid IS NULL THEN RAISE EXCEPTION 'user_inactive' USING ERRCODE = '28000'; END IF;
-  IF p_kind NOT IN ('campaigns','interests') THEN RAISE EXCEPTION 'bad_read' USING ERRCODE = '22023'; END IF;
-  IF p_kind = 'campaigns' THEN
+  IF p_kind NOT IN ('campaigns','interests','pages') THEN RAISE EXCEPTION 'bad_read' USING ERRCODE = '22023'; END IF;
+  IF p_kind IN ('campaigns','pages') THEN
     IF v_key !~ '^[0-9]{5,25}$' OR NOT EXISTS (SELECT 1 FROM api.list_ad_accounts(web.user_ctx(p_user)) a WHERE a.platform::text = 'tiktok' AND a.external_id = v_key AND a.enabled) THEN RAISE EXCEPTION 'account_invalid' USING ERRCODE = '22023'; END IF;
   ELSE
     v_key := lower(regexp_replace(v_key, '[[:cntrl:]]+', ' ', 'g'));
@@ -45,7 +47,7 @@ END $$;
 -- نتيجة قراءة المستخدم نفسه فقط.
 CREATE OR REPLACE FUNCTION web.read_get(p_user uuid, p_read uuid) RETURNS jsonb
 LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, web AS $$
-  SELECT jsonb_build_object('status', r.status, 'message', r.message, 'result', r.result, 'updated_at', r.updated_at) FROM web.reads r JOIN web.users u ON u.user_id = r.user_id AND u.status = 'active' WHERE r.read_id = p_read AND r.user_id = p_user $$;
+  SELECT jsonb_build_object('kind', r.kind, 'status', r.status, 'message', r.message, 'result', r.result, 'updated_at', r.updated_at) FROM web.reads r JOIN web.users u ON u.user_id = r.user_id AND u.status = 'active' WHERE r.read_id = p_read AND r.user_id = p_user $$;
 
 ALTER FUNCTION web.read_request(uuid, text, text, int) OWNER TO app_owner;
 ALTER FUNCTION web.read_get(uuid, uuid) OWNER TO app_owner;

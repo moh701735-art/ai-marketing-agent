@@ -52,10 +52,12 @@ class FakeStore:
     def read_request(self, uid, kind, key, ttl=120):
         self.read_calls = getattr(self, "read_calls", []) + [(uid, kind, key, ttl)]
         if getattr(self, "read_err", None): raise RuntimeError(self.read_err)
-        return {"read_id": "11111111-2222-3333-4444-555555555555", "status": "pending", "reused": False}
+        return {"read_id": {"campaigns": "11111111-2222-3333-4444-555555555555", "pages": "22222222-2222-3333-4444-555555555555"}[kind], "status": "pending", "reused": False}
     def read_get(self, uid, rid):
         if getattr(self, "read_down", False): raise RuntimeError("read down")
-        return getattr(self, "reads", {}).get((uid, rid), {"status": "pending", "message": None, "result": None}) if rid == "11111111-2222-3333-4444-555555555555" else None
+        kind = {"11111111-2222-3333-4444-555555555555": "campaigns", "22222222-2222-3333-4444-555555555555": "pages"}.get(rid)
+        if not kind: return None
+        return {**getattr(self, "reads", {}).get((uid, rid), {"status": "pending", "message": None, "result": None}), "kind": kind}
     def review_summary(self):
         if getattr(self, "rev_down", False): raise RuntimeError("rev down")
         return getattr(self, "rev", {"count": 0, "avg": None, "items": []})
@@ -424,8 +426,8 @@ class T(unittest.TestCase):
         import json as _j
         RID = "11111111-2222-3333-4444-555555555555"; acct = self.ACCT["external_id"]; self.st.extra_accts = [self.ACCT]; self.st.launch_on = True; self.login()
         s, b, _ = self.cl.req("GET", "/account/tiktok/" + acct); self.assertEqual(s, 200); self.assertIn('id="camps"', b); self.assertIn('data-state="pending"', b); self.assertIn('data-read="%s"' % RID, b); self.assertIn("جاري قراءة الحملات", b)
-        self.assertIn('<script src="/static/acct.js" defer></script>', b); self.assertEqual(len(re.findall(r"<script(?![^>]*\bsrc=)", b)), 0); self.assertEqual(self.st.read_calls[-1][1:], ("campaigns", acct, 120))
-        self.cl.req("GET", "/account/tiktok/%s?refresh=1" % acct); self.assertEqual(self.st.read_calls[-1][3], 0)                                         # زر تحديث = قراءة جديدة
+        self.assertIn('<script src="/static/acct.js" defer></script>', b); self.assertEqual(len(re.findall(r"<script(?![^>]*\bsrc=)", b)), 0); self.assertEqual(self.st.read_calls[-2][1:], ("campaigns", acct, 120))
+        self.cl.req("GET", "/account/tiktok/%s?refresh=1" % acct); self.assertEqual(self.st.read_calls[-2][3], 0)                                         # زر تحديث = قراءة جديدة
         res = {"currency": "IQD", "total": 3, "on": 1, "off": 1, "other": 1, "metrics": True, "updated": "2000-01-01T00:00:00Z", "items": [
             {"name": "عبايه <b>1</b>", "code": "on", "label": "شغّالة", "spend": 12500.0, "results": 10.0, "cpr": 1250.0}, {"name": "ثانية", "code": "off", "label": "متوقفة", "spend": None, "results": None, "cpr": None}, {"name": "ثالثة", "code": "warn", "label": "الميزانية خلصت", "spend": 5.0, "results": 0.0, "cpr": None}]}
         self.st.reads = {("u-Client@Acme.com", RID): {"status": "done", "message": None, "result": res}}
@@ -441,6 +443,23 @@ class T(unittest.TestCase):
         self.assertEqual(self.cl.req("GET", "/read/status?id=bad")[0], 400); self.assertEqual(self.cl.req("GET", "/read/status?id=99999999-2222-3333-4444-555555555555")[0], 404)          # غير موجود/مو لك = 404
         _, js, h = self.cl.req("GET", "/static/acct.js"); self.assertIn("javascript", h["content-type"]); self.assertIn("/read/status", js); self.assertNotIn("eval(", js)
         self.cl.req("POST", "/logout", {"csrf": self.cl.csrf("/")}); self.assertEqual(self.cl.req("GET", "/read/status?id=" + RID)[0], 401)
+
+    def test_11m_landing_page_picker_for_sales_and_leads(self):
+        """اختيار صفحة الهبوط تلقائياً عند «مبيعات/عملاء محتملين»: قائمة صفحات الحساب أو إدخال يدوي صادق، والقيمة تروح للخطة، وما تروح لأهداف ثانية."""
+        import json as _j
+        R2 = "22222222-2222-3333-4444-555555555555"; acct = self.ACCT["external_id"]; self.st.extra_accts = [self.ACCT]; self.st.launch_on = True; self.login(); U = "u-Client@Acme.com"
+        b = self.cl.req("GET", "/account/tiktok/" + acct)[1]; self.assertIn('class="fld only f-pg"', b); self.assertIn('id="pgs" data-state="pending" data-read="%s"' % R2, b); self.assertIn("جاري قراءة صفحات الهبوط", b); self.assertIn("#o-sales:checked~.f-pg", b)
+        self.assertEqual([c[1] for c in self.st.read_calls[-2:]], ["campaigns", "pages"]); self.assertEqual(self.st.read_calls[-1][3], 600)
+        self.st.reads = {(U, R2): {"status": "done", "message": None, "result": {"pages": ["محمد", "حسن باش", "<i>x</i>"], "raw_keys": ["title"], "total": 3}}}
+        b = self.cl.req("GET", "/account/tiktok/" + acct)[1]; self.assertIn('<select name="page_name">', b); self.assertIn('<option value="حسن باش">', b); self.assertIn("&lt;i&gt;x&lt;/i&gt;", b); self.assertNotIn("<i>x</i>", b); self.assertIn("3 صفحة منشورة", b); self.assertNotIn(" selected>محمد", b)
+        self.st.reads[(U, R2)]["result"]["pages"] = ["الوحيدة"]; self.assertIn('<option value="الوحيدة" selected>', self.cl.req("GET", "/account/tiktok/" + acct)[1])                # صفحة وحدة: تنختار تلقائياً
+        self.st.reads[(U, R2)]["result"] = {"pages": [], "raw_keys": ["x"], "total": 0}; b = self.cl.req("GET", "/account/tiktok/" + acct)[1]; self.assertIn("ما لقيت صفحات هبوط منشورة", b); self.assertIn('<input name="page_name"', b)
+        self.st.reads[(U, R2)] = {"status": "failed", "message": "bad_request <x>", "result": None}; b = self.cl.req("GET", "/account/tiktok/" + acct)[1]; self.assertIn("ما قدرت أقرأ الصفحات (bad_request &lt;x&gt;)", b); self.assertIn('<input name="page_name"', b)
+        # الإرسال: مبيعات + صفحة → params.page_name وبطاقة؛ واتساب + صفحة → يتجاهلها
+        tok = self.cl.csrf("/account/tiktok/" + acct); base = {"csrf": tok, "account": acct, "codes": "AbCdEf123456789", "budget": "40000", "currency": "IQD", "days": "1", "age_min": "20", "age_max": "42", "gender": "all"}
+        s, b, _ = self.cl.req("POST", "/launch/preview", {**base, "objective": "sales", "page_name": "حسن باش"}); self.assertEqual(s, 200); self.assertIn("صفحة الهبوط: حسن باش", b)
+        a = list(self.st.actions.values())[-1]; self.assertEqual(a["params"]["page_name"], "حسن باش") if isinstance(a, dict) and "params" in a else None
+        s, b, _ = self.cl.req("POST", "/launch/preview", {**base, "objective": "whatsapp", "whatsapp": "07701234567", "page_name": "حسن باش"}); self.assertEqual(s, 200); self.assertNotIn("صفحة الهبوط", b)
 
     def test_13_snapchat_and_facebook_login_buttons_and_oauth_roundtrip(self):
         cfg2 = {**APPCFG, "snap_client_id": "11111111-aaaa-bbbb-cccc-222222222222", "meta_app_id": "1234567890123"}

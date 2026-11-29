@@ -532,4 +532,39 @@ class TR(unittest.TestCase):
         for q in (wa.READ_CLAIM_SQL, wa.READ_FINISH_SQL, wa.READ_SWEEP_SQL): self.assertNotRegex(q, r"(?i)core\.campaigns|api\.|set_campaign_status")
 
 
+class TP(unittest.TestCase):
+    """صفحات الهبوط (v31a2): قراءة tiktok.read_instant_pages بدون تخمين أسماء."""
+    def deps(self, bodies):
+        calls = []
+        class D:
+            def psql(s, sql, v=None): return ""
+            def broker(s, job):
+                calls.append((job["op"], dict(job["params"])))
+                b = bodies.pop(0)
+                if isinstance(b, Exception): raise b
+                return b if "ok" in b else {"ok": True, "data": {"data": b}}
+        return D(), calls
+
+    def test_names_status_filter_dedupe_and_keys(self):
+        d, calls = self.deps([{"list": [{"page_id": "1", "title": "محمد", "status": "PUBLISHED"}, {"page_id": "2", "page_name": " حسن باش ", "status": "ACTIVE"}, {"page_id": "3", "title": "مسودة", "status": "DRAFT"}, {"page_id": "4", "title": "محمد"}, {"page_id": "5"}, "x"]}])
+        r = wa.read_pages(d, "ctx", "7593807340588253185"); self.assertEqual((r["pages"], r["total"]), (["محمد", "حسن باش"], 2)); self.assertEqual(r["raw_keys"], ["page_id", "page_name", "status", "title"]); self.assertEqual(calls, [("tiktok.read_instant_pages", {"page": 1, "page_size": 100})])
+
+    def test_retry_without_params_empty_and_failure(self):
+        d, calls = self.deps([{"ok": False, "error": {"message": "invalid_params"}}, {"list": [{"title": "صفحتي"}]}]); r = wa.read_pages(d, "c", "7593807340588253185"); self.assertEqual(r["pages"], ["صفحتي"]); self.assertEqual([p for _, p in calls], [{"page": 1, "page_size": 100}, {}])
+        d, _ = self.deps([{"list": [{"page_id": "1"}]}]); r = wa.read_pages(d, "c", "7593807340588253185"); self.assertEqual((r["pages"], r["total"], r["raw_keys"]), ([], 0, ["page_id"]))      # ما في اسم: قائمة فاضية مع مفاتيح للتشخيص
+        d, _ = self.deps([{"ok": False, "error": {"message": "Permission denied"}}, {"ok": False, "error": {"message": "Permission denied"}}])
+        with self.assertRaises(RuntimeError) as e: wa.read_pages(d, "c", "7593807340588253185")
+        self.assertIn("Permission denied", str(e.exception))
+
+    def test_process_reads_pages_kind_and_op_whitelist(self):
+        claim = json.dumps({"read_id": TR.RID, "tenant_id": TR.TID, "kind": "pages", "key": "7593807340588253185", "currency": "IQD"}); sq = []
+        class D:
+            def psql(s, sql, v=None):
+                sq.append((sql, v or {}))
+                return claim if sql == wa.READ_CLAIM_SQL else "ctx-1|false" if sql.startswith("SELECT (SELECT ctx") else ""
+            def broker(s, job): return {"ok": True, "data": {"data": {"list": [{"title": "صفحتي"}]}}} if job["op"] == "tiktok.read_instant_pages" else {"ok": False}
+        self.assertTrue(wa.process_reads(D(), lambda m: None)); fin = [v for q, v in sq if q == wa.READ_FINISH_SQL][0]; self.assertEqual((fin["st"], json.loads(fin["res"])["pages"]), ("done", ["صفحتي"]))
+        self.assertEqual(wa.ALLOWED_OPS["tiktok.read_instant_pages"], "tiktok")
+
+
 if __name__ == "__main__": unittest.main()

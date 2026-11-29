@@ -69,7 +69,7 @@ select option{color:#111}textarea:focus,select:focus{border-color:var(--pink);bo
 .seg input:checked+label{background:linear-gradient(90deg,#ff3d8b66,#7c3aed66);border-color:var(--pink2);box-shadow:0 8px 22px -10px var(--pink)}
 .seg input:focus-visible+label{outline:3px solid #fff}
 .only{display:none}
-#o-whatsapp:checked~.f-wa,#o-traffic:checked~.f-url{display:block}
+#o-whatsapp:checked~.f-wa,#o-traffic:checked~.f-url,#o-sales:checked~.f-pg,#o-leads:checked~.f-pg{display:block}
 #o-whatsapp:checked~.seg label[for=o-whatsapp],#o-traffic:checked~.seg label[for=o-traffic],#o-leads:checked~.seg label[for=o-leads],#o-sales:checked~.seg label[for=o-sales]{background:linear-gradient(90deg,#ff3d8b66,#7c3aed66);border-color:var(--pink2);box-shadow:0 8px 22px -10px var(--pink)}
 #o-whatsapp:focus-visible~.seg label[for=o-whatsapp],#o-traffic:focus-visible~.seg label[for=o-traffic],#o-leads:focus-visible~.seg label[for=o-leads],#o-sales:focus-visible~.seg label[for=o-sales]{outline:3px solid #fff}
 .card dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:6px 16px}.card dt{color:var(--mut)}.card dd{margin:0;font-weight:600;overflow-wrap:anywhere}
@@ -307,6 +307,19 @@ def _recent_rows(recent):
         "ok" if r.get("status") == "done" else "off" if r.get("status") == "failed" else "", esc(ACT_STAT.get(r.get("status"), r.get("status")))) for i, r in enumerate(recent))
 
 
+def pages_field(st, acct_id, selected=""):
+    """خانة «صفحة الهبوط» لهدف المبيعات/العملاء المحتملين: قائمة صفحات الحساب المقروءة من تيك توك، أو إدخال يدوي لو القراءة فشلت/فاضية (ما نخترع أسماء). id=pgs ثابت لأن JS يبدّله."""
+    manual = "<input name=\"page_name\" maxlength=\"80\" value=\"%s\" placeholder=\"اسم صفحة الهبوط بالضبط كما بتيك توك\">" % esc(selected or "")
+    if not isinstance(st, dict): return "<div id=\"pgs\" data-state=\"none\">%s<div class=\"cap\">ما قدرت أقرأ صفحات الحساب. اكتب اسم الصفحة (لازم منشورة بتيك توك).</div></div>" % manual
+    s = st.get("status")
+    if s in ("pending", "processing"): return "<div id=\"pgs\" data-state=\"pending\" data-read=\"%s\" data-acct=\"%s\"><span class=\"m\">جاري قراءة صفحات الهبوط من تيك توك…</span> <span class=\"dots\"><i></i><i></i><i></i></span></div>" % (esc(st.get("read_id")), esc(acct_id))
+    if s != "done" or not isinstance(st.get("result"), dict): return "<div id=\"pgs\" data-state=\"failed\">%s<div class=\"cap\">ما قدرت أقرأ الصفحات (%s). اكتب اسم الصفحة يدوياً.</div></div>" % (manual, esc(st.get("message") or "خطأ"))
+    names = [str(x) for x in (st["result"].get("pages") or []) if str(x).strip()]
+    if not names: return "<div id=\"pgs\" data-state=\"empty\">%s<div class=\"cap\">ما لقيت صفحات هبوط منشورة بهذا الحساب. أنشئ صفحة (Instant Page) من تيك توك Ads Manager وارجع، أو اكتب اسمها إذا تعرفه.</div></div>" % manual
+    opts = "".join("<option value=\"%s\"%s>%s</option>" % (esc(n), " selected" if (n == selected or len(names) == 1) else "", esc(n)) for n in names)
+    return "<div id=\"pgs\" data-state=\"done\"><select name=\"page_name\"><option value=\"\">اختر صفحة الهبوط</option>%s</select><div class=\"cap\">%d صفحة منشورة بهذا الحساب.</div></div>" % (opts, len(names))
+
+
 def _money(v, cur):
     if v is None: return "—"
     return ("{:,}".format(int(round(v))) + " د.ع") if cur == "IQD" else "$%.2f" % v
@@ -343,7 +356,7 @@ def campaigns_card(st, cur, acct_id):
     return "<div class=\"c\" id=\"camps\" data-state=\"done\">%s%s%s%s%s<p class=\"m\">الصرف من بداية الحملة · آخر تحديث: %s · %s</p></div>" % (ttl, head, rows, note, more, esc(_ago(r.get("updated"))), refresh)
 
 
-def account_page(csrf, who, acct, enabled, recent, note="", v=None, opts=None, chat=None, camps=None, acct_id=""):
+def account_page(csrf, who, acct, enabled, recent, note="", v=None, opts=None, chat=None, camps=None, acct_id="", pgs=None):
     v = v or {}; opts = opts or {"countries": ["IQ"], "audiences": []}
     g = lambda k, d="": esc(v.get(k, d))
     sel = v.get("objective") or "whatsapp"
@@ -374,9 +387,11 @@ def account_page(csrf, who, acct, enabled, recent, note="", v=None, opts=None, c
                 "<label>الجنس</label>%s"
                 "<label>الدول (إذا ما اخترت شي: العراق)</label>%s"
                 "<label>الجمهور المحفوظ (الاهتمامات)</label>%s"
+                "<!--PG-->"
                 "<div class=\"fld only f-url\"><label>رابط الوجهة (للزيارات)</label><input name=\"url\" inputmode=\"url\" dir=\"ltr\" value=\"%s\" placeholder=\"https://...\"></div>"
                 "<p class=\"cap\">الميزانية إجمالية للحملة كلها (مو يومية). حد الموقع 300$ للرفعة. اللغة: العربية. راح تشوف بطاقة مراجعة قبل أي صرف.</p>"
                 "<button>مراجعة الحملة</button></form></div>" % (msg("e", note), radios, esc(csrf), esc(acct.get("external_id")), seg, g("codes"), g("budget"), curseg, g("days", "1"), g("name"), g("whatsapp"), ages("age_min"), ages("age_max"), gseg, cseg, asel, g("url")))
+    form = form.replace("<!--PG-->", "<div class=\"fld only f-pg\"><label>صفحة الهبوط (من صفحات هذا الحساب)</label>%s</div>" % pages_field(pgs, acct_id or acct.get("external_id"), v.get("page_name")))
     body = head + campaigns_card(camps, acct.get("currency"), acct_id or acct.get("external_id")) + form + "<div class=\"c\"><h2>آخر رفعات الموقع على هذا الحساب</h2>%s</div>" % _recent_rows(recent)
     out = page("حساب تيك توك", body + assistant_widget(csrf, chat) + "<script src=\"/static/acct.js\" defer></script>")
     return out.replace("<title>", "<noscript><meta http-equiv=\"refresh\" content=\"3\"></noscript>" + "<title>", 1) if chat and chat.get("pending") else out
