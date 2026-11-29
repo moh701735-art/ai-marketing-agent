@@ -260,7 +260,7 @@ PROVISION_SQL = ("SELECT gen_random_uuid()::text AS tid \\gset\n"
                  "INSERT INTO core.config_versions (tenant_id, version, config, author, reason) VALUES (:'tid', 1, jsonb_build_object('lang', 'ar'), 'web-signup', 'initial');\n"
                  "UPDATE core.tenants SET active_config_version = 1, status = 'TESTING' WHERE tenant_id = :'tid';\n"
                  "SELECT api_admin.set_subscription(:'tid'::uuid, 'standard', 'active', now() + interval '3 days', 3, '{}'::jsonb);\n"
-                 "INSERT INTO web.users (tenant_id, email, tenant_slug, tenant_name, pwd, status, trial_ends_at) SELECT :'tid', r.email, :'slug', r.name, r.pwd, 'active', now() + interval '3 days' FROM web.signup_requests r WHERE r.req_id = :'rid'::uuid AND r.status = 'processing' RETURNING user_id AS uid \\gset\n"
+                 "INSERT INTO web.users (tenant_id, email, tenant_slug, tenant_name, pwd, status, trial_ends_at, phone) SELECT :'tid', r.email, :'slug', r.name, r.pwd, 'active', now() + interval '3 days', r.phone FROM web.signup_requests r WHERE r.req_id = :'rid'::uuid AND r.status = 'processing' RETURNING user_id AS uid \\gset\n"
                  "UPDATE web.signup_requests SET status = 'done', user_id = :'uid'::uuid, updated_at = now() WHERE req_id = :'rid'::uuid;\n"
                  "COMMIT;\n")
 

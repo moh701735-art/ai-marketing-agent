@@ -337,7 +337,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             xff = self.headers.get("X-Forwarded-For", "")           # Caddy يضع IP الزائر (آخر قيمة)؛ بدونه نستعمل عنوان الاتصال
             return (xff.split(",")[-1].strip() if xff else self.client_address[0])[:64]
 
-        SIGNUP_ERR = {"email_taken": (409, "هذا الإيميل مسجّل من قبل. سجّل دخولك."), "signup_rate_limited": (429, "سجّلت أكثر من مرة بوقت قصير. حاول بعد ساعة أو تواصل مع الدعم."),
+        SIGNUP_ERR = {"bad_phone": (400, "اكتب رقم هاتف عراقي صحيح (مثل 07701234567)."), "email_taken": (409, "هذا الإيميل مسجّل من قبل. سجّل دخولك."), "signup_rate_limited": (429, "سجّلت أكثر من مرة بوقت قصير. حاول بعد ساعة أو تواصل مع الدعم."),
                       "signup_busy": (429, "الضغط عالي هسه. حاول بعد شوي."), "signup_closed": (503, "التسجيل المجاني مغلق مؤقتاً (امتلأت الأماكن). تواصل مع الدعم عبر واتساب."),
                       "bad_name": (400, "الاسم غير صالح (2 إلى 60 حرف)."), "bad_email": (400, "الإيميل غير صالح.")}
 
@@ -346,13 +346,15 @@ def make_handler(store, cookie_secure=True, cfg=None):
             name = " ".join(str(f.get("name", "")).split())[:60]; email = str(f.get("email", "")).strip().lower()[:120]
             pwd, conf = str(f.get("password", ""))[:sec.MAX_PWD], str(f.get("confirm", ""))[:sec.MAX_PWD]
             if str(f.get("hp_field", "")).strip(): log("signup_honeypot"); return self.send(200, pages.signup_wait_page())          # روبوت: نتصرف كأنه نجح ولا ننشئ شي
-            again = lambda m, code=400: self.send(code, pages.signup_page(csrf, m, name, email))
+            phone_raw = str(f.get("phone", "")); phone = launch.wa_local(phone_raw[:30]) or ""
+            again = lambda m, code=400: self.send(code, pages.signup_page(csrf, m, name, email, None, phone or " ".join(phone_raw.split())[:20]))
             if len(name) < 2: return again("اكتب اسمك (حرفين فأكثر).")
             if not EMAIL_RE.fullmatch(email): return again("الإيميل غير صالح.")
+            if not phone: return again("اكتب رقم هاتف عراقي صحيح (مثل 07701234567).")
             problem = sec.password_problem(pwd, conf)
             if problem: return again(problem)
             tok = sec.new_token()
-            try: store.signup_create(name, email, sec.hash_password(pwd), sec.ip_hash(self.client_ip()), sec.token_hash(tok))
+            try: store.signup_create(name, email, sec.hash_password(pwd), sec.ip_hash(self.client_ip()), sec.token_hash(tok), phone)
             except Exception as e:
                 msg = str(e)
                 for k, (code, why) in self.SIGNUP_ERR.items():

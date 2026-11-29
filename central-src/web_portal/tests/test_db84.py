@@ -226,28 +226,31 @@ class T84(B.WebDB):
         self.assertEqual(json.loads(self.run_sql(wa.CHAT_HIST_SQL.format(u=self.ua, mid=ids[0]))), [])
         self.sql("DELETE FROM web.chat_messages")
 
-    def sg(self, name="Ali", email="ali@x.co", ip=None, tok=None, pwd=None):
+    def sg(self, name="Ali", email="ali@x.co", ip=None, tok=None, pwd=None, phone="07701234567"):
         n[0] += 1; ip = ip or ("%064x" % (n[0] + 0x1000)); tok = tok or ("%064x" % (n[0] + 0x2000))
-        return self.sql("SELECT web.signup_create('%s','%s','%s','%s','%s')" % (name, email, pwd or B.PWD, ip, tok), "web_rt"), ip, tok
+        return self.sql("SELECT web.signup_create('%s','%s','%s','%s','%s','%s')" % (name, email, pwd or B.PWD, ip, tok, phone), "web_rt"), ip, tok
 
     def test_27_signup_functions_limits_and_privileges(self):
         self.sql("DELETE FROM web.signup_requests"); self.sql("DELETE FROM web.users WHERE email LIKE '%@sg.co'")
         _, ip, tok = self.sg("Ali", "ali@sg.co"); self.assertEqual(json.loads(self.sql("SELECT web.signup_state('%s')" % tok, "web_rt")), {"status": "pending", "user_id": None})
         self.assertEqual(json.loads(self.sql("SELECT web.signup_state('%s')" % ("f" * 64), "web_rt")), {"status": "none"})                              # رمز مجهول
-        self.raises("SELECT web.signup_create('Bob','ALI@sg.co','%s','%s','%s')" % (B.PWD, "1" * 64, "e" * 64), "email_taken", "web_rt")                 # نفس الإيميل (حروف كبيرة)
-        self.raises("SELECT web.signup_create('Bob','b@sg.co','%s','%s','%s')" % (B.PWD, "1" * 64, "z" * 64), "bad_request", "web_rt")
-        self.raises("SELECT web.signup_create('B','b@sg.co','%s','%s','%s')" % (B.PWD, "1" * 64, "e" * 64), "bad_name", "web_rt")
-        self.raises("SELECT web.signup_create('Bob','nope','%s','%s','%s')" % (B.PWD, "1" * 64, "e" * 64), "bad_email", "web_rt")
-        self.raises("SELECT web.signup_create('Bob','b2@sg.co','plain','%s','%s')" % ("1" * 64, "e" * 64), "pwd_check", "web_rt")                              # كلمة سر غير مشفّرة مرفوضة
-        self.raises("SELECT web.signup_create('Bob','acme@x.co','%s','%s','%s')" % (B.PWD, "1" * 64, "d" * 64), "email_taken", "web_rt")               # مستخدم موجود
+        self.raises("SELECT web.signup_create('Bob','ALI@sg.co','%s','%s','%s','07701234567')" % (B.PWD, "1" * 64, "e" * 64), "email_taken", "web_rt")                 # نفس الإيميل (حروف كبيرة)
+        self.raises("SELECT web.signup_create('Bob','b@sg.co','%s','%s','%s','07701234567')" % (B.PWD, "1" * 64, "z" * 64), "bad_request", "web_rt")
+        self.raises("SELECT web.signup_create('B','b@sg.co','%s','%s','%s','07701234567')" % (B.PWD, "1" * 64, "e" * 64), "bad_name", "web_rt")
+        self.raises("SELECT web.signup_create('Bob','nope','%s','%s','%s','07701234567')" % (B.PWD, "1" * 64, "e" * 64), "bad_email", "web_rt")
+        for bad in ("", "12345", "0770123456", "07201234567", "+9647701234567", "07701234567; drop", "٠٧٧٠١٢٣٤٥٦٧"): self.raises("SELECT web.signup_create('Bob','p@sg.co','%s','%s','%s','%s')" % (B.PWD, "1" * 64, "e" * 64, bad), "bad_phone", "web_rt")         # الهاتف إلزامي وعراقي بصيغة 07xxxxxxxxx فقط
+        self.raises("SELECT web.signup_create('Bob','p@sg.co','%s','%s','%s',NULL)" % (B.PWD, "1" * 64, "e" * 64), "bad_phone", "web_rt")
+        self.assertEqual(self.sql("SELECT count(*) FROM pg_proc WHERE proname = 'signup_create' AND pronargs = 5"), "0")                                               # النسخة القديمة بلا هاتف انحذفت
+        self.raises("SELECT web.signup_create('Bob','b2@sg.co','plain','%s','%s','07701234567')" % ("1" * 64, "e" * 64), "pwd_check", "web_rt")                              # كلمة سر غير مشفّرة مرفوضة
+        self.raises("SELECT web.signup_create('Bob','acme@x.co','%s','%s','%s','07701234567')" % (B.PWD, "1" * 64, "d" * 64), "email_taken", "web_rt")               # مستخدم موجود
         for i in range(2): self.sg("U%d" % i, "u%d@sg.co" % i, ip=ip)
-        self.raises("SELECT web.signup_create('Eve','eve@sg.co','%s','%s','%s')" % (B.PWD, ip, "c" * 64), "signup_rate_limited", "web_rt")              # 3/ساعة للجهاز
+        self.raises("SELECT web.signup_create('Eve','eve@sg.co','%s','%s','%s','07701234567')" % (B.PWD, ip, "c" * 64), "signup_rate_limited", "web_rt")              # 3/ساعة للجهاز
         self.sql("DELETE FROM web.signup_requests")
         for i in range(40): self.sql("INSERT INTO web.signup_requests (token_hash, name, email, pwd, ip_hash) VALUES ('%064x','N%d','g%d@sg.co','%s','%064x')" % (0x9000 + i, i, i, B.PWD, 0xA000 + i))
-        self.raises("SELECT web.signup_create('Eve','eve@sg.co','%s','%s','%s')" % (B.PWD, "7" * 64, "c" * 64), "signup_busy", "web_rt")                  # 40 عالمياً
+        self.raises("SELECT web.signup_create('Eve','eve@sg.co','%s','%s','%s','07701234567')" % (B.PWD, "7" * 64, "c" * 64), "signup_busy", "web_rt")                  # 40 عالمياً
         self.sql("UPDATE web.signup_requests SET created_at = now() - interval '2 hours'")
         self.sql("INSERT INTO web.users (tenant_id, email, pwd, status, trial_ends_at) SELECT '%s', 'tr' || g || '@sg.co', '%s', 'active', now() + interval '1 day' FROM generate_series(1, 100) g" % (B.TA, B.PWD))
-        self.raises("SELECT web.signup_create('Eve','eve@sg.co','%s','%s','%s')" % (B.PWD, "7" * 64, "c" * 64), "signup_closed", "web_rt")                 # سقف 100 تجربة
+        self.raises("SELECT web.signup_create('Eve','eve@sg.co','%s','%s','%s','07701234567')" % (B.PWD, "7" * 64, "c" * 64), "signup_closed", "web_rt")                 # سقف 100 تجربة
         self.sql("DELETE FROM web.users WHERE email LIKE '%@sg.co'"); self.sql("DELETE FROM web.signup_requests")
         r = self.psql("SELECT * FROM web.signup_requests", "web_rt"); self.assertNotEqual(r.returncode, 0)                                                 # web_rt ما يقرأ الجدول مباشرة
         r = self.psql("INSERT INTO web.signup_requests (token_hash, name, email, pwd, ip_hash) VALUES ('%s','x','x@y.co','%s','%s')" % ("a" * 64, B.PWD, "b" * 64), "web_rt"); self.assertNotEqual(r.returncode, 0)
@@ -262,7 +265,8 @@ class T84(B.WebDB):
         rid = self.sql("SELECT req_id FROM web.signup_requests WHERE token_hash = '%s'" % tok); self.assertEqual(self.sql("SELECT status FROM web.signup_requests WHERE req_id = '%s'" % rid), "processing")
         self.assertEqual(self.run_sql(wa.SIGNUP_CLAIM_SQL), "")                                                                                           # ما ينعاد
         self.run_sql(wa.PROVISION_SQL, {"rid": rid})
-        slug = self.sql("SELECT tenant_slug FROM web.users WHERE email = 'new@sg.co'"); self.assertRegex(slug, r"^t-[0-9a-f]{10}$")
+        slug = self.sql("SELECT tenant_slug FROM web.users WHERE email = 'new@sg.co'");
+        self.assertEqual(self.sql("SELECT phone FROM web.users WHERE email = 'new@sg.co'"), "07701234567")                                                             # انتقل الهاتف من الطلب للمستخدم self.assertRegex(slug, r"^t-[0-9a-f]{10}$")
         f = json.loads(self.sql("SELECT features FROM core.tenants WHERE slug = '%s'" % slug)); self.assertEqual(f, {"web_only": True, "telegram": False, "tiktok": True, "schedule": True, "trial": True, "web_chat": True}); self.assertNotIn("web_launch", f)
         self.assertEqual(self.sql("SELECT status || '|' || display_name || '|' || currency || '|' || active_config_version FROM core.tenants WHERE slug = '%s'" % slug), "TESTING|Sara Ali|USD|1")
         self.assertEqual(self.sql("SELECT s.plan || '|' || s.status || '|' || s.grace || '|' || (s.ends > now() + interval '71 hours' AND s.ends < now() + interval '73 hours') FROM core.subs_stub s JOIN core.tenants t ON t.tenant_id = s.tenant_id WHERE t.slug = '%s'" % slug), "standard|active|3|true")

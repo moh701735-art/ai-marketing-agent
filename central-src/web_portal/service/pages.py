@@ -193,15 +193,16 @@ def login_page(csrf, error="", ok="", rev=None):
                 "<p class=\"m\">ما عندك حساب؟ <a href=\"/signup\">جرّب مجاناً 3 أيام</a></p></div>" % (msg("e", error), msg("o", ok), esc(csrf)) + site_blocks(rev, csrf, False))
 
 
-def signup_page(csrf, error="", name="", email="", rev=None):
+def signup_page(csrf, error="", name="", email="", rev=None, phone=""):
     return page("حساب جديد", "<div class=\"c\"><h1>جرّب مجاناً 3 أيام</h1><p class=\"m\">سجّل بالاسم والإيميل وكلمة السر، واربط حساباتك وشوف حملاتك واسأل الموظف الذكي. بعد 3 أيام يتوقف الحساب لحد ما تشترك.</p>%s"
                 "<form method=\"post\" action=\"/signup\" autocomplete=\"on\"><input type=\"hidden\" name=\"csrf\" value=\"%s\">"
                 "<label>الاسم</label><input name=\"name\" value=\"%s\" maxlength=\"60\" required autocomplete=\"name\">"
                 "<label>البريد الإلكتروني</label><input name=\"email\" type=\"email\" value=\"%s\" maxlength=\"120\" required autocomplete=\"username\">"
+                "<label>رقم الهاتف (واتساب، عراقي)</label><input name=\"phone\" type=\"tel\" inputmode=\"tel\" dir=\"ltr\" value=\"%s\" maxlength=\"20\" required autocomplete=\"tel\" placeholder=\"07XXXXXXXXX\">"
                 "<label>كلمة السر (6 خانات فأكثر، أرقام وحروف إنكليزية، لازم فيها حرف ورقم)</label><input name=\"password\" type=\"password\" required autocomplete=\"new-password\">"
                 "<label>أعد كتابة كلمة السر</label><input name=\"confirm\" type=\"password\" required autocomplete=\"new-password\">"
                 "<div class=\"hp\" aria-hidden=\"true\"><input name=\"hp_field\" tabindex=\"-1\" autocomplete=\"off\"></div>"
-                "<button>ابدأ التجربة المجانية</button></form><p class=\"m\">عندك حساب؟ <a href=\"/login\">سجّل دخول</a></p></div>" % (msg("e", error), esc(csrf), esc(name), esc(email)) + site_blocks(rev, csrf, False))
+                "<button>ابدأ التجربة المجانية</button></form><p class=\"m\">عندك حساب؟ <a href=\"/login\">سجّل دخول</a></p></div>" % (msg("e", error), esc(csrf), esc(name), esc(email), esc(phone)) + site_blocks(rev, csrf, False))
 
 
 def signup_wait_page(failed=False):

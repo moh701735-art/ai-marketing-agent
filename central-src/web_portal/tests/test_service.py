@@ -48,10 +48,10 @@ class FakeStore:
     def share_cancel(self, uid): self._chk(); self.share_cancelled = getattr(self, "share_cancelled", 0) + 1; self.share = {**(getattr(self, "share", None) or {}), "status": "expired", "message": "انلغى منك."}; return 1
     def launch_enabled(self, uid): self._chk(); return bool(getattr(self, "launch_on", False))
     def chat_enabled(self, uid): self._chk(); return bool(getattr(self, "launch_on", False) or getattr(self, "chat_on", False))
-    def signup_create(self, name, email, pwd, ip_hash, token_hash):
+    def signup_create(self, name, email, pwd, ip_hash, token_hash, phone=""):
         self._chk(); self.signups = getattr(self, "signups", {})
         if getattr(self, "signup_err", None): raise RuntimeError(self.signup_err)
-        self.signups[token_hash] = {"name": name, "email": email, "pwd": pwd, "ip": ip_hash, "status": "pending", "user_id": None}
+        self.signups[token_hash] = {"name": name, "email": email, "pwd": pwd, "ip": ip_hash, "status": "pending", "user_id": None, "phone": phone}
     def signup_state(self, token_hash): return {"status": self.signups[token_hash]["status"], "user_id": self.signups[token_hash]["user_id"]} if token_hash in getattr(self, "signups", {}) else {"status": "none"}
     def chat_send(self, uid, body):
         self._chk(); self.chat = getattr(self, "chat", {"pending": False, "messages": []})
@@ -367,15 +367,15 @@ class T(unittest.TestCase):
         self.assertIn("ابدأ بربط حساباتك", b); self.assertIn('href="/link"', b)                                                                            # عميل جديد: بطاقة بداية
 
     def test_12_open_signup_trial_flow_limits_and_gate(self):
-        s, b, h = self.cl.req("GET", "/signup"); self.assertEqual(s, 200); self.assertIn('action="/signup"', b); self.assertIn('name="hp_field"', b); self.assertNotIn('left:-9999px', b); self.assertIn('class="hp"', b); self.assertIn("جرّب مجاناً 3 أيام", b)
+        s, b, h = self.cl.req("GET", "/signup"); self.assertEqual(s, 200); self.assertIn('name="phone" type="tel"', b); self.assertIn("required", b.split('name="phone"')[1].split(">")[0]); self.assertIn('action="/signup"', b); self.assertIn('name="hp_field"', b); self.assertNotIn('left:-9999px', b); self.assertIn('class="hp"', b); self.assertIn("جرّب مجاناً 3 أيام", b)
         self.assertIn("/signup", self.cl.req("GET", "/login")[1]); tok = self.cl.csrf("/signup")
-        good = {"csrf": tok, "name": "  أحمد   علي ", "email": "New.User@Mail.com", "password": "abc123x", "confirm": "abc123x", "hp_field": ""}
+        good = {"csrf": tok, "name": "  أحمد   علي ", "email": "New.User@Mail.com", "phone": "٠٧٧٠١٢٣٤٥٦٧", "password": "abc123x", "confirm": "abc123x", "hp_field": ""}
         self.assertEqual(self.cl.req("POST", "/signup", {k: v for k, v in good.items() if k != "csrf"})[0], 403)                                              # بلا CSRF
-        for bad, frag in (({"name": "x"}, "اسمك"), ({"email": "nope"}, "الإيميل"), ({"password": "abc"}, ""), ({"confirm": "zzz999"}, "")):
+        for bad, frag in (({"name": "x"}, "اسمك"), ({"email": "nope"}, "الإيميل"), ({"password": "abc"}, ""), ({"confirm": "zzz999"}, ""), ({"phone": ""}, "هاتف"), ({"phone": "12345"}, "هاتف"), ({"phone": "0770abc"}, "هاتف")):
             s, b, _ = self.cl.req("POST", "/signup", {**good, **bad}); self.assertEqual(s, 400, bad); self.assertIn(frag, b); self.assertNotIn("abc123x", b); self.assertEqual(len(getattr(self.st, "signups", {})), 0)
         s, b, _ = self.cl.req("POST", "/signup", {**good, "hp_field": "http://spam"}); self.assertEqual(s, 200); self.assertEqual(len(getattr(self.st, "signups", {})), 0)   # honeypot: ما يُنشأ شي
         s, b, h = self.cl.req("POST", "/signup", good, {"X-Forwarded-For": "9.9.9.9, 1.2.3.4"}); self.assertEqual((s, h["location"]), (302, "/signup/wait")); self.assertIn("sg", self.cl.jar)
-        (th, rec), = self.st.signups.items(); self.assertEqual((rec["name"], rec["email"]), ("أحمد علي", "new.user@mail.com")); self.assertTrue(rec["pwd"].startswith("scrypt$")); self.assertNotIn("abc123x", rec["pwd"]); self.assertEqual(rec["ip"], sec.ip_hash("1.2.3.4"))
+        (th, rec), = self.st.signups.items(); self.assertEqual((rec["name"], rec["email"]), ("أحمد علي", "new.user@mail.com")); self.assertEqual(rec.get("phone"), "07701234567"); self.assertTrue(rec["pwd"].startswith("scrypt$")); self.assertNotIn("abc123x", rec["pwd"]); self.assertEqual(rec["ip"], sec.ip_hash("1.2.3.4"))
         s, b, _ = self.cl.req("GET", "/signup/wait"); self.assertEqual(s, 200); self.assertIn("جاري تجهيز", b); self.assertIn('http-equiv="refresh"', b)
         self.st.add_user("new.user@mail.com", sec.hash_password("abc123x")); rec["status"] = "done"; rec["user_id"] = "u-new.user@mail.com"                   # العامل جهّز الحساب
         s, b, h = self.cl.req("GET", "/signup/wait"); self.assertEqual((s, h["location"]), (302, "/")); self.assertIn("sid", self.cl.jar); self.assertNotIn("sg", self.cl.jar)   # دخول تلقائي

@@ -24,6 +24,12 @@ class T(unittest.TestCase):
         for kk, vv in k.items(): setattr(a, kk, vv)
         return a
 
+    def test_91_users_command_lists_phones_read_only(self):
+        calls = []
+        def ps(sql, v=None, check=True): calls.append(sql); return 0, "07701234567 | a@b.co | علي | t-abc | active | 2026-12-02\n", ""
+        ctl.psql = ps; ctl.cmd_users(self.A(), self.p); self.assertIn("07701234567 | a@b.co", self.out[-2]); self.assertTrue(calls[0].startswith("SELECT")); self.assertNotIn("UPDATE", calls[0]); self.assertIn("الهاتف", self.out[-3])
+        self.assertIn('"users": cmd_users', open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read())
+
     def test_90_review_moderation_commands(self):
         a = self.A(); a.email = "Client@Acme.com"; calls = []
         def ps(sql, v=None, check=True): calls.append((sql, dict(v or {}))); return 0, ("client@acme.com\n" if "UPDATE web.reviews" in sql else "pending | 5★ | client@acme.com | علي | ممتاز\n"), ""

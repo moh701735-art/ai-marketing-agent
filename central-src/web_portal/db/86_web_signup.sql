@@ -6,6 +6,7 @@
 SET ROLE app_owner;
 
 ALTER TABLE web.users ADD COLUMN IF NOT EXISTS trial_ends_at timestamptz;
+ALTER TABLE web.users ADD COLUMN IF NOT EXISTS phone text;      -- رقم هاتف المستخدم (واتساب) للتواصل؛ الجدد إلزامي بالتسجيل، القدامى NULL
 
 CREATE TABLE IF NOT EXISTS web.signup_requests (
   req_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -14,20 +15,28 @@ CREATE TABLE IF NOT EXISTS web.signup_requests (
   email text NOT NULL CHECK (char_length(email) BETWEEN 5 AND 120 AND email ~ '^[^@[:space:]]+@[^@[:space:]]+[.][^@[:space:]]+$'),
   pwd text NOT NULL CHECK (pwd ~ '^scrypt[$][0-9]{1,2}[$][0-9]{1,2}[$][0-9]{1,2}[$][A-Za-z0-9+/=_-]{8,64}[$][A-Za-z0-9+/=_-]{32,128}$'),
   ip_hash text NOT NULL CHECK (ip_hash ~ '^[0-9a-f]{64}$'),
+  phone text,
   status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','processing','done','failed')),
   user_id uuid,
   message text,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now());
+ALTER TABLE web.signup_requests ADD COLUMN IF NOT EXISTS phone text;
+ALTER TABLE web.users DROP CONSTRAINT IF EXISTS users_phone_check;
+ALTER TABLE web.users ADD CONSTRAINT users_phone_check CHECK (phone IS NULL OR phone ~ '^07[3-9][0-9]{8}$');
+ALTER TABLE web.signup_requests DROP CONSTRAINT IF EXISTS signup_requests_phone_check;
+ALTER TABLE web.signup_requests ADD CONSTRAINT signup_requests_phone_check CHECK (phone IS NULL OR phone ~ '^07[3-9][0-9]{8}$');
 CREATE INDEX IF NOT EXISTS web_signup_ip_idx ON web.signup_requests (ip_hash, created_at DESC);
 CREATE INDEX IF NOT EXISTS web_signup_status_idx ON web.signup_requests (status, created_at);
 CREATE UNIQUE INDEX IF NOT EXISTS web_signup_email_live_uq ON web.signup_requests (lower(email)) WHERE status IN ('pending','processing','done');
 REVOKE ALL ON web.signup_requests FROM PUBLIC;
 
-CREATE OR REPLACE FUNCTION web.signup_create(p_name text, p_email text, p_pwd text, p_ip text, p_token text) RETURNS void
+DROP FUNCTION IF EXISTS web.signup_create(text, text, text, text, text);      -- النسخة القديمة بلا هاتف
+CREATE OR REPLACE FUNCTION web.signup_create(p_name text, p_email text, p_pwd text, p_ip text, p_token text, p_phone text) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, web AS $$
-DECLARE v_email text := lower(btrim(coalesce(p_email, ''))); v_name text := btrim(coalesce(p_name, ''));
+DECLARE v_email text := lower(btrim(coalesce(p_email, ''))); v_name text := btrim(coalesce(p_name, '')); v_phone text := btrim(coalesce(p_phone, ''));
 BEGIN
+  IF v_phone !~ '^07[3-9][0-9]{8}$' THEN RAISE EXCEPTION 'bad_phone' USING ERRCODE = '22023'; END IF;
   IF char_length(v_name) NOT BETWEEN 2 AND 60 OR v_name ~ '[[:cntrl:]]' THEN RAISE EXCEPTION 'bad_name' USING ERRCODE = '22023'; END IF;
   IF char_length(v_email) NOT BETWEEN 5 AND 120 OR v_email !~ '^[^@[:space:]]+@[^@[:space:]]+[.][^@[:space:]]+$' THEN RAISE EXCEPTION 'bad_email' USING ERRCODE = '22023'; END IF;
   IF p_ip IS NULL OR p_ip !~ '^[0-9a-f]{64}$' OR p_token IS NULL OR p_token !~ '^[0-9a-f]{64}$' THEN RAISE EXCEPTION 'bad_request' USING ERRCODE = '22023'; END IF;
@@ -35,7 +44,7 @@ BEGIN
   IF (SELECT count(*) FROM web.signup_requests WHERE ip_hash = p_ip AND created_at > now() - interval '1 hour') >= 3 THEN RAISE EXCEPTION 'signup_rate_limited' USING ERRCODE = '54000'; END IF;
   IF (SELECT count(*) FROM web.signup_requests WHERE created_at > now() - interval '1 hour') >= 40 THEN RAISE EXCEPTION 'signup_busy' USING ERRCODE = '54000'; END IF;
   IF (SELECT count(*) FROM web.users WHERE trial_ends_at IS NOT NULL AND trial_ends_at > now()) + (SELECT count(*) FROM web.signup_requests WHERE status IN ('pending','processing')) >= 100 THEN RAISE EXCEPTION 'signup_closed' USING ERRCODE = '53400'; END IF;
-  INSERT INTO web.signup_requests (token_hash, name, email, pwd, ip_hash) VALUES (p_token, v_name, v_email, p_pwd, p_ip);
+  INSERT INTO web.signup_requests (token_hash, name, email, pwd, ip_hash, phone) VALUES (p_token, v_name, v_email, p_pwd, p_ip, v_phone);
 END $$;
 
 -- حالة الطلب لصفحة الانتظار: pending|processing|done|failed|none. user_id يرجع فقط عند done (والرمز سرّي بمتصفح صاحبه).
@@ -77,12 +86,12 @@ LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, web AS $$
   FROM web.sessions s JOIN web.users u ON u.user_id = s.user_id AND u.status = 'active'
   WHERE s.session_hash = p_hash AND s.expires_at > now() $$;
 
-ALTER FUNCTION web.signup_create(text, text, text, text, text) OWNER TO app_owner;
+ALTER FUNCTION web.signup_create(text, text, text, text, text, text) OWNER TO app_owner;
 ALTER FUNCTION web.signup_state(text) OWNER TO app_owner;
 ALTER FUNCTION web.chat_enabled(uuid) OWNER TO app_owner;
 ALTER FUNCTION web.chat_send(uuid, text) OWNER TO app_owner;
 ALTER FUNCTION web.session_get(text) OWNER TO app_owner;
-REVOKE ALL ON FUNCTION web.signup_create(text, text, text, text, text), web.signup_state(text), web.chat_enabled(uuid), web.chat_send(uuid, text), web.session_get(text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION web.signup_create(text, text, text, text, text, text), web.signup_state(text), web.chat_enabled(uuid), web.chat_send(uuid, text), web.session_get(text) FROM PUBLIC;
 RESET ROLE;
-GRANT EXECUTE ON FUNCTION web.signup_create(text, text, text, text, text), web.signup_state(text), web.chat_enabled(uuid), web.chat_send(uuid, text), web.session_get(text) TO web_rt;
+GRANT EXECUTE ON FUNCTION web.signup_create(text, text, text, text, text, text), web.signup_state(text), web.chat_enabled(uuid), web.chat_send(uuid, text), web.session_get(text) TO web_rt;
 -- العامل (postgres) ينشئ الزبون والمستخدم ويحدّث web.signup_requests؛ web_rt ما له أي صلاحية مباشرة على الجدول.

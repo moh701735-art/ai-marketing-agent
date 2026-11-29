@@ -12,6 +12,7 @@
   install-snap [--client-id ID] : يفعّل زر «اربط سناب شات» (Client Secret مخفي بملف 600)؛ يطبع عنوان الرجوع اللي لازم تضيفه بتطبيق سناب
   install-meta [--app-id ID] : يفعّل زر «سجّل بفيسبوك» (App Secret مخفي بملف 600)؛ يطبع عنوان الرجوع والمتطلبات بتطبيق ميتا
   install-actions    : عامل رفع الحملات (خدمة systemd) للإجراءات المؤكّدة من الموقع. actions-status | actions-down
+  users : يعرض مستخدمي الموقع مع أرقام هواتفهم للتواصل (قراءة فقط)
   extend --email E [--days 30] [--plan standard] [--no-launch] : يحوّل حساب تجربة إلى مشترك (يلغي حد الـ3 أيام، يمدّد الاشتراك، ويفعّل الرفع تلقائياً إلا لو --no-launch)
   enable-web-launch --slug S [--off] : الرفع من الموقع مفعّل تلقائياً لكل عميل READY؛ هذا الأمر يطفّيه (--off) أو يرجّعه لعميل واحد (features.web_launch)
   set-countries --slug S (--all | --list IQ,SA,...) : الدول المسموحة لعميل واحد (features.allowed_countries؛ --all = كل دول Broker الـ23)
@@ -611,6 +612,13 @@ def cmd_fb_auto(a, out=print):
     out("✅ %s: موافقة تلقائية لطلبات الربط بالمشاركة %s." % (a.slug, "مطفّاة (يحتاج موافقتك)" if a.off else "مفعّلة (ما تحتاج موافقتك؛ استعملها لعميل موثوق فقط)"))
 
 
+def cmd_users(a, out=print):
+    """يعرض مستخدمي الموقع: الإيميل | الاسم | الهاتف | العميل | الحالة | نهاية التجربة. القراءة فقط (الهاتف للتواصل معهم، ما يُعرض لأي مستخدم ثاني)."""
+    rc, o, e = psql("SELECT coalesce(u.phone, '-') || ' | ' || u.email || ' | ' || coalesce(u.tenant_name, '-') || ' | ' || coalesce(u.tenant_slug, '-') || ' | ' || u.status || ' | ' || coalesce(to_char(u.trial_ends_at, 'YYYY-MM-DD'), 'مشترك') FROM web.users u ORDER BY u.created_at DESC LIMIT 60;", check=False)
+    if rc: raise Fail("FAIL: " + (e or o).strip()[-200:])
+    out("الهاتف | الإيميل | الاسم | العميل | الحالة | نهاية التجربة"); out(o.strip() or "ما في مستخدمين."); out("للتواصل: واتساب على الرقم (07…). حساب تجربة تحوّله: python3 ops/web-portal.py extend --email <الإيميل>")
+
+
 def cmd_reviews(a, out=print):
     """يعرض آراء العملاء (بانتظار الموافقة أول). القراءة فقط."""
     rc, o, e = psql("SELECT r.status || ' | ' || r.stars || '★ | ' || u.email || ' | ' || r.name || ' | ' || replace(coalesce(r.body, ''), E'\\n', ' ') FROM web.reviews r JOIN web.users u ON u.user_id = r.user_id ORDER BY (r.status = 'pending') DESC, r.updated_at DESC LIMIT 40;", check=False)
@@ -685,7 +693,7 @@ def main(argv=None):
     isn = s.add_parser("install-snap"); isn.add_argument("--client-id", default="")
     imt = s.add_parser("install-meta"); imt.add_argument("--app-id", default="")
     ex = s.add_parser("extend"); ex.add_argument("--email", required=True); ex.add_argument("--days", type=int, default=30); ex.add_argument("--plan", default="standard"); ex.add_argument("--launch", action="store_true"); ex.add_argument("--no-launch", dest="no_launch", action="store_true")
-    s.add_parser("reviews"); ra = s.add_parser("review-approve"); ra.add_argument("--email", required=True); rh = s.add_parser("review-hide"); rh.add_argument("--email", required=True)
+    s.add_parser("reviews"); s.add_parser("users"); ra = s.add_parser("review-approve"); ra.add_argument("--email", required=True); rh = s.add_parser("review-hide"); rh.add_argument("--email", required=True)
     ta = s.add_parser("testimonial-add"); ta.add_argument("--name", required=True); ta.add_argument("--text", required=True); ta.add_argument("--stars", type=int, default=None); ta.add_argument("--real", action="store_true")
     s.add_parser("testimonial-list"); th = s.add_parser("testimonial-hide"); th.add_argument("--id", required=True)
     fa = s.add_parser("install-fb-agency"); fa.add_argument("--label", default=""); fa.add_argument("--profile", default=""); s.add_parser("fb-agency-status"); fs = s.add_parser("fb-shares"); fs.add_argument("--all", action="store_true")
@@ -696,7 +704,7 @@ def main(argv=None):
     ct = s.add_parser("create-tenant"); ct.add_argument("--slug", required=True); ct.add_argument("--name", required=True); ct.add_argument("--currency", default="IQD"); ct.add_argument("--days", type=int, default=30)
     ct.add_argument("--tz", default="Asia/Baghdad"); ct.add_argument("--plan", default="standard")
     i = s.add_parser("invite"); i.add_argument("--slug", required=True); i.add_argument("--email", required=True); i.add_argument("--hours", type=int, default=72)
-    a = p.parse_args(argv); {"install": cmd_install, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "reviews": cmd_reviews, "install-fb-agency": cmd_install_fb_agency, "fb-agency-email": cmd_fb_agency_email, "fb-agency-probe": cmd_fb_agency_probe, "fb-agency-status": cmd_fb_agency_status, "fb-shares": cmd_fb_shares, "fb-approve": cmd_fb_approve, "fb-reject": cmd_fb_reject, "fb-auto": cmd_fb_auto, "testimonial-add": cmd_testimonial_add, "testimonial-list": cmd_testimonial_list, "testimonial-hide": cmd_testimonial_hide, "review-approve": cmd_review_approve, "review-hide": cmd_review_hide, "set-countries": cmd_set_countries}[a.cmd](a)
+    a = p.parse_args(argv); {"install": cmd_install, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "reviews": cmd_reviews, "users": cmd_users, "install-fb-agency": cmd_install_fb_agency, "fb-agency-email": cmd_fb_agency_email, "fb-agency-probe": cmd_fb_agency_probe, "fb-agency-status": cmd_fb_agency_status, "fb-shares": cmd_fb_shares, "fb-approve": cmd_fb_approve, "fb-reject": cmd_fb_reject, "fb-auto": cmd_fb_auto, "testimonial-add": cmd_testimonial_add, "testimonial-list": cmd_testimonial_list, "testimonial-hide": cmd_testimonial_hide, "review-approve": cmd_review_approve, "review-hide": cmd_review_hide, "set-countries": cmd_set_countries}[a.cmd](a)
 
 
 if __name__ == "__main__":
