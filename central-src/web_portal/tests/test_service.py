@@ -315,6 +315,20 @@ class T(unittest.TestCase):
             self.st.chat_err = err; s, b, _ = self.cl.req("POST", "/assistant/send", {"csrf": tok, "text": "x"}, H); self.assertEqual(s, code, err); self.assertTrue(_j.loads(b)["error"], err)
         self.st.chat_err = None; s, b, h = self.cl.req("POST", "/assistant/send", {"csrf": tok, "text": "x"}); self.assertEqual((s, h["location"]), (302, "/#assistant"))      # بدون JS: نفس السلوك القديم
 
+    def test_11i_dashboard_platform_tiles_hidden_accounts_and_start_card(self):
+        self.login(); s, b, _ = self.cl.req("GET", "/"); self.assertEqual(s, 200)
+        ids = [b.index('id="%s"' % i) for i in ("t-all", "t-ig", "t-meta", "t-tt", "t-sn", "t-camp")]; self.assertEqual(ids, sorted(ids))                        # الترتيب: الكل، إنستغرام، فيسبوك، تيك توك، سناب، الحملات
+        self.assertNotIn(" checked", b.split('<div class="tiles">')[0].split("t-all")[1]); self.assertEqual(b.count('type="radio" name="tab"'), 6); self.assertNotIn("checked>", b)   # ولا تبويب محدد: الحسابات مخفية
+        for cls in ("p-all", "p-ig", "p-meta", "p-tt", "p-sn", "p-camp"): self.assertIn('panel %s c' % cls, b)
+        self.assertIn("اضغط على أيقونة المنصة", b); self.assertIn('aria-label="Instagram"', b); self.assertIn('aria-label="Snapchat"', b)
+        self.assertIn("ربط فيسبوك", b); self.assertIn("ربط سناب شات", b); self.assertIn("إنستغرام يشتغل عبر حسابك الإعلاني بفيسبوك", b)                          # فيسبوك/سناب بلا حسابات: رسالة صريحة بدل زر ميت
+        self.st.extra_accts = [{"platform": "snapchat", "external_id": "snap-1", "name": "SnapAcc", "currency": "USD", "enabled": True}, {"platform": "meta", "external_id": "act_1", "name": "FbAcc", "currency": "USD", "enabled": True}]
+        s, b, _ = self.cl.req("GET", "/"); sn = b.split('panel p-sn c')[1].split('panel p-camp')[0]; self.assertIn("SnapAcc", sn); self.assertNotIn("ربط سناب شات", sn)
+        ig = b.split('panel p-ig c')[1].split('panel p-meta')[0]; self.assertIn("FbAcc", ig); self.assertNotIn("ربط فيسبوك", ig)                               # إنستغرام يعرض حسابات ميتا نفسها
+        self.assertNotIn("SnapAcc", b.split('panel p-tt c')[1].split('panel p-sn')[0])                                                                     # كل منصة بلوحتها بس
+        self.st.dashboard = lambda uid: {"status": "READY", "accounts": [], "campaigns": []}; s, b, _ = self.cl.req("GET", "/")
+        self.assertIn("ابدأ بربط حساباتك", b); self.assertIn('href="/link"', b)                                                                            # عميل جديد: بطاقة بداية
+
     def test_11e_actions_are_per_user_and_errors_mapped(self):
         tok = self.launch_ready(); self.cl.req("POST", "/launch/preview", {**self.FORM, "csrf": tok}); (aid, a), = self.st.actions.items()
         self.st.add_user("other@x.com", sec.hash_password("pw-pw-pw-1")); c2 = Client(self.port); self.login(c2, "other@x.com", "pw-pw-pw-1"); self.assertEqual(c2.req("GET", "/action/" + aid)[0], 404)

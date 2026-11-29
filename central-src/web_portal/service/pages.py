@@ -35,7 +35,7 @@ table{width:100%;border-collapse:collapse;font-size:.92rem}th,td{padding:9px 8px
 .hero h1{font-size:1.7rem;margin:.1rem 0}
 .hero h1 span{background:linear-gradient(90deg,var(--pink2),#fff 55%,#9fc0ff);-webkit-background-clip:text;background-clip:text;color:transparent}
 .r{position:absolute;opacity:0;pointer-events:none}
-.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px;margin:18px 0}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(124px,1fr));gap:12px;margin:18px 0}
 .tile{position:relative;display:flex;flex-direction:column;align-items:center;gap:8px;padding:20px 10px 16px;margin:0;border-radius:20px;cursor:pointer;text-align:center;font-weight:600;
 background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.16);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
 transition:transform .7s cubic-bezier(.2,.7,.2,1),box-shadow .7s,background .7s,border-color .7s;animation:rise .9s cubic-bezier(.2,.7,.2,1) both;animation-delay:calc(var(--i)*110ms)}
@@ -44,11 +44,14 @@ transition:transform .7s cubic-bezier(.2,.7,.2,1),box-shadow .7s,background .7s,
 .tile:hover svg{transform:scale(1.1) rotate(-4deg)}
 .tile b{font-size:1.9rem;line-height:1;font-weight:700}
 .tile small{color:var(--mut);font-weight:500}
-#t-all:checked~.tiles [for=t-all],#t-meta:checked~.tiles [for=t-meta],#t-tt:checked~.tiles [for=t-tt],#t-camp:checked~.tiles [for=t-camp]{
+#t-all:checked~.tiles [for=t-all],#t-ig:checked~.tiles [for=t-ig],#t-meta:checked~.tiles [for=t-meta],#t-tt:checked~.tiles [for=t-tt],#t-sn:checked~.tiles [for=t-sn],#t-camp:checked~.tiles [for=t-camp]{
 background:linear-gradient(160deg,#ff3d8b40,#1747c966);border-color:#ff7ab6;box-shadow:0 0 0 1px #ff7ab6aa,0 20px 44px -16px #ff3d8bcc;animation:rise .9s cubic-bezier(.2,.7,.2,1) both,glow 6s ease-in-out infinite;animation-delay:calc(var(--i)*110ms),0s}
-#t-all:focus-visible~.tiles [for=t-all],#t-meta:focus-visible~.tiles [for=t-meta],#t-tt:focus-visible~.tiles [for=t-tt],#t-camp:focus-visible~.tiles [for=t-camp]{outline:3px solid #fff}
+#t-all:focus-visible~.tiles [for=t-all],#t-ig:focus-visible~.tiles [for=t-ig],#t-meta:focus-visible~.tiles [for=t-meta],#t-tt:focus-visible~.tiles [for=t-tt],#t-sn:focus-visible~.tiles [for=t-sn],#t-camp:focus-visible~.tiles [for=t-camp]{outline:3px solid #fff}
 .panel{display:none}
-#t-all:checked~.panels .p-all,#t-meta:checked~.panels .p-meta,#t-tt:checked~.panels .p-tt,#t-camp:checked~.panels .p-camp{display:block;animation:swap .9s cubic-bezier(.2,.7,.2,1) both}
+#t-all:checked~.panels .p-all,#t-ig:checked~.panels .p-ig,#t-meta:checked~.panels .p-meta,#t-tt:checked~.panels .p-tt,#t-sn:checked~.panels .p-sn,#t-camp:checked~.panels .p-camp{display:block;animation:swap .9s cubic-bezier(.2,.7,.2,1) both}
+.pickhint{display:block;text-align:center;color:var(--mut);padding:10px 0}
+input.r:checked~.panels .pickhint{display:none}
+.soon{display:flex;gap:10px;align-items:center;margin:12px 0 4px;padding:12px 14px;border-radius:14px;background:#ffffff12;border:1px dashed #ffffff44;color:var(--mut)}
 .row{display:flex;align-items:center;gap:14px;padding:13px 14px;margin:9px 0;border-radius:16px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);
 transition:transform .6s cubic-bezier(.2,.7,.2,1),background .6s,border-color .6s;animation:rise .8s cubic-bezier(.2,.7,.2,1) both;animation-delay:calc(var(--i)*55ms)}
 .row:hover{transform:translateX(-5px);background:rgba(255,255,255,.12);border-color:#ff7ab655}
@@ -166,6 +169,7 @@ LOGO = {
     "meta": "<svg viewBox=\"0 0 24 24\" role=\"img\" aria-label=\"Facebook\"><circle cx=\"12\" cy=\"12\" r=\"12\" fill=\"#1877F2\"/><path fill=\"#fff\" d=\"M16.671 15.469 17.203 12h-3.329V9.75c0-.949.465-1.875 1.956-1.875h1.513V4.922s-1.373-.234-2.686-.234c-2.741 0-4.533 1.66-4.533 4.668V12H7.078v3.469h3.047v8.385a12.1 12.1 0 0 0 3.75 0V15.469z\"/></svg>",
     "tiktok": "<svg viewBox=\"0 0 24 24\" role=\"img\" aria-label=\"TikTok\"><rect width=\"24\" height=\"24\" rx=\"6\" fill=\"#010101\"/><g transform=\"translate(4.6 4.2) scale(.62)\"><path d=\"" + _TT + "\" fill=\"#25F4EE\" transform=\"translate(-.9 -.7)\"/><path d=\"" + _TT + "\" fill=\"#FE2C55\" transform=\"translate(.9 .7)\"/><path d=\"" + _TT + "\" fill=\"#fff\"/></g></svg>",
     "snapchat": "<svg viewBox=\"0 0 24 24\" role=\"img\" aria-label=\"Snapchat\"><rect width=\"24\" height=\"24\" rx=\"6\" fill=\"#FFFC00\"/><path d=\"M12 4.5c-2.3 0-3.6 1.7-3.6 3.8v1.6c-.5-.1-.9-.2-1.1.1-.3.4.1.8.7 1-.1.9-1.2 2.1-2.1 2.4.1.5 1 .6 1.5.8.1.4.1.8.5.9.6.1 1.3-.4 2.1.3.6.6 1.2 1.1 2 1.1s1.4-.5 2-1.1c.8-.7 1.5-.2 2.1-.3.4-.1.4-.5.5-.9.5-.2 1.4-.3 1.5-.8-.9-.3-2-1.5-2.1-2.4.6-.2 1-.6.7-1-.2-.3-.6-.2-1.1-.1V8.3c0-2.1-1.3-3.8-3.6-3.8z\" fill=\"#fff\" stroke=\"#111\" stroke-width=\".9\" stroke-linejoin=\"round\"/></svg>",
+    "instagram": "<svg viewBox=\"0 0 24 24\" role=\"img\" aria-label=\"Instagram\"><defs><radialGradient id=\"gIg\" cx=\".3\" cy=\"1.05\" r=\"1.2\"><stop offset=\"0\" stop-color=\"#FFD600\"/><stop offset=\".25\" stop-color=\"#FF7A00\"/><stop offset=\".5\" stop-color=\"#FF0069\"/><stop offset=\".75\" stop-color=\"#D300C5\"/><stop offset=\"1\" stop-color=\"#7638FA\"/></radialGradient></defs><rect width=\"24\" height=\"24\" rx=\"6.5\" fill=\"url(#gIg)\"/><rect x=\"5\" y=\"5\" width=\"14\" height=\"14\" rx=\"4\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.7\"/><circle cx=\"12\" cy=\"12\" r=\"3.3\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.7\"/><circle cx=\"16.2\" cy=\"7.8\" r=\"1\" fill=\"#fff\"/></svg>",
     "all": "<svg viewBox=\"0 0 24 24\" role=\"img\" aria-label=\"\"><rect width=\"24\" height=\"24\" rx=\"7\" fill=\"url(#gA)\"/><defs><linearGradient id=\"gA\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"><stop offset=\"0\" stop-color=\"#ff3d8b\"/><stop offset=\"1\" stop-color=\"#4f7dff\"/></linearGradient></defs><g fill=\"#fff\"><rect x=\"5\" y=\"5\" width=\"6\" height=\"6\" rx=\"1.6\"/><rect x=\"13\" y=\"5\" width=\"6\" height=\"6\" rx=\"1.6\" opacity=\".75\"/><rect x=\"5\" y=\"13\" width=\"6\" height=\"6\" rx=\"1.6\" opacity=\".75\"/><rect x=\"13\" y=\"13\" width=\"6\" height=\"6\" rx=\"1.6\"/></g></svg>",
     "camp": "<svg viewBox=\"0 0 24 24\" role=\"img\" aria-label=\"\"><rect width=\"24\" height=\"24\" rx=\"7\" fill=\"url(#gC)\"/><defs><linearGradient id=\"gC\" x1=\"0\" y1=\"1\" x2=\"1\" y2=\"0\"><stop offset=\"0\" stop-color=\"#7c3aed\"/><stop offset=\"1\" stop-color=\"#ff3d8b\"/></linearGradient></defs><g fill=\"#fff\"><rect x=\"5\" y=\"12\" width=\"3.4\" height=\"7\" rx=\"1.2\"/><rect x=\"10.3\" y=\"8\" width=\"3.4\" height=\"11\" rx=\"1.2\"/><rect x=\"15.6\" y=\"5\" width=\"3.4\" height=\"14\" rx=\"1.2\"/></g></svg>",
 }
@@ -197,19 +201,31 @@ def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None):
         hint = "<div class=\"c\"><p class=\"m\" style=\"margin:0\">%s</p></div>" % (
             "حسابك قيد الإعداد: يصير جاهزاً بعد ربط حساب إعلاني ونجاح الفحوصات (الربط من الموقع يجي بالمرحلة الجاية)." if st in ("TESTING", "CONFIGURATION_REQUIRED") else "تواصل مع الإدارة.")
     hero = "<div class=\"hero\"><h1>أهلاً، <span>%s</span></h1><div>%s</div></div>" % (esc(name), chip)
-    fb = [a for a in accounts if a.get("platform") == "meta"]; tt = [a for a in accounts if a.get("platform") == "tiktok"]
+    fb = [a for a in accounts if a.get("platform") == "meta"]; tt = [a for a in accounts if a.get("platform") == "tiktok"]; sn = [a for a in accounts if a.get("platform") == "snapchat"]
     lcard = "" if tt else "<div class=\"c\"><h2>ربط الحسابات</h2><p class=\"m\">ما عندك حساب تيك توك مربوط.</p><a class=\"b\" href=\"/link\">اربط تيك توك</a></div>"
     def tile(i, tid, key, label, n):
         return "<label class=\"tile\" for=\"%s\" style=\"--i:%d\">%s<b>%d</b><small>%s</small></label>" % (tid, i, LOGO[key], n, label)
-    tiles = tile(0, "t-all", "all", "الحسابات الإعلانية", len(accounts)) + tile(1, "t-meta", "meta", "فيسبوك", len(fb)) + tile(2, "t-tt", "tiktok", "تيك توك", len(tt)) + tile(3, "t-camp", "camp", "الحملات", len(campaigns))
+    # الترتيب (RTL من اليمين): الكل، إنستغرام، فيسبوك، تيك توك، سناب شات، الحملات. إنستغرام يستعمل حسابات ميتا نفسها (ما له حساب إعلاني منفصل).
+    tiles = (tile(0, "t-all", "all", "الحسابات الإعلانية", len(accounts)) + tile(1, "t-ig", "instagram", "إنستغرام", len(fb)) + tile(2, "t-meta", "meta", "فيسبوك", len(fb)) +
+             tile(3, "t-tt", "tiktok", "تيك توك", len(tt)) + tile(4, "t-sn", "snapchat", "سناب شات", len(sn)) + tile(5, "t-camp", "camp", "الحملات", len(campaigns)))
     camp = "".join("<div class=\"row\" style=\"--i:%d\">%s<div class=\"nm\"><b>%s</b><small>%s</small></div><span class=\"chip\">%s</span><span class=\"chip\" dir=\"ltr\">%s</span></div>" % (
         min(i, 14), LOGO["camp"], esc(c.get("name") or "-"), esc(c.get("external_id") or "-"), esc(c.get("status") or "-"), esc(str(c.get("created_at") or "")[:16])) for i, c in enumerate(campaigns)) \
         or "<div class=\"empty\">ما كو حملات بعد.</div>"
-    panels = ("<div class=\"panels\"><div class=\"panel p-all c\"><h2>الحسابات الإعلانية</h2>%s</div><div class=\"panel p-meta c\"><h2>فيسبوك وإنستغرام</h2>%s</div>"
-              "<div class=\"panel p-tt c\"><h2>تيك توك</h2>%s</div><div class=\"panel p-camp c\"><h2>آخر الحملات</h2>%s</div></div>" % (_acct_rows(accounts), _acct_rows(fb), _acct_rows(tt), camp))
-    radios = "<input class=\"r\" type=\"radio\" name=\"tab\" id=\"t-all\" checked><input class=\"r\" type=\"radio\" name=\"tab\" id=\"t-meta\"><input class=\"r\" type=\"radio\" name=\"tab\" id=\"t-tt\"><input class=\"r\" type=\"radio\" name=\"tab\" id=\"t-camp\">"
-    body = (nav + hero + (("<div class=\"c\">%s</div>" % msg("e", note)) if note else "") + hint + lcard + radios + "<div class=\"tiles\">" + tiles + "</div>" + panels +
-            "<p class=\"foot\">هذي نسخة تجريبية للعرض فقط. رفع الحملات وربط الحسابات يجي بالمراحل الجاية.</p>")
+    soon = lambda what: "<div class=\"soon\">🔧 %s من الموقع قيد التجهيز. للربط الآن تواصل مع الإدارة وتربطه لك.</div>" % esc(what)
+    panels = ("<div class=\"panels\"><div class=\"pickhint\">اضغط على أيقونة المنصة فوق لتشوف حساباتها 👆</div>"
+              "<div class=\"panel p-all c\"><h2>كل الحسابات الإعلانية</h2>%s</div>"
+              "<div class=\"panel p-ig c\"><h2>إنستغرام</h2><p class=\"m\">إنستغرام يشتغل عبر حسابك الإعلاني بفيسبوك (ميتا): نفس الحساب ونفس الميزانية، والإعلان يطلع على إنستغرام وفيسبوك حسب اختيارك.</p>%s%s</div>"
+              "<div class=\"panel p-meta c\"><h2>فيسبوك</h2>%s%s</div>"
+              "<div class=\"panel p-tt c\"><h2>تيك توك</h2>%s</div>"
+              "<div class=\"panel p-sn c\"><h2>سناب شات</h2>%s%s</div>"
+              "<div class=\"panel p-camp c\"><h2>آخر الحملات</h2>%s</div></div>" % (
+                  _acct_rows(accounts), _acct_rows(fb), "" if fb else soon("ربط فيسبوك (وبه إنستغرام)"), _acct_rows(fb), "" if fb else soon("ربط فيسبوك"),
+                  _acct_rows(tt), _acct_rows(sn), "" if sn else soon("ربط سناب شات"), camp))
+    radios = "".join("<input class=\"r\" type=\"radio\" name=\"tab\" id=\"%s\">" % i for i in ("t-all", "t-ig", "t-meta", "t-tt", "t-sn", "t-camp"))      # ولا وحدة محددة: الحسابات تنخفي لحد ما العميل يضغط أيقونة
+    start = "" if accounts else ("<div class=\"c\"><h2>ابدأ بربط حساباتك</h2><p class=\"m\">اربط منصاتك حتى يقدر الموظف الذكي يرفع ويتابع حملاتك.</p>"
+                                   "<div class=\"two\"><div>%s <b>تيك توك</b><br><a class=\"b\" href=\"/link\">اربط تيك توك</a></div><div>%s <b>فيسبوك وإنستغرام</b><br>%s</div><div>%s <b>سناب شات</b><br>%s</div></div></div>" % (
+                                       LOGO["tiktok"], LOGO["meta"], soon("ربط فيسبوك"), LOGO["snapchat"], soon("ربط سناب شات")))
+    body = (nav + hero + (("<div class=\"c\">%s</div>" % msg("e", note)) if note else "") + hint + (start if not accounts and st == "READY" else lcard) + radios + "<div class=\"tiles\">" + tiles + "</div>" + panels)
     out = page("لوحة التحكم", body + assistant_widget(csrf, chat))
     return out.replace("<title>", "<noscript><meta http-equiv=\"refresh\" content=\"3\"></noscript>" + "<title>", 1) if chat and chat.get("pending") else out
 
