@@ -23,7 +23,7 @@ class T84(B.WebDB):
     @classmethod
     def setUpClass(cls):
         B.WebDB.setUpClass.__func__(cls)
-        cls.sql(STUB2); cls.base2 = cls.sql(B.SNAP); cls.file("83_web_links.sql"); cls.file("84_web_actions.sql"); cls.file("85_web_chat.sql"); cls.file("86_web_signup.sql"); cls.file("87_web_platform_links.sql"); cls.file("88_web_notify.sql"); cls.file("89_web_reviews.sql")
+        cls.sql(STUB2); cls.base2 = cls.sql(B.SNAP); cls.file("83_web_links.sql"); cls.file("84_web_actions.sql"); cls.file("85_web_chat.sql"); cls.file("86_web_signup.sql"); cls.file("87_web_platform_links.sql"); cls.file("88_web_notify.sql"); cls.file("89_web_reviews.sql"); cls.file("90_web_testimonials.sql")
         for slug, tag in (("acme", "a1"), ("beta", "b1")):
             h = tag * 32; cls.sql("SELECT web.invite_create('%s','%s@x.co','%s',24)" % (slug, slug, h)); cls.sql("SELECT web.invite_accept('%s','%s')" % (h, B.PWD), "web_rt")
         cls.ua = cls.sql("SELECT user_id FROM web.users WHERE email = 'acme@x.co'"); cls.ub = cls.sql("SELECT user_id FROM web.users WHERE email = 'beta@x.co'")
@@ -380,10 +380,24 @@ class T84(B.WebDB):
         for q in ("SELECT * FROM web.reviews", "UPDATE web.reviews SET status = 'approved'", "INSERT INTO web.reviews (user_id, name, stars) VALUES ('%s','x',5)" % self.ua): self.raises(q, "permission denied")
         self.sql("DELETE FROM web.reviews")
 
+    def test_33_testimonials_real_quotes_without_invented_stars(self):
+        """هجرة 90: بطاقات عملاء حقيقية يدخلها المالك؛ بلا نجوم ما تدخل بالمتوسط ولا بالعدد؛ المخفي ما يظهر؛ الموقع ما يكتب."""
+        rs = lambda: json.loads(self.sql("SELECT web.review_summary()", "web_rt"))
+        self.sql("DELETE FROM web.reviews; DELETE FROM web.testimonials"); self.assertEqual(rs(), {"count": 0, "avg": None, "items": []})
+        self.sql("INSERT INTO web.testimonials (name, body) VALUES ('علي', 'جزاك الله خير وشغلك مضبوط')"); r = rs()
+        self.assertEqual((r["count"], r["avg"], [(i["name"], i["stars"]) for i in r["items"]]), (0, None, [("علي", None)]))                  # بطاقة بلا نجوم: لا عدد ولا متوسط
+        self.sql("INSERT INTO web.testimonials (name, body, stars) VALUES ('سارة', 'النظام الإعلاني قوي', 4), ('حسين', 'ممتاز', 5)"); r = rs(); self.assertEqual((r["count"], float(r["avg"]), len(r["items"])), (2, 4.5, 3))
+        self.sql("SELECT web.review_submit('%s'::uuid, 3, 'رأي من الموقع')" % self.ua, "web_rt"); self.assertEqual(rs()["count"], 2)                  # رأي الموقع بانتظار الموافقة: ما يدخل
+        self.sql("UPDATE web.reviews SET status = 'approved'"); r = rs(); self.assertEqual((r["count"], round(float(r["avg"]), 1), len(r["items"])), (3, 4.0, 4))
+        self.sql("UPDATE web.testimonials SET status = 'hidden' WHERE name = 'سارة'"); r = rs(); self.assertEqual((r["count"], "سارة" in json.dumps(r, ensure_ascii=False)), (2, False))
+        for q in ("INSERT INTO web.testimonials (name, body, stars) VALUES ('x', 'abcdef', 6)", "INSERT INTO web.testimonials (name, body) VALUES ('x', 'abc')", "INSERT INTO web.testimonials (name, body) VALUES ('', 'abcdef')", "INSERT INTO web.testimonials (name, body) VALUES ('x', '%s')" % ("ي" * 301)): self.raises(q, "violates check constraint", "postgres")
+        for q in ("SELECT * FROM web.testimonials", "INSERT INTO web.testimonials (name, body) VALUES ('x', 'abcdef')"): self.raises(q, "permission denied")
+        self.sql("DELETE FROM web.reviews; DELETE FROM web.testimonials")
+
     def test_22_idempotent_apply_changes_nothing_outside_web_and_down_cleans(self):
         self.assertEqual(self.sql(B.SNAP), self.base2); self.file("84_web_actions.sql"); self.assertEqual(self.sql(B.SNAP), self.base2)
-        self.file("89_web_reviews_down.sql"); self.file("88_web_notify_down.sql"); self.file("87_web_platform_links_down.sql"); self.file("86_web_signup_down.sql"); self.file("85_web_chat_down.sql"); self.file("84_web_actions_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND (p.proname LIKE 'action%' OR p.proname LIKE 'chat%')"), "0")
-        self.assertEqual(self.sql(B.SNAP), self.base2); self.file("81_web_portal.sql"); self.file("83_web_links.sql"); self.file("84_web_actions.sql"); self.file("85_web_chat.sql"); self.file("86_web_signup.sql"); self.file("87_web_platform_links.sql"); self.file("88_web_notify.sql"); self.file("89_web_reviews.sql")
+        self.file("90_web_testimonials_down.sql"); self.file("89_web_reviews_down.sql"); self.file("88_web_notify_down.sql"); self.file("87_web_platform_links_down.sql"); self.file("86_web_signup_down.sql"); self.file("85_web_chat_down.sql"); self.file("84_web_actions_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND (p.proname LIKE 'action%' OR p.proname LIKE 'chat%')"), "0")
+        self.assertEqual(self.sql(B.SNAP), self.base2); self.file("81_web_portal.sql"); self.file("83_web_links.sql"); self.file("84_web_actions.sql"); self.file("85_web_chat.sql"); self.file("86_web_signup.sql"); self.file("87_web_platform_links.sql"); self.file("88_web_notify.sql"); self.file("89_web_reviews.sql"); self.file("90_web_testimonials.sql")
 
 
 for _n in [n for n in dir(B.WebDB) if n.startswith("test_")]: setattr(T84, _n, None)

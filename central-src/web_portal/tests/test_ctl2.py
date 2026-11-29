@@ -37,6 +37,25 @@ class T(unittest.TestCase):
         a.email = "x@y.co"; ctl.psql = lambda sql, v=None, check=True: (0, "", "")
         with self.assertRaises(ctl.Fail): ctl.cmd_review_approve(a, self.p)                                                              # ما في رأي: فشل صريح
 
+    def test_91_testimonial_commands_require_real_and_never_invent_stars(self):
+        a = self.A(); a.name = "  علي   حسين "; a.text = "جزاك الله خير\nوشغلك مضبوط"; a.stars = None; a.real = False; calls = []
+        def ps(sql, v=None, check=True): calls.append((sql, dict(v or {}))); return 0, "7\n", ""
+        ctl.psql = ps
+        with self.assertRaises(ctl.Fail) as c: ctl.cmd_testimonial_add(a, self.p)
+        self.assertIn("--real", str(c.exception)); self.assertEqual(calls, [])                                                            # بدون تأكيد ما ينكتب شي
+        a.real = True; ctl.cmd_testimonial_add(a, self.p); self.assertEqual(calls[-1][1], {"nm": "علي حسين", "tx": "جزاك الله خير وشغلك مضبوط", "st": ""}); self.assertIn("بدون نجوم", self.out[-1])
+        a.stars = 4; ctl.cmd_testimonial_add(a, self.p); self.assertEqual(calls[-1][1]["st"], "4"); self.assertIn("4 نجوم", self.out[-1])
+        for bad in (dict(stars=6), dict(stars=0), dict(name=""), dict(text="abc"), dict(text="ي" * 301), dict(name="x" * 41)):
+            b = self.A(); b.name, b.text, b.stars, b.real = "علي", "نص صحيح هنا", None, True
+            for k, v in bad.items(): setattr(b, k, v)
+            n = len(calls)
+            with self.assertRaises(ctl.Fail): ctl.cmd_testimonial_add(b, self.p)
+            self.assertEqual(len(calls), n)
+        h = self.A(); h.id = "7"; ctl.cmd_testimonial_hide(h, self.p); self.assertEqual(calls[-1][1], {"id": "7"})
+        h.id = "7; drop"; 
+        with self.assertRaises(ctl.Fail): ctl.cmd_testimonial_hide(h, self.p)
+        ctl.cmd_testimonial_list(self.A(), self.p); self.assertIn("7", self.out[-1])
+
     def test_01_enable_requires_yes(self):
         a = self.A(); a.yes = False
         with self.assertRaises(SystemExit): ctl.cmd_enable(a, self.p)

@@ -423,13 +423,13 @@ def site_blocks(rev, csrf, logged):
     try: cnt = max(0, int(s.get("count") or 0))
     except Exception: cnt = 0
     body = ""
+    items = [x for x in (s.get("items") or []) if isinstance(x, dict) and str(x.get("body") or "").strip()]
     if cnt:
         try: avg = float(s.get("avg") or 0)
         except Exception: avg = 0.0
         body += "<div class=\"avg\"><b>%.1f</b>%s<span class=\"m\">من 5 · %d تقييم</span></div>" % (avg, stars_html(avg), cnt)
-        items = [x for x in (s.get("items") or []) if isinstance(x, dict) and str(x.get("body") or "").strip()]
-        if items: body += "<div class=\"rvs\">%s</div>" % "".join("<div class=\"rv\">%s<p>%s</p><span class=\"m\">%s</span></div>" % (stars_html(x.get("stars")), esc(str(x.get("body"))[:300]), esc(x.get("name") or "عميل")) for x in items[:6])
-    elif logged: body += "<p class=\"m\">ما في آراء معتمدة بعد. كن أول من يقيّم الموقع.</p>"
+    if items: body += "<div class=\"rvs\">%s</div>" % "".join("<div class=\"rv\">%s<p>%s</p><span class=\"m\">%s</span></div>" % (stars_html(x.get("stars")) if x.get("stars") else "", esc(str(x.get("body"))[:300]), esc(x.get("name") or "عميل")) for x in items[:6])      # بلا نجوم لو العميل ما ذكر تقييم (ما نخترع نجوم)
+    if not cnt and not items and logged: body += "<p class=\"m\">ما في آراء معتمدة بعد. كن أول من يقيّم الموقع.</p>"
     if logged:
         if mine:
             stt = {"approved": "معتمد وظاهر للزوار", "pending": "بانتظار موافقة الإدارة", "hidden": "مخفي من الإدارة"}.get(mine.get("status"), "")

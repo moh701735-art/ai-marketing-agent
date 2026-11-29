@@ -216,7 +216,7 @@ def cmd_install(a, out=print):
         if not os.path.exists(os.path.join(ROOT, f)): raise Fail("FAIL: missing %s (install the package first)" % f)
     try: out("DNS: %s -> %s" % (HOST, socket.gethostbyname(HOST)))
     except Exception: out("⚠️ DNS: %s ما ينحل بعد (سجل A لازم يشير للسيرفر)" % HOST)
-    out("1) الهجرة 81 + 83 + 84 + 85 + 86 + 87 + 88 + 89 ..."); psql(open(os.path.join(ROOT, "db/81_web_portal.sql"), encoding="utf-8").read())
+    out("1) الهجرة 81 + 83 + 84 + 85 + 86 + 87 + 88 + 89 + 90 ..."); psql(open(os.path.join(ROOT, "db/81_web_portal.sql"), encoding="utf-8").read())
     if os.path.exists(os.path.join(ROOT, "db/83_web_links.sql")): psql(open(os.path.join(ROOT, "db/83_web_links.sql"), encoding="utf-8").read())
     if os.path.exists(os.path.join(ROOT, "db/84_web_actions.sql")): psql(open(os.path.join(ROOT, "db/84_web_actions.sql"), encoding="utf-8").read())
     if os.path.exists(os.path.join(ROOT, "db/85_web_chat.sql")): psql(open(os.path.join(ROOT, "db/85_web_chat.sql"), encoding="utf-8").read())
@@ -224,6 +224,7 @@ def cmd_install(a, out=print):
     if os.path.exists(os.path.join(ROOT, "db/87_web_platform_links.sql")): psql(open(os.path.join(ROOT, "db/87_web_platform_links.sql"), encoding="utf-8").read())      # بعد 83 و86 (تستبدل دوال الربط؛ تحتاج عمود trial_ends_at من 86)
     if os.path.exists(os.path.join(ROOT, "db/88_web_notify.sql")): psql(open(os.path.join(ROOT, "db/88_web_notify.sql"), encoding="utf-8").read())      # تنبيهات الحارس + غير المقروء (تستبدل chat_list؛ بعد 85)
     if os.path.exists(os.path.join(ROOT, "db/89_web_reviews.sql")): psql(open(os.path.join(ROOT, "db/89_web_reviews.sql"), encoding="utf-8").read())      # آراء العملاء
+    if os.path.exists(os.path.join(ROOT, "db/90_web_testimonials.sql")): psql(open(os.path.join(ROOT, "db/90_web_testimonials.sql"), encoding="utf-8").read())      # آراء عملاء حقيقية يدخلها المالك (تستبدل review_summary؛ بعد 89)
     env = read_env()
     if not env.get("WEB_DB_DSN"):
         pw = secrets.token_urlsafe(32)
@@ -461,6 +462,31 @@ def cmd_review_set(a, status, out=print):
     out("✅ %s: الرأي صار %s." % (email, "معتمد وظاهر للزوار" if status == "approved" else "مخفي"))
 
 
+def cmd_testimonial_add(a, out=print):
+    """يضيف رأي عميل حقيقي وصل المالك برسالة خاصة (ونص العميل كما هو). --real إلزامي: تأكيد إن النص فعلي وإن العميل أذن بنشره. النجوم اختيارية: فقط لو العميل نفسه ذكر تقييمه."""
+    name = " ".join((a.name or "").split()); text = " ".join((a.text or "").split())
+    if not getattr(a, "real", False): raise Fail("FAIL: لازم --real: تأكيد إن هذا نص فعلي كتبه العميل وأذن بنشره (ما أضيف نص مكتوب من عندنا)")
+    if not 1 <= len(name) <= 40 or not 5 <= len(text) <= 300: raise Fail("FAIL: الاسم 1-40 حرف والنص 5-300 حرف")
+    stars = getattr(a, "stars", None)
+    if stars is not None and not 1 <= int(stars) <= 5: raise Fail("FAIL: النجوم من 1 إلى 5 (أو احذفها لو العميل ما ذكر تقييم)")
+    rc, o, e = psql("INSERT INTO web.testimonials (name, body, stars) VALUES (:'nm', :'tx', nullif(:'st', '')::int) RETURNING id;", {"nm": name, "tx": text, "st": "" if stars is None else str(int(stars))}, check=False)
+    if rc or not o.strip().isdigit(): raise Fail("FAIL: ما انضاف (%s)" % (e or o).strip()[-160:])
+    out("✅ انضاف رأي رقم %s (%s). يظهر بالموقع كبطاقة «%s»." % (o.strip(), name, "مع %d نجوم" % int(stars) if stars is not None else "بدون نجوم؛ ما يدخل بمتوسط النجوم"))
+
+
+def cmd_testimonial_list(a, out=print):
+    rc, o, e = psql("SELECT id || ' | ' || status || ' | ' || coalesce(stars::text || '★', 'بلا نجوم') || ' | ' || name || ' | ' || body FROM web.testimonials ORDER BY id DESC LIMIT 40;", check=False)
+    if rc: raise Fail("FAIL: " + (e or o).strip()[-200:])
+    out(o.strip() or "ما في آراء مضافة.")
+
+
+def cmd_testimonial_hide(a, out=print):
+    if not re.fullmatch(r"[0-9]{1,9}", str(a.id or "")): raise Fail("FAIL: bad id")
+    rc, o, e = psql("UPDATE web.testimonials SET status = 'hidden' WHERE id = :'id'::bigint RETURNING id;", {"id": str(a.id)}, check=False)
+    if rc or not o.strip(): raise Fail("FAIL: ما لقيت الرأي رقم %s" % a.id)
+    out("✅ الرأي رقم %s انخفى." % a.id)
+
+
 def cmd_review_approve(a, out=print): cmd_review_set(a, "approved", out)
 def cmd_review_hide(a, out=print): cmd_review_set(a, "hidden", out)
 
@@ -495,12 +521,14 @@ def main(argv=None):
     imt = s.add_parser("install-meta"); imt.add_argument("--app-id", default="")
     ex = s.add_parser("extend"); ex.add_argument("--email", required=True); ex.add_argument("--days", type=int, default=30); ex.add_argument("--plan", default="standard"); ex.add_argument("--launch", action="store_true")
     s.add_parser("reviews"); ra = s.add_parser("review-approve"); ra.add_argument("--email", required=True); rh = s.add_parser("review-hide"); rh.add_argument("--email", required=True)
+    ta = s.add_parser("testimonial-add"); ta.add_argument("--name", required=True); ta.add_argument("--text", required=True); ta.add_argument("--stars", type=int, default=None); ta.add_argument("--real", action="store_true")
+    s.add_parser("testimonial-list"); th = s.add_parser("testimonial-hide"); th.add_argument("--id", required=True)
     el = s.add_parser("enable-web-launch"); el.add_argument("--slug", required=True); el.add_argument("--off", action="store_true")
     e = s.add_parser("enable-web-tenants"); e.add_argument("--yes", action="store_true")
     ct = s.add_parser("create-tenant"); ct.add_argument("--slug", required=True); ct.add_argument("--name", required=True); ct.add_argument("--currency", default="IQD"); ct.add_argument("--days", type=int, default=30)
     ct.add_argument("--tz", default="Asia/Baghdad"); ct.add_argument("--plan", default="standard")
     i = s.add_parser("invite"); i.add_argument("--slug", required=True); i.add_argument("--email", required=True); i.add_argument("--hours", type=int, default=72)
-    a = p.parse_args(argv); {"install": cmd_install, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "reviews": cmd_reviews, "review-approve": cmd_review_approve, "review-hide": cmd_review_hide, "set-countries": cmd_set_countries}[a.cmd](a)
+    a = p.parse_args(argv); {"install": cmd_install, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "reviews": cmd_reviews, "testimonial-add": cmd_testimonial_add, "testimonial-list": cmd_testimonial_list, "testimonial-hide": cmd_testimonial_hide, "review-approve": cmd_review_approve, "review-hide": cmd_review_hide, "set-countries": cmd_set_countries}[a.cmd](a)
 
 
 if __name__ == "__main__":

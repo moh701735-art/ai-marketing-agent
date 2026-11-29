@@ -403,6 +403,9 @@ class T(unittest.TestCase):
         self.st.rev = {"count": 3, "avg": 4.67, "items": [{"name": "علي <b>", "stars": 5, "body": "ممتاز <script>x</script>"}, {"name": "سارة", "stars": 4, "body": ""}]}
         s, b, _ = self.cl.req("GET", "/login"); self.assertIn("آراء العملاء", b); self.assertIn("<b>4.7</b>", b); self.assertIn("3 تقييم", b); self.assertIn("ممتاز &lt;script&gt;", b); self.assertNotIn("<script>x", b); self.assertIn("علي &lt;b&gt;", b); self.assertEqual(b.count('class="rv"'), 1); self.assertNotIn('action="/review"', b)
         self.assertIn("آراء العملاء", self.cl.req("GET", "/signup")[1])
+        self.st.rev = {"count": 0, "avg": None, "items": [{"name": "علي", "stars": None, "body": "جزاك الله خير"}]}; b = self.cl.req("GET", "/login")[1]       # رسالة عميل بلا نجوم: بطاقة فقط بلا متوسط ولا نجوم مخترعة
+        self.assertIn("آراء العملاء", b); self.assertIn("جزاك الله خير", b); self.assertNotIn('class="avg"', b); self.assertNotIn("☆", b); self.assertNotIn("★", b.split("آراء العملاء")[1])
+        self.st.rev = {"count": 3, "avg": 4.67, "items": [{"name": "علي <b>", "stars": 5, "body": "ممتاز <script>x</script>"}, {"name": "سارة", "stars": 4, "body": ""}]}
         self.st.rev_down = True; s, b, _ = self.cl.req("GET", "/login"); self.assertEqual(s, 200); self.assertIn("شنو هو الموقع؟", b); self.assertNotIn("آراء العملاء", b); self.st.rev_down = False
         self.st.extra_accts = [self.ACCT]; self.login(); tok = self.cl.csrf("/"); s, b, _ = self.cl.req("GET", "/"); self.assertIn('action="/review"', b); self.assertIn('id="reviews"', b); self.assertIn("إرسال التقييم", b)
         self.st.rev = {"count": 0, "avg": None, "items": []}; self.st.rev_mine = {"stars": 4, "body": "رأيي", "status": "pending"}; b = self.cl.req("GET", "/")[1]; self.assertIn("بانتظار موافقة الإدارة", b); self.assertIn("حفظ التعديل", b); self.assertIn(">رأيي</textarea>", b)
