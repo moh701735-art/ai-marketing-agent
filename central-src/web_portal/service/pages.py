@@ -76,6 +76,8 @@ select option{color:#111}textarea:focus,select:focus{border-color:var(--pink);bo
 .warn{background:#ff3d8b1f;border:1px solid #ff3d8b66;color:#ffd3e6;padding:12px 14px;border-radius:12px;margin:12px 0}
 .btns{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 .fab{position:fixed;left:18px;bottom:22px;z-index:50;width:64px;height:64px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(135deg,var(--pink),#7c3aed);box-shadow:0 16px 36px -8px var(--pink);text-decoration:none;color:#fff;animation:pulse 5s ease-in-out infinite;transition:transform .6s cubic-bezier(.2,.7,.2,1)}
+.fab .dot{position:absolute;top:-4px;right:-4px;min-width:22px;height:22px;padding:0 5px;border-radius:11px;background:#ff2d2d;color:#fff;font-size:.74rem;display:grid;place-items:center;border:2px solid #0b0b1a;animation:pulse 2s ease-in-out infinite}
+.bub.a.al{border-color:#ff7ab6;background:rgba(255,61,139,.26)}.bub.a.rp{border-color:#7c3aedaa;background:rgba(124,58,237,.22)}
 .fab:hover{transform:scale(1.08) rotate(-4deg)}.fab svg{width:34px;height:34px}.fab small{position:absolute;bottom:-19px;font-size:.7rem;white-space:nowrap;font-weight:700;text-shadow:0 1px 6px #000}
 .chat{display:none;position:fixed;left:18px;bottom:96px;z-index:60;width:min(400px,calc(100vw - 36px));height:min(580px,calc(100vh - 130px));flex-direction:column;padding:0;overflow:hidden}
 .chat:target{display:flex;animation:swap .7s cubic-bezier(.2,.7,.2,1) both}
@@ -377,7 +379,8 @@ def chat_bubble(m, csrf):
     c = pay.get("confirm")
     if c and re.fullmatch(r"[0-9a-f-]{36}", str(c.get("action_id"))) and re.fullmatch(r"[0-9a-f]{32}", str(c.get("token"))):
         extra += "<form method=\"post\" action=\"/launch/confirm\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><input type=\"hidden\" name=\"action_id\" value=\"%s\"><input type=\"hidden\" name=\"token\" value=\"%s\"><button>تأكيد وارفع</button></form>" % (esc(csrf), esc(c["action_id"]), esc(c["token"]))
-    return "<div class=\"bub a\" data-id=\"%s\">%s%s</div>" % (int(m.get("msg_id") or 0), body, extra)
+    kind = pay.get("kind") if pay.get("kind") in ("alert", "stop", "report") else ""      # رسائل تلقائية من الحارس/التقرير: شكل مميّز
+    return "<div class=\"bub a%s\" data-id=\"%s\">%s%s</div>" % ((" al" if kind in ("alert", "stop") else " rp" if kind else ""), int(m.get("msg_id") or 0), body, extra)
 
 
 def assistant_widget(csrf, chat):
@@ -386,6 +389,9 @@ def assistant_widget(csrf, chat):
     items = [chat_bubble(m, csrf) for m in chat.get("messages") or []]
     if chat.get("pending"): items.append("<div class=\"bub a wait\"><span class=\"dots\"><i></i><i></i><i></i></span></div>")
     if not items: items.append("<div class=\"bub a\">%s</div>" % esc("أهلاً! أنا الموظف الذكي. اكتب لي مثلاً: «ارفع حملة على حساب boostpro13 محادثات واتساب…» أو «طفّي حملة زوز»."))
-    return ("<a class=\"fab\" href=\"#assistant\" aria-label=\"الموظف الذكي\">%s<small>الموظف الذكي</small></a>"
+    try: unread = max(0, int(chat.get("unread") or 0))
+    except Exception: unread = 0
+    dot = ("<b class=\"dot\">%d</b>" % min(unread, 99)) if unread else ""      # نقطة حمراء بعدد رسائل الحارس/التقرير غير المقروءة
+    return ("<a class=\"fab\" href=\"#assistant\" aria-label=\"الموظف الذكي\">%s%s<small>الموظف الذكي</small></a>"
             "<div id=\"assistant\" class=\"c chat\"><div class=\"hd\"><b>🤖 الموظف الذكي</b><a href=\"#\" aria-label=\"إغلاق\">×</a></div><div class=\"msgs\">%s</div>"
-            "<form class=\"send\" method=\"post\" action=\"/assistant/send\" autocomplete=\"off\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><textarea name=\"text\" rows=\"2\" maxlength=\"3000\" required placeholder=\"اكتب طلبك…\"></textarea><button>إرسال</button></form></div>" % (BOT, "".join(reversed(items)), esc(csrf)) + "<script src=\"/static/chat.js\" defer></script>")
+            "<form class=\"send\" method=\"post\" action=\"/assistant/send\" autocomplete=\"off\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><textarea name=\"text\" rows=\"2\" maxlength=\"3000\" required placeholder=\"اكتب طلبك…\"></textarea><button>إرسال</button></form></div>" % (BOT, dot, "".join(reversed(items)), esc(csrf)) + "<script src=\"/static/chat.js\" defer></script>")

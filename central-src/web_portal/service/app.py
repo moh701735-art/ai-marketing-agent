@@ -308,7 +308,11 @@ def make_handler(store, cookie_secure=True, cfg=None):
             chat = self.chat_of(who["user_id"])
             if chat is None: return self.send(404, "{}", "application/json; charset=utf-8")
             items = [{"id": int(m.get("msg_id") or 0), "html": pages.chat_bubble(m, csrf)} for m in chat.get("messages") or [] if int(m.get("msg_id") or 0) > after]
-            return self.send(200, json.dumps({"pending": bool(chat.get("pending")), "items": items}, ensure_ascii=False), "application/json; charset=utf-8", cookies=ck)
+            unread = max(0, int(chat.get("unread") or 0))
+            if (q.get("seen") or [""])[0] == "1":         # المستخدم فاتح المحادثة: كل شي صار مقروء (تعديل صفه فقط)
+                try: store.chat_seen(who["user_id"]); unread = 0
+                except Exception as e: log("chat_seen_error %s" % type(e).__name__)
+            return self.send(200, json.dumps({"pending": bool(chat.get("pending")), "items": items, "unread": unread}, ensure_ascii=False), "application/json; charset=utf-8", cookies=ck)
 
         def opts_of(self, uid):
             try: o = store.targeting_options(uid)

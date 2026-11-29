@@ -251,6 +251,74 @@ def process_signup(deps, out=print):
     return True
 
 
+# ---- تنبيهات الحارس داخل الموقع (هجرة 88): الحارس (n8n wf_monitor كل 10 دقايق) يكتب حالته بـcore.campaigns؛ نقرأها لحملات انرفعت من الموقع فقط (web.actions done) ونكتب رسالة من «الموظف الذكي».
+# قراءة قاعدة بيانات فقط: ما فيها أي نداء Broker ولا تعديل لحملة. ما ننبّه إلا مرة وحدة لكل (حملة، حالة/مستوى) بجدول web.camp_notified (إعادة تشغيل العامل ما تكرر الرسائل).
+NOTIFY_SQL = ("SELECT coalesce(jsonb_agg(e), '[]'::jsonb)::text FROM (SELECT jsonb_build_object('tenant_id', c.tenant_id, 'cid', c.external_id, 'name', left(coalesce(c.name, ''), 80), 'state', c.rule_state::text, "
+              "'level', coalesce(c.rule_last_level, 0), 'stop', c.rule_stop, 'alerts', c.rule_alerts, 'stop_sent', coalesce(n.stop_sent, false), 'level_sent', coalesce(n.level_sent, 0)) AS e "
+              "FROM core.campaigns c LEFT JOIN web.camp_notified n ON n.tenant_id = c.tenant_id AND n.campaign_id = c.external_id "
+              "WHERE c.platform::text = 'tiktok' AND c.external_id ~ '^[0-9]{4,25}$' "
+              "AND ((c.rule_state::text = 'stopped' AND NOT coalesce(n.stop_sent, false)) OR (c.rule_state::text = 'watching' AND coalesce(c.rule_last_level, 0) > coalesce(n.level_sent, 0))) "
+              "AND EXISTS (SELECT 1 FROM web.actions a WHERE a.tenant_id = c.tenant_id AND a.kind = 'tiktok_launch' AND a.status = 'done' AND a.result->>'campaign_id' = c.external_id AND a.created_at > now() - interval '30 days') "
+              "ORDER BY c.tenant_id, c.external_id LIMIT 200) s;")
+NOTIFY_SEND_SQL = ("WITH ins AS (INSERT INTO web.chat_messages (user_id, tenant_id, role, body, payload) "
+                   "SELECT u.user_id, u.tenant_id, 'assistant', :'body', :'payload'::jsonb FROM web.users u WHERE u.tenant_id = :'t'::uuid AND u.status = 'active' AND web.chat_enabled(u.user_id) RETURNING 1) "
+                   "INSERT INTO web.camp_notified (tenant_id, campaign_id, stop_sent, level_sent) "
+                   "SELECT :'t'::uuid, x->>'cid', (x->>'stop')::boolean, (x->>'level')::numeric FROM jsonb_array_elements(:'marks'::jsonb) x WHERE EXISTS (SELECT 1 FROM ins) "
+                   "ON CONFLICT (tenant_id, campaign_id) DO UPDATE SET stop_sent = web.camp_notified.stop_sent OR EXCLUDED.stop_sent, level_sent = greatest(web.camp_notified.level_sent, EXCLUDED.level_sent), updated_at = now();")
+
+
+# حملة انعاد تفعيلها (الحارس رجّع الحالة watching والمستوى 0): نصفّر ما انرسل حتى الإيقاف/التنبيه الجاي ينرسل من جديد.
+NOTIFY_RESET_SQL = ("UPDATE web.camp_notified n SET stop_sent = false, level_sent = 0, updated_at = now() FROM core.campaigns c WHERE c.tenant_id = n.tenant_id AND c.external_id = n.campaign_id AND c.platform::text = 'tiktok' "
+                    "AND c.rule_state::text = 'watching' AND (n.stop_sent OR coalesce(c.rule_last_level, 0) < n.level_sent);")
+
+
+def _usd(v):
+    try: x = float(v)
+    except Exception: return "؟"
+    return ("%.2f" % x).rstrip("0").rstrip(".") if x == x else "؟"
+
+
+def notify_events(rows):
+    """يحوّل صفوف الحارس إلى أحداث لكل tenant: stop (الحارس أوقفها) أو alert (وصلت حد تنبيه). ما نخترع سبب: الحارس هو الوحيد اللي يكتب rule_state='stopped'."""
+    by = {}
+    for r in rows if isinstance(rows, list) else []:
+        if not isinstance(r, dict) or not UUID_RE.fullmatch(str(r.get("tenant_id") or "")) or not re.fullmatch(r"[0-9]{4,25}", str(r.get("cid") or "")): continue
+        try: lvl = float(r.get("level") or 0); sent = float(r.get("level_sent") or 0)
+        except Exception: continue
+        if r.get("state") == "stopped" and not r.get("stop_sent"): kind = "stop"
+        elif r.get("state") == "watching" and lvl > sent: kind = "alert"
+        else: continue
+        by.setdefault(r["tenant_id"], []).append({"kind": kind, "cid": str(r["cid"]), "name": scrub(r.get("name") or "حملة", 60), "level": lvl, "stop": r.get("stop"), "alerts": r.get("alerts")})
+    return by
+
+
+def notify_text(evs):
+    """نص رسالة واحدة للمستخدم (≤2800 حرف): الإيقاف أول، وبعدها التنبيهات. صادق: يذكر اللي حصل فقط وما يعد بتشغيل تلقائي."""
+    stops = [e for e in evs if e["kind"] == "stop"]; alerts = [e for e in evs if e["kind"] == "alert"]; L = []
+    for e in stops[:8]:
+        L.append("⏸ الحارس أوقف حملة «%s» تلقائياً (وصلت حد الإيقاف %s$). هي متوقفة الحين بتيك توك. ما أشغّلها ثانية تلقائياً؛ إذا تريدها شغّالة فعّلها من Ads Manager (رقم الحملة …%s)." % (e["name"], _usd(e.get("stop") or e["level"]), e["cid"][-6:]))
+    for e in alerts[:8]:
+        L.append("⚠️ حملة «%s»: سعر النتيجة (الرسالة) وصل حد التنبيه %s$ (الإيقاف التلقائي عند %s$). تابعها (رقم الحملة …%s)." % (e["name"], _usd(e["level"]), _usd(e.get("stop") or 0.5), e["cid"][-6:]))
+    more = len(evs) - min(len(stops), 8) - min(len(alerts), 8)
+    if more > 0: L.append("… و%d حملة ثانية." % more)
+    return "\n\n".join(L)[:2800]
+
+
+def process_notify(deps, out=print):
+    """يرسل تنبيهات الحارس للمستخدمين. يرجع True لو أرسل شي."""
+    try: deps.psql(NOTIFY_RESET_SQL)
+    except Exception as e: out("notify reset failed: %s" % scrub(e, 160))
+    try: rows = json.loads(deps.psql(NOTIFY_SQL) or "[]")
+    except Exception as e: out("notify read failed: %s" % scrub(e, 160)); return False
+    sent = False
+    for tid, evs in notify_events(rows).items():
+        marks = [{"cid": e["cid"], "stop": e["kind"] == "stop", "level": 0 if e["kind"] == "stop" else e["level"]} for e in evs]
+        kind = "stop" if any(e["kind"] == "stop" for e in evs) else "alert"
+        try: deps.psql(NOTIFY_SEND_SQL, {"t": tid, "body": notify_text(evs), "payload": json.dumps({"kind": kind, "campaigns": [e["cid"] for e in evs][:20]}, ensure_ascii=False), "marks": json.dumps(marks)}); sent = True; out("notify %s %d" % (tid[:8], len(evs)))
+        except Exception as e: out("notify send failed %s: %s" % (tid[:8], scrub(e, 160)))
+    return sent
+
+
 ASSIST_DOWN = "\n\n(الذكاء الاصطناعي مو متاح حالياً. حاول بعد شوي، وبقية الأوامر شغالة.)"
 
 
@@ -373,6 +441,7 @@ def main():
             time.sleep(hot if busy or time.monotonic() - warm < 60 else idle)
     threading.Thread(target=loop, args=(process_chat, "chat", 0.8, 0.25), daemon=True).start()      # المحادثة بخيطها: ما تنتظر رفعة طويلة
     threading.Thread(target=loop, args=(process_signup, "signup", 1.5, 0.3), daemon=True).start()
+    threading.Thread(target=loop, args=(process_notify, "notify", 30, 5), daemon=True).start()      # تنبيهات الحارس بالموقع (قراءة DB فقط)
     loop(process_one, "actions")
 
 

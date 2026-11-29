@@ -49,6 +49,9 @@ class FakeStore:
         self._chk(); self.chat = getattr(self, "chat", {"pending": False, "messages": []})
         if getattr(self, "chat_err", None): raise RuntimeError(self.chat_err)
         self.chat["messages"].append({"msg_id": len(self.chat["messages"]) + 1, "role": "user", "body": body, "status": "pending", "payload": None}); self.chat["pending"] = True; return {"msg_id": 1}
+    def chat_seen(self, uid):
+        if getattr(self, "seen_err", False): raise RuntimeError("seen down")
+        self.seen_calls = getattr(self, "seen_calls", 0) + 1; self.chat["unread"] = 0
     def chat_list(self, uid, n=30):
         if getattr(self, "chat_down", False): raise RuntimeError("chat down")
         return getattr(self, "chat", {"pending": False, "messages": []})
@@ -313,7 +316,7 @@ class T(unittest.TestCase):
         self.assertIn('data-id="2"', d["items"][0]["html"]); self.assertIn("رد &lt;b&gt;1&lt;/b&gt;", d["items"][0]["html"]); self.assertNotIn("<b>", d["items"][0]["html"])
         d = _j.loads(self.cl.req("GET", "/assistant/poll?after=0")[1]); self.assertIn("&lt;script&gt;", d["items"][0]["html"]); self.assertNotIn("<script>", d["items"][0]["html"])
         for bad in ("abc", "-1", "9" * 40, ""): self.assertEqual(len(_j.loads(self.cl.req("GET", "/assistant/poll?after=" + bad)[1])["items"]), 3, bad)   # قيمة سيئة = من الأول، بدون خطأ
-        self.assertEqual(_j.loads(self.cl.req("GET", "/assistant/poll?after=3")[1]), {"pending": True, "items": []})
+        self.assertEqual(_j.loads(self.cl.req("GET", "/assistant/poll?after=3")[1]), {"pending": True, "items": [], "unread": 0})
         H = {"X-Chat": "1"}
         s, b, h = self.cl.req("POST", "/assistant/send", {"csrf": tok, "text": "هلا"}, H); self.assertEqual(s, 200); self.assertEqual(_j.loads(b), {"id": 1}); self.assertIn("json", h["content-type"])
         s, b, _ = self.cl.req("POST", "/assistant/send", {"text": "هلا"}, H); self.assertEqual(s, 403); self.assertIn("error", _j.loads(b))                    # CSRF ناقص: JSON مو صفحة
@@ -364,6 +367,20 @@ class T(unittest.TestCase):
             s, b, _ = self.cl.req("GET", path); self.assertEqual(s, 403, path); self.assertIn("انتهت تجربتك المجانية", b); self.assertIn("https://wa.me/9647811317191", b); self.assertNotIn("assistant", b)
         s, b, _ = self.cl.req("POST", "/logout", {"csrf": tok}); self.assertEqual(s, 302)                                                                         # الخروج شغال
         self.assertEqual(self.cl.req("GET", "/signup")[0], 200)
+
+    def test_11i_unread_dot_alert_bubbles_and_seen(self):
+        """رسائل الحارس: نقطة حمراء بعدد غير المقروء، فقاعة مميّزة (مهروبة)، وفتح المحادثة (seen=1) يصفّر العدد. فشل seen ما يكسر الموقع."""
+        import json as _j
+        self.st.extra_accts = [self.ACCT]; self.login(); self.st.launch_on = True
+        self.st.chat = {"pending": False, "unread": 2, "messages": [{"msg_id": 1, "role": "assistant", "body": "⏸ <i>الحارس</i> أوقف", "payload": {"kind": "stop"}}, {"msg_id": 2, "role": "assistant", "body": "تقرير", "payload": {"kind": "report"}}, {"msg_id": 3, "role": "assistant", "body": "رد عادي", "payload": {"a": 1}}]}
+        s, b, _ = self.cl.req("GET", "/"); self.assertIn('<b class="dot">2</b>', b); self.assertIn('class="bub a al" data-id="1"', b); self.assertIn('class="bub a rp" data-id="2"', b); self.assertIn('class="bub a" data-id="3"', b); self.assertIn("&lt;i&gt;", b); self.assertNotIn("<i>الحارس", b)
+        self.st.chat["unread"] = 0; self.assertNotIn('class="dot"', self.cl.req("GET", "/")[1])
+        self.st.chat["unread"] = 150; self.assertIn('<b class="dot">99</b>', self.cl.req("GET", "/")[1])
+        self.st.chat["unread"] = 3; d = _j.loads(self.cl.req("GET", "/assistant/poll?after=3")[1]); self.assertEqual((d["unread"], getattr(self.st, "seen_calls", 0)), (3, 0))      # فحص عادي ما يعلّم مقروء
+        d = _j.loads(self.cl.req("GET", "/assistant/poll?after=3&seen=1")[1]); self.assertEqual((d["unread"], self.st.seen_calls), (0, 1))
+        self.st.chat["unread"] = 4; self.st.seen_err = True; d = _j.loads(self.cl.req("GET", "/assistant/poll?after=3&seen=1")[1]); self.assertEqual(d["unread"], 4)       # فشل التعليم: نرجّع العدد الحقيقي بدون كسر
+        self.assertEqual(self.cl.req("GET", "/assistant/poll?after=3&seen=1")[0], 200)
+        _, js, _ = self.cl.req("GET", "/static/chat.js"); self.assertIn("seen=1", js); self.assertIn("setInterval", js)
 
     def test_13_snapchat_and_facebook_login_buttons_and_oauth_roundtrip(self):
         cfg2 = {**APPCFG, "snap_client_id": "11111111-aaaa-bbbb-cccc-222222222222", "meta_app_id": "1234567890123"}

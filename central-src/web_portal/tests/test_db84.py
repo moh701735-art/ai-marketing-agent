@@ -23,7 +23,7 @@ class T84(B.WebDB):
     @classmethod
     def setUpClass(cls):
         B.WebDB.setUpClass.__func__(cls)
-        cls.sql(STUB2); cls.base2 = cls.sql(B.SNAP); cls.file("83_web_links.sql"); cls.file("84_web_actions.sql"); cls.file("85_web_chat.sql"); cls.file("86_web_signup.sql"); cls.file("87_web_platform_links.sql")
+        cls.sql(STUB2); cls.base2 = cls.sql(B.SNAP); cls.file("83_web_links.sql"); cls.file("84_web_actions.sql"); cls.file("85_web_chat.sql"); cls.file("86_web_signup.sql"); cls.file("87_web_platform_links.sql"); cls.file("88_web_notify.sql")
         for slug, tag in (("acme", "a1"), ("beta", "b1")):
             h = tag * 32; cls.sql("SELECT web.invite_create('%s','%s@x.co','%s',24)" % (slug, slug, h)); cls.sql("SELECT web.invite_accept('%s','%s')" % (h, B.PWD), "web_rt")
         cls.ua = cls.sql("SELECT user_id FROM web.users WHERE email = 'acme@x.co'"); cls.ub = cls.sql("SELECT user_id FROM web.users WHERE email = 'beta@x.co'")
@@ -319,10 +319,50 @@ class T84(B.WebDB):
         self.assertEqual(self.sql("SELECT count(*) FROM core.ad_accounts WHERE external_id = 'act_9000001' AND unlinked_at IS NULL"), "1"); self.assertEqual(self.sql("SELECT count(*) FROM core.pages WHERE page_id = '55501' AND unlinked_at IS NULL"), "1")
         self.sql("DELETE FROM core.pages; DELETE FROM core.ad_accounts WHERE platform IN ('snapchat','meta') AND external_id NOT IN ('act_1143673748321865'); DELETE FROM core.platform_connections")
 
+    def test_31_guard_notifications_sql_and_unread_run_for_real(self):
+        """هجرة 88 + NOTIFY_SQL/RESET/SEND على Postgres حقيقي: حملات انرفعت من الموقع فقط، مرة وحدة لكل حالة، إعادة التفعيل تصفّر، عزل المستخدمين، غير المقروء."""
+        self.enable(); self.enable("beta")
+        self.sql("ALTER TABLE core.campaigns ADD COLUMN IF NOT EXISTS platform text, ADD COLUMN IF NOT EXISTS rule_state text, ADD COLUMN IF NOT EXISTS rule_alerts numeric[], ADD COLUMN IF NOT EXISTS rule_stop numeric, ADD COLUMN IF NOT EXISTS rule_last_level numeric;"
+                 "DELETE FROM core.campaigns WHERE external_id ~ '^[0-9]{10}$'; DELETE FROM web.camp_notified; DELETE FROM web.chat_messages;")
+        for ext, st, lvl, tid in (("1111111111", "stopped", 0.5, B.TA), ("2222222222", "watching", 0.4, B.TA), ("3333333333", "watching", 0, B.TA), ("4444444444", "stopped", 0.5, B.TA), ("5555555555", "stopped", 0.5, B.TB)):
+            self.sql("INSERT INTO core.campaigns (tenant_id, name, external_id, status, platform, rule_state, rule_alerts, rule_stop, rule_last_level) VALUES ('%s','عبايه %s','%s','ACTIVE','tiktok','%s','{0.3,0.4}',0.5,%s)" % (tid, ext[:2], ext, st, lvl))
+        def launched(ext, user, tid, kind="tiktok_launch"):
+            n[0] += 1
+            self.sql("INSERT INTO web.actions (user_id, tenant_id, kind, ad_account, currency, params, card, usd_total, idem, confirm_hash, status, result, expires_at) VALUES ('%s','%s','%s','1111111','IQD','{}','[]',10,'wa-%030x','%s','done','{\"campaign_id\": \"%s\"}', now())" % (user, tid, kind, n[0] + 0xdef000, "a" * 64, ext))
+        launched("1111111111", self.ua, B.TA); launched("2222222222", self.ua, B.TA); launched("3333333333", self.ua, B.TA)          # 4444444444 ما انرفعت من الموقع، 5555555555 لعميل ثاني بلا رفعة
+        rows = json.loads(self.run_sql(wa.NOTIFY_SQL)); self.assertEqual(sorted((r["cid"], r["state"]) for r in rows), [("1111111111", "stopped"), ("2222222222", "watching")])
+        ev = wa.notify_events(rows); self.assertEqual(list(ev), [B.TA]); txt = wa.notify_text(ev[B.TA]); self.assertIn("أوقف حملة", txt); self.assertIn("0.4$", txt)
+        marks = [{"cid": e["cid"], "stop": e["kind"] == "stop", "level": 0 if e["kind"] == "stop" else e["level"]} for e in ev[B.TA]]
+        v = {"t": B.TA, "body": txt, "payload": json.dumps({"kind": "stop", "campaigns": ["1111111111"]}), "marks": json.dumps(marks)}
+        self.run_sql(wa.NOTIFY_SEND_SQL, v)
+        self.assertEqual(json.loads(self.run_sql(wa.NOTIFY_SQL)), [])                                                           # مرة وحدة: ما يتكرر
+        self.assertEqual(self.sql("SELECT count(*) FROM web.chat_messages WHERE role='assistant' AND user_id = '%s'" % self.ua), "1"); self.assertEqual(self.sql("SELECT count(*) FROM web.chat_messages WHERE user_id = '%s'" % self.ub), "0")
+        self.assertEqual(self.sql("SELECT stop_sent::text || level_sent::text FROM web.camp_notified WHERE campaign_id = '1111111111'"), "true0"); self.assertEqual(self.sql("SELECT level_sent FROM web.camp_notified WHERE campaign_id = '2222222222'"), "0.4")
+        self.sql("UPDATE core.campaigns SET rule_last_level = 0.5, rule_state = 'stopped' WHERE external_id = '2222222222'")      # الحارس أوقف الثانية لاحقاً: إيقاف جديد
+        self.assertEqual([r["cid"] for r in json.loads(self.run_sql(wa.NOTIFY_SQL))], ["2222222222"])
+        self.sql("UPDATE core.campaigns SET rule_state = 'watching', rule_last_level = 0 WHERE external_id = '1111111111'"); self.run_sql(wa.NOTIFY_RESET_SQL)      # /activate: الحارس رجّعها watching
+        self.assertEqual(self.sql("SELECT stop_sent::text || level_sent::text FROM web.camp_notified WHERE campaign_id = '1111111111'"), "false0")
+        self.sql("UPDATE core.campaigns SET rule_state = 'stopped', rule_last_level = 0.5 WHERE external_id = '1111111111'")
+        self.assertEqual(sorted(r["cid"] for r in json.loads(self.run_sql(wa.NOTIFY_SQL))), ["1111111111", "2222222222"])      # التوقف الثاني ينرسل من جديد
+        self.sql("UPDATE web.users SET status = 'disabled' WHERE user_id = '%s'" % self.ua)                                       # ما في مستخدم فعّال: ما ينرسل ولا ينعلّم
+        try:
+            self.run_sql(wa.NOTIFY_SEND_SQL, {"t": B.TA, "body": "x", "payload": "{}", "marks": json.dumps([{"cid": "2222222222", "stop": True, "level": 0}])}); self.assertEqual(self.sql("SELECT stop_sent FROM web.camp_notified WHERE campaign_id = '2222222222'"), "f")
+        finally: self.sql("UPDATE web.users SET status = 'active' WHERE user_id = '%s'" % self.ua)
+        # غير المقروء: رسائل kind فقط، تصفير بـchat_seen، عزل، صلاحيات
+        self.sql("DELETE FROM web.chat_messages; UPDATE web.users SET chat_seen = 0")
+        self.sql("INSERT INTO web.chat_messages (user_id, tenant_id, role, body, payload) VALUES ('%s','%s','assistant','رد عادي','{\"a\":1}'), ('%s','%s','assistant','إيقاف','{\"kind\":\"stop\"}'), ('%s','%s','assistant','تنبيه','{\"kind\":\"alert\"}')" % (self.ua, B.TA, self.ua, B.TA, self.ua, B.TA))
+        lst = lambda u: json.loads(self.sql("SELECT web.chat_list('%s'::uuid, 30)" % u, "web_rt"))
+        self.assertEqual((lst(self.ua)["unread"], lst(self.ub)["unread"], len(lst(self.ua)["messages"])), (2, 0, 3))
+        self.sql("SELECT web.chat_seen('%s'::uuid)" % self.ub, "web_rt"); self.assertEqual(lst(self.ua)["unread"], 2)                  # مقروء ub ما يمس ua
+        self.sql("SELECT web.chat_seen('%s'::uuid)" % self.ua, "web_rt"); self.assertEqual(lst(self.ua)["unread"], 0)
+        self.sql("INSERT INTO web.chat_messages (user_id, tenant_id, role, body, payload) VALUES ('%s','%s','assistant','تقرير','{\"kind\":\"report\"}')" % (self.ua, B.TA)); self.assertEqual(lst(self.ua)["unread"], 1)
+        for q in ("SELECT * FROM web.camp_notified", "INSERT INTO web.camp_notified (tenant_id, campaign_id) VALUES ('%s','1234567')" % B.TA, "UPDATE web.users SET chat_seen = 0"): self.raises(q, "permission denied")
+        self.sql("DELETE FROM core.campaigns WHERE external_id ~ '^[0-9]{10}$'; DELETE FROM web.camp_notified; DELETE FROM web.chat_messages; DELETE FROM web.actions")
+
     def test_22_idempotent_apply_changes_nothing_outside_web_and_down_cleans(self):
         self.assertEqual(self.sql(B.SNAP), self.base2); self.file("84_web_actions.sql"); self.assertEqual(self.sql(B.SNAP), self.base2)
-        self.file("87_web_platform_links_down.sql"); self.file("86_web_signup_down.sql"); self.file("85_web_chat_down.sql"); self.file("84_web_actions_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND (p.proname LIKE 'action%' OR p.proname LIKE 'chat%')"), "0")
-        self.assertEqual(self.sql(B.SNAP), self.base2); self.file("81_web_portal.sql"); self.file("83_web_links.sql"); self.file("84_web_actions.sql"); self.file("85_web_chat.sql"); self.file("86_web_signup.sql"); self.file("87_web_platform_links.sql")
+        self.file("88_web_notify_down.sql"); self.file("87_web_platform_links_down.sql"); self.file("86_web_signup_down.sql"); self.file("85_web_chat_down.sql"); self.file("84_web_actions_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND (p.proname LIKE 'action%' OR p.proname LIKE 'chat%')"), "0")
+        self.assertEqual(self.sql(B.SNAP), self.base2); self.file("81_web_portal.sql"); self.file("83_web_links.sql"); self.file("84_web_actions.sql"); self.file("85_web_chat.sql"); self.file("86_web_signup.sql"); self.file("87_web_platform_links.sql"); self.file("88_web_notify.sql")
 
 
 for _n in [n for n in dir(B.WebDB) if n.startswith("test_")]: setattr(T84, _n, None)

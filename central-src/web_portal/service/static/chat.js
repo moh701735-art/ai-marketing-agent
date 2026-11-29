@@ -42,5 +42,25 @@
       }).catch(function () { note('تعذّر الاتصال بالموقع.'); release(); });
   });
   ta.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); f.requestSubmit ? f.requestSubmit() : btn.click(); } });
+  /* رسائل الحارس/التقرير التلقائية: فحص هادئ كل 45 ثانية (والصفحة ظاهرة) + نقطة حمراء بعدد غير المقروء؛ فتح المحادثة = مقروء. */
+  var fab = document.querySelector('a.fab'), baseTitle = document.title;
+  function badge(n) {
+    if (!fab) return; var d = fab.querySelector('.dot');
+    if (!n) { if (d) d.remove(); document.title = baseTitle; return; }
+    if (!d) { d = document.createElement('b'); d.className = 'dot'; fab.appendChild(d); }
+    d.textContent = n > 99 ? '99' : String(n); document.title = '(' + n + ') ' + baseTitle;
+  }
+  function isOpen() { return location.hash === '#assistant'; }
+  function quiet(seen) {
+    if (busy || document.hidden) return;
+    fetch('/assistant/poll?after=' + lastId() + (seen ? '&seen=1' : ''), { credentials: 'same-origin', headers: { 'X-Chat': '1' } }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+      if (!j) return;
+      if (j.items) j.items.forEach(function (it) { var d = document.createElement('div'); d.innerHTML = it.html; if (d.firstChild) first(d.firstChild); });
+      badge(seen || isOpen() ? 0 : (j.unread || 0));
+    }).catch(function () {});
+  }
+  setInterval(function () { quiet(isOpen()); }, 45000);
+  window.addEventListener('hashchange', function () { if (isOpen()) quiet(true); });
+  if (isOpen()) quiet(true);
   if (box.querySelector('.bub.wait')) { busy = true; btn.disabled = true; t0 = Date.now(); poll(0); }   // صفحة انفتحت والرد لسا ما وصل
 })();

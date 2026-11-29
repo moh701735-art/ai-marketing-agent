@@ -414,4 +414,50 @@ class SG(unittest.TestCase):
         self.assertIn("1 / (SELECT count(*)", s); self.assertIn("'standard'", s); self.assertIn("interval '3 days'", s); self.assertNotIn("password", s.lower())
 
 
+class TN(unittest.TestCase):
+    """تنبيهات الحارس بالموقع (v29a): منطق نقي + حلقة العامل بـ deps مزيّفة."""
+    T1 = "b0000000-0000-0000-0000-000000000001"; T2 = "b0000000-0000-0000-0000-000000000002"
+
+    def row(self, cid, state, level, tid=None, sent=0, stop_sent=False, name="عبايه"):
+        return {"tenant_id": tid or self.T1, "cid": cid, "name": name, "state": state, "level": level, "stop": 0.5, "alerts": [0.3, 0.4], "stop_sent": stop_sent, "level_sent": sent}
+
+    def test_events_kinds_and_filters(self):
+        rows = [self.row("1883150590245057", "stopped", 0.5), self.row("1828537175327", "watching", 0.4), self.row("1111111", "watching", 0.4, sent=0.4), self.row("2222222", "stopped", 0.5, stop_sent=True),
+                self.row("3333333", "watching", 0), self.row("4444444", "off", 0.5), {"tenant_id": "bad", "cid": "5555555", "state": "stopped"}, self.row("abc", "stopped", 0.5), self.row("6666666", "watching", 0.3, tid=self.T2), "x"]
+        ev = wa.notify_events(rows); self.assertEqual({t: sorted((e["kind"], e["cid"]) for e in v) for t, v in ev.items()}, {self.T1: [("alert", "1828537175327"), ("stop", "1883150590245057")], self.T2: [("alert", "6666666")]})
+        self.assertEqual(wa.notify_events("nope"), {}); self.assertEqual(wa.notify_events([{"tenant_id": self.T1, "cid": "1234567", "state": "watching", "level": "x"}]), {})
+
+    def test_text_is_honest_short_and_escaped_free(self):
+        t = wa.notify_text(wa.notify_events([self.row("1883150590245057", "stopped", 0.5, name="عبايه 2353"), self.row("1828537175327", "watching", 0.4)])[self.T1])
+        self.assertIn("الحارس أوقف حملة «عبايه 2353» تلقائياً", t); self.assertIn("0.5$", t); self.assertIn("…245057", t); self.assertIn("حد التنبيه 0.4$", t); self.assertIn("ما أشغّلها ثانية تلقائياً", t); self.assertNotIn("1883150590245057", t)
+        self.assertTrue(t.index("أوقف") < t.index("حد التنبيه"))                                                                    # الإيقاف أول
+        many = wa.notify_text(wa.notify_events([self.row("%d" % (1000000 + i), "stopped", 0.5) for i in range(30)])[self.T1]); self.assertLessEqual(len(many), 2800); self.assertIn("و22 حملة ثانية", many)
+
+    def test_process_notify_sends_once_per_tenant_with_marks_and_survives_failures(self):
+        calls = []
+        class D:
+            def __init__(s, rows, fail=None): s.rows = rows; s.fail = fail
+            def psql(s, sql, v=None):
+                calls.append((sql, v or {}))
+                if sql == wa.NOTIFY_SQL: return json.dumps(s.rows) if not isinstance(s.rows, Exception) else (_ for _ in ()).throw(s.rows)
+                if sql == wa.NOTIFY_SEND_SQL and s.fail == self.T1 and v["t"] == self.T1: raise RuntimeError("db boom")
+                return ""
+        rows = [self.row("1883150590245057", "stopped", 0.5), self.row("1828537175327", "watching", 0.4), self.row("6666666", "watching", 0.3, tid=self.T2)]
+        logs = []; self.assertTrue(wa.process_notify(D(rows), logs.append))
+        self.assertEqual(calls[0][0], wa.NOTIFY_RESET_SQL); sends = [c for c in calls if c[0] == wa.NOTIFY_SEND_SQL]; self.assertEqual([c[1]["t"] for c in sends], [self.T1, self.T2])
+        v = sends[0][1]; self.assertEqual(json.loads(v["payload"]), {"kind": "stop", "campaigns": ["1883150590245057", "1828537175327"]}); self.assertEqual(json.loads(v["marks"]), [{"cid": "1883150590245057", "stop": True, "level": 0}, {"cid": "1828537175327", "stop": False, "level": 0.4}])
+        self.assertEqual(json.loads(sends[1][1]["payload"])["kind"], "alert")
+        calls.clear(); logs.clear(); self.assertTrue(wa.process_notify(D(rows, fail=self.T1), logs.append)); self.assertTrue(any("notify send failed" in l and "boom" in l for l in logs)); self.assertEqual([c[1]["t"] for c in calls if c[0] == wa.NOTIFY_SEND_SQL], [self.T1, self.T2])   # فشل عميل ما يمنع الثاني
+        calls.clear(); logs.clear(); self.assertFalse(wa.process_notify(D(RuntimeError("down")), logs.append)); self.assertTrue(any("notify read failed" in l for l in logs)); self.assertFalse([c for c in calls if c[0] == wa.NOTIFY_SEND_SQL])
+        calls.clear(); self.assertFalse(wa.process_notify(D([]), lambda m: None)); self.assertFalse([c for c in calls if c[0] == wa.NOTIFY_SEND_SQL])
+
+    def test_notify_is_read_only_no_broker_and_no_write_ops(self):
+        class D:
+            def psql(s, sql, v=None): return "[]"
+            def broker(s, job): raise AssertionError("notifier must never call the Broker")
+        self.assertFalse(wa.process_notify(D(), lambda m: None))
+        for q in (wa.NOTIFY_SQL, wa.NOTIFY_RESET_SQL, wa.NOTIFY_SEND_SQL): self.assertNotRegex(q, r"(?i)core\.campaigns\s+SET|DELETE FROM core|api\.rule_update|set_campaign_status")      # ما يعدّل الحارس ولا حملة
+        self.assertIn("a.status = 'done'", wa.NOTIFY_SQL); self.assertIn("web.chat_enabled", wa.NOTIFY_SEND_SQL)
+
+
 if __name__ == "__main__": unittest.main()
