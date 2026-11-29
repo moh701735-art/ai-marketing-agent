@@ -17,7 +17,7 @@ background:linear-gradient(125deg,#050b2e,#0b1f6b 35%,#1747c9 65%,#4a2bd0 85%,#8
 .c{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.16);border-radius:18px;padding:20px;margin:16px 0;backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);box-shadow:0 18px 50px -20px #000a;animation:rise .9s cubic-bezier(.2,.7,.2,1) both}
 h1{font-size:1.45rem;margin:.2rem 0 .8rem}h2{font-size:1.1rem;margin:0 0 .6rem}
 label{display:block;margin:.8rem 0 .3rem;font-weight:600}
-input[type=text],input[type=password],input[type=email],input[type=search],input:not([type]){width:100%;padding:12px 14px;border:1px solid rgba(255,255,255,.28);border-radius:12px;font-size:1rem;color:#fff;background:rgba(5,11,46,.45);outline:0;transition:border-color .5s,box-shadow .5s}
+input[type=text],input[type=password],input[type=email],input[type=tel],input[type=search],input:not([type]){width:100%;padding:12px 14px;border:1px solid rgba(255,255,255,.28);border-radius:12px;font-size:1rem;color:#fff;background:rgba(5,11,46,.45);outline:0;transition:border-color .5s,box-shadow .5s}
 input:focus{border-color:var(--pink);box-shadow:0 0 0 4px #ff3d8b33}
 button,a.b{display:inline-block;background:linear-gradient(90deg,var(--pink),#c026d3 70%,#7c3aed);background-size:180% 100%;color:#fff;border:0;border-radius:12px;padding:12px 22px;font-size:1rem;margin-top:14px;cursor:pointer;text-decoration:none;font-weight:600;box-shadow:0 10px 28px -10px #ff3d8bcc;transition:transform .6s cubic-bezier(.2,.7,.2,1),box-shadow .6s,background-position 1s}
 button:hover,a.b:hover{transform:translateY(-2px);background-position:100% 0;box-shadow:0 16px 34px -10px #ff3d8bf0}

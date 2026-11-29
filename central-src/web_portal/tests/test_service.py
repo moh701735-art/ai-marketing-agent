@@ -367,7 +367,7 @@ class T(unittest.TestCase):
         self.assertIn("ابدأ بربط حساباتك", b); self.assertIn('href="/link"', b)                                                                            # عميل جديد: بطاقة بداية
 
     def test_12_open_signup_trial_flow_limits_and_gate(self):
-        s, b, h = self.cl.req("GET", "/signup"); self.assertEqual(s, 200); self.assertIn('name="phone" type="tel"', b); self.assertIn("required", b.split('name="phone"')[1].split(">")[0]); self.assertIn('action="/signup"', b); self.assertIn('name="hp_field"', b); self.assertNotIn('left:-9999px', b); self.assertIn('class="hp"', b); self.assertIn("جرّب مجاناً 3 أيام", b)
+        s, b, h = self.cl.req("GET", "/signup"); self.assertEqual(s, 200); self.assertIn('name="phone" type="tel"', b); self.assertIn('input[type=tel]', b); self.assertIn("required", b.split('name="phone"')[1].split(">")[0]); self.assertIn('action="/signup"', b); self.assertIn('name="hp_field"', b); self.assertNotIn('left:-9999px', b); self.assertIn('class="hp"', b); self.assertIn("جرّب مجاناً 3 أيام", b)
         self.assertIn("/signup", self.cl.req("GET", "/login")[1]); tok = self.cl.csrf("/signup")
         good = {"csrf": tok, "name": "  أحمد   علي ", "email": "New.User@Mail.com", "phone": "٠٧٧٠١٢٣٤٥٦٧", "password": "abc123x", "confirm": "abc123x", "hp_field": ""}
         self.assertEqual(self.cl.req("POST", "/signup", {k: v for k, v in good.items() if k != "csrf"})[0], 403)                                              # بلا CSRF
