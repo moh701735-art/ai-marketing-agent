@@ -182,7 +182,7 @@ class TFB(unittest.TestCase):
         with self.assertRaises(ctl.Fail) as c: self.run_install(label="L", profile="https://facebook.com/x", exp=1.7e9 + 5 * 86400 + 100)
         self.assertIn("5 يوم", str(c.exception))
         for ok in ("https://www.facebook.com/profile.php?id=100012345678901", "https://facebook.com/محمد.أمين", "100012345678901"):          # شكل profile.php?id= لازم يُقبل
-            self.run_install(label="L", profile=ok); self.assertIn("FB_AGENCY_PROFILE=" + ok, open(ctl.ENV).read()); os.remove(ctl.LINKER_ENV()); open(ctl.LINKER_ENV(), "w").write("META_APP_ID=1960985577901430\nMETA_APP_SECRET=0123456789abcdef0123456789abcdef\n")
+            self.run_install(label="L", profile=ok); self.assertIn("FB_AGENCY_PROFILE=" + ok, open(ctl.ENV).read()); os.remove(ctl.LINKER_ENV()); open(ctl.LINKER_ENV(), "w").write("META_APP_ID=1960985577901430\nMETA_APP_SECRET=0123456789abcdef0123456789abcdef\n"); open(ctl.ENV, "w").write("WEB_DB_DSN=x\n")
         for prof in ("http://facebook.com/x", "https://evil.com/x", "javascript:alert(1)", "https://facebook.com/x y", "https://facebook.com/x\"onclick=\"a", "https://facebook.com/<x>", "https://facebook.com.evil.com/x"):
             with self.assertRaises(ctl.Fail, msg=prof): self.run_install(label="L", profile=prof)
         self.assertEqual(open(ctl.LINKER_ENV()).read(), before); self.assertNotIn("FB_SHARE", open(ctl.ENV).read()); self.assertEqual(self.vault, [])
