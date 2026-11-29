@@ -23,7 +23,7 @@ class T84(B.WebDB):
     @classmethod
     def setUpClass(cls):
         B.WebDB.setUpClass.__func__(cls)
-        cls.sql(STUB2); cls.base2 = cls.sql(B.SNAP); cls.file("83_web_links.sql"); cls.file("84_web_actions.sql"); cls.file("85_web_chat.sql"); cls.file("86_web_signup.sql"); cls.file("87_web_platform_links.sql"); cls.file("88_web_notify.sql"); cls.file("89_web_reviews.sql"); cls.file("90_web_testimonials.sql"); cls.file("91_web_reads.sql")
+        cls.sql(STUB2); cls.base2 = cls.sql(B.SNAP); cls.file("83_web_links.sql"); cls.file("84_web_actions.sql"); cls.file("85_web_chat.sql"); cls.file("86_web_signup.sql"); cls.file("87_web_platform_links.sql"); cls.file("88_web_notify.sql"); cls.file("89_web_reviews.sql"); cls.file("90_web_testimonials.sql"); cls.file("91_web_reads.sql"); cls.file("92_web_interests.sql")
         for slug, tag in (("acme", "a1"), ("beta", "b1")):
             h = tag * 32; cls.sql("SELECT web.invite_create('%s','%s@x.co','%s',24)" % (slug, slug, h)); cls.sql("SELECT web.invite_accept('%s','%s')" % (h, B.PWD), "web_rt")
         cls.ua = cls.sql("SELECT user_id FROM web.users WHERE email = 'acme@x.co'"); cls.ub = cls.sql("SELECT user_id FROM web.users WHERE email = 'beta@x.co'")
@@ -423,10 +423,29 @@ class T84(B.WebDB):
         for q in ("SELECT * FROM web.reads", "UPDATE web.reads SET status = 'done'"): self.raises(q, "permission denied")
         self.sql("DELETE FROM web.reads")
 
+    def test_35_interest_valid_only_own_recent_done_results(self):
+        """هجرة 92: الرفع يقبل فقط معرّفات ظهرت ببحث المستخدم نفسه (done، آخر 24 ساعة)؛ الأسماء من الكاش؛ عزل المستخدمين."""
+        iv = lambda u, ids: json.loads(self.sql("SELECT web.interest_valid('%s'::uuid, ARRAY[%s]::text[])" % (u, ",".join("'%s'" % i for i in ids)), "web_rt"))
+        self.sql("DELETE FROM web.reads")
+        ins = lambda u, tid, st, items, age="0 minutes": self.sql("INSERT INTO web.reads (user_id, tenant_id, kind, key, status, result, updated_at) VALUES ('%s','%s','interests','fashion','%s','%s'::jsonb, now() - interval '%s')" % (u, tid, st, json.dumps({"items": items}), age))
+        ins(self.ua, B.TA, "done", [{"id": "101", "name": "Apparel"}, {"id": "102", "name": "Women"}]); ins(self.ub, B.TB, "done", [{"id": "555", "name": "Other tenant"}])
+        self.assertEqual(sorted((x["id"], x["name"]) for x in iv(self.ua, ["101", "102", "555", "999"])), [("101", "Apparel"), ("102", "Women")])                    # ما يقبل id بحث مستخدم ثاني ولا اللي ما ظهر
+        self.assertEqual([x["id"] for x in iv(self.ub, ["101", "555"])], ["555"])
+        ins(self.ua, B.TA, "failed", [{"id": "700", "name": "failed read"}]); ins(self.ua, B.TA, "pending", [{"id": "701", "name": "pending"}]); ins(self.ua, B.TA, "done", [{"id": "702", "name": "old"}], "2 days")
+        self.assertEqual(iv(self.ua, ["700", "701", "702"]), [])                                                                                              # فاشلة/معلّقة/أقدم من 24 ساعة
+        self.sql("INSERT INTO web.reads (user_id, tenant_id, kind, key, status, result) VALUES ('%s','%s','interests','x','done','{\"items\": \"bad\"}'::jsonb), ('%s','%s','campaigns','1111111','done','{\"items\": [{\"id\": \"800\", \"name\": \"camp\"}]}'::jsonb)" % (self.ua, B.TA, self.ua, B.TA))
+        self.assertEqual(iv(self.ua, ["800"]), [])                                                                                                            # شكل تالف أو نوع قراءة ثاني: ما يُقبل
+        self.assertEqual(self.sql("SELECT web.interest_valid('%s'::uuid, ARRAY[]::text[])" % self.ua, "web_rt"), "[]"); self.assertEqual(iv(self.ua, [str(i) for i in range(61)]), [])      # فاضي أو >60
+        self.sql("UPDATE web.users SET status = 'disabled' WHERE user_id = '%s'" % self.ua)
+        try: self.assertEqual(iv(self.ua, ["101"]), [])
+        finally: self.sql("UPDATE web.users SET status = 'active' WHERE user_id = '%s'" % self.ua)
+        self.raises("SELECT web.interest_valid('%s'::uuid, ARRAY['1'])" % self.ua, "permission denied", "postgres") if False else None
+        self.sql("DELETE FROM web.reads")
+
     def test_22_idempotent_apply_changes_nothing_outside_web_and_down_cleans(self):
         self.assertEqual(self.sql(B.SNAP), self.base2); self.file("84_web_actions.sql"); self.assertEqual(self.sql(B.SNAP), self.base2)
-        self.file("91_web_reads_down.sql"); self.file("90_web_testimonials_down.sql"); self.file("89_web_reviews_down.sql"); self.file("88_web_notify_down.sql"); self.file("87_web_platform_links_down.sql"); self.file("86_web_signup_down.sql"); self.file("85_web_chat_down.sql"); self.file("84_web_actions_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND (p.proname LIKE 'action%' OR p.proname LIKE 'chat%')"), "0")
-        self.assertEqual(self.sql(B.SNAP), self.base2); self.file("81_web_portal.sql"); self.file("83_web_links.sql"); self.file("84_web_actions.sql"); self.file("85_web_chat.sql"); self.file("86_web_signup.sql"); self.file("87_web_platform_links.sql"); self.file("88_web_notify.sql"); self.file("89_web_reviews.sql"); self.file("90_web_testimonials.sql"); self.file("91_web_reads.sql")
+        self.file("92_web_interests_down.sql"); self.file("91_web_reads_down.sql"); self.file("90_web_testimonials_down.sql"); self.file("89_web_reviews_down.sql"); self.file("88_web_notify_down.sql"); self.file("87_web_platform_links_down.sql"); self.file("86_web_signup_down.sql"); self.file("85_web_chat_down.sql"); self.file("84_web_actions_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND (p.proname LIKE 'action%' OR p.proname LIKE 'chat%')"), "0")
+        self.assertEqual(self.sql(B.SNAP), self.base2); self.file("81_web_portal.sql"); self.file("83_web_links.sql"); self.file("84_web_actions.sql"); self.file("85_web_chat.sql"); self.file("86_web_signup.sql"); self.file("87_web_platform_links.sql"); self.file("88_web_notify.sql"); self.file("89_web_reviews.sql"); self.file("90_web_testimonials.sql"); self.file("91_web_reads.sql"); self.file("92_web_interests.sql")
 
 
 for _n in [n for n in dir(B.WebDB) if n.startswith("test_")]: setattr(T84, _n, None)

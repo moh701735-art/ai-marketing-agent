@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import launch, pages, security as sec
 
-MAX_BODY = 8192
+MAX_BODY = 16384
 EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 BAD_INVITE = {
     "used": ("الرابط انستعمل", "هذا الرابط انستعمل قبل. إذا نسيت كلمة السر اطلب دعوة جديدة."),
@@ -68,8 +68,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
             except ValueError: return None
             if n < 0 or n > MAX_BODY: return None
             raw = self.rfile.read(n).decode("utf-8", "replace")
-            q = urllib.parse.parse_qs(raw, keep_blank_values=True, max_num_fields=40)
-            d = {k: v[0] for k, v in q.items()}; d["countries"] = q.get("countries", [])      # الدول متعددة القيم (خانات اختيار)
+            q = urllib.parse.parse_qs(raw, keep_blank_values=True, max_num_fields=130)
+            d = {k: v[0] for k, v in q.items()}; d["countries"] = q.get("countries", []); d["interest_pick"] = q.get("interest_pick", [])      # الدول والاهتمامات المختارة متعددة القيم
             return d
 
         def session(self):
@@ -153,6 +153,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/static/chat.js": return self.send(200 if CHAT_JS else 404, CHAT_JS, "application/javascript; charset=utf-8")
             if path == "/static/acct.js": return self.send(200 if ACCT_JS else 404, ACCT_JS, "application/javascript; charset=utf-8")
             if path == "/read/status": return self.read_status()
+            if path == "/interests/search": return self.interests_search()
             if path == "/assistant/poll": return self.assistant_poll()
             if path == "/login":
                 csrf, ck = self.csrf_cookie(); return self.send(200, pages.login_page(csrf, rev=self.rev_of()), cookies=ck)
@@ -334,6 +335,20 @@ def make_handler(store, cookie_secure=True, cfg=None):
             except Exception as e:
                 log("read_error %s" % ("rate" if "rate_limited" in str(e) else type(e).__name__)); return None
 
+        def interests_search(self):
+            """بحث اهتمامات تيك توك (JSON): يطلب قراءة بالطابور وترجع read_id يتابعه JS عبر /read/status. النتائج تنعاد لنفس الكلمة 24 ساعة."""
+            who = self.session()
+            if not who: return self.send(401, "{}", "application/json; charset=utf-8")
+            q = " ".join((urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("q") or [""])[0].split())[:40]
+            if len(q) < 2: return self.send(400, json.dumps({"error": "اكتب كلمتين أو أكثر من حرفين."}, ensure_ascii=False), "application/json; charset=utf-8")
+            try:
+                if not store.launch_enabled(who["user_id"]): return self.send(403, json.dumps({"error": "الرفع من الموقع غير مفعّل لحسابك."}, ensure_ascii=False), "application/json; charset=utf-8")
+                r = store.read_request(who["user_id"], "interests", q, 86400)
+            except Exception as e:
+                m = str(e); log("interests_search_error %s" % ("rate" if "rate_limited" in m else type(e).__name__))
+                return self.send(429 if "rate_limited" in m else 503, json.dumps({"error": "طلبات كثيرة، انتظر شوي." if "rate_limited" in m else "خطأ مؤقت، حاول بعد قليل."}, ensure_ascii=False), "application/json; charset=utf-8")
+            return self.send(200, json.dumps({"id": str((r or {}).get("read_id") or "")}), "application/json; charset=utf-8")
+
         def read_status(self):
             who = self.session()
             if not who: return self.send(401, "{}", "application/json; charset=utf-8")
@@ -344,6 +359,9 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if not isinstance(g, dict): return self.send(404, "{}", "application/json; charset=utf-8")
             res = g.get("result"); cur = str(res.get("currency") or "") if isinstance(res, dict) else ""
             a = (q.get("a") or [""])[0]; a = a if re.fullmatch(r"[0-9]{5,25}", a) else ""
+            if g.get("kind") == "interests":        # JSON بلا HTML: JS يرسمها بـtextContent
+                items = [{"id": str(x.get("id")), "name": str(x.get("name") or "")[:60]} for x in ((res or {}).get("items") or []) if isinstance(x, dict) and re.fullmatch(r"[0-9]{3,25}", str(x.get("id")))] if isinstance(res, dict) else []
+                return self.send(200, json.dumps({"status": g.get("status"), "items": items, "message": str(g.get("message") or "")[:200]}, ensure_ascii=False), "application/json; charset=utf-8")
             html = pages.pages_field({**g, "read_id": rid}, a) if g.get("kind") == "pages" else pages.campaigns_card({**g, "read_id": rid}, cur, a)
             return self.send(200, json.dumps({"status": g.get("status"), "html": html}, ensure_ascii=False), "application/json; charset=utf-8")
 
@@ -387,6 +405,10 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 if not store.launch_enabled(uid): return self.send(403, pages.message_page("غير مفعّل", "الرفع من الموقع غير مفعّل لحسابك بعد."))
             except Exception as e: return self.act_error(e)
             opts = self.opts_of(uid)
+            ids = [str(x).strip() for x in (f.get("interest_pick") or []) if str(x).strip()][:60]
+            if ids and all(re.fullmatch(r"[0-9]{1,20}", i) for i in ids):
+                try: opts = {**opts, "picked": store.interest_valid(uid, ids)}
+                except Exception as e: log("interest_valid_error %s" % type(e).__name__); opts = {**opts, "picked": []}
             plan, err = launch.build_plan(f, {"id": acct_id, "name": acct.get("name"), "currency": acct.get("currency")}, opts)
             if err:
                 csrf, ck = self.csrf_cookie(); return self.send(400, pages.account_page(csrf, who, acct, True, [], err, f, opts), cookies=ck)

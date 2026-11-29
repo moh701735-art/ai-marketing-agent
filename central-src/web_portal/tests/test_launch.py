@@ -126,4 +126,39 @@ class TPG(unittest.TestCase):
         q, _ = L.build_plan({**self.F, "objective": "traffic", "url": "https://example.com"}, self.ACC); self.assertEqual(L.validate_params({**q["params"], "page_name": "x"}, q["usd"], "IQD"), "page_name")      # لهدف غير مبيعات/عملاء
         long, _ = L.build_plan({**self.F, "objective": "sales", "page_name": "ي" * 200}, self.ACC); self.assertEqual(len(long["params"]["page_name"]), 80)
 
+
+class TSM(unittest.TestCase):
+    ACC = {"id": "7593807340588253185", "name": "x", "currency": "IQD"}
+    F = {"codes": "AbCdEf123456789", "budget": "40000", "currency": "IQD", "days": "1", "objective": "whatsapp", "whatsapp": "07701234567"}
+
+    def test_smart_only_whatsapp_and_min_budget(self):
+        p, e = L.build_plan({**self.F, "mode": "smart"}, self.ACC); self.assertIsNone(e); self.assertIs(p["params"]["smart"], True); self.assertIn("نوع الحملة", [k for k, _ in p["card"]]); self.assertIn("سمارت (هجين)", dict(p["card"])["نوع الحملة"]); self.assertIsNone(L.validate_params(p["params"], p["usd"], "IQD"))
+        p, e = L.build_plan({**self.F}, self.ACC); self.assertNotIn("smart", p["params"]); self.assertTrue(dict(p["card"])["نوع الحملة"].startswith("يدوية"))        # الافتراضي يدوية
+        p, e = L.build_plan({**self.F, "mode": "manual"}, self.ACC); self.assertNotIn("smart", p["params"])
+        for obj, extra in (("sales", {}), ("traffic", {"url": "https://example.com"}), ("leads", {})):
+            p, e = L.build_plan({**self.F, "objective": obj, "mode": "smart", **extra}, self.ACC); self.assertIsNone(e); self.assertNotIn("smart", p["params"], obj)      # لغير الواتساب: يتجاهله ويرفع يدوي
+        p, e = L.build_plan({**self.F, "mode": "weird"}, self.ACC); self.assertIsNone(p); self.assertIn("نوع الحملة", e)
+        p, e = L.build_plan({**self.F, "mode": "smart", "budget": "1000"}, self.ACC); self.assertIsNone(p)                                                       # أقل من الحد الأدنى للموقع أصلاً
+        q, _ = L.build_plan({**self.F, "mode": "smart"}, self.ACC)
+        for bad in (False, "true", 1, None): self.assertEqual(L.validate_params({**q["params"], "smart": bad}, q["usd"], "IQD"), "smart", repr(bad))
+        t, _ = L.build_plan({**self.F, "objective": "sales"}, self.ACC); self.assertEqual(L.validate_params({**t["params"], "smart": True}, t["usd"], "IQD"), "smart")
+
+
+class TIN(unittest.TestCase):
+    ACC = {"id": "7593807340588253185", "name": "x", "currency": "IQD"}
+    F = {"codes": "AbCdEf123456789", "budget": "40000", "currency": "IQD", "days": "1", "objective": "sales"}
+    PK = [{"id": "1001", "name": "Apparel"}, {"id": "1002", "name": "Women's Clothing"}, {"id": "1003", "name": "<b>x</b>"}]
+
+    def test_picked_interests_only_from_own_results_names_from_cache(self):
+        p, e = L.build_plan({**self.F, "interest_pick": ["1001", "1002", "1001"]}, self.ACC, {"picked": self.PK}); self.assertIsNone(e)
+        self.assertEqual((p["params"]["interest_ids"], p["params"]["interest_names"], p["params"]["use_interests"]), (["1001", "1002"], ["Apparel", "Women's Clothing"], True)); self.assertIn("الاستهداف التفصيلي", [k for k, _ in p["card"]]); self.assertNotIn("الجمهور", [k for k, _ in p["card"]])
+        self.assertIsNone(L.validate_params(p["params"], p["usd"], "IQD"))
+        p, e = L.build_plan({**self.F, "interest_pick": ["1001", "9999"]}, self.ACC, {"picked": self.PK}); self.assertIsNone(p); self.assertIn("انتهت صلاحيتها", e)                      # معرّف ما ظهر ببحثك: مرفوض
+        p, e = L.build_plan({**self.F, "interest_pick": ["1001"]}, self.ACC, {}); self.assertIsNone(p)                                                                       # بلا كاش: مرفوض
+        p, e = L.build_plan({**self.F, "interest_pick": ["10x1"]}, self.ACC, {"picked": self.PK}); self.assertIsNone(p)
+        big = [{"id": str(100000 + i), "name": "n%d" % i} for i in range(51)]; p, e = L.build_plan({**self.F, "interest_pick": [x["id"] for x in big]}, self.ACC, {"picked": big}); self.assertIsNone(p); self.assertIn("50", e)
+        ok = big[:50]; p, e = L.build_plan({**self.F, "interest_pick": [x["id"] for x in ok]}, self.ACC, {"picked": ok}); self.assertIsNone(e); self.assertEqual((len(p["params"]["interest_ids"]), len(p["params"]["interest_names"])), (50, 8)); self.assertIsNone(L.validate_params(p["params"], p["usd"], "IQD"))
+        p, e = L.build_plan({**self.F}, self.ACC, {"picked": self.PK}); self.assertNotIn("interest_ids", p["params"]); self.assertIn(("الجمهور", "بدون اهتمامات (استهداف عام)"), p["card"])      # بدون اختيار: عام
+        p, e = L.build_plan({**self.F, "interest_pick": "1001"}, self.ACC, {"picked": self.PK}); self.assertEqual(p["params"]["interest_ids"], ["1001"])                      # قيمة وحدة كنص
+
 if __name__ == "__main__": unittest.main()

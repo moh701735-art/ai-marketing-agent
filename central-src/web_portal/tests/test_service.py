@@ -52,12 +52,16 @@ class FakeStore:
     def read_request(self, uid, kind, key, ttl=120):
         self.read_calls = getattr(self, "read_calls", []) + [(uid, kind, key, ttl)]
         if getattr(self, "read_err", None): raise RuntimeError(self.read_err)
-        return {"read_id": {"campaigns": "11111111-2222-3333-4444-555555555555", "pages": "22222222-2222-3333-4444-555555555555"}[kind], "status": "pending", "reused": False}
+        return {"read_id": {"campaigns": "11111111-2222-3333-4444-555555555555", "pages": "22222222-2222-3333-4444-555555555555", "interests": "33333333-2222-3333-4444-555555555555"}[kind], "status": "pending", "reused": False}
     def read_get(self, uid, rid):
         if getattr(self, "read_down", False): raise RuntimeError("read down")
-        kind = {"11111111-2222-3333-4444-555555555555": "campaigns", "22222222-2222-3333-4444-555555555555": "pages"}.get(rid)
+        kind = {"11111111-2222-3333-4444-555555555555": "campaigns", "22222222-2222-3333-4444-555555555555": "pages", "33333333-2222-3333-4444-555555555555": "interests"}.get(rid)
         if not kind: return None
         return {**getattr(self, "reads", {}).get((uid, rid), {"status": "pending", "message": None, "result": None}), "kind": kind}
+    def interest_valid(self, uid, ids):
+        self.iv_calls = getattr(self, "iv_calls", []) + [(uid, list(ids))]
+        if getattr(self, "iv_err", False): raise RuntimeError("iv down")
+        return [x for x in getattr(self, "iv", []) if x["id"] in ids]
     def review_summary(self):
         if getattr(self, "rev_down", False): raise RuntimeError("rev down")
         return getattr(self, "rev", {"count": 0, "avg": None, "items": []})
@@ -103,7 +107,7 @@ class Client:
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10); h = dict(headers or {})
         if self.jar: h["Cookie"] = "; ".join("%s=%s" % kv for kv in self.jar.items())
         body = None
-        if data is not None: body = urllib.parse.urlencode(data); h["Content-Type"] = "application/x-www-form-urlencoded"
+        if data is not None: body = urllib.parse.urlencode(data, doseq=True); h["Content-Type"] = "application/x-www-form-urlencoded"
         c.request(method, path, body, h); r = c.getresponse(); b = r.read().decode("utf-8", "replace")
         for k, v in r.getheaders():
             if k.lower() == "set-cookie":
@@ -293,7 +297,7 @@ class T(unittest.TestCase):
 
     def test_11f_targeting_form_options_and_server_side_validation(self):
         tok = self.launch_ready(); self.st.opts = {"countries": ["IQ", "SA"], "audiences": [{"id": "7", "name": "جمهور <1>", "interests": [[111, "a"], [222, "b"]]}]}
-        s, b, _ = self.cl.req("GET", "/account/tiktok/7593807340588253185"); self.assertEqual(b.count('name="countries"'), 2); self.assertIn("جمهور &lt;1&gt; (2 اهتمام)", b); self.assertIn('name="age_min"', b); self.assertIn('name="gender"', b)
+        s, b, _ = self.cl.req("GET", "/account/tiktok/7593807340588253185"); self.assertEqual(b.count('name="countries"'), 2); self.assertNotIn("جمهور &lt;1&gt;", b); self.assertIn('name="age_min"', b); self.assertIn('name="gender"', b)      # v31b: القوائم المحفوظة ما تظهر بالواجهة (الباكند القديم لسا يقبل audience مرسلة يدوياً)
         tg = urllib.parse.urlencode([(k, v) for k, v in {**self.FORM, "csrf": tok, "age_min": "25", "age_max": "40", "gender": "male", "audience": "7"}.items()] + [("countries", "IQ"), ("countries", "SA")])
         s, b, _ = self.cl.req("POST", "/launch/preview", None, {"Content-Type": "application/x-www-form-urlencoded"}) if False else (None, None, None)
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10); c.request("POST", "/launch/preview", tg, {"Content-Type": "application/x-www-form-urlencoded", "Cookie": "; ".join("%s=%s" % kv for kv in self.cl.jar.items())}); r = c.getresponse(); b = r.read().decode(); self.assertEqual(r.status, 200, b[:300])
@@ -460,6 +464,36 @@ class T(unittest.TestCase):
         s, b, _ = self.cl.req("POST", "/launch/preview", {**base, "objective": "sales", "page_name": "حسن باش"}); self.assertEqual(s, 200); self.assertIn("صفحة الهبوط: حسن باش", b)
         a = list(self.st.actions.values())[-1]; self.assertEqual(a["params"]["page_name"], "حسن باش") if isinstance(a, dict) and "params" in a else None
         s, b, _ = self.cl.req("POST", "/launch/preview", {**base, "objective": "whatsapp", "whatsapp": "07701234567", "page_name": "حسن باش"}); self.assertEqual(s, 200); self.assertNotIn("صفحة الهبوط", b)
+
+    def test_11n_interest_picker_smart_choice_search_and_launch(self):
+        """بحث اهتمامات تيك توك + اختيار يدوية/سمارت: الواجهة، /interests/search، /read/status (JSON)، والمعاينة تقبل فقط معرّفات نتائج بحثك."""
+        import json as _j
+        acct = self.ACCT["external_id"]; self.st.extra_accts = [self.ACCT]; self.st.launch_on = True; self.login(); tok = self.cl.csrf("/account/tiktok/" + acct)
+        b = self.cl.req("GET", "/account/tiktok/" + acct)[1]
+        for t in ('id="iq"', 'id="ib"', 'id="isel"', "الاستهداف التفصيلي (اهتمامات تيك توك)", 'name="mode" id="m-smart" value="smart"', 'name="mode" id="m-manual" value="manual" checked', "#o-whatsapp:checked~.f-sm"): self.assertIn(t, b, t)
+        self.assertNotIn('name="audience"', b); self.assertNotIn("الجمهور المحفوظ", b); self.assertEqual(len(re.findall(r"<script(?![^>]*\bsrc=)", b)), 0)                              # القوائم المحفوظة اختفت، بدون سكربت inline
+        # بحث
+        s, r, _ = self.cl.req("GET", "/interests/search?q=fashion"); self.assertEqual((s, _j.loads(r)["id"]), (200, "33333333-2222-3333-4444-555555555555")); self.assertEqual(self.st.read_calls[-1][1:], ("interests", "fashion", 86400))
+        self.assertEqual(self.cl.req("GET", "/interests/search?q=a")[0], 400); self.assertEqual(self.cl.req("GET", "/interests/search")[0], 400)
+        self.st.read_err = "rate_limited"; self.assertEqual(self.cl.req("GET", "/interests/search?q=fashion")[0], 429); self.st.read_err = None
+        self.st.launch_on = False; self.assertEqual(self.cl.req("GET", "/interests/search?q=fashion")[0], 403); self.st.launch_on = True
+        # حالة القراءة JSON
+        R3 = "33333333-2222-3333-4444-555555555555"
+        self.st.reads = {("u-Client@Acme.com", R3): {"status": "done", "message": None, "result": {"items": [{"id": "101", "name": "<b>Apparel</b>"}, {"id": "bad", "name": "x"}], "query": "fashion"}}}
+        d = _j.loads(self.cl.req("GET", "/read/status?id=" + R3)[1]); self.assertEqual((d["status"], d["items"]), ("done", [{"id": "101", "name": "<b>Apparel</b>"}]))          # JSON خام: JS يرسمها بـtextContent
+        self.st.reads[("u-Client@Acme.com", R3)] = {"status": "failed", "message": "Permission denied", "result": None}; d = _j.loads(self.cl.req("GET", "/read/status?id=" + R3)[1]); self.assertEqual((d["status"], d["items"], d["message"]), ("failed", [], "Permission denied"))
+        # معاينة: اهتمامات مختارة (مقبولة فقط لو ظهرت ببحثك)
+        self.st.iv = [{"id": "101", "name": "Apparel"}, {"id": "102", "name": "Women"}]
+        base = {"csrf": tok, "account": acct, "objective": "sales", "codes": "AbCdEf123456789", "budget": "40000", "currency": "IQD", "days": "1", "page_name": "حسن باش"}
+        s, b, _ = self.cl.req("POST", "/launch/preview", {**base, "interest_pick": ["101", "102"]}); self.assertEqual(s, 200); self.assertIn("2 اهتمام من تيك توك: Apparel، Women", b); self.assertEqual(self.st.iv_calls[-1], ("u-Client@Acme.com", ["101", "102"]))
+        a = list(self.st.actions.values())[-1]; self.assertEqual((a["params"]["interest_ids"], a["params"]["use_interests"]), (["101", "102"], True))
+        s, b, _ = self.cl.req("POST", "/launch/preview", {**base, "interest_pick": ["101", "999"]}); self.assertEqual(s, 400); self.assertIn("انتهت صلاحيتها", b)                                    # معرّف مو من بحثك
+        self.st.iv_err = True; s, b, _ = self.cl.req("POST", "/launch/preview", {**base, "interest_pick": ["101"]}); self.assertEqual(s, 400); self.st.iv_err = False                                 # فشل القاعدة: يرفض (ما يمرر)
+        s, b, _ = self.cl.req("POST", "/launch/preview", {**base, "interest_pick": ["1;drop"]}); self.assertEqual(s, 400)
+        s, b, _ = self.cl.req("POST", "/launch/preview", base); self.assertEqual(s, 200); self.assertIn("بدون اهتمامات", b)
+        # سمارت: واتساب فقط
+        wa = {**base, "objective": "whatsapp", "whatsapp": "07701234567", "mode": "smart"}; s, b, _ = self.cl.req("POST", "/launch/preview", wa); self.assertEqual(s, 200); self.assertIn("سمارت (هجين)", b); self.assertIs(list(self.st.actions.values())[-1]["params"]["smart"], True)
+        s, b, _ = self.cl.req("POST", "/launch/preview", {**base, "mode": "smart"}); self.assertEqual(s, 200); self.assertNotIn("smart", list(self.st.actions.values())[-1]["params"])
 
     def test_13_snapchat_and_facebook_login_buttons_and_oauth_roundtrip(self):
         cfg2 = {**APPCFG, "snap_client_id": "11111111-aaaa-bbbb-cccc-222222222222", "meta_app_id": "1234567890123"}

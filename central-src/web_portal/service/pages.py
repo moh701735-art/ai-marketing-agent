@@ -17,7 +17,7 @@ background:linear-gradient(125deg,#050b2e,#0b1f6b 35%,#1747c9 65%,#4a2bd0 85%,#8
 .c{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.16);border-radius:18px;padding:20px;margin:16px 0;backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);box-shadow:0 18px 50px -20px #000a;animation:rise .9s cubic-bezier(.2,.7,.2,1) both}
 h1{font-size:1.45rem;margin:.2rem 0 .8rem}h2{font-size:1.1rem;margin:0 0 .6rem}
 label{display:block;margin:.8rem 0 .3rem;font-weight:600}
-input[type=text],input[type=password],input[type=email],input:not([type]){width:100%;padding:12px 14px;border:1px solid rgba(255,255,255,.28);border-radius:12px;font-size:1rem;color:#fff;background:rgba(5,11,46,.45);outline:0;transition:border-color .5s,box-shadow .5s}
+input[type=text],input[type=password],input[type=email],input[type=search],input:not([type]){width:100%;padding:12px 14px;border:1px solid rgba(255,255,255,.28);border-radius:12px;font-size:1rem;color:#fff;background:rgba(5,11,46,.45);outline:0;transition:border-color .5s,box-shadow .5s}
 input:focus{border-color:var(--pink);box-shadow:0 0 0 4px #ff3d8b33}
 button,a.b{display:inline-block;background:linear-gradient(90deg,var(--pink),#c026d3 70%,#7c3aed);background-size:180% 100%;color:#fff;border:0;border-radius:12px;padding:12px 22px;font-size:1rem;margin-top:14px;cursor:pointer;text-decoration:none;font-weight:600;box-shadow:0 10px 28px -10px #ff3d8bcc;transition:transform .6s cubic-bezier(.2,.7,.2,1),box-shadow .6s,background-position 1s}
 button:hover,a.b:hover{transform:translateY(-2px);background-position:100% 0;box-shadow:0 16px 34px -10px #ff3d8bf0}
@@ -69,7 +69,7 @@ select option{color:#111}textarea:focus,select:focus{border-color:var(--pink);bo
 .seg input:checked+label{background:linear-gradient(90deg,#ff3d8b66,#7c3aed66);border-color:var(--pink2);box-shadow:0 8px 22px -10px var(--pink)}
 .seg input:focus-visible+label{outline:3px solid #fff}
 .only{display:none}
-#o-whatsapp:checked~.f-wa,#o-traffic:checked~.f-url,#o-sales:checked~.f-pg,#o-leads:checked~.f-pg{display:block}
+#o-whatsapp:checked~.f-wa,#o-whatsapp:checked~.f-sm,#o-traffic:checked~.f-url,#o-sales:checked~.f-pg,#o-leads:checked~.f-pg{display:block}
 #o-whatsapp:checked~.seg label[for=o-whatsapp],#o-traffic:checked~.seg label[for=o-traffic],#o-leads:checked~.seg label[for=o-leads],#o-sales:checked~.seg label[for=o-sales]{background:linear-gradient(90deg,#ff3d8b66,#7c3aed66);border-color:var(--pink2);box-shadow:0 8px 22px -10px var(--pink)}
 #o-whatsapp:focus-visible~.seg label[for=o-whatsapp],#o-traffic:focus-visible~.seg label[for=o-traffic],#o-leads:focus-visible~.seg label[for=o-leads],#o-sales:focus-visible~.seg label[for=o-sales]{outline:3px solid #fff}
 .card dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:6px 16px}.card dt{color:var(--mut)}.card dd{margin:0;font-weight:600;overflow-wrap:anywhere}
@@ -79,6 +79,8 @@ select option{color:#111}textarea:focus,select:focus{border-color:var(--pink);bo
 .about{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-top:10px}.about div{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12);border-radius:14px;padding:12px}.about b{display:block;margin-bottom:4px}.about span{font-size:.85rem;color:var(--mut)}
 .st{color:#ffc933;letter-spacing:2px;white-space:nowrap}.avg{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin:6px 0 12px}.avg b{font-size:2.2rem}
 .rvs{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}.rv{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12);border-radius:14px;padding:12px;overflow-wrap:anywhere}.rv p{margin:6px 0}
+.srch{display:flex;gap:8px}.srch input{flex:1}.srch button{margin:0;padding:10px 18px}.chips{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+.chips label.ck{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:99px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.2);cursor:pointer;font-size:.88rem;margin:0}.chips label.ck input{margin:0}.chips.sel .chip{cursor:pointer;background:#ff3d8b33;border-color:var(--pink2)}
 .fab .dot{position:absolute;top:-4px;right:-4px;min-width:22px;height:22px;padding:0 5px;border-radius:11px;background:#ff2d2d;color:#fff;font-size:.74rem;display:grid;place-items:center;border:2px solid #0b0b1a;animation:pulse 2s ease-in-out infinite}
 .bub.a.al{border-color:#ff7ab6;background:rgba(255,61,139,.26)}.bub.a.rp{border-color:#7c3aedaa;background:rgba(124,58,237,.22)}
 .fab:hover{transform:scale(1.08) rotate(-4deg)}.fab svg{width:34px;height:34px}.fab small{position:absolute;bottom:-19px;font-size:.7rem;white-space:nowrap;font-weight:700;text-shadow:0 1px 6px #000}
@@ -375,18 +377,21 @@ def account_page(csrf, who, acct, enabled, recent, note="", v=None, opts=None, c
         gseg = "<div class=\"seg\">%s</div>" % "".join("<input type=\"radio\" name=\"gender\" id=\"g-%s\" value=\"%s\"%s><label for=\"g-%s\">%s</label>" % (k, k, " checked" if k == gsel else "", k, l) for k, l in (("all", "الكل"), ("male", "ذكور"), ("female", "إناث")))
         picked = v.get("countries") or []; picked = [picked] if isinstance(picked, str) else picked
         cseg = "<div class=\"seg\">%s</div>" % "".join("<input type=\"checkbox\" name=\"countries\" id=\"k-%s\" value=\"%s\"%s><label for=\"k-%s\">%s</label>" % (esc(c), esc(c), " checked" if c in picked else "", esc(c), esc(COUNTRY_NAMES.get(c, c))) for c in (opts.get("countries") or ["IQ"]))
-        auds = opts.get("audiences") or []
-        asel = "<select name=\"audience\"><option value=\"\">بدون اهتمامات (استهداف عام)</option>%s</select>" % "".join("<option value=\"%s\"%s>%s (%d اهتمام)</option>" % (esc(a.get("id")), " selected" if str(v.get("audience", "")) == str(a.get("id")) else "", esc(a.get("name")), len(a.get("interests") or [])) for a in auds)
+        asel = ("<div id=\"itg\"><div class=\"srch\"><input id=\"iq\" type=\"search\" maxlength=\"40\" placeholder=\"ابحث عن اهتمام: abaya، fashion، makeup، عبايات…\" autocomplete=\"off\"><button type=\"button\" id=\"ib\" class=\"g\">ابحث</button></div>"
+                "<div class=\"cap\" id=\"imsg\">اهتمامات تيك توك الحقيقية (أسماؤها بالإنكليزي من تيك توك). اختر حتى 50؛ بدون اختيار = استهداف عام.</div>"
+                "<div id=\"ires\" class=\"chips\"></div><div class=\"cap\" id=\"icnt\"></div><div id=\"isel\" class=\"chips sel\"></div></div>")
         form = ("<div class=\"c\"><h2>رفع حملة جديدة</h2>%s<form method=\"post\" action=\"/launch/preview\" autocomplete=\"off\">%s<input type=\"hidden\" name=\"csrf\" value=\"%s\"><input type=\"hidden\" name=\"account\" value=\"%s\">"
                 "<label>الهدف</label>%s"
                 "<label>أكواد Spark (كود بكل سطر)</label><textarea name=\"codes\" rows=\"3\" dir=\"ltr\" required placeholder=\"AbCdEf123456\">%s</textarea>"
                 "<div class=\"two\"><div><label>الميزانية الإجمالية (أرقام فقط)</label><input name=\"budget\" inputmode=\"decimal\" required dir=\"ltr\" value=\"%s\" placeholder=\"25000\"></div><div><label>العملة</label>%s</div></div>"
                 "<div class=\"two\"><div><label>عدد الأيام (1 إلى 30)</label><input name=\"days\" inputmode=\"numeric\" required dir=\"ltr\" value=\"%s\" placeholder=\"1\"></div><div><label>اسم الحملة (اختياري)</label><input name=\"name\" maxlength=\"120\" value=\"%s\"></div></div>"
                 "<div class=\"fld only f-wa\"><label>رقم واتساب (للمحادثات)</label><input name=\"whatsapp\" inputmode=\"tel\" dir=\"ltr\" value=\"%s\" placeholder=\"0770XXXXXXX\"><div class=\"cap\">لازم يكون مربوط بحساب الإعلان بتيك توك.</div></div>"
+                "<div class=\"fld only f-sm\"><label>نوع الحملة</label><div class=\"seg\"><input type=\"radio\" name=\"mode\" id=\"m-manual\" value=\"manual\" checked><label for=\"m-manual\">يدوية</label><input type=\"radio\" name=\"mode\" id=\"m-smart\" value=\"smart\"><label for=\"m-smart\">سمارت</label></div>"
+                "<div class=\"cap\">يدوية: استهدافك المختار بالضبط. سمارت (هجين): نصف الميزانية يدوي ونصفها حملة سمارت+ منفصلة، تيك توك يوسّع جمهورها تلقائياً (ما تحترم العمر/الجنس/الاهتمامات، والعراق فقط).</div></div>"
                 "<div class=\"two\"><div><label>العمر من</label>%s</div><div><label>إلى</label>%s</div></div>"
                 "<label>الجنس</label>%s"
                 "<label>الدول (إذا ما اخترت شي: العراق)</label>%s"
-                "<label>الجمهور المحفوظ (الاهتمامات)</label>%s"
+                "<label>الاستهداف التفصيلي (اهتمامات تيك توك)</label>%s"
                 "<!--PG-->"
                 "<div class=\"fld only f-url\"><label>رابط الوجهة (للزيارات)</label><input name=\"url\" inputmode=\"url\" dir=\"ltr\" value=\"%s\" placeholder=\"https://...\"></div>"
                 "<p class=\"cap\">الميزانية إجمالية للحملة كلها (مو يومية). حد الموقع 300$ للرفعة. اللغة: العربية. راح تشوف بطاقة مراجعة قبل أي صرف.</p>"

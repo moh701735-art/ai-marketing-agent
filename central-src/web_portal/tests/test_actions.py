@@ -567,4 +567,50 @@ class TP(unittest.TestCase):
         self.assertEqual(wa.ALLOWED_OPS["tiktok.read_instant_pages"], "tiktok")
 
 
+class TI(unittest.TestCase):
+    """بحث اهتمامات تيك توك (v31b) + تسجيل حملة سمارت بالحارس."""
+    def deps(self, bodies):
+        calls = []
+        class D:
+            def psql(s, sql, v=None): return ""
+            def broker(s, job):
+                calls.append((job["op"], dict(job["params"]), job["acct"])); b = bodies.pop(0)
+                if isinstance(b, Exception): raise b
+                return b if "ok" in b else {"ok": True, "data": {"data": b}}
+        return D(), calls
+
+    def test_read_interests_filters_language_fallback_and_errors(self):
+        rk = lambda i, n, st="EFFECTIVE": {"keyword_id": i, "keyword": n, "status": st}
+        d, calls = self.deps([{"recommended_keywords": [rk("101", "Apparel"), rk("102", "Old", "INEFFECTIVE"), rk("101", "dup"), rk("x1", "bad"), {"keyword_id": "103", "keyword": "NoStatus"}, {"keyword_id": "104"}, "z"]}])
+        r = wa.read_interests(d, "ctx", "7593807340588253185", "fashion"); self.assertEqual([(x["id"], x["name"]) for x in r["items"]], [("101", "Apparel"), ("103", "NoStatus")]); self.assertEqual((r["lang"], r["total"]), ("en", 2)); self.assertEqual(calls[0], ("tiktok.recommend_interests", {"keywords": ["fashion"], "language": "en", "limit": 12}, "7593807340588253185"))
+        d, calls = self.deps([{"recommended_keywords": []}, {"recommended_keywords": [rk("201", "Abaya")]}]); r = wa.read_interests(d, "c", "7593807340588253185", "عبايات"); self.assertEqual([p["language"] for _, p, _ in calls], ["ar", "en"]); self.assertEqual((r["lang"], r["items"][0]["name"]), ("en", "Abaya"))      # عربي: ar ثم en
+        d, _ = self.deps([{"recommended_keywords": []}, {"recommended_keywords": []}]); r = wa.read_interests(d, "c", "7593807340588253185", "عبايات"); self.assertEqual((r["items"], r["total"]), ([], 0))
+        d, _ = self.deps([{"ok": False, "error": {"message": "Permission denied"}}])
+        with self.assertRaises(RuntimeError) as e: wa.read_interests(d, "c", "7593807340588253185", "fashion")
+        self.assertIn("Permission denied", str(e.exception))
+        d, _ = self.deps([{"ok": False, "error": {"message": "unsupported language"}}, {"recommended_keywords": [rk("301", "Fallback")]}]); self.assertEqual(wa.read_interests(d, "c", "7593807340588253185", "عبايات")["items"][0]["id"], "301")
+
+    def test_process_reads_interests_uses_account_from_claim(self):
+        claim = json.dumps({"read_id": TR.RID, "tenant_id": TR.TID, "kind": "interests", "key": "fashion", "acct": "7593807340588253185"}); sq = []; seen = []
+        class D:
+            def psql(s, sql, v=None):
+                sq.append((sql, v or {})); return claim if sql == wa.READ_CLAIM_SQL else "ctx-1|false" if sql.startswith("SELECT (SELECT ctx") else ""
+            def broker(s, job): seen.append((job["op"], job["acct"])); return {"ok": True, "data": {"data": {"recommended_keywords": [{"keyword_id": "101", "keyword": "Apparel"}]}}}
+        self.assertTrue(wa.process_reads(D(), lambda m: None)); fin = [v for q, v in sq if q == wa.READ_FINISH_SQL][0]; self.assertEqual((fin["st"], json.loads(fin["res"])["items"]), ("done", [{"id": "101", "name": "Apparel"}])); self.assertEqual(seen, [("tiktok.recommend_interests", "7593807340588253185")])
+        noacct = json.dumps({"read_id": TR.RID, "tenant_id": TR.TID, "kind": "interests", "key": "fashion", "acct": None}); sq.clear(); claim = noacct; wa.process_reads(D(), lambda m: None); self.assertEqual([v for q, v in sq if q == wa.READ_FINISH_SQL][0]["st"], "failed")      # بلا حساب تيك توك: فشل صريح
+        self.assertEqual(wa.ALLOWED_OPS["tiktok.recommend_interests"], "tiktok")
+
+    def test_smart_hybrid_registers_both_campaigns_or_says_so(self):
+        calls = []
+        class D:
+            def psql(s, sql, v=None): calls.append((sql, v or {})); return ""
+        j = {"ad_account": "7593807340588253185", "usd": 40.0, "params": {"campaign_name": "عبايه", "objective": "whatsapp", "smart": True}}
+        msg, res = wa.register_guard(D(), "ctx", j, False, {"campaign_id": "1883000000001", "smart_campaign_id": "1883000000002", "status": "ENABLE"}, "ok.")
+        recs = [v for q, v in calls if q == wa.RECORD_SQL]; ws = [v for q, v in calls if q == wa.WATCH_SQL]
+        self.assertEqual([(r["ext"], r["name"], r["usd"]) for r in recs], [("1883000000001", "عبايه", "40.0"), ("1883000000002", "عبايه (سمارت)", "20.0")]); self.assertEqual([w["ext"] for w in ws], ["1883000000001", "1883000000002"]); self.assertEqual(res["smart_guard"], "watching"); self.assertIn("حملة سمارت 000002", msg)
+        calls.clear(); msg, res = wa.register_guard(D(), "ctx", j, False, {"campaign_id": "1883000000001", "status": "ENABLE"}, "ok."); self.assertEqual(len([1 for q, _ in calls if q == wa.RECORD_SQL]), 1); self.assertEqual(res["smart_guard"], "unknown"); self.assertIn("ما رجع لي رقمها", msg)      # ما نخترع
+        calls.clear(); msg, res = wa.register_guard(D(), "ctx", j, False, {"campaign_id": "1883000000001", "smart": {"campaign_id": "1883000000003"}, "status": "ENABLE"}, "ok."); self.assertEqual([v["ext"] for q, v in calls if q == wa.RECORD_SQL][-1], "1883000000003")
+        calls.clear(); j2 = {**j, "params": {"campaign_name": "عبايه", "objective": "whatsapp"}}; msg, res = wa.register_guard(D(), "ctx", j2, False, {"campaign_id": "1883000000001", "smart_campaign_id": "1883000000002", "status": "ENABLE"}, "ok."); self.assertEqual(len([1 for q, _ in calls if q == wa.RECORD_SQL]), 1); self.assertNotIn("smart_guard", res)    # يدوية عادية: نفس السلوك القديم
+
+
 if __name__ == "__main__": unittest.main()

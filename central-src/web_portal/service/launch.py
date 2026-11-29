@@ -18,7 +18,7 @@ URL_RE = re.compile(r"^https://[^\s<>\"'`]{4,900}$")
 AR_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
 # المفاتيح المسموح بها فقط بطلب Broker (العامل يرفض غيرها)
 ALLOWED_PARAMS = {"objective", "budget", "budget_mode", "days", "spark_codes", "campaign_name", "activate_now", "whatsapp_number", "landing_url",
-                  "countries", "age_min", "age_max", "gender", "interest_ids", "interest_names", "use_interests", "page_name"}
+                  "countries", "age_min", "age_max", "gender", "interest_ids", "interest_names", "use_interests", "page_name", "smart"}
 COUNTRY_AR = {"IQ": "العراق", "SA": "السعودية", "KW": "الكويت", "AE": "الإمارات", "QA": "قطر", "BH": "البحرين", "OM": "عُمان", "JO": "الأردن", "EG": "مصر", "SY": "سوريا", "LB": "لبنان", "YE": "اليمن", "TR": "تركيا", "IR": "إيران", "PS": "فلسطين", "LY": "ليبيا", "TN": "تونس", "DZ": "الجزائر", "MA": "المغرب", "SD": "السودان", "MR": "موريتانيا", "SO": "الصومال", "DJ": "جيبوتي", "KM": "جزر القمر"}
 GENDERS = {"all": "الكل", "male": "ذكور", "female": "إناث"}
 
@@ -144,11 +144,27 @@ def build_plan(form, acct, opts=None):
     if gender not in GENDERS: return None, "اختيار الجنس غير صالح."
     if gender != "all": params["gender"] = gender
     aud = None
-    if str(form.get("audience") or "").strip():
+    pick = form.get("interest_pick") or []
+    pick = [pick] if isinstance(pick, str) else list(pick)
+    pick = list(dict.fromkeys(str(x).strip() for x in pick if str(x).strip()))
+    picked = {str(x.get("id")): clean_text(x.get("name"), 60) for x in ((opts or {}).get("picked") or []) if isinstance(x, dict)}
+    if pick:      # الاستهداف التفصيلي: اهتمامات اخترتها من نتائج بحث تيك توك الخاصة بك فقط (الأسماء من الكاش، مو من النموذج)
+        if len(pick) > 50: return None, "الحد الأقصى 50 اهتمام بالحملة (اخترت %d)." % len(pick)
+        if any(not re.fullmatch(r"[0-9]{1,20}", i) or i not in picked for i in pick): return None, "بعض الاهتمامات المختارة انتهت صلاحيتها (أكثر من 24 ساعة) أو غير صالحة. ابحث عنها من جديد."
+        names = [picked[i] for i in pick if picked[i]]
+        params["interest_ids"], params["interest_names"], params["use_interests"] = pick, names[:8], True
+        aud = (None, None, "%d اهتمام" % len(pick), len(pick))
+    elif str(form.get("audience") or "").strip():
         aud = _audience(opts, str(form.get("audience")).strip())
         if aud is None: return None, "الجمهور المحفوظ ما انلقى (يمكن انحذف). اختار من القائمة من جديد."
         if aud[0] == "bad": return None, "هذا الجمهور المحفوظ غير صالح للرفع (لازم من 1 إلى 50 اهتمام)."
         params["interest_ids"], params["interest_names"], params["use_interests"] = aud[0], aud[1], True
+    mode = str(form.get("mode") or "manual")
+    if mode not in ("manual", "smart"): return None, "نوع الحملة غير صالح."
+    smart = mode == "smart" and obj == "whatsapp"      # سمارت فقط لمحادثات واتساب (Broker ما يدعمه لغيرها)؛ غير هيك نتجاهله ونرفعها يدوية
+    if smart:
+        if usd < 2: return None, "سمارت يحتاج ميزانية 2$ أو أكثر."
+        params["smart"] = True
     card = [
         ("الحساب", "%s (%s)" % (clean_text(acct.get("name"), 60) or acct["id"], acur)),
         ("الهدف", OBJECTIVES[obj]),
@@ -159,10 +175,12 @@ def build_plan(form, acct, opts=None):
         ("الاسم", name),
     ]
     if extra: card.append(("التفاصيل", extra))
+    card.append(("نوع الحملة", ("سمارت (هجين): نصف الميزانية حملة يدوية بالاستهداف المختار، والنصف الثاني حملة سمارت+ منفصلة (تيك توك يوسّع الجمهور؛ ما يحترم العمر ولا الجنس ولا الاهتمامات، والعراق فقط)") if smart else "يدوية (استهدافك المختار بالضبط)"))
     card.append(("الدول", "، ".join(COUNTRY_AR.get(c, c) for c in (params.get("countries") or ["IQ"])) + ("" if params.get("countries") else " (الافتراضي)")))
     card.append(("العمر", (("من %s" % ages["age_min"] if "age_min" in ages else "") + (" إلى %s" % ages["age_max"] if "age_max" in ages else "")).strip() if ages else "كل الأعمار"))
     card.append(("الجنس", GENDERS[gender]))
-    card.append(("الجمهور", ("%s (%d اهتمام)" % (aud[2], aud[3])) if aud else "بدون اهتمامات (استهداف عام)"))
+    if pick: card.append(("الاستهداف التفصيلي", "%d اهتمام من تيك توك: %s%s" % (len(pick), "، ".join(clean_text(n, 40) for n in names[:5]), " …" if len(pick) > 5 else "")))
+    else: card.append(("الجمهور", ("%s (%d اهتمام)" % (aud[2], aud[3])) if aud else "بدون اهتمامات (استهداف عام)"))
     card.append(("بعد التأكيد", "تنرفع الحملة وتنفعّل مباشرة وتبدأ تصرف. اللغة: العربية (يفرضها النظام)."))
     return {"params": params, "usd": usd, "currency": acur, "card": card}, None
 
@@ -190,6 +208,7 @@ def validate_params(params, usd, acct_currency):
     if not isinstance(params.get("campaign_name"), str) or not 1 <= len(params["campaign_name"]) <= 120 or CTRL.search(params["campaign_name"]): return "campaign_name"
     if params["objective"] == "whatsapp" and not re.fullmatch(r"07[3-9][0-9]{8}", str(params.get("whatsapp_number") or "")): return "whatsapp_number"
     if params["objective"] == "traffic" and not URL_RE.fullmatch(str(params.get("landing_url") or "")): return "landing_url"
+    if "smart" in params and (params["smart"] is not True or params["objective"] != "whatsapp"): return "smart"
     if "page_name" in params and (params["objective"] not in ("sales", "leads") or not isinstance(params["page_name"], str) or not 1 <= len(params["page_name"]) <= 80 or CTRL.search(params["page_name"])): return "page_name"
     cs = params.get("countries")
     if cs is not None and (not isinstance(cs, list) or not 1 <= len(cs) <= 12 or any(not isinstance(c, str) or not re.fullmatch(r"[A-Z]{2}", c) for c in cs)): return "countries"

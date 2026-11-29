@@ -9,7 +9,7 @@ import hashlib, json, os, re, secrets, subprocess, sys, threading, time
 
 ROOT = os.environ.get("WEB_ACTIONS_ROOT", "/opt/central")
 sys.path.insert(0, os.path.join(ROOT, "web_portal"))
-ALLOWED_OPS = {"tiktok.launch_spark": "tiktok", "tiktok.pause_by_name": "tiktok", "meta.launch_whatsapp": "meta", "llm.assist": "llm", "tiktok.read_campaigns": "tiktok", "tiktok.read_report": "tiktok", "tiktok.read_instant_pages": "tiktok"}   # العملية → المنصة (قائمة بيضاء بالكود فقط)
+ALLOWED_OPS = {"tiktok.launch_spark": "tiktok", "tiktok.pause_by_name": "tiktok", "meta.launch_whatsapp": "meta", "llm.assist": "llm", "tiktok.read_campaigns": "tiktok", "tiktok.read_report": "tiktok", "tiktok.read_instant_pages": "tiktok", "tiktok.recommend_interests": "tiktok"}   # العملية → المنصة (قائمة بيضاء بالكود فقط)
 from service import launch   # noqa: E402  (وحدة نقية بدون شبكة)
 from actions import assistant   # noqa: E402
 
@@ -68,7 +68,7 @@ def interpret(resp):
     if not isinstance(resp, dict): return "failed", "رد غير مفهوم من Broker. تأكد من تيك توك قبل ما ترفع ثانية.", {}
     data = clean_data(resp.get("data"))
     if resp.get("ok"):
-        ids = ["%s %s" % (lab, scrub(data[k], 40)) for k, lab in (("campaign_id", "حملة"), ("adgroup_id", "مجموعة"), ("adset_id", "مجموعة"), ("ad_id", "إعلان")) if data.get(k)]
+        ids = ["%s %s" % (lab, scrub(data[k], 40)) for k, lab in (("campaign_id", "حملة"), ("smart_campaign_id", "حملة سمارت"), ("adgroup_id", "مجموعة"), ("adset_id", "مجموعة"), ("ad_id", "إعلان")) if data.get(k)]
         if not data.get("campaign_id"):
             return "failed", "Broker قال تم بدون رقم حملة. تأكد من تيك توك قبل ما ترفع ثانية.", data
         msg = "تيك توك قبل الإنشاء (%s)." % "، ".join(ids)
@@ -105,11 +105,36 @@ def finish(deps, aid, st, msg, res):
     deps.psql(FINISH_SQL, {"st": st, "msg": msg, "res": json.dumps(res, ensure_ascii=False), "aid": aid})
 
 
+def smart_campaign_id(res):
+    """رقم حملة سمارت+ (النصف الثاني بالرفع الهجين) لو الـBroker رجّعه. أسماء الحقول غير مثبّتة حياً، نقرأ المرجّح منها فقط؛ غيابه = نقول للمستخدم صراحة (ما نخترع)."""
+    if not isinstance(res, dict): return ""
+    for k in ("smart_campaign_id", "sp_campaign_id", "smart_plus_campaign_id"):
+        v = str(res.get(k) or "")
+        if re.fullmatch(r"[0-9]{4,25}", v): return v
+    s = res.get("smart") or res.get("smart_plus")
+    if isinstance(s, dict):
+        v = str(s.get("campaign_id") or "")
+        if re.fullmatch(r"[0-9]{4,25}", v): return v
+    return ""
+
+
 def register_guard(deps, ctx, j, meta, res, msg, out=print):
+    """يسجّل الحملة بالحارس. لو الرفع هجين (سمارت): نسجّل حملة سمارت+ أيضاً لو رجع رقمها، وإلا ننبّه صراحة."""
+    msg, res = _register_guard_one(deps, ctx, j, meta, res, msg, out)
+    if meta or not (j.get("params") or {}).get("smart"): return msg, res
+    sid = smart_campaign_id(res)
+    if not sid or sid == str(res.get("campaign_id")): return msg + " ⚠️ حملة سمارت: ما رجع لي رقمها، فما تسجّلت بالحارس. راقبها يدوياً من تيك توك Ads Manager.", {**res, "smart_guard": "unknown"}
+    try: usd2 = round(float(j.get("usd")) / 2, 2)
+    except Exception: usd2 = j.get("usd")
+    m2, r2 = _register_guard_one(deps, ctx, {**j, "usd": usd2}, False, {"campaign_id": sid, "status": res.get("status")}, "", out, " (سمارت)")
+    return msg + " | حملة سمارت %s: %s" % (sid[-6:], m2.strip()), {**res, "smart_guard": r2.get("guard")}
+
+
+def _register_guard_one(deps, ctx, j, meta, res, msg, out=print, suffix=""):
     """بعد رفعة ناجحة: يسجّل الحملة بنظامنا ويضعها بالحارس (تيك توك). أي فشل = رسالة صريحة (ما في نجاح وهمي) وما نلغي شي. يرجع (msg, res)."""
     cid = str(res.get("campaign_id") or ""); p = j["params"]
     if not re.fullmatch(r"[0-9]{4,25}", cid): return msg + " ⚠️ ما قدرت أسجّلها بالنظام (ما رجع رقم حملة واضح): راقبها يدوياً.", {**res, "guard": "none"}
-    name = scrub((p.get("name") if meta else p.get("campaign_name")) or "حملة موقع", 120)
+    name = scrub(((p.get("name") if meta else p.get("campaign_name")) or "حملة موقع") + suffix, 120)
     obj = (p.get("objective_key") or "whatsapp") if meta else p.get("objective")
     try: deps.psql(RECORD_SQL, {"ctx": ctx, "platform": "meta" if meta else "tiktok", "acct": j["ad_account"], "ext": cid, "name": name, "obj": obj, "usd": str(j["usd"])})
     except Exception as e:
@@ -324,7 +349,8 @@ READ_SWEEP_SQL = ("UPDATE web.reads SET status = 'failed', message = 'انقطع
                   "UPDATE web.reads SET status = 'failed', message = 'ما اشتغلت القراءة (العامل كان متوقف). حاول من جديد.', updated_at = now() WHERE status = 'pending' AND created_at < now() - interval '5 minutes';")
 READ_CLAIM_SQL = ("UPDATE web.reads r SET status = 'processing', updated_at = now() WHERE r.read_id = (SELECT q.read_id FROM web.reads q WHERE q.status = 'pending' ORDER BY q.created_at LIMIT 1 FOR UPDATE SKIP LOCKED) "
                   "RETURNING jsonb_build_object('read_id', r.read_id, 'user_id', r.user_id, 'tenant_id', r.tenant_id, 'kind', r.kind, 'key', r.key, "
-                  "'currency', (SELECT a.currency FROM core.ad_accounts a WHERE r.kind IN ('campaigns','pages') AND a.tenant_id = r.tenant_id AND a.platform::text = 'tiktok' AND a.external_id = r.key LIMIT 1))::text;")
+                  "'currency', (SELECT a.currency FROM core.ad_accounts a WHERE r.kind IN ('campaigns','pages') AND a.tenant_id = r.tenant_id AND a.platform::text = 'tiktok' AND a.external_id = r.key LIMIT 1), "
+                  "'acct', (SELECT a.external_id FROM core.ad_accounts a WHERE r.kind = 'interests' AND a.tenant_id = r.tenant_id AND a.platform::text = 'tiktok' AND a.enabled AND a.unlinked_at IS NULL ORDER BY a.external_id LIMIT 1))::text;")
 READ_FINISH_SQL = "UPDATE web.reads SET status = :'st', message = :'msg', result = nullif(:'res', '')::jsonb, updated_at = now() WHERE read_id = :'rid'::uuid AND status = 'processing';"
 OFF_RE = re.compile(r"DISABLE|PAUSE|DELETE|BUDGET_EXCEED|TIME_DONE|NOT_START|NOT_ENOUGH|AUDIT|BALANCE|REJECT|DENY", re.I)
 
@@ -424,6 +450,25 @@ def read_pages(deps, ctx, acct):
     return {"pages": names[:60], "raw_keys": sorted(keys)[:20], "total": len(names)}
 
 
+def read_interests(deps, ctx, acct, q):
+    """بحث اهتمامات تيك توك (tiktok.recommend_interests، قراءة فقط): نرجّع فقط اللي رجّعه تيك توك بحالة EFFECTIVE (أو بدون حالة) بمعرّفه. الاسم العربي يجرَّب بلغة ar ثم en. ما نخترع ولا نترجم."""
+    import unicodedata
+    arabic = bool(re.search(r"[\u0600-\u06FF]", q)); langs = ["ar", "en"] if arabic else ["en"]; items, seen, used, last = [], set(), "", None
+    for lang in langs:
+        try: body = _call(deps, ctx, "tiktok.recommend_interests", acct, {"keywords": [q], "language": lang, "limit": 12}); last = None
+        except Exception as e: last = e; continue
+        for x in body.get("recommended_keywords") or []:
+            if not isinstance(x, dict): continue
+            i = str(x.get("keyword_id") or ""); st = str(x.get("status") or "")
+            if not re.fullmatch(r"[0-9]{3,25}", i) or i in seen or (st and st != "EFFECTIVE"): continue
+            nm = scrub(x.get("keyword") or "", 60).strip()
+            if nm: seen.add(i); items.append({"id": i, "name": nm})
+        used = lang
+        if items: break
+    if not items and last is not None: raise last
+    return {"query": q[:40], "lang": used, "items": items[:40], "total": len(items)}
+
+
 def process_reads(deps, out=print):
     """يعالج قراءة وحدة. يرجع True لو لقى شي."""
     deps.psql(READ_SWEEP_SQL)
@@ -441,6 +486,8 @@ def process_reads(deps, out=print):
         ctx = read_ctx(deps, tid)
         if kind == "campaigns" and re.fullmatch(r"[0-9]{5,25}", key):
             res = read_campaigns(deps, ctx, key, j.get("currency")); fin("done", "", res); out("read campaigns %s n=%d" % (rid[:8], res["total"]))
+        elif kind == "interests" and re.fullmatch(r"[0-9]{5,25}", str(j.get("acct") or "")) and 2 <= len(key) <= 40:
+            res = read_interests(deps, ctx, str(j["acct"]), key); fin("done", "", res); out("read interests %s n=%d" % (rid[:8], res["total"]))
         elif kind == "pages" and re.fullmatch(r"[0-9]{5,25}", key):
             res = read_pages(deps, ctx, key); fin("done", "", res); out("read pages %s n=%d keys=%s" % (rid[:8], res["total"], ",".join(res["raw_keys"])[:80]))
         else: fin("failed", "نوع القراءة غير مدعوم بعد.")
