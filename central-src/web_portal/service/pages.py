@@ -108,6 +108,15 @@ select option{color:#111}textarea:focus,select:focus{border-color:var(--pink);bo
 .support{position:fixed;top:10px;left:10px;z-index:70;display:flex;align-items:center;gap:8px;padding:6px 12px 6px 8px;border-radius:999px;background:#0b1a3acc;border:1px solid #25D36688;color:#fff;text-decoration:none;font-weight:600;font-size:.9rem;backdrop-filter:blur(8px);box-shadow:0 8px 24px -10px #25D366aa;transition:transform .5s cubic-bezier(.2,.7,.2,1)}
 .support:hover{transform:translateY(-2px) scale(1.04)}.support svg{width:30px;height:30px}
 .w{padding-top:56px}
+.burger{position:fixed;top:10px;right:10px;z-index:70;width:46px;height:46px;border-radius:14px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;background:#0b1a3acc;border:1px solid rgba(255,255,255,.28);backdrop-filter:blur(8px);text-decoration:none;box-shadow:0 8px 24px -10px #000a;transition:transform .5s cubic-bezier(.2,.7,.2,1)}
+.burger:hover{transform:scale(1.06)}.burger i{display:block;width:20px;height:2px;border-radius:2px;background:#fff}.burger i:nth-child(2){width:14px;align-self:flex-end;margin-right:13px}
+.menu{display:none;position:fixed;inset:0;z-index:90}.menu:target{display:block}
+.menu .back{position:absolute;inset:0;background:#02061ccc;backdrop-filter:blur(4px)}
+.menu .sheet{position:absolute;top:0;right:0;bottom:0;width:min(400px,100vw);overflow:auto;padding:16px 16px 40px;background:linear-gradient(160deg,#0b1f6bf2,#241a6bf5);border-left:1px solid rgba(255,255,255,.2);animation:swap .5s cubic-bezier(.2,.7,.2,1) both}
+.menu .hd{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}.menu .hd a{color:#fff;font-size:1.6rem;text-decoration:none;line-height:1}
+.menu h3{margin:18px 0 8px;font-size:1rem;color:var(--pink2)}.menu .kv{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:.92rem}.menu .kv dt{color:var(--mut)}.menu .kv dd{margin:0;overflow-wrap:anywhere}
+.menu .mrow{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:9px 11px;margin:6px 0;border-radius:12px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12)}.menu .mrow small{display:block;color:var(--mut);direction:ltr;text-align:right}.menu .bv{font-weight:700;white-space:nowrap;direction:ltr}
+.menu a.wa{display:flex;align-items:center;justify-content:center;gap:10px;margin:8px 0;padding:13px;border-radius:14px;background:#25D366;color:#042;font-weight:700;text-decoration:none}.menu a.wa svg{width:26px;height:26px}.menu a.tel{display:block;text-align:center;margin:4px 0;font-weight:700;direction:ltr}
 .b.fb{background:linear-gradient(90deg,#1877F2,#0b5bd3);color:#fff}.b.snap{background:#FFFC00;color:#111;box-shadow:0 10px 26px -10px #FFFC00aa}
 .hp{position:absolute;opacity:0;pointer-events:none;width:1px;height:1px;overflow:hidden}
 .trial{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:14px 0}
@@ -124,10 +133,51 @@ SUPPORT_ICON = ("<svg viewBox=\"0 0 32 32\" role=\"img\" aria-label=\"WhatsApp\"
 SUPPORT = ("<a class=\"support\" href=\"https://wa.me/%s?text=%%D8%%A3%%D8%%AD%%D8%%AA%%D8%%A7%%D8%%AC%%20%%D8%%AF%%D8%%B9%%D9%%85\" target=\"_blank\" rel=\"noopener noreferrer\" aria-label=\"الدعم عبر واتساب\">%s<span>الدعم</span></a>" % (SUPPORT_WA, SUPPORT_ICON))
 
 
+CTX = __import__("threading").local()     # سياق الطلب الحالي (يضبطه app.py لكل طلب): who/csrf/bal. فاضي = ما في قائمة (صفحات الدخول/التسجيل)
+CONTACT_PHONE = "07811317191"
+
+
+def fmt_money(v, cur):
+    try: v = float(v)
+    except (TypeError, ValueError): return ""
+    cur = str(cur or "").upper()[:3]
+    return ("{:,.0f} {}" if cur == "IQD" else "{:,.2f} {}").format(v, cur).strip()
+
+
+def menu_html():
+    """زر الثلاث خطوط (أعلى اليمين) + لوحة جانبية: تفاصيل الحساب، الأرصدة، من نحن، التواصل المباشر. CSS فقط (:target) فتشتغل بلا JS."""
+    w = getattr(CTX, "who", None)
+    if not w: return ""
+    csrf = getattr(CTX, "csrf", "") or ""; bal = getattr(CTX, "bal", None)
+    st = w.get("status")
+    kv = [("الاسم", w.get("name") or "-"), ("البريد", w.get("email") or "-"), ("الحالة", STAT.get(st, st) if st else "-")]
+    tb = trial_banner(w.get("trial_ends_at")); tl = re.search(r"<b>(.*?)</b>", tb)
+    if tl: kv.append(("التجربة المجانية", re.sub(r"<[^>]+>", "", tl.group(1))))
+    acct = "<h3>حسابي</h3><dl class=\"kv\">%s</dl>" % "".join("<dt>%s</dt><dd%s>%s</dd>" % (esc(k), " dir=\"ltr\"" if k == "البريد" else "", esc(v)) for k, v in kv)
+    if bal is None:
+        balh = "<h3>الأرصدة</h3><p class=\"m\">الأرصدة تظهر باللوحة الرئيسية. <a href=\"/#menu\">افتحها</a></p>"
+    else:
+        rows = ""
+        for b in bal:
+            done = b.get("text") is not None
+            rows += ("<div class=\"mrow\"%s><div><b>%s</b><small>%s</small></div><span class=\"bv\"%s>%s</span></div>" % (
+                (" data-read=\"%s\"" % esc(b["read_id"])) if b.get("read_id") else "", esc(b.get("name") or b.get("id")), esc(b.get("id")), " data-done=\"1\"" if done else "", esc(b.get("text") if done else "جاري القراءة…")))
+        fb = getattr(CTX, "fb", None) or []
+        rows += "".join("<div class=\"mrow\"><div><b>%s</b><small>%s</small></div><span class=\"bv\" style=\"font-size:.82rem;font-weight:500\">الرصيد: من Ads Manager</span></div>" % (esc(a.get("name") or a.get("external_id")), esc(a.get("external_id"))) for a in fb[:8])
+        balh = "<h3>الأرصدة</h3>%s<p class=\"m\">أرصدة تيك توك تُقرأ حياً من الحساب (أول 8 حسابات). رصيد فيسبوك يظهر بـ Ads Manager (ما تنقرأ من الموقع بعد).</p>" % (rows or "<p class=\"m\">ما عندك حسابات مربوطة بعد.</p>") + (getattr(CTX, "bal_more", "") or "")
+    about = ("<h3>من نحن</h3><p class=\"m\">منصة تساعد أصحاب الأعمال يربطون حساباتهم الإعلانية (تيك توك، فيسبوك/إنستغرام، سناب شات) ويرفعون ويتابعون حملاتهم من مكان واحد بمساعدة موظف ذكي، بخطوات واضحة وحدود أمان للصرف. "
+             "<a href=\"/privacy\">الخصوصية</a> · <a href=\"/terms\">الشروط</a></p>")
+    contact = ("<h3>تواصل معنا مباشرة</h3><a class=\"wa\" href=\"https://wa.me/%s\" target=\"_blank\" rel=\"noopener noreferrer\">%s<span>واتساب: %s</span></a><a class=\"tel\" href=\"tel:%s\">%s</a>" % (SUPPORT_WA, SUPPORT_ICON, CONTACT_PHONE, CONTACT_PHONE, CONTACT_PHONE))
+    out = ("<form method=\"post\" action=\"/logout\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><button class=\"g\">تسجيل الخروج</button></form>" % esc(csrf)) if csrf else ""
+    js = "<script src=\"/static/menu.js\" defer></script>" if bal else ""
+    return ("<a class=\"burger\" href=\"#menu\" aria-label=\"القائمة\"><i></i><i></i><i></i></a><div class=\"menu\" id=\"menu\"><a class=\"back\" href=\"#\" aria-label=\"إغلاق\"></a><div class=\"sheet\"><div class=\"hd\"><b>القائمة</b><a href=\"#\" aria-label=\"إغلاق\">×</a></div>%s%s%s%s%s</div></div>%s" % (acct, balh, about, contact, out, js))
+
+
+
 def page(title, body, nav=""):
     return ("<!doctype html><html lang=\"ar\" dir=\"rtl\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
-            "<meta name=\"robots\" content=\"noindex,nofollow\"><title>%s</title><style>%s</style></head><body><div class=\"bg\"><span></span><span></span><span></span></div>%s<div class=\"w\">%s%s</div></body></html>"
-            % (esc(title), CSS, SUPPORT, nav, body))
+            "<meta name=\"robots\" content=\"noindex,nofollow\"><title>%s</title><style>%s</style></head><body><div class=\"bg\"><span></span><span></span><span></span></div>%s<div class=\"w\">%s%s</div>%s</body></html>"
+            % (esc(title), CSS, SUPPORT, nav, body, menu_html()))
 
 
 def msg(kind, text):

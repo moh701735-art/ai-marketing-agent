@@ -9,7 +9,7 @@ import hashlib, json, os, re, secrets, subprocess, sys, threading, time
 
 ROOT = os.environ.get("WEB_ACTIONS_ROOT", "/opt/central")
 sys.path.insert(0, os.path.join(ROOT, "web_portal"))
-ALLOWED_OPS = {"tiktok.launch_spark": "tiktok", "tiktok.pause_by_name": "tiktok", "meta.launch_whatsapp": "meta", "llm.assist": "llm", "tiktok.read_campaigns": "tiktok", "tiktok.read_report": "tiktok", "tiktok.read_instant_pages": "tiktok", "tiktok.recommend_interests": "tiktok"}   # العملية → المنصة (قائمة بيضاء بالكود فقط)
+ALLOWED_OPS = {"tiktok.read_advertiser": "tiktok", "tiktok.launch_spark": "tiktok", "tiktok.pause_by_name": "tiktok", "meta.launch_whatsapp": "meta", "llm.assist": "llm", "tiktok.read_campaigns": "tiktok", "tiktok.read_report": "tiktok", "tiktok.read_instant_pages": "tiktok", "tiktok.recommend_interests": "tiktok"}   # العملية → المنصة (قائمة بيضاء بالكود فقط)
 from service import launch   # noqa: E402  (وحدة نقية بدون شبكة)
 from actions import assistant   # noqa: E402
 
@@ -431,6 +431,28 @@ def read_campaigns(deps, ctx, acct, currency, now=None):
             "other": len(out) - cnt("on") - cnt("off") - cnt("done"), "metrics": metrics_ok, "truncated": len(out) > 100, "items": out[:100]}
 
 
+def _find_adv(d, depth=0):
+    """يدوّر على dict فيه بيانات المعلن (advertiser_id/balance/status) داخل رد تيك توك (قائمة أو تعشيش)."""
+    if depth > 4: return None
+    if isinstance(d, dict):
+        if "advertiser_id" in d or "balance" in d or "status" in d: return d
+        for v in d.values():
+            r = _find_adv(v, depth + 1)
+            if r: return r
+    if isinstance(d, list):
+        for v in d[:5]:
+            r = _find_adv(v, depth + 1)
+            if r: return r
+    return None
+
+
+def read_balance(deps, ctx, acct):
+    """رصيد حساب تيك توك الإعلاني (قراءة فقط). الرقم اللي ما رجع = None (ما نخمّن)."""
+    body = _call(deps, ctx, "tiktok.read_advertiser", acct, {})
+    info = _find_adv(body) or {}
+    return {"balance": _num(info.get("balance")), "currency": scrub(info.get("currency") or "", 5)[:3].upper(), "status": scrub(info.get("status") or "", 30)}
+
+
 def read_pages(deps, ctx, acct):
     """صفحات الهبوط (Instant Pages) المنشورة بالحساب: أسماء فقط (الـBroker يختار الصفحة بالاسم عبر page_name). شكل رد تيك توك غير مثبّت حياً، فنقرأ أول حقل اسم موجود، وما نخترع: لو ما طلع اسم نرجّع قائمة فاضية مع مفاتيح الحقول (للتشخيص)."""
     last = None; body = {}
@@ -529,6 +551,8 @@ def process_reads(deps, out=print):
             res = read_campaigns(deps, ctx, key, j.get("currency")); fin("done", "", res); out("read campaigns %s n=%d" % (rid[:8], res["total"]))
         elif kind == "interests" and re.fullmatch(r"[0-9]{5,25}", str(j.get("acct") or "")) and 2 <= len(key) <= 40:
             res = read_interests(deps, ctx, str(j["acct"]), key); fin("done", "", res); out("read interests %s n=%d" % (rid[:8], res["total"]))
+        elif kind == "balance" and re.fullmatch(r"[0-9]{5,25}", key):
+            res = read_balance(deps, ctx, key); fin("done", "", res); out("read balance %s ok=%s" % (rid[:8], res["balance"] is not None))
         elif kind == "pages" and re.fullmatch(r"[0-9]{5,25}", key):
             res = read_pages(deps, ctx, key); fin("done", "", res); out("read pages %s n=%d keys=%s" % (rid[:8], res["total"], ",".join(res["raw_keys"])[:80]))
         else: fin("failed", "نوع القراءة غير مدعوم بعد.")

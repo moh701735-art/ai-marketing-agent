@@ -527,6 +527,19 @@ class TR(unittest.TestCase):
         bad = json.dumps({"read_id": "x", "tenant_id": self.TID, "kind": "campaigns", "key": "1"}); busy, sq, log = self.run_loop(bad); self.assertFalse([1 for q, _ in sq if q == wa.READ_FINISH_SQL])
         iv = json.dumps({"read_id": self.RID, "tenant_id": self.TID, "kind": "interests", "key": "عبايات"}); busy, sq, _ = self.run_loop(iv); self.assertEqual([v for q, v in sq if q == wa.READ_FINISH_SQL][0]["st"], "failed")
 
+    def test_balance_read_shapes_missing_number_and_read_only(self):
+        claim = lambda k="7593807340588253185": json.dumps({"read_id": self.RID, "user_id": self.TID, "tenant_id": self.TID, "kind": "balance", "key": k})
+        seen = []
+        def mk(body):
+            def b(job): seen.append((job["op"], dict(job["params"]))); return {"ok": True, "data": {"data": body}}
+            return b
+        for body, exp in (({"list": [{"advertiser_id": "7593807340588253185", "balance": 1234567.5, "currency": "IQD", "status": "STATUS_ENABLE"}]}, (1234567.5, "IQD")),
+                          ({"advertiser_id": "1", "balance": "12.5", "currency": "usd"}, (12.5, "USD")), ({"list": [{"advertiser_id": "1", "status": "STATUS_ENABLE"}]}, (None, "")), ({"list": []}, (None, ""))):
+            busy, sq, _ = self.run_loop(claim(), broker=mk(body)); fin = [v for q, v in sq if q == wa.READ_FINISH_SQL][0]; r = json.loads(fin["res"]); self.assertEqual(fin["st"], "done"); self.assertEqual((r["balance"], r["currency"]), exp, body)
+        self.assertTrue(all(op == "tiktok.read_advertiser" and prm == {} for op, prm in seen)); self.assertEqual(wa.ALLOWED_OPS["tiktok.read_advertiser"], "tiktok")
+        busy, sq, _ = self.run_loop(claim(), broker=lambda j: {"ok": False, "error": {"message": "no permission"}}); fin = [v for q, v in sq if q == wa.READ_FINISH_SQL][0]; self.assertEqual(fin["st"], "failed"); self.assertIn("no permission", fin["msg"])
+        busy, sq, _ = self.run_loop(claim("abc"), broker=mk({})); self.assertEqual([v for q, v in sq if q == wa.READ_FINISH_SQL][0]["st"], "failed")     # مفتاح غير رقمي: ما يُنفَّذ
+
     def test_only_read_ops_for_reads(self):
         self.assertEqual(wa.ALLOWED_OPS["tiktok.read_campaigns"], "tiktok"); self.assertEqual(wa.ALLOWED_OPS["tiktok.read_report"], "tiktok")
         for q in (wa.READ_CLAIM_SQL, wa.READ_FINISH_SQL, wa.READ_SWEEP_SQL): self.assertNotRegex(q, r"(?i)core\.campaigns|api\.|set_campaign_status")

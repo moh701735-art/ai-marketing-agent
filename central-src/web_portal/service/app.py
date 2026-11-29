@@ -19,6 +19,8 @@ BAD_INVITE = {
 def log(msg):
     sys.stderr.write(msg + "\n"); sys.stderr.flush()   # بدون رموز ولا كلمات سر: فقط مرجع الهاش (أول 8 خانات) والحالة
 SESSION_HOURS = 72
+try: MENU_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "menu.js"), encoding="utf-8").read()
+except OSError: MENU_JS = ""
 try: ACCT_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "acct.js"), encoding="utf-8").read()
 except OSError: ACCT_JS = ""
 try: CHAT_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "chat.js"), encoding="utf-8").read()
@@ -60,8 +62,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
         def csrf_cookie(self):
             """رمز CSRF: نفس القيمة بالكوكي وبالحقل المخفي. يُنشأ إن غاب."""
             v = self.cookies().get("csrf")
-            if sec.valid_token(v): return v, []
-            v = sec.new_token(); return v, ["csrf=%s%s" % (v, flags)]
+            if sec.valid_token(v): pages.CTX.csrf = v; return v, []
+            v = sec.new_token(); pages.CTX.csrf = v; return v, ["csrf=%s%s" % (v, flags)]
 
         def form(self):
             try: n = int(self.headers.get("Content-Length", "0"))
@@ -75,8 +77,10 @@ def make_handler(store, cookie_secure=True, cfg=None):
         def session(self):
             sid = self.cookies().get("sid")
             if not sec.valid_token(sid): return None
-            try: return store.session_get(sec.token_hash(sid))
+            try: w = store.session_get(sec.token_hash(sid))
             except Exception: return None
+            if w: pages.CTX.who = w            # قائمة الموقع (ثلاث خطوط) تظهر لكل صفحة بعد الدخول
+            return w
 
 
         def bad_invite(self, h):
@@ -189,12 +193,13 @@ def make_handler(store, cookie_secure=True, cfg=None):
 
         # ---- GET ----
         def do_GET(self):
-            path = urllib.parse.urlsplit(self.path).path
+            pages.CTX.__dict__.clear(); path = urllib.parse.urlsplit(self.path).path
             if path == "/healthz":
                 try: ok = store.ping()
                 except Exception: ok = False
                 return self.send(200 if ok else 503, "ok" if ok else "db", "text/plain")
             if path == "/static/chat.js": return self.send(200 if CHAT_JS else 404, CHAT_JS, "application/javascript; charset=utf-8")
+            if path == "/static/menu.js": return self.send(200 if MENU_JS else 404, MENU_JS, "application/javascript; charset=utf-8")
             if path == "/static/acct.js": return self.send(200 if ACCT_JS else 404, ACCT_JS, "application/javascript; charset=utf-8")
             if path == "/read/status": return self.read_status()
             if path == "/interests/search": return self.interests_search()
@@ -238,13 +243,14 @@ def make_handler(store, cookie_secure=True, cfg=None):
                     dash = None; note = "تعذّر جلب البيانات حالياً، حاول بعد قليل."; log("dashboard_error %s: %s" % (type(e).__name__, str(e).replace("\n", " ")[:200]))
                 else: note = "" if dash else "حسابك غير متاح حالياً."
                 accts, camps, status = (dash.get("accounts") or [], dash.get("campaigns") or [], dash.get("status")) if dash else ([], [], None)
-                who = {**who, "status": status}
+                who = {**who, "status": status}; pages.CTX.who = who; pages.CTX.csrf = csrf
+                pages.CTX.bal = self.bal_state(who["user_id"], accts); pages.CTX.fb = [a for a in accts if a.get("platform") == "meta" and a.get("enabled")]
                 return self.send(200, pages.dashboard_page(csrf, who, accts, camps, note, self.chat_of(who["user_id"]), self.link_buttons(), self.rev_of(who["user_id"])), cookies=ck)
             return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
 
         # ---- POST ----
         def do_POST(self):
-            path = urllib.parse.urlsplit(self.path).path
+            pages.CTX.__dict__.clear(); path = urllib.parse.urlsplit(self.path).path
             f = self.form()
             if f is None: return self.send(413, "too large", "text/plain")
             if not sec.csrf_ok(self.cookies().get("csrf"), f.get("csrf")):
@@ -283,6 +289,26 @@ def make_handler(store, cookie_secure=True, cfg=None):
             for a in (dash or {}).get("accounts") or []:
                 if a.get("platform") == platform and str(a.get("external_id")) == acct_id and a.get("enabled"): return a
             return None
+
+        def bal_state(self, uid, accts):
+            """أرصدة أول 8 حسابات تيك توك مفعّلة (قراءة حية بالطابور؛ تنعاد 5 دقايق). أي فشل = الحساب يظهر «غير متاح» والموقع يشتغل."""
+            out = []
+            for a in [x for x in (accts or []) if x.get("platform") == "tiktok" and x.get("enabled") and re.fullmatch(r"[0-9]{5,25}", str(x.get("external_id") or ""))][:8]:
+                row = {"id": str(a["external_id"]), "name": a.get("name"), "read_id": "", "text": None}
+                try:
+                    r = store.read_request(uid, "balance", row["id"], 300); rid = str((r or {}).get("read_id") or ""); g = store.read_get(uid, rid) if re.fullmatch(r"[0-9a-f-]{36}", rid) else None
+                    if isinstance(g, dict) and g.get("status") == "done": row["text"] = self.bal_text(g.get("result")) or "غير متاح"
+                    elif isinstance(g, dict) and g.get("status") == "failed": row["text"] = "غير متاح"
+                    else: row["read_id"] = rid
+                except Exception as e:
+                    log("bal_error %s" % ("rate" if "rate_limited" in str(e) else type(e).__name__)); row["text"] = "غير متاح"
+                out.append(row)
+            return out
+
+        @staticmethod
+        def bal_text(res):
+            if not isinstance(res, dict) or res.get("balance") is None: return ""
+            return pages.fmt_money(res.get("balance"), res.get("currency"))
 
         def chat_of(self, uid):
             """المحادثة لو الميزة مفعّلة (وإلا None فما يظهر الزر). أي فشل = ما يظهر الزر (الموقع يشتغل بدونه)."""
@@ -406,6 +432,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if not isinstance(g, dict): return self.send(404, "{}", "application/json; charset=utf-8")
             res = g.get("result"); cur = str(res.get("currency") or "") if isinstance(res, dict) else ""
             a = (q.get("a") or [""])[0]; a = a if re.fullmatch(r"[0-9]{5,25}", a) else ""
+            if g.get("kind") == "balance":
+                return self.send(200, json.dumps({"status": g.get("status"), "text": self.bal_text(res) or "غير متاح", "message": str(g.get("message") or "")[:200]}, ensure_ascii=False), "application/json; charset=utf-8")
             if g.get("kind") == "interests":        # JSON بلا HTML: JS يرسمها بـtextContent
                 items = [{"id": str(x.get("id")), "name": str(x.get("name") or "")[:60]} for x in ((res or {}).get("items") or []) if isinstance(x, dict) and re.fullmatch(r"[0-9]{3,25}", str(x.get("id")))][:60] if isinstance(res, dict) else []
                 return self.send(200, json.dumps({"status": g.get("status"), "items": items, "market": str((res or {}).get("market") or "")[:80] if isinstance(res, dict) else "", "message": str(g.get("message") or "")[:200]}, ensure_ascii=False), "application/json; charset=utf-8")
