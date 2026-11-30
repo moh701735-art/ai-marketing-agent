@@ -3,12 +3,13 @@
 وحدة نقية (بدون شبكة/قاعدة): handle(text, accounts, opts, state) → {state, reply, launch|pause|None}. التنفيذ والتأكيد يتم خارجها بنفس مسار الموقع:
 الرفع يمر ببطاقة مراجعة وزر تأكيد (service/launch.py + web.actions)، والإيقاف ينفّذ مباشرة (يقلّل الصرف) عبر tiktok.pause_by_name الموجودة ببوتات تليجرام."""
 import re
-from service import launch as L
+from service import launch as L, objectives as O
 
 AR = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
 DAYS_W = {"واحد": 1, "يوم": 1, "يومين": 2, "يومان": 2, "ثلاثه": 3, "ثلاث": 3, "اربعه": 4, "اربع": 4, "خمسه": 5, "خمس": 5, "سته": 6, "ست": 6, "سبعه": 7, "سبع": 7, "اسبوع": 7, "عشره": 10, "عشر": 10}
 OBJ_W = (("whatsapp", r"واتس|whats|محادث|رسائل|رسايل|مراسل"), ("traffic", r"زيار|ترافيك|traffic|نقرات|كليك"), ("leads", r"عميل محتمل|عملاء محتمل|ليد|lead|تسجيل"), ("sales", r"مبيع|بيع|sales|شراء"),
-         ("awareness", r"وعي|وصول|انتشار|reach|awareness"), ("engagement", r"تفاعل|لايك|engagement"))
+         ("awareness", r"وعي|وصول|انتشار|reach|awareness"), ("engagement", r"تفاعل|لايك|engagement"),
+         ("video_views", r"مشاهد|views|فيو?ز"), ("conversions", r"تحويل|conversion"), ("live", r"لايف|live|بث مباشر|بث"))      # v48: أهداف موحدة بلا مسار حالي (تُرفض بسبب واضح من الكتالوج إن لم تُدعم)
 FB_WORDS = r"فيس ?بوك|facebook|انستغرام|انستا|instagram|ميتا|\bfb\b|\bmeta\b"
 TT_WORDS = r"تيك ?توك|tiktok"
 HELP = ("أنا الموظف الذكي 👋 أرفع حملات تيك توك وفيسبوك، وأطفّي حملات تيك توك.\n"
@@ -178,12 +179,14 @@ def handle(text, accounts, opts, state):
     if form.get("account_id") and not any(a["id"] == form["account_id"] for a in pool): form.pop("account_id", None)
     if "account_id" not in form and len(pool) == 1: form["account_id"] = pool[0]["id"]
     acct = next((a for a in pool if a["id"] == form.get("account_id")), None)
-    obj = form.get("objective")
-    if plat == "meta":
-        if obj in ("leads", "sales"): obj = None; form.pop("objective", None); form["_note"] = "فيسبوك يدعم: رسائل واتساب / زيارات / وعي / تفاعل."
-        if not obj: obj = form["objective"] = "whatsapp"
-    elif obj in ("awareness", "engagement"):
-        obj = None; form.pop("objective", None); form["_note"] = "تيك توك يدعم: واتساب / زيارات / عملاء محتملين / مبيعات."
+    obj = form.get("objective"); bad_obj = False; pk = "meta" if plat == "meta" else "tiktok"; en = O.parse_enabled(opts.get("obj_enabled")); sup = "، ".join(O.supported_list(pk, en))
+    if obj:       # كتالوج الأهداف الموحد: غير مدعوم/مخفي ← سبب واضح + المتاح، بدون fallback صامت ولا بناء خطة
+        c_, u_, e_ = O.resolve(pk, obj, en)
+        if not c_:
+            obj = None; bad_obj = True; form.pop("objective", None); form["_note"] = (e_ if e_ != "هدف غير معروف." else "ما فهمت الهدف.") + " المتاح هنا: " + sup + "."
+        else: obj = form["objective"] = c_["key"]
+        if c_ and c_["warn"]: form["_note"] = "⚠ " + c_["warn"]
+    if plat == "meta" and not obj and not bad_obj: obj = form["objective"] = "whatsapp"
     missing = []
     if not acct: missing.append("الحساب: " + "، ".join((a["name"] or a["id"]) for a in pool[:8]))
     if plat == "tiktok":
@@ -193,6 +196,7 @@ def handle(text, accounts, opts, state):
         if not form.get("post"): missing.append("رابط منشور الفيديو/الريل من فيسبوك (fb.watch أو facebook.com)")
         if not form.get("budget"): missing.append("الميزانية الإجمالية (مثل 10 دولار أو 15000 دينار)")
         if not form.get("days"): missing.append("كم يوم؟")
+    if not obj and plat == "meta": missing.append("الهدف: " + sup)
     if obj == "whatsapp" and not form.get("whatsapp"): missing.append("رقم الواتساب (07XXXXXXXXX)" + (" المربوط بحساب الإعلان" if plat == "tiktok" else ""))
     if obj == "traffic" and not form.get("url"): missing.append("رابط الوجهة (يبدأ بـ https://)")
     note = form.pop("_note", "")

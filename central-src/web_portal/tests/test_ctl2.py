@@ -84,6 +84,19 @@ class T(unittest.TestCase):
         finally: ctl.read_env, ctl.write_env, ctl.start_container, ctl.time.sleep = old
         self.assertIn('"fb-help-video": cmd_fb_help_video', open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read())
 
+    def test_95_objectives_enable_only_for_hidden_and_never_unsupported(self):
+        a = self.A(); envs = []; old = (ctl.read_env, ctl.write_env, ctl.start_container, ctl.time.sleep)
+        ctl.read_env = lambda: {"X": "1"}; ctl.write_env = lambda d: envs.append(dict(d)); ctl.start_container = lambda: None; ctl.time.sleep = lambda x: None
+        try:
+            a.platform, a.objective, a.off = None, None, False; ctl.cmd_objectives_enable(a, self.p); self.assertIn("tiktok:video_views (مخفي)", self.out[-1]); self.assertEqual(envs, [])      # عرض فقط
+            a.platform, a.objective = "tiktok", "video_views"; ctl.cmd_objectives_enable(a, self.p); self.assertEqual(envs[-1], {"X": "1", "OBJ_ENABLED": "tiktok:video_views"}); self.assertIn("ظاهر", self.out[-1])
+            ctl.read_env = lambda: {"OBJ_ENABLED": "tiktok:video_views"}; a.off = True; ctl.cmd_objectives_enable(a, self.p); self.assertNotIn("OBJ_ENABLED", envs[-1]); self.assertIn("مخفي", self.out[-1])
+            for p, u in (("tiktok", "live"), ("meta", "leads"), ("snapchat", "sales"), ("tiktok", "traffic"), ("bogus", "x")):          # unsupported/متاح أصلاً/مجهول ← رفض
+                a.platform, a.objective, a.off = p, u, False
+                with self.assertRaises(ctl.Fail): ctl.cmd_objectives_enable(a, self.p)
+        finally: ctl.read_env, ctl.write_env, ctl.start_container, ctl.time.sleep = old
+        self.assertIn('"objectives-enable": cmd_objectives_enable', open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read())
+
     def test_96_fb_agency_business_validates_digits_and_self_check_flags_missing(self):
         a = self.A(); a.id = "123456789012345"; a.clear = False; envs = []; old = (ctl.read_env, ctl.write_env, ctl.start_container, ctl.time.sleep)
         ctl.read_env = lambda: {"X": "1"}; ctl.write_env = lambda d: envs.append(dict(d)); ctl.start_container = lambda: None; ctl.time.sleep = lambda x: None

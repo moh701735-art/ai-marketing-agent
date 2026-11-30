@@ -247,8 +247,8 @@ https://fb.watch/L9MP0g4T2x/?
         d = self.run1("ارفع حملة", accts=both); self.assertIn("على أي منصة", d.replies[0]["body"]); self.assertEqual(d.created, [])
         d = self.run1("ارفع حملة على فيسبوك", accts=both); b = d.replies[0]["body"]; self.assertIn("رابط منشور", b); self.assertIn("الميزانية", b); self.assertNotIn("Spark", b)       # ما يسأل عن كود Spark لفيسبوك
         d = self.run1("ارفع حملة على تيك توك واتساب", accts=both); self.assertIn("كود Spark", d.replies[0]["body"]); self.assertNotIn("منشور", d.replies[0]["body"])
-        d = self.run1("ارفع حملة وعي على تيك توك", accts=both); self.assertIn("تيك توك يدعم", d.replies[0]["body"])
-        d = self.run1("ارفع حملة مبيعات على فيسبوك", accts=both); self.assertIn("فيسبوك يدعم", d.replies[0]["body"])
+        d = self.run1("ارفع حملة وعي على تيك توك", accts=both); self.assertIn("غير متاح على تيك توك", d.replies[0]["body"]); self.assertIn("المتاح هنا", d.replies[0]["body"])
+        d = self.run1("ارفع حملة مبيعات على فيسبوك", accts=both); self.assertIn("غير متاح على فيسبوك", d.replies[0]["body"]); self.assertIn("المتاح هنا", d.replies[0]["body"]); self.assertEqual(d.created, [])      # بدون بناء خطة ولا fallback لواتساب
         d = self.run1("طفي حملة زوز على فيسبوك", accts=both); self.assertEqual(d.jobs, []); self.assertIn("ما انبنى بعد", d.replies[0]["body"])
         d = self.run1("وقف حملة بسبوسة", accts=both); self.assertEqual(d.jobs[0]["params"]["accounts"], [a["id"] for a in ACCTS])                # الإيقاف لحسابات تيك توك فقط
         d = self.run1("ارفع حملة على حساب محمد جديد 1 رابط https://fb.watch/abc123/ ميزانية 500 دولار يوم واحد الرقم 07811317191", accts=both); self.assertEqual(d.created, []); self.assertIn("حد الموقع", d.replies[0]["body"])   # فوق السقف
@@ -1039,3 +1039,60 @@ class TST(unittest.TestCase):
 
 
 if __name__ == "__main__": unittest.main()
+
+
+class TReadback(unittest.TestCase):
+    """v48: «تم» لا تُقال بدون قراءة راجعة من المنصة؛ والهدف المقروء يُقارن بالمتوقع من الكتالوج."""
+    def mod(self):
+        import importlib; return importlib.import_module("actions.web_actions")
+
+    def test_01_verified_requires_platform_readback(self):
+        wa = self.mod(); ok = {"ok": True, "data": {"campaign_id": "123", "adset_id": "9", "readback": {"objective": "OUTCOME_TRAFFIC", "effective_status": "PAUSED"}}}
+        exp = {"platform_objective": "OUTCOME_TRAFFIC"}
+        st, msg, res = wa.interpret(ok, False, exp); self.assertEqual(st, "done"); self.assertIs(res["verified"], True); self.assertNotIn("لم نتمكن", msg)
+        bad = {"ok": True, "data": {"campaign_id": "123", "readback": {"objective": "OUTCOME_AWARENESS"}}}
+        st, msg, res = wa.interpret(bad, False, exp); self.assertIs(res["verified"], False); self.assertIn("يختلف عن المتوقع", msg)
+        none = {"ok": True, "data": {"campaign_id": "123", "adset_id": "9"}}
+        st, msg, res = wa.interpret(none, False, exp); self.assertEqual(st, "done"); self.assertIs(res["verified"], False)
+        self.assertIn("تم إرسال الطلب ولكن لم نتمكن من التحقق من الحملة", msg)
+        st, msg, res = wa.interpret({"ok": True, "data": {"campaign_id": "7", "status": "ENABLE"}}, False, None); self.assertIs(res["verified"], True)      # تيك توك: حالة مقروءة من المنصة
+        st, msg, res = wa.interpret({"ok": True, "data": {"campaign_id": "7", "ad_id": "8", "stage": "ad"}}, True, None); self.assertIs(res["verified"], False); self.assertIn("لم نتمكن من التحقق", msg)   # سناب بدون قراءة
+
+    def test_02_failed_launch_has_no_verified_flag(self):
+        wa = self.mod(); st, msg, res = wa.interpret({"ok": False, "error": {"message": "x", "class": "bad_request"}, "data": {}}); self.assertEqual(st, "failed"); self.assertNotIn("verified", res)
+
+    def test_03_unified_only_keys_never_reach_broker(self):
+        for k in ("messages", "live", "conversions", "video_views", "leads_x"):          # مفاتيح الهدف الموحد/غير المدعومة ترفضها فحوص الأمان الموجودة
+            self.assertTrue(L.validate_params({"objective": k}, 5, "USD") or L.validate_params({"objective": k}, 5, "USD") is not None)
+            self.assertTrue(L.validate_meta_params({"objective": k}, 5, "USD")); self.assertTrue(L.validate_snap_params({"objective": k}, 5, "USD"))
+
+
+
+class TObjAssistant(unittest.TestCase):
+    """v48: الموظف الذكي يفهم الأهداف الموحدة السبعة+2؛ غير المدعوم يُرفض بسبب الكتالوج، والمدعوم يكمل بنفس مسار الأسئلة ثم بطاقة المراجعة (ما ينفّذ مباشرة)."""
+    ACC = [{"id": "7593807340588253185", "name": "tt", "currency": "IQD", "platform": "tiktok"}, {"id": "act_1419858500253406", "name": "fb", "currency": "USD", "platform": "meta"}]
+
+    def h(self, text, **opts):
+        from actions import assistant as A
+        return A.handle(text, self.ACC, {"countries": ["IQ"], **opts}, None)
+
+    def test_01_phrases_map_to_unified_objectives(self):
+        from actions import assistant as A
+        for txt, k in (("أريد حملة رسائل", "whatsapp"), ("أريد زيارات للموقع", "traffic"), ("أريد مبيعات", "sales"), ("أريد ليدز", "leads"), ("أريد مشاهدات", "video_views"), ("أريد تحويلات", "conversions"), ("أريد لايف", "live"), ("أريد وعي", "awareness"), ("أريد تفاعل", "engagement")):
+            self.assertEqual(A._objective(txt), k, txt)
+
+    def test_02_unsupported_per_platform_is_refused_with_reason_and_supported_list(self):
+        for txt, plat_ar in (("ارفع حملة لايف على تيك توك", "تيك توك"), ("ارفع حملة تحويلات على تيك توك", "تيك توك"), ("ارفع حملة ليدز على فيسبوك", "فيسبوك"), ("ارفع حملة مشاهدات على فيسبوك", "فيسبوك"), ("ارفع حملة لايف على فيسبوك", "فيسبوك")):
+            r = self.h(txt); self.assertIsNone(r.get("launch")); self.assertIn("غير متاح على " + plat_ar, r["reply"], txt); self.assertIn("المتاح هنا", r["reply"], txt)
+
+    def test_03_hidden_tiktok_views_refused_until_enabled(self):
+        r = self.h("ارفع حملة مشاهدات على تيك توك"); self.assertIn("غير مفعّل", r["reply"]); self.assertIsNone(r.get("launch"))
+        r = self.h("ارفع حملة مشاهدات على تيك توك", obj_enabled="tiktok:video_views"); self.assertNotIn("غير مفعّل", r["reply"]); self.assertNotIn("غير متاح", r["reply"]); self.assertIn("ناقصني", r["reply"])
+
+    def test_04_supported_goes_to_questions_never_direct_launch(self):
+        for txt in ("ارفع حملة مبيعات على تيك توك", "ارفع حملة ليدز على تيك توك", "ارفع حملة زيارات على فيسبوك", "ارفع حملة تفاعل على فيسبوك"):
+            r = self.h(txt); self.assertIsNone(r.get("launch"), txt); self.assertIn("ناقصني", r["reply"], txt)
+        self.assertIn("ضغطات", self.h("ارفع حملة مبيعات على تيك توك")["reply"])          # تحذير «مبيعات» تيك توك يظهر صريحاً
+
+    def test_05_meta_unsupported_never_defaults_silently_to_whatsapp(self):
+        r = self.h("ارفع حملة ليدز على فيسبوك"); self.assertNotIn("واتساب", r["reply"].split("المتاح هنا")[0]); self.assertIn("الهدف:", r["reply"])

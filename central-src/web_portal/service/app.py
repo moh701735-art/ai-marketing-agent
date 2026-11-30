@@ -5,7 +5,7 @@ import json, os, re, secrets, sys, time, urllib.parse
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import launch, pages, security as sec
+from . import launch, objectives, pages, security as sec
 
 MAX_BODY = 16384
 EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
@@ -36,6 +36,7 @@ HEADERS = {
 
 def make_handler(store, cookie_secure=True, cfg=None):
     cfg = cfg or {}
+    pages.OBJ_ENABLED = objectives.parse_enabled(cfg.get("obj_enabled"))        # أهداف مخفية فعّلتها الإدارة (قيمة إعداد ثابتة، تُضبط عند بدء الخدمة)
     flags = "; Path=/; HttpOnly; SameSite=Lax" + ("; Secure" if cookie_secure else "")
 
     class H(BaseHTTPRequestHandler):
@@ -242,6 +243,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 return self.link_routes(path)
             if path.startswith("/account/") or path.startswith("/action/"): return self.web_pages(path)
             if path == "/campaigns": return self.campaigns_view()
+            if path == "/launch": return self.launch_hub()
             if path == "/admin": return self.admin_view()
             if path == "/":
                 who = self.session()
@@ -493,7 +495,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                     pgs = store.fb_pages(uid) if enabled else []
                 except Exception as e:
                     log("account_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
-                csrf, ck = self.csrf_cookie(); return self.send(200, pages.meta_account_page(csrf, who, acct, enabled, recent, "", None, self.chat_of(uid) if enabled else None, pgs), cookies=ck)
+                csrf, ck = self.csrf_cookie(); return self.send(200, pages.meta_account_page(csrf, who, acct, enabled, recent, "", self.pre_obj("meta"), self.chat_of(uid) if enabled else None, pgs), cookies=ck)
             m = re.fullmatch(r"/account/snapchat/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", path)
             if m:
                 try:
@@ -504,7 +506,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                     log("account_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
                 refresh = "refresh=1" in urllib.parse.urlsplit(self.path).query
                 tgt = self.camps_state(uid, m.group(1), False, "snaptarget") if enabled else None; med = self.camps_state(uid, m.group(1), refresh, "snapmedia") if enabled else None
-                csrf, ck = self.csrf_cookie(); return self.send(200, pages.snap_account_page(csrf, who, acct, enabled, recent, "", None, self.chat_of(uid) if enabled else None, tgt, med), cookies=ck)
+                csrf, ck = self.csrf_cookie(); return self.send(200, pages.snap_account_page(csrf, who, acct, enabled, recent, "", self.pre_obj("snapchat"), self.chat_of(uid) if enabled else None, tgt, med), cookies=ck)
             m = re.fullmatch(r"/account/tiktok/([0-9]{5,25})", path)
             if m:
                 try:
@@ -514,7 +516,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 except Exception as e:
                     log("account_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
                 refresh = "refresh=1" in urllib.parse.urlsplit(self.path).query
-                csrf, ck = self.csrf_cookie(); return self.send(200, pages.account_page(csrf, who, acct, enabled, recent, "", None, self.opts_of(uid) if enabled else None, self.chat_of(uid) if enabled else None, self.camps_state(uid, m.group(1), refresh), m.group(1), self.camps_state(uid, m.group(1), False, "pages") if enabled else None), cookies=ck)
+                csrf, ck = self.csrf_cookie(); return self.send(200, pages.account_page(csrf, who, acct, enabled, recent, "", self.pre_obj("tiktok"), self.opts_of(uid) if enabled else None, self.chat_of(uid) if enabled else None, self.camps_state(uid, m.group(1), refresh), m.group(1), self.camps_state(uid, m.group(1), False, "pages") if enabled else None), cookies=ck)
             m = re.fullmatch(r"/action/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", path)
             if m:
                 try: a = store.action_get(uid, m.group(1))
@@ -553,13 +555,25 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 try: opts = {**opts, "picked": store.interest_valid(uid, ids)}
                 except Exception as e: log("interest_valid_error %s" % type(e).__name__); opts = {**opts, "picked": []}
             acct_in = {"id": acct_id, "name": acct.get("name"), "currency": acct.get("currency")}
-            plan, err = launch.build_snap_plan(f, acct_in, opts) if snap else launch.build_meta_plan(f, acct_in, opts) if meta else launch.build_plan(f, acct_in, opts)
+            plat = "snapchat" if snap else "meta" if meta else "tiktok"
+            oc = ou = None; oerr = ""
+            if str(f.get("objective") or "").strip():                    # الهدف الموحد: غير مدعوم/مخفي/مجهول ← رفض واضح قبل أي بناء (بدون fallback)
+                oc, ou, oerr = objectives.resolve(plat, f.get("objective"), objectives.parse_enabled(cfg.get("obj_enabled")))
+                if oerr: log("objective_unsupported plat=%s obj=%s" % (plat, re.sub(r"[^a-z_]", "", str(f.get("objective")).lower())[:20]))
+                elif oc: f = {**f, "objective": oc["key"]}               # مفتاح المنصة الداخلي اللي يقبله بناة الخطط
+            if oerr: plan, err = None, oerr
+            else: plan, err = launch.build_snap_plan(f, acct_in, opts) if snap else launch.build_meta_plan(f, acct_in, opts) if meta else launch.build_plan(f, acct_in, opts)
+            if plan and ou: objectives.apply_to_plan(plan, plat, ou)
             if err:
                 csrf, ck = self.csrf_cookie()
                 return self.send(400, pages.snap_account_page(csrf, who, acct, True, [], err, f, None, tgt, med) if snap else pages.meta_account_page(csrf, who, acct, True, [], err, f, None, opts.get("pages")) if meta else pages.account_page(csrf, who, acct, True, [], err, f, opts), cookies=ck)
             token = secrets.token_hex(16); idem = "wa-" + secrets.token_hex(15)
             try: r = store.action_create(uid, acct_id, plan["params"], plan["card"], plan["usd"], plan["currency"], idem, sec.token_hash(token), plan.get("kind", "tiktok_launch"))
             except Exception as e: return self.act_error(e)
+            o = plan.get("obj")
+            if o:                                                                # تسجيل الهدف الموحد على المسودة: غير حرج (فشله ما يمنع المراجعة)
+                try: store.action_tag_objective(uid, r["action_id"], o["unified"], o["platform_objective"], o["optimization"], o["event"])
+                except Exception as e: log("obj_tag_error %s" % type(e).__name__)
             csrf, ck = self.csrf_cookie()
             return self.send(200, pages.preview_page(csrf, acct, plan, r["action_id"], token), cookies=ck)
 
@@ -569,7 +583,24 @@ def make_handler(store, cookie_secure=True, cfg=None):
             try: ov = store.admin_overview(who["user_id"])
             except Exception as e: log("admin_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
             if not ov: return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))      # غير المدير: نفس رد الصفحة غير الموجودة
-            return self.send(200, pages.admin_page(ov, fb_business_set=bool(re.fullmatch(r"[0-9]{5,25}", str(cfg.get("fb_agency_business") or "")))))
+            try: usage = store.objective_usage(who["user_id"]) or []
+            except Exception as e: log("obj_usage_error %s" % type(e).__name__); usage = []
+            return self.send(200, pages.admin_page(ov, usage=usage, obj_enabled=objectives.parse_enabled(cfg.get("obj_enabled")), fb_business_set=bool(re.fullmatch(r"[0-9]{5,25}", str(cfg.get("fb_agency_business") or "")))))
+
+        def pre_obj(self, plat):
+            """?obj=<هدف> من صفحة «ابدأ حملة»: يسبق اختيار هدف متاح فقط (غير المتاح ما يُحدَّد مسبقاً)."""
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, max_num_fields=6).get("obj") or [""]
+            c, u, err = objectives.resolve(plat, q[0][:20], objectives.parse_enabled(cfg.get("obj_enabled")))
+            return {"objective": c["key"]} if c else None
+
+        def launch_hub(self):
+            """«ابدأ حملة»: اختيار الهدف الموحد أولاً، وكل بطاقة تبيّن توفره بكل منصة وتفتح صفحة حسابك المناسب (مسبقة الاختيار)."""
+            who = self.session()
+            if not who: return self.send(302, "", location="/login")
+            try: dash = store.dashboard(who["user_id"]) or {}
+            except Exception as e: log("launch_hub_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
+            csrf, ck = self.csrf_cookie(); pages.CTX.who = who; pages.CTX.csrf = csrf
+            return self.send(200, pages.launch_hub_page([a for a in (dash.get("accounts") or []) if isinstance(a, dict)]), cookies=ck)
 
         def campaigns_view(self):
             who = self.session()
@@ -645,7 +676,7 @@ def main():
     from .store import Store
     port = int(os.environ.get("WEB_PORT", "8090"))
     cfg = {"app_id": os.environ.get("TIKTOK_APP_ID", ""), "base_url": os.environ.get("WEB_BASE_URL", ""), "redirect_uri": os.environ.get("TIKTOK_REDIRECT", ""),
-           "snap_client_id": os.environ.get("SNAP_CLIENT_ID", ""), "snap_redirect": os.environ.get("SNAP_REDIRECT", ""), "meta_app_id": os.environ.get("META_APP_ID", ""), "meta_redirect": os.environ.get("META_REDIRECT", ""), "fb_share": os.environ.get("FB_SHARE", "") == "1", "fb_agency_label": os.environ.get("FB_AGENCY_LABEL", ""), "fb_agency_profile": os.environ.get("FB_AGENCY_PROFILE", ""), "fb_agency_email": os.environ.get("FB_AGENCY_EMAIL", ""), "fb_help_video": os.environ.get("FB_HELP_VIDEO", ""), "fb_agency_business": os.environ.get("FB_AGENCY_BUSINESS_ID", "")}
+           "obj_enabled": os.environ.get("OBJ_ENABLED", ""), "snap_client_id": os.environ.get("SNAP_CLIENT_ID", ""), "snap_redirect": os.environ.get("SNAP_REDIRECT", ""), "meta_app_id": os.environ.get("META_APP_ID", ""), "meta_redirect": os.environ.get("META_REDIRECT", ""), "fb_share": os.environ.get("FB_SHARE", "") == "1", "fb_agency_label": os.environ.get("FB_AGENCY_LABEL", ""), "fb_agency_profile": os.environ.get("FB_AGENCY_PROFILE", ""), "fb_agency_email": os.environ.get("FB_AGENCY_EMAIL", ""), "fb_help_video": os.environ.get("FB_HELP_VIDEO", ""), "fb_agency_business": os.environ.get("FB_AGENCY_BUSINESS_ID", "")}
     srv = ThreadingHTTPServer(("0.0.0.0", port), make_handler(Store(dsn), os.environ.get("WEB_COOKIE_SECURE", "1") != "0", cfg))
     srv.daemon_threads = True
     srv.serve_forever()

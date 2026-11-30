@@ -109,6 +109,8 @@ class FakeStore:
         self.actions[aid] = {"kind": "campaign_status", "user": uid, "acct": a["acct"], "params": {"platform": pl, "campaign_id": a["result"]["campaign_id"], "status": status}, "card": [], "usd": 0, "cur": a["cur"], "idem": idem, "hash": chash, "status": "confirmed" if status == "PAUSED" else "draft", "message": None, "result": None, "src": src}
         return {"action_id": aid, "status": self.actions[aid]["status"], "platform": pl, "name": a["params"].get("name") or a["params"].get("campaign_name") or ""}
     def admin_overview(self, uid): self._chk(); return getattr(self, "admin", None)
+    def action_tag_objective(self, uid, aid, unified, platform_obj, optimization, event): self._chk(); self.tags = getattr(self, "tags", []) + [(aid, unified, platform_obj, optimization, event)]; return True
+    def objective_usage(self, uid): self._chk(); return getattr(self, "usage", None)
     def my_campaigns(self, uid):
         self._chk(); return [{"action_id": k, "platform": {"meta_launch": "meta", "snap_launch": "snapchat"}.get(v["kind"], "tiktok"), "ad_account": v["acct"], "currency": v["cur"], "name": v["params"].get("name") or v["params"].get("campaign_name"), "campaign_id": v["result"]["campaign_id"],
                                                   "created_at": "2026-11-28T10:00:00Z", "last_cmd": getattr(self, "last_cmd", None), "guard": getattr(self, "guard", None)} for k, v in getattr(self, "actions", {}).items() if v["user"] == uid and v["kind"] != "campaign_status" and v["status"] == "done" and (v.get("result") or {}).get("campaign_id")]
@@ -306,7 +308,7 @@ class T(unittest.TestCase):
 
     def test_11d_preview_then_confirm_flow_and_status_page(self):
         tok = self.launch_ready(); s, b, _ = self.cl.req("POST", "/launch/preview", {**self.FORM, "csrf": tok}); self.assertEqual(s, 200)
-        for w in ("راجع الحملة", "25,000", "محادثات واتساب", "تأكيد وارفع", "تنفعّل مباشرة"): self.assertIn(w, b, w)
+        for w in ("راجع الحملة", "25,000", "💬 رسائل", "هذا الهدف سيتحوّل إلى إعدادات تيك توك المناسبة", "تأكيد وارفع", "تنفعّل مباشرة"): self.assertIn(w, b, w)
         (aid, a), = self.st.actions.items(); self.assertEqual(a["status"], "draft"); self.assertEqual((a["params"]["budget"], a["params"]["activate_now"], a["params"]["budget_mode"]), (25000, True, "total")); self.assertEqual(a["params"]["whatsapp_number"], "07701234567")
         self.assertRegex(a["idem"], r"^wa-[0-9a-f]{30}$"); token = re.search(r'name="token" value="([0-9a-f]{32})"', b).group(1); self.assertNotIn(token, str(a))      # التوكن ما ينخزن، هاشه فقط
         self.assertEqual(a["hash"], sec.token_hash(token))
@@ -712,12 +714,58 @@ class T(unittest.TestCase):
         c2 = Client(self.port); t = c2.csrf(); self.assertEqual(c2.req("POST", "/login", {"csrf": t, "email": "client@acme.com", "password": "x"})[0], 503)
 
 
-    def test_11q_tiktok_views_radio_and_preview(self):
+    def test_11q_tiktok_views_hidden_until_enabled_then_works(self):
         acct = self.ACCT["external_id"]; self.st.extra_accts = [self.ACCT]; self.st.launch_on = True; self.login(); path = "/account/tiktok/" + acct; b = self.cl.req("GET", path)[1]
-        self.assertIn('id="o-views" value="views"', b); self.assertIn("مشاهدات فيديو", b); self.assertIn("#o-views:checked~.seg label[for=o-views]", b); tok = self.cl.csrf(path)
+        self.assertNotIn('id="o-views"', b)                                                    # مخفي عن العميل (لم يُختبر حياً)
+        tok = self.cl.csrf(path)
         s, b, _ = self.cl.req("POST", "/launch/preview", {"account": acct, "csrf": tok, "objective": "views", "codes": "AbCdEf123456789", "budget": "10", "currency": "USD", "days": "1"})
-        self.assertIn(s, (200, 400)); (aid, a), = list(self.st.actions.items())[-1:] if self.st.actions else [(None, {})]
-        if s == 200: self.assertEqual(a["params"]["objective"], "views")
+        self.assertEqual(s, 400); self.assertIn("غير مفعّل", b)                                # رفض واضح بدون بناء خطة ولا fallback
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), app.make_handler(self.st, cookie_secure=True, cfg={**APPCFG, "obj_enabled": "tiktok:video_views"})); srv.daemon_threads = True; threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            c2 = Client(srv.server_address[1]); self.assertEqual(self.login(c2)[0], 302)
+            self.assertIn('id="o-views" value="views"', c2.req("GET", path)[1]); tok = c2.csrf(path)
+            s, b, _ = c2.req("POST", "/launch/preview", {"account": acct, "csrf": tok, "objective": "video_views", "codes": "AbCdEf123456789", "budget": "10", "currency": "USD", "days": "1"})
+            self.assertEqual(s, 200); self.assertIn("👁️ مشاهدات", b)
+        finally: srv.shutdown(); srv.server_close(); app.pages.OBJ_ENABLED = frozenset()
+
+    def test_11r_objective_cards_per_platform_disabled_limited_hidden(self):
+        self.st.extra_accts = [self.ACCT, self.MACCT, self.SACCT]; self.st.launch_on = True; self.login()
+        b = self.cl.req("GET", "/account/tiktok/" + self.ACCT["external_id"])[1]                                   # تيك توك: المتاح يُختار، الناقص معطّل بسبب، «مبيعات» بتحذير، «مشاهدات» مخفية
+        for k in ("whatsapp", "traffic", "leads", "sales"): self.assertIn('id="o-%s" value="%s"' % (k, k), b)
+        self.assertNotIn('id="o-views"', b); self.assertIn("بتحذير", b); self.assertIn("ما انثبتت له قيم API", b); self.assertIn("غير متاح: ", b); self.assertIn('class="oc off"', b)
+        self.assertNotIn('id="o-live"', b); self.assertNotIn('id="o-conversions"', b); self.assertIn("🎥", b); self.assertIn("📈", b)
+        b = self.cl.req("GET", "/account/meta/" + self.MACCT["external_id"])[1]
+        for k in ("whatsapp", "traffic", "awareness", "engagement"): self.assertIn('id="o-%s" value="%s"' % (k, k), b)
+        self.assertNotIn('id="o-sales"', b); self.assertIn("نموذج Lead Form", b)
+        b = self.cl.req("GET", "/account/snapchat/" + self.SACCT["external_id"])[1]
+        self.assertIn('id="o-traffic" value="trf"', b); self.assertIn('id="o-video" value="vid"', b); self.assertIn("غير متاح: ", b); self.assertNotIn('id="o-whatsapp"', b)
+
+    def test_11s_unsupported_or_tampered_objective_rejected_before_any_plan_and_legacy_still_works(self):
+        self.st.extra_accts = [self.ACCT, self.MACCT]; self.st.launch_on = True; self.login(); path = "/account/meta/" + self.MACCT["external_id"]; tok = self.cl.csrf(path)
+        n0 = len(getattr(self.st, "tags", []))
+        for plat_obj in (("meta", "leads"), ("meta", "sales"), ("meta", "live"), ("meta", "video_views"), ("meta", "conversions"), ("meta", "bogus")):
+            s, b, _ = self.cl.req("POST", "/launch/preview", {**self.MFORM, "csrf": tok, "objective": plat_obj[1]}); self.assertEqual(s, 400, plat_obj); self.assertTrue(("غير متاح" in b) or ("هدف غير معروف" in b), plat_obj)
+        tok2 = self.cl.csrf("/account/tiktok/" + self.ACCT["external_id"])
+        for o in ("live", "conversions", "awareness"):
+            s, b, _ = self.cl.req("POST", "/launch/preview", {"account": self.ACCT["external_id"], "csrf": tok2, "objective": o, "codes": "AbCdEf123456789", "budget": "10", "currency": "USD", "days": "1"}); self.assertEqual(s, 400, o); self.assertIn("غير متاح", b)
+        self.assertEqual(len(getattr(self.st, "tags", [])), n0)                                                   # ولا إجراء ولا وسم لهدف مرفوض
+        s, b, _ = self.cl.req("POST", "/launch/preview", {**self.MFORM, "csrf": tok, "objective": "whatsapp"}); self.assertEqual(s, 200); self.assertIn("💬 رسائل", b)      # مفتاح قديم يعمل ويتحوّل لهدف موحد
+        s, b, _ = self.cl.req("POST", "/launch/preview", {**self.MFORM, "csrf": tok, "objective": "messages"}); self.assertEqual(s, 200)                         # الهدف الموحد نفسه يُقبل
+        self.assertEqual(self.st.tags[-1][1:3], ("messages", "رسائل واتساب (Meta launch_whatsapp)"))              # الوسم بقاعدة البيانات: موحد + هدف المنصة
+        tok3 = self.cl.csrf("/account/tiktok/" + self.ACCT["external_id"])
+        s, b, _ = self.cl.req("POST", "/launch/preview", {"account": self.ACCT["external_id"], "csrf": tok3, "objective": "sales", "codes": "AbCdEf123456789", "budget": "10", "currency": "USD", "days": "1"})
+        self.assertEqual(s, 200); self.assertIn("🛒 مبيعات", b); self.assertIn("ضغطات", b)                           # مبيعات تيك توك: تمر مع تحذير صريح بالبطاقة
+
+    def test_11t_launch_hub_and_admin_objectives_section(self):
+        self.st.extra_accts = [self.ACCT, self.MACCT, self.SACCT]; self.st.launch_on = True; self.login()
+        s, b, _ = self.cl.req("GET", "/launch"); self.assertEqual(s, 200)
+        for frag in ("اختر هدف حملتك", "💬 رسائل", "🌐 زيارات", "🛒 مبيعات", "👥 عملاء محتملون", "👁️ مشاهدات", "📈 تحويلات", "🎥 لايف", "?obj=traffic", "?obj=video_views", "?obj=messages", "غير متاح"): self.assertIn(frag, b, frag)
+        self.assertNotIn("p-hidden", b); self.assertEqual(Client(self.port).req("GET", "/launch")[0], 302)                                       # يتطلب دخول
+        s, b, _ = self.cl.req("GET", "/account/tiktok/%s?obj=sales" % self.ACCT["external_id"]); self.assertRegex(b, r'id="o-sales" value="sales" checked')   # اختيار مسبق من الصفحة
+        s, b, _ = self.cl.req("GET", "/account/tiktok/%s?obj=live" % self.ACCT["external_id"]); self.assertNotRegex(b, r'id="o-live"')                  # غير المتاح ما يُحدَّد مسبقاً
+        self.st.admin = {"fb_waiting": [], "totals": {"users": 1}, "users": []}; self.st.usage = [{"unified": "messages", "platform": "tiktok", "total": 5, "done": 4}, {"unified": "legacy", "platform": "meta", "total": 3, "done": 3}]
+        s, b, _ = self.cl.req("GET", "/admin"); self.assertEqual(s, 200)
+        for frag in ("أهداف الحملات", "استعمال: 5 (نجح 4)", "حملات قديمة بدون هدف موحد مسجّل", "فيسبوك/إنستغرام 3", "مخفي (قيد الاختبار)", "WEB_CONVERSIONS · CONVERT · BUTTON", "objectives-enable"): self.assertIn(frag, b, frag)
 
     def done_launch(self, kind="tiktok_launch", cid="7000000000001", name="عبايه <b>x</b>", user=None):
         self.st.launch_on = True; self.login(); uid = user or [x for x in self.st.users.values()][0]["user_id"]; self.st.actions = getattr(self.st, "actions", {}); aid = "%08x-0000-0000-0000-%012x" % (len(self.st.actions) + 1, len(self.st.actions) + 1)

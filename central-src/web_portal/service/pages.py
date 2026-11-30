@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """صفحات HTML عربية (RTL) بسيطة. كل نص متغيّر يمر عبر esc()."""
 import html, re
+from . import objectives
 
 esc = lambda v: html.escape(str(v if v is not None else ""), quote=True)
 CSS = """
@@ -137,12 +138,65 @@ select option{color:#111}textarea:focus,select:focus{border-color:var(--pink);bo
 @keyframes glow{0%,100%{box-shadow:0 0 0 1px #ff7ab6aa,0 20px 44px -16px #ff3d8bcc}50%{box-shadow:0 0 0 1px #ff7ab6,0 24px 56px -12px #4f7dff}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 @media(max-width:560px){.two{grid-template-columns:1fr}.hero h1{font-size:1.4rem}.row{flex-wrap:wrap}.nm{flex:1 1 calc(100% - 60px)}.row .chip:first-of-type{margin-right:48px}.tile b{font-size:1.6rem}}
+
+.ocs{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.ocs .oc{display:flex;flex-direction:column;align-items:flex-start;gap:3px;padding:14px;border-radius:16px;min-height:96px}
+.oc .oi{font-size:1.6rem;line-height:1}.oc b{font-size:1rem}.oc small{font-weight:400;color:var(--mut);font-size:.8rem}
+.oc.off{opacity:.5;cursor:not-allowed;border-style:dashed;background:rgba(255,255,255,.03)}.oc .why{font-size:.74rem;color:#ffc2dc}
+.m[class*=only-]{display:none}
+#o-whatsapp:checked~.only-whatsapp{display:block}
+#o-traffic:checked~.only-traffic{display:block}
+#o-leads:checked~.only-leads{display:block}
+#o-sales:checked~.only-sales{display:block}
+#o-views:checked~.only-views{display:block}
+#o-awareness:checked~.only-awareness{display:block}
+#o-engagement:checked~.only-engagement{display:block}
+#o-video:checked~.only-video{display:block}
+.oc .wn{font-size:.72rem;background:#ffc93333;border:1px solid #ffc93388;color:#ffe9a8;border-radius:99px;padding:1px 8px;font-weight:600}
+#o-whatsapp:checked~.seg label[for=o-whatsapp]{background:linear-gradient(90deg,#ff3d8b66,#7c3aed66);border-color:var(--pink2);box-shadow:0 8px 22px -10px var(--pink)}
+#o-whatsapp:focus-visible~.seg label[for=o-whatsapp]{outline:3px solid #fff}
+#o-traffic:checked~.seg label[for=o-traffic]{background:linear-gradient(90deg,#ff3d8b66,#7c3aed66);border-color:var(--pink2);box-shadow:0 8px 22px -10px var(--pink)}
+#o-traffic:focus-visible~.seg label[for=o-traffic]{outline:3px solid #fff}
+#o-leads:checked~.seg label[for=o-leads]{background:linear-gradient(90deg,#ff3d8b66,#7c3aed66);border-color:var(--pink2);box-shadow:0 8px 22px -10px var(--pink)}
+#o-leads:focus-visible~.seg label[for=o-leads]{outline:3px solid #fff}
+#o-sales:checked~.seg label[for=o-sales]{background:linear-gradient(90deg,#ff3d8b66,#7c3aed66);border-color:var(--pink2);box-shadow:0 8px 22px -10px var(--pink)}
+#o-sales:focus-visible~.seg label[for=o-sales]{outline:3px solid #fff}
+#o-views:checked~.seg label[for=o-views]{background:linear-gradient(90deg,#ff3d8b66,#7c3aed66);border-color:var(--pink2);box-shadow:0 8px 22px -10px var(--pink)}
+#o-views:focus-visible~.seg label[for=o-views]{outline:3px solid #fff}
+#o-awareness:checked~.seg label[for=o-awareness]{background:linear-gradient(90deg,#ff3d8b66,#7c3aed66);border-color:var(--pink2);box-shadow:0 8px 22px -10px var(--pink)}
+#o-awareness:focus-visible~.seg label[for=o-awareness]{outline:3px solid #fff}
+#o-engagement:checked~.seg label[for=o-engagement]{background:linear-gradient(90deg,#ff3d8b66,#7c3aed66);border-color:var(--pink2);box-shadow:0 8px 22px -10px var(--pink)}
+#o-engagement:focus-visible~.seg label[for=o-engagement]{outline:3px solid #fff}
+#o-video:checked~.seg label[for=o-video]{background:linear-gradient(90deg,#ff3d8b66,#7c3aed66);border-color:var(--pink2);box-shadow:0 8px 22px -10px var(--pink)}
+#o-video:focus-visible~.seg label[for=o-video]{outline:3px solid #fff}
 """
 
 
 SUPPORT_WA = "9647811317191"      # دعم واتساب (07811317191)
 SUPPORT_ICON = ("<svg viewBox=\"0 0 32 32\" role=\"img\" aria-label=\"WhatsApp\"><circle cx=\"16\" cy=\"16\" r=\"16\" fill=\"#25D366\"/><path fill=\"#fff\" d=\"M16.04 6.4a9.57 9.57 0 0 0-8.2 14.5L6.4 25.6l4.83-1.4a9.57 9.57 0 1 0 4.8-17.8zm0 17.5c-1.5 0-2.97-.4-4.25-1.17l-.3-.18-2.87.83.85-2.8-.2-.3a7.96 7.96 0 1 1 6.77 3.62zm4.37-5.95c-.24-.12-1.4-.7-1.62-.78-.22-.08-.38-.12-.54.12s-.62.78-.76.94c-.14.16-.28.18-.52.06-.24-.12-1-.37-1.9-1.17-.7-.63-1.18-1.4-1.32-1.64-.14-.24-.02-.37.1-.49.1-.1.24-.28.36-.42.12-.14.16-.24.24-.4.08-.16.04-.3-.02-.42-.06-.12-.54-1.3-.74-1.78-.2-.46-.4-.4-.54-.4h-.46c-.16 0-.42.06-.64.3-.22.24-.84.82-.84 2s.86 2.32.98 2.48c.12.16 1.7 2.6 4.12 3.64.58.25 1.03.4 1.38.5.58.18 1.1.16 1.52.1.46-.07 1.4-.57 1.6-1.12.2-.55.2-1.02.14-1.12-.06-.1-.22-.16-.46-.28z\"/></svg>")
 SUPPORT = ("<a class=\"support\" href=\"https://wa.me/%s?text=%%D8%%A3%%D8%%AD%%D8%%AA%%D8%%A7%%D8%%AC%%20%%D8%%AF%%D8%%B9%%D9%%85\" target=\"_blank\" rel=\"noopener noreferrer\" aria-label=\"الدعم عبر واتساب\">%s<span>الدعم</span></a>" % (SUPPORT_WA, SUPPORT_ICON))
+
+
+OBJ_ENABLED = frozenset()          # أهداف مخفية فُعّلت من الإدارة (web.env OBJ_ENABLED)؛ يضبطها app.make_handler
+_SNAP_RID = {"trf": "traffic", "vid": "video"}      # صفحة سناب: id الراديو بأسماء قديمة (قواعد CSS الموجودة)
+
+
+def obj_cards(platform, sel):
+    """بطاقات اختيار الهدف من الكتالوج الموحد: المتاح يُختار، غير المتاح يظهر معطّلاً مع السبب، المخفي ما يظهر. يرجّع (radios, seg)."""
+    cards = objectives.available(platform, OBJ_ENABLED)
+    rid = lambda k: _SNAP_RID.get(k, k) if platform == "snapchat" else k
+    ok = [c for c in cards if c["status"] in (objectives.READY, objectives.LIMITED)]
+    if ok and sel not in [c["key"] for c in ok]: sel = ok[0]["key"]
+    radios = "".join("<input class=\"r\" type=\"radio\" name=\"objective\" id=\"o-%s\" value=\"%s\"%s>" % (rid(c["key"]), esc(c["key"]), " checked" if c["key"] == sel else "") for c in ok)
+    items = []
+    for c in cards:
+        body = "<span class=\"oi\">%s</span><b>%s</b><small>%s</small>" % (esc(c["icon"]), esc(c["ar"]), esc(c["desc"]))
+        if c["status"] in (objectives.READY, objectives.LIMITED):
+            items.append("<label class=\"oc\" for=\"o-%s\">%s%s</label>" % (rid(c["key"]), body, ("<span class=\"wn\">⚠ بتحذير</span>") if c["status"] == objectives.LIMITED else ""))
+        else:
+            items.append("<div class=\"oc off\" aria-disabled=\"true\" title=\"%s\">%s<small class=\"why\">غير متاح: %s</small></div>" % (esc(c["reason"]), body, esc(c["reason"])))
+    warns = "".join("<p class=\"m only-%s\">⚠ %s</p>" % (esc(c["key"]), esc(c["warn"])) for c in ok if c["warn"] and c["status"] == objectives.LIMITED)
+    return radios, "<div class=\"seg ocs\">" + "".join(items) + "</div>" + warns
 
 
 def launch_off_note():
@@ -172,7 +226,7 @@ def menu_html():
     kv = [("الاسم", w.get("name") or "-"), ("البريد", w.get("email") or "-"), ("الحالة", STAT.get(st, st) if st else "-")]
     tb = trial_banner(w.get("trial_ends_at")); tl = re.search(r"<b>(.*?)</b>", tb)
     if tl: kv.append(("التجربة المجانية", re.sub(r"<[^>]+>", "", tl.group(1))))
-    acct = "<h3>تنقّل</h3><p><a class=\"b\" href=\"/\">اللوحة</a> <a class=\"b\" href=\"/campaigns\">حملاتي</a></p><h3>حسابي</h3><dl class=\"kv\">%s</dl>" % "".join("<dt>%s</dt><dd%s>%s</dd>" % (esc(k), " dir=\"ltr\"" if k == "البريد" else "", esc(v)) for k, v in kv)
+    acct = "<h3>تنقّل</h3><p><a class=\"b\" href=\"/\">اللوحة</a> <a class=\"b\" href=\"/campaigns\">حملاتي</a> <a class=\"b\" href=\"/launch\">ابدأ حملة</a></p><h3>حسابي</h3><dl class=\"kv\">%s</dl>" % "".join("<dt>%s</dt><dd%s>%s</dd>" % (esc(k), " dir=\"ltr\"" if k == "البريد" else "", esc(v)) for k, v in kv)
     if bal is None:
         balh = "<h3>الأرصدة</h3><p class=\"m\">الأرصدة تظهر باللوحة الرئيسية. <a href=\"/#menu\">افتحها</a></p>"
     else:
@@ -374,7 +428,7 @@ def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None, links=Non
     if st and st != "READY":
         hint = "<div class=\"c\"><p class=\"m\" style=\"margin:0\">%s</p></div>" % (
             "حسابك قيد الإعداد: اربط حسابك الإعلاني (تيك توك أو فيسبوك أو سناب) ويصير جاهزاً للرفع تلقائياً خلال دقائق." if st in ("TESTING", "CONFIGURATION_REQUIRED") else "حسابك يتجهّز؛ حدّث الصفحة بعد شوي.")
-    hero = "<div class=\"hero\"><h1>أهلاً، <span>%s</span></h1><div>%s</div></div><p><a class=\"b\" href=\"/campaigns\">📋 حملاتي: متابعة وإيقاف وتشغيل</a></p>" % (esc(name), chip)
+    hero = "<div class=\"hero\"><h1>أهلاً، <span>%s</span></h1><div>%s</div></div><p><a class=\"b\" href=\"/launch\">🚀 ابدأ حملة</a> <a class=\"b\" href=\"/campaigns\">📋 حملاتي: متابعة وإيقاف وتشغيل</a></p>" % (esc(name), chip)
     hint = onboarding_card(accounts, st, campaigns) + hint
     fb = [a for a in accounts if a.get("platform") == "meta"]; tt = [a for a in accounts if a.get("platform") == "tiktok"]; sn = [a for a in accounts if a.get("platform") == "snapchat"]
     lcard = "" if tt else "<div class=\"c\"><h2>ربط الحسابات</h2><p class=\"m\">ما عندك حساب تيك توك مربوط.</p><a class=\"b\" href=\"/link\">اربط تيك توك</a></div>"
@@ -485,8 +539,7 @@ def account_page(csrf, who, acct, enabled, recent, note="", v=None, opts=None, c
     if not enabled:
         form = "<div class=\"c\"><h2>رفع حملة</h2>%s</div>" % launch_off_note()
     else:
-        radios = "".join("<input class=\"r\" type=\"radio\" name=\"objective\" id=\"o-%s\" value=\"%s\"%s>" % (k, k, " checked" if k == sel else "") for k, _ in OBJ_OPTS)
-        seg = "<div class=\"seg\">" + "".join("<label for=\"o-%s\">%s</label>" % (k, l) for k, l in OBJ_OPTS) + "</div>"
+        radios, seg = obj_cards("tiktok", sel)
         cur = v.get("currency") or ("IQD" if acct.get("currency") == "IQD" else "USD")
         curseg = "<div class=\"seg\">%s%s</div>" % ("<input type=\"radio\" name=\"currency\" id=\"c-iqd\" value=\"IQD\"%s><label for=\"c-iqd\">دينار</label>" % (" checked" if cur == "IQD" else ""),
                                                   "<input type=\"radio\" name=\"currency\" id=\"c-usd\" value=\"USD\"%s><label for=\"c-usd\">دولار</label>" % (" checked" if cur == "USD" else ""))
@@ -531,9 +584,7 @@ def meta_account_page(csrf, who, acct, enabled, recent, note="", v=None, chat=No
     if not enabled:
         form = "<div class=\"c\"><h2>رفع حملة</h2>%s</div>" % launch_off_note()
     else:
-        objs = (("whatsapp", "رسائل واتساب"), ("traffic", "زيارات للموقع"), ("awareness", "وعي (وصول)"), ("engagement", "تفاعل"))
-        radios = "".join("<input class=\"r\" type=\"radio\" name=\"objective\" id=\"o-%s\" value=\"%s\"%s>" % (k, k, " checked" if k == sel else "") for k, _ in objs)
-        seg = "<div class=\"seg\">" + "".join("<label for=\"o-%s\">%s</label>" % (k, l) for k, l in objs) + "</div>"
+        radios, seg = obj_cards("meta", sel)
         cur = v.get("currency") or ("IQD" if acct.get("currency") == "IQD" else "USD")
         curseg = "<div class=\"seg\">%s%s</div>" % ("<input type=\"radio\" name=\"currency\" id=\"c-iqd\" value=\"IQD\"%s><label for=\"c-iqd\">دينار</label>" % (" checked" if cur == "IQD" else ""),
                                                   "<input type=\"radio\" name=\"currency\" id=\"c-usd\" value=\"USD\"%s><label for=\"c-usd\">دولار</label>" % (" checked" if cur == "USD" else ""))
@@ -598,9 +649,7 @@ def snap_account_page(csrf, who, acct, enabled, recent, note="", v=None, chat=No
     if not enabled:
         form = "<div class=\"c\"><h2>رفع حملة</h2>%s</div>" % launch_off_note()
     else:
-        objs = (("traffic", "trf", "زيارات للرابط"), ("video", "vid", "مشاهدات فيديو"))
-        radios = "".join("<input class=\"r\" type=\"radio\" name=\"objective\" id=\"o-%s\" value=\"%s\"%s>" % (i, k, " checked" if k == sel else "") for i, k, _ in objs)
-        seg = "<div class=\"seg\">" + "".join("<label for=\"o-%s\">%s</label>" % (i, l) for i, _, l in objs) + "</div>"
+        radios, seg = obj_cards("snapchat", sel)
         cur = v.get("currency") or ("IQD" if acct.get("currency") == "IQD" else "USD")
         curseg = "<div class=\"seg\">%s%s</div>" % ("<input type=\"radio\" name=\"currency\" id=\"c-iqd\" value=\"IQD\"%s><label for=\"c-iqd\">دينار</label>" % (" checked" if cur == "IQD" else ""),
                                                   "<input type=\"radio\" name=\"currency\" id=\"c-usd\" value=\"USD\"%s><label for=\"c-usd\">دولار</label>" % (" checked" if cur == "USD" else ""))
@@ -641,8 +690,8 @@ def action_page(a, csrf=""):
     st = a.get("status"); res = a.get("result") or {}
     refresh = "<meta http-equiv=\"refresh\" content=\"3\">" if st in ("confirmed", "processing") else ""
     rows = "".join("<dt>%s</dt><dd>%s</dd>" % (esc(k), esc(v)) for k, v in (a.get("card") or []))
-    lab = {"campaign_id": "رقم الحملة", "adgroup_id": "رقم المجموعة", "ad_id": "رقم الإعلان", "status": "الحالة عند تيك توك", "readback": "قراءة راجعة", "interests_note": "ملاحظة الاستهداف", "activation_error": "خطأ التفعيل", "guard": "الحارس", "adsquad_id": "رقم المجموعة (سناب)", "creative": "التصميم", "start_time": "البداية", "end_time": "النهاية"}
-    det = "".join("<dt>%s</dt><dd dir=\"ltr\">%s</dd>" % (esc(lab.get(k, k)), esc(res[k] if not isinstance(res[k], (dict, list)) else str(res[k])[:300])) for k in list(lab) + sorted(x for x in res if x not in lab) if res.get(k) not in (None, ""))
+    lab = {"verified": "تحقق من المنصة", "campaign_id": "رقم الحملة", "adgroup_id": "رقم المجموعة", "ad_id": "رقم الإعلان", "status": "الحالة عند تيك توك", "readback": "قراءة راجعة", "interests_note": "ملاحظة الاستهداف", "activation_error": "خطأ التفعيل", "guard": "الحارس", "adsquad_id": "رقم المجموعة (سناب)", "creative": "التصميم", "start_time": "البداية", "end_time": "النهاية"}
+    det = "".join("<dt>%s</dt><dd dir=\"ltr\">%s</dd>" % (esc(lab.get(k, k)), esc(("نعم" if res[k] is True else "لا") if k == "verified" else res[k] if not isinstance(res[k], (dict, list)) else str(res[k])[:300])) for k in list(lab) + sorted(x for x in res if x not in lab) if res.get(k) not in (None, ""))
     kind = {"done": "o", "failed": "e"}.get(st, "m")
     stline = "<p class=\"%s\"><b>%s</b>%s</p>" % (kind, esc(ACT_STAT.get(st, st)), (" — " + esc(a.get("message"))) if a.get("message") else "")
     snap = a.get("kind") == "snap_launch"
@@ -696,7 +745,7 @@ def _days_since(ts, now):
     except Exception: return None
 
 
-def admin_page(ov, now=None, fb_business_set=True):
+def admin_page(ov, now=None, fb_business_set=True, usage=None, obj_enabled=frozenset()):
     """نظرة المالك (مدير فقط): أرقام عامة + المستخدمون بثلاث فئات حسب آخر دخول: نشطين / خاملين / غير نشطين. كل القيم مهروبة. للقراءة فقط."""
     import datetime
     now = now or datetime.datetime.now(datetime.timezone.utc)
@@ -729,7 +778,50 @@ def admin_page(ov, now=None, fb_business_set=True):
     head = nobid + fwb + "%s<div class=\"two\">%s%s</div>%s" % (cnt, box("تسجيلات آخر 7 أيام", t.get("signups_7d")), box("رفعات ناجحة آخر 7 أيام", t.get("launches_7d")), box("رفعات فاشلة آخر 7 أيام", t.get("failed_7d")))
     secs = (tbl(seg["act"], "🟢 نشطين", "دخلوا الموقع خلال آخر %d أيام (يستعملونه شبه يومياً)." % ACTIVE_DAYS, "act") + tbl(seg["dor"], "🟡 خاملين", "آخر دخول قبل %d إلى %d يوم (يفتحونه مرة بالأسبوع تقريباً): كلمهم قبل ما يبرد." % (ACTIVE_DAYS + 1, DORMANT_DAYS), "dor")
             + tbl(seg["ina"], "🔴 غير نشطين", "أكثر من %d يوم بدون دخول، أو ما دخلوا أبداً." % DORMANT_DAYS, "ina"))
-    return page("لوحة المالك", "<div class=\"c\"><h1>لوحة المالك</h1><p class=\"m\">للقراءة فقط. التصنيف حسب آخر تسجيل دخول (مو حسب كل فتحة صفحة). الأرقام للتواصل والمتابعة، ما تظهر لأي عميل ثاني. <a href=\"/\">‹ رجوع</a></p></div>" + head + secs)
+    return page("لوحة المالك", "<div class=\"c\"><h1>لوحة المالك</h1><p class=\"m\">للقراءة فقط. التصنيف حسب آخر تسجيل دخول (مو حسب كل فتحة صفحة). الأرقام للتواصل والمتابعة، ما تظهر لأي عميل ثاني. <a href=\"/\">‹ رجوع</a></p></div>" + head + secs + objectives_admin(usage, obj_enabled))
+
+
+def objectives_admin(usage, enabled=frozenset()):
+    """قسم «أهداف الحملات» بصفحة المالك: كل الأهداف × المنصات (الحالة + ترجمة المنصة + التحسين/الحدث) + استعمال كل هدف. للقراءة فقط (التعديل بالكود/الأمر objectives-enable)."""
+    use = {}
+    for r in usage or []:
+        if isinstance(r, dict): use[(str(r.get("unified")), str(r.get("platform")))] = r
+    chip = {objectives.READY: "ok", objectives.LIMITED: "", objectives.HIDDEN: "", objectives.UNSUPPORTED: "off"}
+    rows = []
+    for u in objectives.ORDER:
+        tds = []
+        for p in objectives.PLATFORMS:
+            c = objectives.cell(p, u); st = objectives.effective_status(p, u, enabled); n = use.get((u, p))
+            det = ("%s · %s%s" % (c["platform_objective"], c["optimization"], (" · " + c["event"]) if c["event"] else "")) if c["key"] else c["reason"]
+            tds.append("<td><span class=\"chip %s\">%s</span><div class=\"m\" style=\"font-size:.75rem\">%s</div>%s</td>" % (chip.get(st, ""), esc(objectives.STATUS_AR.get(st, st)), esc(det), ("<div class=\"m\">استعمال: %d (نجح %d)</div>" % (int(n.get("total") or 0), int(n.get("done") or 0))) if n else ""))
+        i = objectives.INFO[u]
+        rows.append("<tr><td><b>%s %s</b><div class=\"m\">%s</div></td>%s</tr>" % (esc(i["icon"]), esc(i["ar"]), esc(u), "".join(tds)))
+    legacy = [r for r in usage or [] if isinstance(r, dict) and r.get("unified") == "legacy"]
+    leg = ("<p class=\"m\">حملات قديمة بدون هدف موحد مسجّل: %s.</p>" % esc("، ".join("%s %d" % (objectives.PLAT_AR.get(str(r.get("platform")), r.get("platform")), int(r.get("total") or 0)) for r in legacy))) if legacy else ""
+    return ("<div class=\"c\"><h2>🎯 أهداف الحملات</h2><p class=\"m\">المصدر: كتالوج واحد (service/objectives.py) · آخر تحديث %s. للقراءة فقط: تفعيل هدف «مخفي» بعد اختباره يتم بالأمر <code dir=\"ltr\">ops/web-portal.py objectives-enable</code>.</p>"
+            "<div style=\"overflow-x:auto\"><table style=\"width:100%%;border-collapse:collapse;font-size:.85rem\"><thead><tr><th>الهدف</th>%s</tr></thead><tbody>%s</tbody></table></div>%s</div>" % (
+                esc(objectives.CATALOG_UPDATED), "".join("<th>%s</th>" % esc(objectives.PLAT_AR[p]) for p in objectives.PLATFORMS), "".join(rows), leg))
+
+
+def launch_hub_page(accounts):
+    """«ابدأ حملة»: بطاقات الأهداف الموحدة؛ لكل هدف حالة التوفر بكل منصة، ورابط لصفحة حسابك المناسب (يفتحها بالهدف مختار). غير المتاح معطّل مع السبب."""
+    path = {"tiktok": "/account/tiktok/%s", "meta": "/account/meta/%s", "snapchat": "/account/snapchat/%s"}; link = {"tiktok": "/link/tiktok", "meta": "/link/facebook", "snapchat": "/link/snapchat"}
+    by = {p: [a for a in accounts if a.get("platform") == p and a.get("enabled", True) and re.fullmatch(r"[A-Za-z0-9_-]{5,60}", str(a.get("external_id") or ""))] for p in objectives.PLATFORMS}
+    cards = []
+    for u in objectives.ORDER:
+        i = objectives.INFO[u]; rows = []
+        for p in objectives.PLATFORMS:
+            c = objectives.cell(p, u); st = objectives.effective_status(p, u, OBJ_ENABLED)
+            if st == objectives.HIDDEN: continue
+            tag = "<span class=\"chip %s\">%s</span>" % ("ok" if st == objectives.READY else "off" if st == objectives.UNSUPPORTED else "", esc(objectives.STATUS_AR[st]))
+            if st in (objectives.READY, objectives.LIMITED):
+                accs = by[p][:3]
+                act = "".join("<a class=\"b\" href=\"%s?obj=%s\">%s</a> " % (path[p] % esc(a["external_id"]), esc(u), esc(str(a.get("name") or a["external_id"])[:24])) for a in accs) or "<a class=\"g\" href=\"%s\">اربط حسابك أول</a>" % link[p]
+                note = ("<div class=\"m\">⚠ %s</div>" % esc(c["warn"])) if st == objectives.LIMITED and c["warn"] else ""
+                rows.append("<div class=\"mrow\"><span>%s %s</span><span>%s</span></div>%s" % (esc(objectives.PLAT_AR[p]), tag, act, note))
+            else: rows.append("<div class=\"mrow\" style=\"opacity:.55\"><span>%s %s</span><span class=\"m\">%s</span></div>" % (esc(objectives.PLAT_AR[p]), tag, esc(c["reason"])))
+        cards.append("<div class=\"c\"><h2>%s %s</h2><p class=\"m\">%s</p>%s</div>" % (esc(i["icon"]), esc(i["ar"]), esc(i["desc"]), "".join(rows)))
+    return page("ابدأ حملة", "<div class=\"c\"><h1>اختر هدف حملتك</h1><p class=\"m\">اختر الهدف أولاً، ونوريك المنصات اللي تدعمه. النظام يترجم هدفك لإعدادات كل منصة. الرفع يمر دائماً بمراجعة وتأكيد منك. <a href=\"/\">‹ رجوع</a></p></div>" + "".join(cards))
 
 
 def status_confirm_page(csrf, name, plat, action_id, token):

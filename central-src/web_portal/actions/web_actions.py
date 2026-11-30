@@ -10,7 +10,7 @@ import hashlib, json, os, re, secrets, subprocess, sys, threading, time
 ROOT = os.environ.get("WEB_ACTIONS_ROOT", "/opt/central")
 sys.path.insert(0, os.path.join(ROOT, "web_portal"))
 ALLOWED_OPS = {"tiktok.read_bc_balance": "tiktok", "meta.read_account": "meta", "tiktok.read_advertiser": "tiktok", "tiktok.launch_spark": "tiktok", "tiktok.pause_by_name": "tiktok", "meta.launch_whatsapp": "meta", "llm.assist": "llm", "tiktok.read_campaigns": "tiktok", "tiktok.read_report": "tiktok", "tiktok.read_instant_pages": "tiktok", "tiktok.recommend_interests": "tiktok", "meta.read_insights": "meta", "meta.read_campaigns": "meta", "meta.get_object": "meta", "meta.set_status": "meta", "snapchat.launch_draft": "snapchat", "snapchat.t_regions": "snapchat", "snapchat.t_interests": "snapchat", "snapchat.media_list": "snapchat", "snapchat.set_status": "snapchat", "snapchat.stats": "snapchat", "tiktok.set_campaign_status": "tiktok"}   # العملية → المنصة (قائمة بيضاء بالكود فقط)
-from service import launch   # noqa: E402  (وحدة نقية بدون شبكة)
+from service import launch, objectives   # noqa: E402  (وحدات نقية بدون شبكة)
 from actions import assistant   # noqa: E402
 
 PG = os.environ.get("PG_CONTAINER", "central-stg-pg")
@@ -63,7 +63,29 @@ def clean_data(d):
     return json.loads(json.dumps(out, ensure_ascii=False)[:4000]) if len(json.dumps(out, ensure_ascii=False)) <= 4000 else {k: out[k] for k in out if k in KNOWN}
 
 
-def interpret(resp, snap=False):
+def read_obj_enabled():
+    """OBJ_ENABLED من web.env (أهداف مخفية فعّلتها الإدارة) حتى يتطابق الموظف الذكي مع واجهة الموقع. أي خطأ ← فارغ (المخفي يبقى مخفياً)."""
+    for base in (os.path.join(ROOT, "web_portal"), ROOT):
+        try:
+            for l in open(os.path.join(base, "web.env"), encoding="utf-8").read().splitlines():
+                if l.startswith("OBJ_ENABLED="): return l.split("=", 1)[1].strip()[:200]
+        except Exception: continue
+    return ""
+
+
+def verify_readback(data, expected=None):
+    """تحقق صادق من القراءة الراجعة: (verified, نص). بدون قراءة من المنصة ما نقول «تم وتحقّقنا». expected = خلية الكتالوج للهدف (platform_objective)."""
+    rb = data.get("readback") if isinstance(data, dict) else None
+    if isinstance(rb, dict) and rb:
+        exp = str((expected or {}).get("platform_objective") or ""); got = str(rb.get("objective") or "")
+        if exp.startswith("OUTCOME_") and got and got != exp:
+            return False, "⚠️ الهدف المقروء من المنصة (%s) يختلف عن المتوقع (%s). راجع الحملة بـAds Manager." % (scrub(got, 40), exp)
+        return True, ""
+    if rb or (isinstance(data, dict) and str(data.get("status") or "").strip()): return True, ""
+    return False, "تم إرسال الطلب ولكن لم نتمكن من التحقق من الحملة من المنصة. افتحها بـAds Manager وتأكد."
+
+
+def interpret(resp, snap=False, expected=None):
     """يحوّل رد Broker إلى (status, message, result) بصدق: ok=true → done لكن نص يوضح أن الصرف/التفعيل الفعلي يُقرأ من تيك توك. snap=True: سناب (مسودة متوقفة دائماً، ما في تفعيل من الموقع)."""
     if not isinstance(resp, dict): return "failed", "رد غير مفهوم من Broker. تأكد من تيك توك قبل ما ترفع ثانية.", {}
     data = clean_data(resp.get("data"))
@@ -71,14 +93,15 @@ def interpret(resp, snap=False):
         ids = ["%s %s" % (lab, scrub(data[k], 40)) for k, lab in (("campaign_id", "حملة"), ("smart_campaign_id", "حملة سمارت"), ("adgroup_id", "مجموعة"), ("adset_id", "مجموعة"), ("adsquad_id", "مجموعة"), ("ad_id", "إعلان")) if data.get(k)]
         if not data.get("campaign_id"):
             return "failed", "Broker قال تم بدون رقم حملة. تأكد من %s قبل ما ترفع ثانية." % ("Snap Ads Manager" if snap else "تيك توك"), data
+        vok, vtxt = verify_readback(data, expected); data["verified"] = bool(vok)
         if snap:
             msg = "سناب قبل الإنشاء (%s). كلها متوقفة (PAUSED): سناب ما عنده تفعيل من الموقع، فعّلها بنفسك من Snap Ads Manager بعد ما تراجع الإعلان. ما في صرف قبل التفعيل." % "، ".join(ids)
             if not data.get("ad_id"): msg += " ⚠️ الإعلان (الفيديو) ما انبنى: الحملة والمجموعة موجودين بدون إعلان، أكمله من Snap Ads Manager."
-            return "done", msg, data
+            return "done", msg + ((" " + vtxt) if vtxt else ""), data
         msg = "تيك توك قبل الإنشاء (%s)." % "، ".join(ids)
         if data.get("activation_error"): msg += " لكن التفعيل ما تم: " + scrub(data["activation_error"], 200)
         elif str(data.get("status") or "").upper() == "PAUSED": msg += " بس الحملة بقت متوقفة (ما تفعّلت). فعّلها من Ads Manager إذا تريد."
-        return "done", msg, data
+        return "done", msg + ((" " + vtxt) if vtxt else ""), data
     e = resp.get("error") or {}
     msg = "رفض: %s%s" % (scrub(e.get("message") or "فشل غير معروف"), (" [%s]" % scrub(e.get("class"), 40)) if e.get("class") else "")
     made = data.get("created_before_failure") or {k: data[k] for k in ("campaign_id", "adgroup_id", "adset_id", "adsquad_id", "ad_id") if data.get(k)}
@@ -180,7 +203,7 @@ def process_one(deps, out=print):
     try: resp = deps.broker({"ctx": ctx.strip(), "host": HOST, "acct": "" if snap else j["ad_account"], "params": j["params"], "idem": j["idem"], "platform": "snapchat" if snap else "meta" if meta else "tiktok", "op": "snapchat.launch_draft" if snap else "meta.launch_whatsapp" if meta else "tiktok.launch_spark"})
     except subprocess.TimeoutExpired: finish(deps, aid, "failed", "انتهت مهلة الانتظار قبل ما نعرف النتيجة. ممكن الحملة انرفعت: تأكد من %s قبل ما ترفع ثانية." % ("Snap Ads Manager" if snap else "تيك توك Ads Manager"), {}); return True
     except Exception as e: finish(deps, aid, "failed", "تعذّر الاتصال بـBroker (%s). تأكد من %s قبل ما ترفع ثانية." % (scrub(e, 100), "Snap Ads Manager" if snap else "تيك توك"), {}); return True
-    st, msg, res = interpret(resp, snap)
+    st, msg, res = interpret(resp, snap, objectives.cell("snapchat" if snap else "meta" if meta else "tiktok", (objectives.LEGACY["snapchat" if snap else "meta" if meta else "tiktok"].get((j.get("params") or {}).get("objective")) or "")))
     if st == "done" and not snap:      # سناب: كلها متوقفة، ما في صرف ولا حارس (الحارس لتيك توك/ميتا فقط)
         try: msg, res = register_guard(deps, ctx.strip(), j, meta, res, msg, out)
         except Exception as e: msg += " ⚠️ تعذّر تسجيلها بالحارس (%s): راقبها يدوياً." % scrub(e, 80)
@@ -1027,7 +1050,7 @@ def process_chat(deps, out=print, spawn=_spawn):
     except Exception as e: reply("ما قدرت أجهّز سياق المحادثة (%s). حاول بعد شوي." % scrub(e, 80), st="failed"); return True
     if not ctx.get("enabled"): reply("المحادثة غير مفعّلة لحسابك (أو انتهت تجربتك).", st="failed"); return True
     can_launch = bool(ctx.get("launch", ctx.get("enabled")))
-    try: r = assistant.handle(j.get("text"), ctx.get("accounts") or [], ctx.get("opts") or {}, ctx.get("state"))
+    try: r = assistant.handle(j.get("text"), ctx.get("accounts") or [], {**(ctx.get("opts") or {}), "obj_enabled": read_obj_enabled()}, ctx.get("state"))
     except Exception as e: out("assistant error %s" % type(e).__name__); reply("صار خطأ بفهم الرسالة. اكتبها من جديد أو اكتب «إلغاء».", st="failed"); return True
     if (r.get("launch") or r.get("pause")) and not can_launch:
         reply(TRIAL_NO_LAUNCH, None, None); return True
