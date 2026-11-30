@@ -183,6 +183,9 @@ BEGIN
                  'last_launch_at', (SELECT max(a.created_at) FROM web.actions a WHERE a.user_id = u.user_id AND a.kind IN ('tiktok_launch','meta_launch','snap_launch') AND a.status = 'done'),
                  'guard_stops', (SELECT count(*) FROM web.camp_guard g WHERE g.tenant_id = u.tenant_id AND g.stopped AND coalesce(g.stop_reason, '') <> 'أوقفتها أنت')) AS x
           FROM web.users u ORDER BY u.created_at DESC LIMIT 200) s), '[]'::jsonb),
+      'fb_waiting', coalesce((SELECT jsonb_agg(x ORDER BY x->>'created_at') FROM (
+          SELECT jsonb_build_object('name', u.tenant_name, 'email', u.email, 'phone', u.phone, 'account', s.account_id, 'created_at', s.created_at) AS x
+          FROM web.fb_shares s JOIN web.users u ON u.user_id = s.user_id WHERE s.status IN ('awaiting','checking') AND s.result @> '{"invite": true}'::jsonb AND s.created_at > now() - interval '2 days' ORDER BY s.created_at LIMIT 50) w), '[]'::jsonb),
       'totals', jsonb_build_object('users', (SELECT count(*) FROM web.users), 'active', (SELECT count(*) FROM web.users WHERE status = 'active'),
                  'launches_7d', (SELECT count(*) FROM web.actions WHERE kind IN ('tiktok_launch','meta_launch','snap_launch') AND status = 'done' AND created_at > now() - interval '7 days'),
                  'failed_7d', (SELECT count(*) FROM web.actions WHERE kind IN ('tiktok_launch','meta_launch','snap_launch') AND status = 'failed' AND created_at > now() - interval '7 days'),

@@ -680,6 +680,9 @@ class T84(B.WebDB):
         self.sql("INSERT INTO web.camp_guard (tenant_id, platform, ad_account, campaign_id, currency, stopped, stop_reason) VALUES ('%s','meta','act_1','120249173007810534','USD', true, 'صرف'), ('%s','meta','act_1','120249173007810535','USD', true, 'أوقفتها أنت')" % (B.TA, B.TA))
         self.sql("UPDATE web.users SET is_admin = true WHERE user_id = '%s'" % self.ua); ov = json.loads(self.sql("SELECT web.admin_overview('%s'::uuid)" % self.ua, "web_rt"))
         self.assertEqual((ov["totals"]["launches_7d"], ov["totals"]["failed_7d"]), (1, 1)); me = [u for u in ov["users"] if u["email"].startswith("acme")][0]; self.assertEqual((me["launches"], me["failed"], me["guard_stops"]), (1, 1, 1))     # إيقاف يدوي ما يُحسب
+        self.sql("INSERT INTO web.fb_shares (user_id, tenant_id, account_id, page_ids, status, result) VALUES ('%s','%s','act_1234567890123','{}','awaiting','{\"invite\": true}'), ('%s','%s','act_1234567890124','{}','awaiting','{}'), ('%s','%s','act_1234567890125','{}','done','{\"invite\": true}')" % (self.ua, B.TA, self.ua, B.TA, self.ua, B.TA))
+        ov = json.loads(self.sql("SELECT web.admin_overview('%s'::uuid)" % self.ua, "web_rt")); self.assertEqual([w["account"] for w in ov["fb_waiting"]], ["act_1234567890123"])         # فقط المنتظرة قبول الدعوة
+        self.sql("DELETE FROM web.fb_shares WHERE user_id = '%s'" % self.ua)
         self.assertEqual(self.sql("SELECT web.admin_overview('%s'::uuid)" % self.ub, "web_rt"), "")                                            # المستخدم الثاني ما يشوف شي
         self.sql("UPDATE web.users SET status = 'disabled' WHERE user_id = '%s'" % self.ua)
         try: self.assertEqual(self.sql("SELECT web.admin_overview('%s'::uuid)" % self.ua, "web_rt"), "")

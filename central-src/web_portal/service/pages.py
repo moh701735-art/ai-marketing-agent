@@ -717,7 +717,13 @@ def admin_page(ov, now=None):
         body = ("<div style=\"overflow-x:auto\"><table style=\"width:100%%;border-collapse:collapse;font-size:.85rem\"><thead><tr><th>الاسم</th><th>الإيميل</th><th>الهاتف</th><th>الحالة</th><th>نهاية التجربة</th><th>رفعات (نجح/فشل)</th><th>إيقافات الحارس</th><th>آخر دخول</th></tr></thead><tbody>%s</tbody></table></div>" % "".join(rows)) if rows else "<p class=\"m\">ما في أحد بهذي الفئة.</p>"
         return "<div class=\"c seg-%s\"><h2>%s (%d)</h2><p class=\"m\">%s</p>%s</div>" % (cls, esc(title), len(us), esc(hint), body)
     cnt = "<div class=\"two\">%s%s</div><div class=\"two\">%s%s</div>" % (box("🟢 نشطين", len(seg["act"])), box("🟡 خاملين", len(seg["dor"])), box("🔴 غير نشطين", len(seg["ina"])), box("مستخدمين", t.get("users")))
-    head = "%s<div class=\"two\">%s%s</div>%s" % (cnt, box("تسجيلات آخر 7 أيام", t.get("signups_7d")), box("رفعات ناجحة آخر 7 أيام", t.get("launches_7d")), box("رفعات فاشلة آخر 7 أيام", t.get("failed_7d")))
+    fw = []
+    for w in (ov or {}).get("fb_waiting") or []:
+        if not isinstance(w, dict): continue
+        ph = str(w.get("phone") or ""); wa = re.sub(r"\D", "", ph); wa = ("964" + wa[1:]) if wa.startswith("07") and len(wa) == 11 else ""
+        fw.append("<li><b>%s</b> · <span dir=\"ltr\">%s</span> · حساب <span dir=\"ltr\">%s</span> · %s</li>" % (esc(w.get("name") or w.get("email")), esc(w.get("email")), esc(w.get("account")), ("<a href=\"https://wa.me/%s\" dir=\"ltr\">%s</a>" % (esc(wa), esc(ph))) if wa else esc(ph or "بدون رقم")))
+    fwb = ("<div class=\"c seg-fbw\"><h2>🔗 طلبات فيسبوك بانتظار قبولك (%d)</h2><p class=\"m\">عملاء شاركوا حسابهم معنا وننتظر نقبل دعوتهم: افتح فيسبوك ← الإشعارات (أو إيميل الإدارة أو إدارة الأعمال ← الطلبات) واقبل. أول ما تقبل ينربطون لحالهم.</p><ul>%s</ul></div>" % (len(fw), "".join(fw))) if fw else ""
+    head = fwb + "%s<div class=\"two\">%s%s</div>%s" % (cnt, box("تسجيلات آخر 7 أيام", t.get("signups_7d")), box("رفعات ناجحة آخر 7 أيام", t.get("launches_7d")), box("رفعات فاشلة آخر 7 أيام", t.get("failed_7d")))
     secs = (tbl(seg["act"], "🟢 نشطين", "دخلوا الموقع خلال آخر %d أيام (يستعملونه شبه يومياً)." % ACTIVE_DAYS, "act") + tbl(seg["dor"], "🟡 خاملين", "آخر دخول قبل %d إلى %d يوم (يفتحونه مرة بالأسبوع تقريباً): كلمهم قبل ما يبرد." % (ACTIVE_DAYS + 1, DORMANT_DAYS), "dor")
             + tbl(seg["ina"], "🔴 غير نشطين", "أكثر من %d يوم بدون دخول، أو ما دخلوا أبداً." % DORMANT_DAYS, "ina"))
     return page("لوحة المالك", "<div class=\"c\"><h1>لوحة المالك</h1><p class=\"m\">للقراءة فقط. التصنيف حسب آخر تسجيل دخول (مو حسب كل فتحة صفحة). الأرقام للتواصل والمتابعة، ما تظهر لأي عميل ثاني. <a href=\"/\">‹ رجوع</a></p></div>" + head + secs)
@@ -831,7 +837,7 @@ def fb_share_page(csrf, last, label, profile, note="", email="", video=""):
         a = res.get("account") if isinstance(res.get("account"), dict) else {}
         pg = [x for x in (res.get("pages") or []) if isinstance(x, dict)]
         st = ("<div class=\"c\"><h2>آخر طلب</h2><p>الحالة: <span class=\"t\">%s</span> · الحساب <span dir=\"ltr\">%s</span></p>%s%s%s%s</div>" % (
-            esc(SHARE_STAT.get(stt, stt)), esc(last.get("account") or ""), ("<p class=\"%s\">%s</p>" % ("o" if stt == "done" else "m", esc(last.get("message")))) if last.get("message") else "",
+            esc("بانتظار قبولنا لدعوتك" if (stt == "awaiting" and res.get("invite")) else SHARE_STAT.get(stt, stt)), esc(last.get("account") or ""), ("<p class=\"%s\">%s</p>" % ("o" if stt == "done" else "m", esc(last.get("message")))) if last.get("message") else "",
             ("<p class=\"m\">الحساب: %s (%s)</p>" % (esc(a.get("name")), esc(a.get("cur")))) if a else "", ("<p class=\"m\">الصفحات: %s</p>" % esc("، ".join(str(x.get("name") or x.get("id")) for x in pg))) if pg else "",
             ("<form method=\"post\" action=\"/link/facebook-share/cancel\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><button class=\"g\">إلغاء الطلب</button></form>" % esc(csrf)) if stt in ("pending", "awaiting") else ""))
     form = "" if active else ("<div class=\"c stp\"><h2><span class=\"n\">2</span>اكتب رقم حسابك الإعلاني</h2><form method=\"post\" action=\"/link/facebook-share\" autocomplete=\"off\"><input type=\"hidden\" name=\"csrf\" value=\"%s\">"

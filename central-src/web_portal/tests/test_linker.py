@@ -299,7 +299,7 @@ ATOK = "AGENCYTOKEN_abcdefghijklmnopqrstuvwxyz"; SHID = "99999999-8888-7777-6666
 class ShDeps:
     def __init__(self, link=False, auto=False, cur="IQD", taken="", ptaken="", trial=False, pages=("109876543210",)):
         self.link = link; self.auto = auto; self.cur = cur; self.taken = taken; self.ptaken = ptaken; self.trial = trial; self.pages = list(pages); self.log = []; self.saved = None; self.fin = []; self.alerts = []; self.sweeps = 0
-    def row(self): return json.dumps({"share_id": SHID, "tenant_id": TID, "account_id": "act_1234567890123", "page_ids": self.pages, "slug": "web-demo", "currency": self.cur, "name": "Acme", "auto": self.auto})
+    def row(self): return json.dumps({"share_id": SHID, "tenant_id": TID, "account_id": "act_1234567890123", "page_ids": self.pages, "slug": "web-demo", "currency": self.cur, "name": "Acme", "auto": self.auto, **getattr(self, "extra", {})})
     def psql(self, sql, v=None):
         v = dict(v or {}); self.log.append((sql, v))
         if sql.startswith("UPDATE web.fb_shares SET status = 'failed'"): self.sweeps += 1; return ""
@@ -355,7 +355,7 @@ class TShare(unittest.TestCase):
         self.assertNotIn(ATOK, json.dumps(d.fin, ensure_ascii=False))
 
     def test_05_account_not_shared_inactive_unsupported_or_wrong_currency_fail_clean(self):
-        for kw, frag in ((dict(acct_ok=False), "مشارك"), (dict(acct_status="2"), "غير نشط"), (dict(cur="EUR"), "غير مدعومة")):
+        for kw, frag in ((dict(acct_status="2"), "غير نشط"), (dict(cur="EUR"), "غير مدعومة")):
             d = ShDeps(); self.go(d, fgraph(**kw)); (st, msg, _), = d.fin; self.assertEqual(st, "failed", kw); self.assertIn(frag, msg); self.assertNotIn(ATOK, msg); self.assertEqual(d.alerts, [])
         d = ShDeps(cur="USD"); self.go(d, fgraph(cur="IQD")); (st, msg, _), = d.fin; self.assertEqual(st, "failed"); self.assertIn("غير عملة حسابك", msg)
         d = ShDeps(cur="USD", trial=True); self.go(d, fgraph(cur="IQD")); (st, _, _), = d.fin; self.assertEqual(st, "awaiting"); self.assertEqual(d.cur, "USD")   # التحقق ما يغيّر عملة التجربة (ما commit)
@@ -365,7 +365,18 @@ class TShare(unittest.TestCase):
         d = ShDeps(); out = []
         g = lambda path, q, timeout=30: (400, {"error": {"code": 100, "error_subcode": 33, "message": "Unsupported get request " + ATOK}})
         wl.process_share(d, SCFG2, out.append, g, lambda: 1.7e9); (st, msg, _), = d.fin; log = " ".join(out)
-        self.assertEqual(st, "failed"); self.assertIn("code=100 sub=33", log); self.assertNotIn(ATOK, log + msg); self.assertNotIn("code=100", msg)
+        self.assertEqual(st, "awaiting"); self.assertIn("code=100 sub=33", log); self.assertNotIn(ATOK, log + msg); self.assertNotIn("code=100", msg)       # v40: غير مقروء = ينتظر قبول الدعوة (مو فشل)
+
+    def test_05c_not_shared_waits_for_invite_alerts_owner_once_rechecks_and_expires(self):
+        d = ShDeps(); out = []; wl.process_share(d, SCFG2, out.append, fgraph(acct_ok=False), lambda: 1.7e9); (st, msg, res), = d.fin
+        self.assertEqual((st, res["invite"]), ("awaiting", True)); self.assertIn("بانتظار قبولنا لدعوتك", msg); self.assertIn("ما تحتاج تسوي شي", msg); self.assertNotIn(ATOK, json.dumps(d.fin, ensure_ascii=False) + " ".join(out))
+        (al,) = d.alerts; self.assertIn("بانتظار قبول دعوته", al["body"]); self.assertIn("الطلبات", al["body"]); self.assertIn("1234567890123", al["body"]); self.assertEqual(al["slug"], "mohm"); self.assertNotIn(ATOK, al["body"])
+        d = ShDeps(); d.extra = {"invite": True, "age_s": 3600}; wl.process_share(d, SCFG2, lambda m: None, fgraph(acct_ok=False), lambda: 1.7e9); self.assertEqual(d.fin[0][0], "awaiting"); self.assertEqual(d.alerts, [])        # إعادة الفحص: بدون تنبيه ثاني
+        d = ShDeps(); d.extra = {"invite": True, "age_s": 3600}; wl.process_share(d, SCFG2, lambda m: None, fgraph(), lambda: 1.7e9); self.assertEqual(d.fin[0][0], "approved" if d.auto else "awaiting")            # انقبلت: يكمل المسار العادي
+        d = ShDeps(auto=True); d.extra = {"invite": True, "age_s": 3600}; wl.process_share(d, SCFG2, lambda m: None, fgraph(), lambda: 1.7e9); self.assertEqual(d.fin[0][0], "approved"); self.assertNotIn("invite", d.fin[0][2])
+        d = ShDeps(); d.extra = {"invite": True, "age_s": 25 * 3600}; wl.process_share(d, SCFG2, lambda m: None, fgraph(acct_ok=False), lambda: 1.7e9); (st, msg, _), = d.fin; self.assertEqual(st, "expired"); self.assertIn("24 ساعة", msg); self.assertEqual(d.alerts, [])
+        d = ShDeps(link=True); wl.process_share(d, SCFG2, lambda m: None, fgraph(acct_ok=False), lambda: 1.7e9); (st, msg, _), = d.fin; self.assertEqual(st, "failed"); self.assertIsNone(d.saved)                      # أثناء الربط الفعلي: فشل صريح مو انتظار
+        self.assertIn("q.status = 'awaiting'", wl.SHARE_CLAIM_CHECK_SQL); self.assertIn('{\"invite\": true}', wl.SHARE_CLAIM_CHECK_SQL); self.assertIn("interval '2 minutes'", wl.SHARE_CLAIM_CHECK_SQL); self.assertIn("'invite'", wl._SHARE_ROW); self.assertIn("'age_s'", wl._SHARE_ROW)
 
     def test_06_taken_account_and_pages_rules(self):
         d = ShDeps(taken="act_1234567890123\nact_9"); self.go(d); (st, msg, _), = d.fin; self.assertEqual(st, "failed"); self.assertIn("مربوط أصلاً", msg); self.assertIsNone(d.saved)
