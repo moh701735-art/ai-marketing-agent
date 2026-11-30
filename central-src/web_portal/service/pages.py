@@ -694,7 +694,7 @@ def _days_since(ts, now):
     except Exception: return None
 
 
-def admin_page(ov, now=None):
+def admin_page(ov, now=None, fb_business_set=True):
     """نظرة المالك (مدير فقط): أرقام عامة + المستخدمون بثلاث فئات حسب آخر دخول: نشطين / خاملين / غير نشطين. كل القيم مهروبة. للقراءة فقط."""
     import datetime
     now = now or datetime.datetime.now(datetime.timezone.utc)
@@ -723,7 +723,8 @@ def admin_page(ov, now=None):
         ph = str(w.get("phone") or ""); wa = re.sub(r"\D", "", ph); wa = ("964" + wa[1:]) if wa.startswith("07") and len(wa) == 11 else ""
         fw.append("<li><b>%s</b> · <span dir=\"ltr\">%s</span> · حساب <span dir=\"ltr\">%s</span> · %s</li>" % (esc(w.get("name") or w.get("email")), esc(w.get("email")), esc(w.get("account")), ("<a href=\"https://wa.me/%s\" dir=\"ltr\">%s</a>" % (esc(wa), esc(ph))) if wa else esc(ph or "بدون رقم")))
     fwb = ("<div class=\"c seg-fbw\"><h2>🔗 طلبات فيسبوك بانتظار قبولك (%d)</h2><p class=\"m\">عملاء شاركوا حسابهم معنا وننتظر نقبل دعوتهم: افتح فيسبوك ← الإشعارات (أو إيميل الإدارة أو إدارة الأعمال ← الطلبات) واقبل. أول ما تقبل ينربطون لحالهم.</p><ul>%s</ul></div>" % (len(fw), "".join(fw))) if fw else ""
-    head = fwb + "%s<div class=\"two\">%s%s</div>%s" % (cnt, box("تسجيلات آخر 7 أيام", t.get("signups_7d")), box("رفعات ناجحة آخر 7 أيام", t.get("launches_7d")), box("رفعات فاشلة آخر 7 أيام", t.get("failed_7d")))
+    nobid = "" if fb_business_set else "<div class=\"c\"><p class=\"e\"><b>⚠️ رقم الشريك لربط فيسبوك غير مضبوط:</b> العملاء لن يقدروا يكملون ربط فيسبوك. شغّل بالسيرفر: <code dir=\"ltr\">cd /opt/central &amp;&amp; python3 ops/web-portal.py fb-agency-business --id رقم_إدارة_الأعمال</code> (الرقم الحقيقي من إعدادات الأعمال ← معلومات الأعمال).</p></div>"
+    head = nobid + fwb + "%s<div class=\"two\">%s%s</div>%s" % (cnt, box("تسجيلات آخر 7 أيام", t.get("signups_7d")), box("رفعات ناجحة آخر 7 أيام", t.get("launches_7d")), box("رفعات فاشلة آخر 7 أيام", t.get("failed_7d")))
     secs = (tbl(seg["act"], "🟢 نشطين", "دخلوا الموقع خلال آخر %d أيام (يستعملونه شبه يومياً)." % ACTIVE_DAYS, "act") + tbl(seg["dor"], "🟡 خاملين", "آخر دخول قبل %d إلى %d يوم (يفتحونه مرة بالأسبوع تقريباً): كلمهم قبل ما يبرد." % (ACTIVE_DAYS + 1, DORMANT_DAYS), "dor")
             + tbl(seg["ina"], "🔴 غير نشطين", "أكثر من %d يوم بدون دخول، أو ما دخلوا أبداً." % DORMANT_DAYS, "ina"))
     return page("لوحة المالك", "<div class=\"c\"><h1>لوحة المالك</h1><p class=\"m\">للقراءة فقط. التصنيف حسب آخر تسجيل دخول (مو حسب كل فتحة صفحة). الأرقام للتواصل والمتابعة، ما تظهر لأي عميل ثاني. <a href=\"/\">‹ رجوع</a></p></div>" + head + secs)
@@ -823,7 +824,7 @@ def fb_share_page(csrf, last, label, profile, note="", email="", video="", busin
     last = last if isinstance(last, dict) else None; stt = (last or {}).get("status"); active = stt in ("pending", "checking", "awaiting", "approved", "linking")
     ad = re.sub(r"\D", "", str((last or {}).get("account") or "")); ad = ad if re.fullmatch(r"[0-9]{5,25}", ad) else ""
     base = "/link/facebook-share"; q = lambda k, m=mode: "%s?s=%d%s" % (base, k, ("&b=" + m) if m else "")
-    idbox = ("<div class=\"cprow\"><span>رقم الشريك (Business ID):</span><code dir=\"ltr\" style=\"font-size:1.1rem\">%s</code>%s</div>" % (esc(bid), cp(bid, "الرقم")))
+    idbox = ("<div class=\"cprow\"><span>رقم الشريك (Business ID):</span><b class=\"bidnum\" dir=\"ltr\" style=\"font-size:1.25rem;letter-spacing:.04em;user-select:all;color:#fff\">%s</b>%s</div>" % (esc(bid), cp(bid, "الرقم"))) if bid else ""   # ما نعرض مربع نسخ فاضي أبداً
     numbox = ("<div class=\"cprow\"><span>رقم حسابك:</span><code dir=\"ltr\">%s</code>%s</div>" % (esc(ad), cp(ad, "رقم حسابك"))) if ad else ""
     help_ = "<p class=\"m\">إذا ميتا عرضت لك شاشة مختلفة شوي (تغيّر واجهتها أحياناً)، دزّ لنا لقطة شاشة بزر «الدعم» وندلّك.</p>"
     form = ("<form method=\"post\" action=\"/link/facebook-share\" autocomplete=\"off\"><input type=\"hidden\" name=\"csrf\" value=\"%s\">%s"
@@ -872,6 +873,8 @@ def fb_share_page(csrf, last, label, profile, note="", email="", video="", busin
     nob = "<div class=\"c\"><p class=\"e\">الربط بفيسبوك غير جاهز بعد: الإدارة ما ضبطت رقم الشريك (Business ID). دزّ لنا بزر «الدعم» ونجهّزه لك.</p></div>" if (not bid and k > 1) else ""
     card = ("<div class=\"c stp\"><p class=\"m\">الخطوة %d من %d</p><div>%s</div><h2><span class=\"n\">%d</span>%s</h2>%s<div class=\"btns\" style=\"margin-top:1rem\">%s%s</div>%s</div>" % (k, total, dots, k, esc(title), body, prev, nxt, help_ if 3 <= k < total else ""))
     head = ("<div class=\"c\">%s<h1>اربط فيسبوك خطوة خطوة</h1><p class=\"m\">بدون كلمة سر ولا صداقة ولا موافقة من أحد: تشاركنا حسابك كـ«شريك»، والنظام يربطه لحاله.</p>%s</div>" % (msg("e", note) if note else "", ("<p>%s</p>" % opn(vid, "▶ شاهد شرح الربط (دقيقة)")) if vid else ""))
+    if not bid and 3 <= k < total:                                  # رقم الشريك غير مضبوط: بدل خطوات بلا رقم نعرض فقط إشعار «غير جاهز» (بلا نسخ ولا «تابع»)
+        card = "<p><a class=\"g\" href=\"%s\">→ رجوع</a></p>" % esc(q(2))
     return page("ربط فيسبوك بالمشاركة", head + nob + card + "<p><a href=\"/\">رجوع للوحة</a></p><script src=\"/static/fb.js\" defer></script>").replace("<title>", refresh + "<title>", 1)
 
 

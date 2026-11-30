@@ -589,7 +589,7 @@ class T(unittest.TestCase):
                 pages_ = [c.req("GET", "/link/facebook-share?s=%d&b=%s" % (k, mode))[1] for k in range(2, n + 1)]
                 self.assertTrue(all(("الخطوة %d من %d" % (k, n)) in p for k, p in zip(range(2, n + 1), pages_)), mode); seen.append("\n".join(pages_))
             yes, no = seen
-            for frag in ('<code dir="ltr" style="font-size:1.1rem">123456789012345</code>', 'data-copy="123456789012345"', "نسخ الرقم", "الشركاء", "منح شريك حق الوصول إلى أصولك", "التحكم الكامل", "https://business.facebook.com/settings", "حفظ التغييرات", 'data-copy="860476659645365"', "نسخ رقم حسابك"): self.assertIn(frag, yes, frag)
+            for frag in ('class="bidnum" dir="ltr" style="font-size:1.25rem;letter-spacing:.04em;user-select:all;color:#fff">123456789012345</b>', 'data-copy="123456789012345"', "نسخ الرقم", "الشركاء", "منح شريك حق الوصول إلى أصولك", "التحكم الكامل", "https://business.facebook.com/settings", "حفظ التغييرات", 'data-copy="860476659645365"', "نسخ رقم حسابك"): self.assertIn(frag, yes, frag)
             for frag in ("أنشئ إدارة أعمال", "https://business.facebook.com/overview", "إضافة حساب إعلاني", "إضافة صفحة"): self.assertIn(frag, no, frag); self.assertNotIn(frag, yes, frag)
             for gone in ("وصول مؤقت", "طلب صداقة", "اطلب منا الإيميل", "mohammed@example.com"): self.assertNotIn(gone, yes + no, gone)           # مسار الصداقة/الإيميل انشال
             b1 = c.req("GET", "/link/facebook-share?s=3&b=yes")[1]; self.assertIn("/link/facebook-share?s=2&amp;b=yes", b1); self.assertIn("/link/facebook-share?s=4&amp;b=yes", b1)                      # رجوع/تابع بنفس المسار
@@ -598,6 +598,9 @@ class T(unittest.TestCase):
         srv, c = self.with_share({**self.SHCFG, "fb_agency_business": ""}); self.st.share = {"status": "failed", "account": "act_1", "pages": [], "message": "x", "result": None}
         try:
             b = c.req("GET", "/link/facebook-share?s=4&b=yes")[1]; self.assertIn("الإدارة ما ضبطت رقم الشريك", b); self.assertNotIn('data-copy="123456789012345"', b)
+            for k in (3, 4, 5, 6, 7, 8):                                                                                                          # بدون رقم شريك: لا مربع نسخ فاضي ولا «تابع» بالخطوات 3..8
+                b = c.req("GET", "/link/facebook-share?s=%d&b=yes" % k)[1]
+                self.assertNotIn('data-copy=""', b, k); self.assertNotIn("نسخ الرقم", b, k); self.assertNotIn("تابع ←", b, k); self.assertNotIn("bidnum", b, k); self.assertIn("الإدارة ما ضبطت رقم الشريك", b, k)
             self.assertIn('name="account"', c.req("GET", "/link/facebook-share?s=1")[1])                                                       # بدون رقم شريك: تنبيه واضح من الخطوة 2 فصاعداً
         finally: srv.shutdown(); srv.server_close()
         for bad in ('12"><script>alert(1)</script>', "12 34", "abcd", "123"):
@@ -786,6 +789,8 @@ class T(unittest.TestCase):
         seg = lambda c: re.search(r'class="c seg-%s">(.*?)</table>' % c, b, re.S).group(1)       # كل مستخدم بفئته الصحيحة
         self.assertIn("a&lt;b&gt;@x.co", seg("act")); self.assertIn("act2@x.co", seg("act")); self.assertIn("dor@x.co", seg("dor")); self.assertNotIn("dor@x.co", seg("act")); self.assertIn("ina@x.co", seg("ina")); self.assertIn("never@x.co", seg("ina"))
         self.assertEqual(pages._days_since("bad", datetime.datetime.now(datetime.timezone.utc)), None); self.assertEqual((pages.ACTIVE_DAYS, pages.DORMANT_DAYS), (3, 14))
+        self.assertIn("رقم الشريك لربط فيسبوك غير مضبوط", b)                                                                     # APPCFG بلا رقم شريك: تنبيه أحمر للمالك
+        self.assertNotIn("غير مضبوط", pages.admin_page(self.st.admin, fb_business_set=True)); self.assertIn("غير مضبوط", pages.admin_page(self.st.admin, fb_business_set=False))
 
     SNID = "5a1b2c3d-1111-4222-8333-444455556666"; SNMA, SNMB = "11111111-2222-4333-8444-555555555555", "22222222-3333-4444-8555-666666666666"
     SACCT = {"platform": "snapchat", "external_id": "5a1b2c3d-1111-4222-8333-444455556666", "name": "سناب <i>x</i>", "currency": "USD", "enabled": True}

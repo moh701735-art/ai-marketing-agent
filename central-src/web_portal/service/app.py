@@ -567,7 +567,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             try: ov = store.admin_overview(who["user_id"])
             except Exception as e: log("admin_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
             if not ov: return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))      # غير المدير: نفس رد الصفحة غير الموجودة
-            return self.send(200, pages.admin_page(ov))
+            return self.send(200, pages.admin_page(ov, fb_business_set=bool(re.fullmatch(r"[0-9]{5,25}", str(cfg.get("fb_agency_business") or "")))))
 
         def campaigns_view(self):
             who = self.session()
