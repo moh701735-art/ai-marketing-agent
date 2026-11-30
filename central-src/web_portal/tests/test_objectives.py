@@ -125,7 +125,7 @@ class TPlans(unittest.TestCase):
                 self.assertIsNone(err, (plat, u, err)); self.assertEqual(self.objkey(plat, plan), c["key"], (plat, u)); seen.add((plat, c["key"]))
                 O.apply_to_plan(plan, plat, u); card = dict(plan["card"])
                 self.assertEqual(card["الهدف"], O.describe(plat, u)["label"], (plat, u)); self.assertIn("سيتحوّل", card["ملاحظة"]); self.assertEqual(plan["obj"]["unified"], u)
-                self.assertEqual(("تنبيه" in card), bool(c["warn"]), (plat, u))
+                self.assertNotIn("تنبيه", card, (plat, u))               # لا تحذيرات للعميل ببطاقة المراجعة
         self.assertEqual(seen, set(self.FORMS))                                       # لا هدف مبني بالكود إلا وله اختبار
 
     def test_02_every_unsupported_cell_has_no_platform_key_and_resolve_refuses(self):

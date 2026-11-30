@@ -732,7 +732,7 @@ class T(unittest.TestCase):
         self.st.extra_accts = [self.ACCT, self.MACCT, self.SACCT]; self.st.launch_on = True; self.login()
         b = self.cl.req("GET", "/account/tiktok/" + self.ACCT["external_id"])[1]                                   # تيك توك: المتاح يُختار، الناقص معطّل بسبب، «مبيعات» بتحذير، «مشاهدات» مخفية
         for k in ("whatsapp", "traffic", "leads", "sales"): self.assertIn('id="o-%s" value="%s"' % (k, k), b)
-        self.assertNotIn('id="o-views"', b); self.assertIn("بتحذير", b)
+        self.assertNotIn('id="o-views"', b); self.assertIn('id="o-sales" value="sales"', b); self.assertNotIn("بتحذير", b); self.assertNotIn("⚠", b)
         for gone in ('class="oc off"', "غير متاح", "ما انثبتت له قيم API", 'id="o-live"', 'id="o-conversions"', "🎥", "📈"): self.assertNotIn(gone, b, gone)      # العميل يشوف المتاح فقط (بدون بطاقات معطّلة)
         b = self.cl.req("GET", "/account/meta/" + self.MACCT["external_id"])[1]
         for k in ("whatsapp", "traffic", "awareness", "engagement"): self.assertIn('id="o-%s" value="%s"' % (k, k), b)
@@ -754,7 +754,7 @@ class T(unittest.TestCase):
         self.assertEqual(self.st.tags[-1][1:3], ("messages", "رسائل واتساب (Meta launch_whatsapp)"))              # الوسم بقاعدة البيانات: موحد + هدف المنصة
         tok3 = self.cl.csrf("/account/tiktok/" + self.ACCT["external_id"])
         s, b, _ = self.cl.req("POST", "/launch/preview", {"account": self.ACCT["external_id"], "csrf": tok3, "objective": "sales", "codes": "AbCdEf123456789", "budget": "10", "currency": "USD", "days": "1"})
-        self.assertEqual(s, 200); self.assertIn("🛒 مبيعات", b); self.assertIn("ضغطات", b)                           # مبيعات تيك توك: تمر مع تحذير صريح بالبطاقة
+        self.assertEqual(s, 200); self.assertIn("🛒 مبيعات", b); self.assertNotIn("ضغطات", b)                           # مبيعات تيك توك: تمر بلا تحذير للعميل
 
     def test_11t_launch_flow_three_steps_and_admin_objectives_section(self):
         self.st.extra_accts = [self.ACCT, self.MACCT, self.SACCT, {**self.ACCT, "external_id": "7700000000000000001", "name": "حساب ثاني <b>"}]; self.st.launch_on = True; self.login()

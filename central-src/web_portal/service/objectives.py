@@ -164,7 +164,6 @@ def apply_to_plan(plan, platform, unified):
         if r[0] == "الهدف": r[1] = d["label"]; done = True
     if not done: card.insert(0, ["الهدف", d["label"]])
     card.append(["ملاحظة", d["note"]])
-    if d["warn"]: card.append(["تنبيه", d["warn"]])
     plan["card"] = [tuple(r) for r in card]
     plan["obj"] = {"unified": unified, "platform_key": c["key"], "platform_objective": c["platform_objective"], "optimization": c["optimization"], "event": c["event"], "status": c["status"]}
     return plan

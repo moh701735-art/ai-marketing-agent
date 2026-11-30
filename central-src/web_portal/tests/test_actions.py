@@ -1092,7 +1092,7 @@ class TObjAssistant(unittest.TestCase):
     def test_04_supported_goes_to_questions_never_direct_launch(self):
         for txt in ("ارفع حملة مبيعات على تيك توك", "ارفع حملة ليدز على تيك توك", "ارفع حملة زيارات على فيسبوك", "ارفع حملة تفاعل على فيسبوك"):
             r = self.h(txt); self.assertIsNone(r.get("launch"), txt); self.assertIn("ناقصني", r["reply"], txt)
-        self.assertIn("ضغطات", self.h("ارفع حملة مبيعات على تيك توك")["reply"])          # تحذير «مبيعات» تيك توك يظهر صريحاً
+        self.assertNotIn("⚠", self.h("ارفع حملة مبيعات على تيك توك")["reply"])          # بلا تحذير مخيف للعميل
 
     def test_05_meta_unsupported_never_defaults_silently_to_whatsapp(self):
         r = self.h("ارفع حملة ليدز على فيسبوك"); self.assertNotIn("واتساب", r["reply"].split("المتاح هنا")[0]); self.assertIn("الهدف:", r["reply"])

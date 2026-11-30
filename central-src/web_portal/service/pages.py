@@ -192,11 +192,10 @@ def obj_cards(platform, sel):
     for c in cards:
         body = "<span class=\"oi\">%s</span><b>%s</b><small>%s</small>" % (esc(c["icon"]), esc(c["ar"]), esc(c["desc"]))
         if c["status"] in (objectives.READY, objectives.LIMITED):
-            items.append("<label class=\"oc\" for=\"o-%s\">%s%s</label>" % (rid(c["key"]), body, ("<span class=\"wn\">⚠ بتحذير</span>") if c["status"] == objectives.LIMITED else ""))
+            items.append("<label class=\"oc\" for=\"o-%s\">%s</label>" % (rid(c["key"]), body))
         else:
             items.append("<div class=\"oc off\" aria-disabled=\"true\" title=\"%s\">%s<small class=\"why\">غير متاح: %s</small></div>" % (esc(c["reason"]), body, esc(c["reason"])))
-    warns = "".join("<p class=\"m only-%s\">⚠ %s</p>" % (esc(c["key"]), esc(c["warn"])) for c in ok if c["warn"] and c["status"] == objectives.LIMITED)
-    return radios, "<div class=\"seg ocs\">" + "".join(items) + "</div>" + warns
+    return radios, "<div class=\"seg ocs\">" + "".join(items) + "</div>"      # بدون تحذيرات للعميل (المالك: تخوّف العملاء)؛ حالة «limited» تبقى بالكتالوج وصفحة /admin
 
 
 def launch_off_note():

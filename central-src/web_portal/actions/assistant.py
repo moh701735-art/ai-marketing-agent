@@ -185,7 +185,6 @@ def handle(text, accounts, opts, state):
         if not c_:
             obj = None; bad_obj = True; form.pop("objective", None); form["_note"] = (e_ if e_ != "هدف غير معروف." else "ما فهمت الهدف.") + " المتاح هنا: " + sup + "."
         else: obj = form["objective"] = c_["key"]
-        if c_ and c_["warn"]: form["_note"] = "⚠ " + c_["warn"]
     if plat == "meta" and not obj and not bad_obj: obj = form["objective"] = "whatsapp"
     missing = []
     if not acct: missing.append("الحساب: " + "، ".join((a["name"] or a["id"]) for a in pool[:8]))
