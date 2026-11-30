@@ -629,7 +629,7 @@ def cmd_make_admin(a, out=print):
     out("✅ %s: %s" % (email, "انسحبت صلاحية /admin." if a.off else "صار مدير: افتح https://<موقعك>/admin"))
 
 
-SELF_CHECK_FUNCS = ("web.action_create", "web.action_confirm", "web.campaign_status_create", "web.my_campaigns", "web.admin_overview", "web.launch_state", "web.read_request", "web.signup_create", "web.chat_poll")
+SELF_CHECK_FUNCS = ("web.action_create", "web.action_confirm", "web.campaign_status_create", "web.my_campaigns", "web.admin_overview", "web.launch_state", "web.read_request", "web.signup_create", "web.chat_list")
 SELF_CHECK_PAGES = ("/login", "/signup", "/privacy", "/terms", "/data-deletion", "/campaigns", "/admin")
 
 
@@ -639,8 +639,8 @@ def cmd_self_check(a, out=print):
     add = lambda ok, name, note="": (res.append(bool(ok)), out("%s %s%s" % ("✅" if ok else "❌", name, (" — " + note) if note else "")))
     rc, o, _ = run(["docker", "inspect", NAME, "--format", "{{.State.Status}}"], check=False); add(rc == 0 and o.strip() == "running", "الحاوية %s" % NAME, o.strip() if rc == 0 else "غير موجودة")
     add(rc == 0 and healthy(6), "/healthz")
-    code = ("import urllib.request,urllib.error,sys\nfor p in %r:\n    try: c = urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:%d' + p), timeout=4).status\n    except urllib.error.HTTPError as e: c = e.code\n"
-            "    except Exception as e: c = 0\n    print(p, c)") % (SELF_CHECK_PAGES, PORT)
+    code = ("import urllib.request,urllib.error,sys\nclass NR(urllib.request.HTTPRedirectHandler):\n    def redirect_request(self, *a, **k): return None\nop = urllib.request.build_opener(NR)\nfor p in %r:\n    try: c = op.open(urllib.request.Request('http://127.0.0.1:%d' + p), timeout=4).status\n    except urllib.error.HTTPError as e: c = e.code\n"
+            "    except Exception as e: c = 0\n    print(p, c)") % (SELF_CHECK_PAGES, PORT)      # بدون تتبّع التحويلات: /campaigns و/admin بدون دخول لازم ترد 302
     rc, o, _ = run(["docker", "exec", NAME, "python", "-c", code], check=False); got = {l.split()[0]: l.split()[1] for l in o.splitlines() if len(l.split()) == 2}
     for p in SELF_CHECK_PAGES:
         want = ("302", "404") if p in ("/campaigns", "/admin") else ("200",); add(got.get(p) in want, "صفحة " + p, "رد %s" % got.get(p, "؟"))

@@ -65,6 +65,11 @@ class T(unittest.TestCase):
         finally: ctl.run, ctl.psql = old
         self.assertIn('"self-check": cmd_self_check', open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read())
 
+    def test_94_self_check_function_names_really_exist_in_migrations(self):
+        import glob; sql = "\n".join(open(p, encoding="utf-8").read() for p in glob.glob(os.path.join(ROOT, "db", "*.sql")) if "_down" not in p)
+        for f in ctl.SELF_CHECK_FUNCS: self.assertIn("FUNCTION " + f + "(", sql, f)
+        self.assertIn("redirect_request", open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read())      # الفحص ما يتتبع التحويلات
+
     def test_90_review_moderation_commands(self):
         a = self.A(); a.email = "Client@Acme.com"; calls = []
         def ps(sql, v=None, check=True): calls.append((sql, dict(v or {}))); return 0, ("client@acme.com\n" if "UPDATE web.reviews" in sql else "pending | 5★ | client@acme.com | علي | ممتاز\n"), ""
