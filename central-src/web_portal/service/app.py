@@ -256,7 +256,9 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 accts, camps, status = (dash.get("accounts") or [], dash.get("campaigns") or [], dash.get("status")) if dash else ([], [], None)
                 who = {**who, "status": status}; pages.CTX.who = who; pages.CTX.csrf = csrf
                 pages.CTX.bal = self.menu_bal(who["user_id"])
-                return self.send(200, pages.dashboard_page(csrf, who, accts, camps, note, self.chat_of(who["user_id"]), self.link_buttons(), self.rev_of(who["user_id"])), cookies=ck)
+                try: report = store.latest_report(who["user_id"])
+                except Exception as e: log("latest_report_error %s" % type(e).__name__); report = None
+                return self.send(200, pages.dashboard_page(csrf, who, accts, camps, note, self.chat_of(who["user_id"]), self.link_buttons(), self.rev_of(who["user_id"]), report), cookies=ck)
             return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
 
         # ---- POST ----

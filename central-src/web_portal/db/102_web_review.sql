@@ -81,6 +81,17 @@ ALTER FUNCTION web.assistant_note_set(uuid, bigint, boolean) OWNER TO app_owner;
 ALTER FUNCTION web.assistant_notes_list(uuid) OWNER TO app_owner;
 REVOKE ALL ON FUNCTION web.assistant_note_add(uuid, text, text, text), web.assistant_note_set(uuid, bigint, boolean), web.assistant_notes_list(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION web.assistant_note_add(uuid, text, text, text), web.assistant_note_set(uuid, bigint, boolean), web.assistant_notes_list(uuid) TO web_rt;
+-- آخر تقرير ساعي للموظف الذكي لهذا المستخدم فقط (آخر 3 أيام): يظهر ببطاقة بأعلى لوحة العميل.
+CREATE OR REPLACE FUNCTION web.latest_report(p_user uuid) RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, web AS $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM web.users u WHERE u.user_id = p_user AND u.status = 'active') THEN RETURN NULL; END IF;
+  RETURN (SELECT jsonb_build_object('body', m.body, 'created_at', m.created_at) FROM web.chat_messages m
+           WHERE m.user_id = p_user AND m.role = 'assistant' AND m.payload->>'kind' = 'report' AND m.created_at > now() - interval '3 days' ORDER BY m.msg_id DESC LIMIT 1);
+END $$;
+ALTER FUNCTION web.latest_report(uuid) OWNER TO app_owner;
+REVOKE ALL ON FUNCTION web.latest_report(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION web.latest_report(uuid) TO web_rt;
 ALTER FUNCTION web.review_overview(uuid) OWNER TO app_owner;
 REVOKE ALL ON FUNCTION web.review_overview(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION web.review_overview(uuid) TO web_rt;

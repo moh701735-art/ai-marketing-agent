@@ -414,7 +414,20 @@ def onboarding_card(accounts, st, campaigns):
     return "<div class=\"c\"><h2>ابدأ بـ3 خطوات</h2><ul class=\"steps\" style=\"list-style:none;padding:0;margin:.4rem 0\">%s%s%s</ul></div>" % (s1, s2, s3)
 
 
-def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None, links=None, rev=None):
+def employee_card(report):
+    """بطاقة «تقرير الموظف الذكي» أعلى لوحة العميل: آخر تقرير ساعي (من المحادثة) + زر الرد على الموظف. بدون تقرير = ما تظهر."""
+    if not isinstance(report, dict) or not str(report.get("body") or "").strip(): return ""
+    import datetime
+    ago = ""
+    try:
+        t = datetime.datetime.fromisoformat(str(report.get("created_at")).replace("Z", "+00:00")); m = int((datetime.datetime.now(datetime.timezone.utc) - t).total_seconds() // 60)
+        ago = " · قبل %s" % ("دقايق" if m < 2 else "%d دقيقة" % m if m < 60 else "%d ساعة" % (m // 60))
+    except Exception: pass
+    return ("<div class=\"c\" id=\"emp\"><h2>🤖 تقرير الموظف الذكي%s</h2><div style=\"white-space:pre-wrap;overflow-wrap:anywhere\">%s</div>"
+            "<p><a class=\"b\" href=\"#assistant\">ردّ على الموظف (نعم/طفّي/بدّل/كرر)</a></p></div>" % (esc(ago), esc(str(report.get("body"))[:2900])))
+
+
+def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None, links=None, rev=None, report=None):
     links = links or {}
     name = who.get("name") or ""
     nav = ("<div class=\"c top\"><div class=\"who\"><div class=\"av\">%s</div><div><b>%s</b><div class=\"m\" dir=\"ltr\">%s</div></div></div>"
@@ -429,6 +442,7 @@ def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None, links=Non
             "حسابك قيد الإعداد: اربط حسابك الإعلاني (تيك توك أو فيسبوك أو سناب) ويصير جاهزاً للرفع تلقائياً خلال دقائق." if st in ("TESTING", "CONFIGURATION_REQUIRED") else "حسابك يتجهّز؛ حدّث الصفحة بعد شوي.")
     hero = "<div class=\"hero\"><h1>أهلاً، <span>%s</span></h1><div>%s</div></div><p><a class=\"b\" href=\"/launch\">🚀 ابدأ حملة</a> <a class=\"b\" href=\"/campaigns\">📋 حملاتي: متابعة وإيقاف وتشغيل</a></p>" % (esc(name), chip)
     hint = onboarding_card(accounts, st, campaigns) + hint
+    hint = employee_card(report) + hint
     fb = [a for a in accounts if a.get("platform") == "meta"]; tt = [a for a in accounts if a.get("platform") == "tiktok"]; sn = [a for a in accounts if a.get("platform") == "snapchat"]
     lcard = "" if tt else "<div class=\"c\"><h2>ربط الحسابات</h2><p class=\"m\">ما عندك حساب تيك توك مربوط.</p><a class=\"b\" href=\"/link\">اربط تيك توك</a></div>"
     def tile(i, tid, key, label, n):

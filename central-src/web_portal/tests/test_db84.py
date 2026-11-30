@@ -719,6 +719,14 @@ class T84(B.WebDB):
         self.sql("UPDATE web.actions SET replaces_campaign = '1883000000000001' WHERE action_id = '%s'" % a); r = self.psql("UPDATE web.actions SET replaces_campaign = 'x; drop'", "postgres"); self.assertNotEqual(r.returncode, 0)
         self.sql("INSERT INTO web.review_state (user_id, last_review_at) VALUES ('%s', now())" % self.ua); self.sql("DELETE FROM web.actions"); self.assertEqual(self.sql("SELECT count(*) FROM web.proposals"), "0")      # حذف الإجراء يمسح اقتراحاته
 
+    def test_104_latest_report_per_user_only_recent_and_only_report_kind(self):
+        ins = lambda u, body, kind, age="0 minutes": "INSERT INTO web.chat_messages (user_id, tenant_id, role, body, payload, created_at) SELECT '%s', tenant_id, 'assistant', '%s', '{\"kind\": \"%s\"}'::jsonb, now() - interval '%s' FROM web.users WHERE user_id = '%s'" % (u, body, kind, age, u)
+        self.sql("DELETE FROM web.chat_messages"); self.assertEqual(self.sql("SELECT web.latest_report('%s'::uuid)" % self.ua, "web_rt"), "")
+        self.sql(ins(self.ua, "قديم", "report", "5 days")); self.assertEqual(self.sql("SELECT web.latest_report('%s'::uuid)" % self.ua, "web_rt"), "")                    # أقدم من 3 أيام
+        self.sql(ins(self.ua, "تقرير أول", "report", "2 hours")); self.sql(ins(self.ua, "تنبيه", "alert")); self.sql(ins(self.ua, "تقرير ثاني", "report", "5 minutes")); self.sql(ins(self.ub, "تقرير الثاني للمستخدم ب", "report"))
+        r = json.loads(self.sql("SELECT web.latest_report('%s'::uuid)" % self.ua, "web_rt")); self.assertEqual(r["body"], "تقرير ثاني")                                   # آخر تقرير فقط (مو التنبيه) ولمستخدمه فقط
+        self.assertEqual(json.loads(self.sql("SELECT web.latest_report('%s'::uuid)" % self.ub, "web_rt"))["body"], "تقرير الثاني للمستخدم ب"); self.sql("DELETE FROM web.chat_messages")
+
     def test_103_assistant_notes_admin_only_limits_and_toggle(self):
         add = lambda u, t="عنوان", b="نصيحة", g="وسم": "SELECT web.assistant_note_add('%s'::uuid,'%s','%s','%s')" % (u, t, b, g)
         self.raises(add(self.ua), "forbidden"); self.assertEqual(self.sql("SELECT web.assistant_notes_list('%s'::uuid)" % self.ua, "web_rt"), "")

@@ -111,6 +111,7 @@ class FakeStore:
     def admin_overview(self, uid): self._chk(); return getattr(self, "admin", None)
     def action_tag_objective(self, uid, aid, unified, platform_obj, optimization, event): self._chk(); self.tags = getattr(self, "tags", []) + [(aid, unified, platform_obj, optimization, event)]; return True
     def objective_usage(self, uid): self._chk(); return getattr(self, "usage", None)
+    def latest_report(self, uid): self._chk(); return getattr(self, "report", None)
     def review_overview(self, uid): self._chk(); return getattr(self, "review", None)
     def assistant_notes(self, uid): self._chk(); return getattr(self, "notes", None)
     def assistant_note_add(self, uid, t, b, g):
@@ -797,6 +798,15 @@ class T(unittest.TestCase):
         self.assertEqual(self.cl.req("POST", "/admin/note", {"csrf": "bad", "title": "a", "body": "b"})[0], 403)                      # CSRF
         self.st.admin = None; s, b, _ = self.cl.req("POST", "/admin/note", {"csrf": self.cl.csrf("/"), "title": "a", "body": "b"}); self.assertEqual(s, 404)              # غير المدير: كأنها غير موجودة
         self.assertEqual(Client(self.port).req("POST", "/admin/note", {"title": "a", "body": "b"})[0], 403)
+
+    def test_11w_dashboard_shows_latest_employee_report_for_every_client(self):
+        import datetime
+        self.login(); s, b, _ = self.cl.req("GET", "/"); self.assertNotIn('id="emp"', b)                                              # بدون تقرير: ما تظهر
+        ts = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=25)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.st.report = {"body": "📊 تقرير الساعة\n⚠️ «عبايه <b>x</b>» ضعيفة\n   اكتب «بدّل 1 أ»", "created_at": ts}
+        s, b, _ = self.cl.req("GET", "/"); self.assertEqual(s, 200)
+        for frag in ('id="emp"', "🤖 تقرير الموظف الذكي", "قبل 25 دقيقة", "📊 تقرير الساعة", "«عبايه &lt;b&gt;x&lt;/b&gt;» ضعيفة", "ردّ على الموظف", 'href="#assistant"'): self.assertIn(frag, b, frag)
+        self.assertNotIn("<b>x</b>", b)
 
     def done_launch(self, kind="tiktok_launch", cid="7000000000001", name="عبايه <b>x</b>", user=None):
         self.st.launch_on = True; self.login(); uid = user or [x for x in self.st.users.values()][0]["user_id"]; self.st.actions = getattr(self.st, "actions", {}); aid = "%08x-0000-0000-0000-%012x" % (len(self.st.actions) + 1, len(self.st.actions) + 1)
