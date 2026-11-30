@@ -166,7 +166,7 @@ def menu_html():
     kv = [("الاسم", w.get("name") or "-"), ("البريد", w.get("email") or "-"), ("الحالة", STAT.get(st, st) if st else "-")]
     tb = trial_banner(w.get("trial_ends_at")); tl = re.search(r"<b>(.*?)</b>", tb)
     if tl: kv.append(("التجربة المجانية", re.sub(r"<[^>]+>", "", tl.group(1))))
-    acct = "<h3>حسابي</h3><dl class=\"kv\">%s</dl>" % "".join("<dt>%s</dt><dd%s>%s</dd>" % (esc(k), " dir=\"ltr\"" if k == "البريد" else "", esc(v)) for k, v in kv)
+    acct = "<h3>تنقّل</h3><p><a class=\"b\" href=\"/\">اللوحة</a> <a class=\"b\" href=\"/campaigns\">حملاتي</a></p><h3>حسابي</h3><dl class=\"kv\">%s</dl>" % "".join("<dt>%s</dt><dd%s>%s</dd>" % (esc(k), " dir=\"ltr\"" if k == "البريد" else "", esc(v)) for k, v in kv)
     if bal is None:
         balh = "<h3>الأرصدة</h3><p class=\"m\">الأرصدة تظهر باللوحة الرئيسية. <a href=\"/#menu\">افتحها</a></p>"
     else:
@@ -366,7 +366,7 @@ def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None, links=Non
     if st and st != "READY":
         hint = "<div class=\"c\"><p class=\"m\" style=\"margin:0\">%s</p></div>" % (
             "حسابك قيد الإعداد: اربط حسابك الإعلاني (تيك توك أو فيسبوك أو سناب) ويصير جاهزاً للرفع تلقائياً خلال دقائق." if st in ("TESTING", "CONFIGURATION_REQUIRED") else "حسابك يتجهّز؛ حدّث الصفحة بعد شوي.")
-    hero = "<div class=\"hero\"><h1>أهلاً، <span>%s</span></h1><div>%s</div></div>" % (esc(name), chip)
+    hero = "<div class=\"hero\"><h1>أهلاً، <span>%s</span></h1><div>%s</div></div><p><a class=\"b\" href=\"/campaigns\">📋 حملاتي: متابعة وإيقاف وتشغيل</a></p>" % (esc(name), chip)
     hint = onboarding_card(accounts, st, campaigns) + hint
     fb = [a for a in accounts if a.get("platform") == "meta"]; tt = [a for a in accounts if a.get("platform") == "tiktok"]; sn = [a for a in accounts if a.get("platform") == "snapchat"]
     lcard = "" if tt else "<div class=\"c\"><h2>ربط الحسابات</h2><p class=\"m\">ما عندك حساب تيك توك مربوط.</p><a class=\"b\" href=\"/link\">اربط تيك توك</a></div>"

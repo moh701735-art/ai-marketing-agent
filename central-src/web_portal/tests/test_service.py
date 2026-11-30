@@ -726,6 +726,9 @@ class T(unittest.TestCase):
         self.st.actions[aid]["status"] = "failed"; self.assertNotIn("تشغيل الحملة", self.cl.req("GET", "/action/" + aid)[1])
         self.st.actions[aid]["status"] = "done"; self.st.actions[aid]["result"] = {}; self.assertNotIn("تشغيل الحملة", self.cl.req("GET", "/action/" + aid)[1])
 
+    def test_11w_my_campaigns_link_is_visible_on_dashboard_and_menu(self):
+        self.login(); b = self.cl.req("GET", "/")[1]; self.assertIn('href="/campaigns">📋 حملاتي', b); self.assertIn('<h3>تنقّل</h3>', b); self.assertGreaterEqual(b.count('href="/campaigns"'), 3)
+
     def test_11v_public_pages_are_indexable_with_seo_and_private_pages_are_not(self):
         for p in ("/login", "/signup", "/privacy", "/terms", "/data-deletion"):
             b = Client(self.port).req("GET", p)[1]; self.assertIn('content="index,follow"', b, p); self.assertIn('name="description"', b); self.assertIn('property="og:title"', b); self.assertNotIn("noindex", b, p)
