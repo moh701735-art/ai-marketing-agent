@@ -285,8 +285,9 @@ def link_page(csrf, last, can_start, enabled, note=""):
         rows = "".join("<tr><td dir=\"ltr\">%s</td><td>%s</td><td>%s</td></tr>" % (esc(a.get("id")), esc(a.get("name") or "-"), esc(a.get("currency") or "-")) for a in (res.get("linked") or []))
         if rows: body += "<table><tr><th>الرقم</th><th>الاسم</th><th>العملة</th></tr>%s</table>" % rows
     if can_start and enabled:
-        body += ("<p class=\"m\">راح تروح لصفحة تيك توك الرسمية، وتختار حساباتك الإعلانية وتوافق، ونرجع بك. ما نشوف كلمة سرك ولا نخزنها.</p>"
-                 "<a class=\"b\" href=\"/link/tiktok\">اربط تيك توك</a>")
+        lp = (last or {}).get("platform") if (last or {}).get("platform") in LINK_PATH else "tiktok"
+        body += ("<p class=\"m\">راح تروح لصفحة %s الرسمية، وتختار حساباتك الإعلانية وتوافق، ونرجع بك. ما نشوف كلمة سرك ولا نخزنها.</p>"
+                 "<a class=\"b\" href=\"%s\">%s</a>" % (esc(PLAT[lp]), LINK_PATH[lp], "اربط " + esc(PLAT[lp]) + (" من جديد" if last else "")))
     elif not enabled:
         body += "<p class=\"m\">الربط من الموقع غير متاح لهالمنصة حالياً. جرّب منصة ثانية أو حاول بعد شوي.</p>"
     body += "<p><a href=\"/\">رجوع للوحة</a></p></div>"
@@ -298,6 +299,7 @@ def message_page(title, text):
 
 
 PLAT = {"tiktok": "تيك توك", "meta": "فيسبوك/إنستغرام", "snapchat": "سناب شات"}
+LINK_PATH = {"tiktok": "/link/tiktok", "meta": "/link/facebook", "snapchat": "/link/snapchat"}
 STAT = {"READY": "جاهز", "NEEDS_REVIEW": "يحتاج مراجعة", "TESTING": "قيد الإعداد", "CONFIGURATION_REQUIRED": "قيد الإعداد", "SUSPENDED": "موقوف"}
 
 
