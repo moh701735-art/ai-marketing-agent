@@ -289,12 +289,14 @@ def make_handler(store, cookie_secure=True, cfg=None):
 
         # ---- رفع حملات تيك توك من الموقع (هجرة 84) ----
         ACT_ERR = {"launch_disabled": (403, "الرفع من الموقع غير مفعّل لحسابك."), "chat_disabled": (403, "المحادثة غير مفعّلة لحسابك (أو انتهت تجربتك)."), "account_invalid": (400, "الحساب أو عملته تغيّرت. ارجع للوحة وحاول من جديد."),
+                   "trial_limit": (403, "وصلت الحد الأقصى: حسابك المجاني يسمح بحملة واحدة وانرفعت. للمزيد اشترك أو تواصل مع الدعم واتساب 07811317191."),
                    "rate_limited": (429, "طلبات كثيرة بالساعة. انتظر شوي وحاول."), "action_in_progress": (409, "عندك رفعة قيد التنفيذ. انتظر تخلص وبعدين ارفع ثانية."),
                    "daily_cap": (403, "وصلت الحد اليومي للرفع من الموقع. كمّل من بوت تليجرام أو انتظر."), "action_invalid": (400, "انتهت صلاحية المراجعة أو انستعملت. ارجع وراجع الحملة من جديد."),
                    "user_inactive": (403, "الحساب غير فعّال."), "bad_message": (400, "الرسالة فاضية أو طويلة (الحد 3000 حرف).")}
 
         def act_error(self, e):
             msg = str(e)
+            if "trial_limit" in msg: log("action_error trial_limit"); return self.send(403, pages.limit_page())
             for k, (code, text) in self.ACT_ERR.items():
                 if k in msg: log("action_error %s" % k); return self.send(code, pages.message_page("ما تم", text))
             log("action_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
@@ -446,11 +448,12 @@ def make_handler(store, cookie_secure=True, cfg=None):
             """بحث اهتمامات تيك توك (JSON): يطلب قراءة بالطابور وترجع read_id يتابعه JS عبر /read/status. النتائج تنعاد لنفس الكلمة 24 ساعة."""
             who = self.session()
             if not who: return self.send(401, "{}", "application/json; charset=utf-8")
-            q = " ".join((urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("q") or [""])[0].split())[:40]
+            qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query); kind = "meta_interests" if (qs.get("p") or [""])[0] == "meta" else "interests"      # v53: بحث فيسبوك (meta) أو تيك توك
+            q = " ".join((qs.get("q") or [""])[0].split())[:40]
             if len(q) < 2: return self.send(400, json.dumps({"error": "اكتب كلمتين أو أكثر من حرفين."}, ensure_ascii=False), "application/json; charset=utf-8")
             try:
                 if not store.launch_enabled(who["user_id"]): return self.send(403, json.dumps({"error": "الرفع من الموقع غير مفعّل لحسابك."}, ensure_ascii=False), "application/json; charset=utf-8")
-                r = store.read_request(who["user_id"], "interests", q, 86400)
+                r = store.read_request(who["user_id"], kind, q, 86400)
             except Exception as e:
                 m = str(e); log("interests_search_error %s" % ("rate" if "rate_limited" in m else type(e).__name__))
                 return self.send(429 if "rate_limited" in m else 503, json.dumps({"error": "طلبات كثيرة، انتظر شوي." if "rate_limited" in m else "خطأ مؤقت، حاول بعد قليل."}, ensure_ascii=False), "application/json; charset=utf-8")
@@ -470,8 +473,9 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 return self.send(200, json.dumps({"status": g.get("status"), "res": self.menu_res(res), "message": str(g.get("message") or "")[:200]}, ensure_ascii=False), "application/json; charset=utf-8")
             if g.get("kind") in ("balance", "bcbalance"):
                 return self.send(200, json.dumps({"status": g.get("status"), "text": self.bal_text(res) or "غير متاح", "message": str(g.get("message") or "")[:200]}, ensure_ascii=False), "application/json; charset=utf-8")
-            if g.get("kind") == "interests":        # JSON بلا HTML: JS يرسمها بـtextContent
-                items = [{"id": str(x.get("id")), "name": str(x.get("name") or "")[:60]} for x in ((res or {}).get("items") or []) if isinstance(x, dict) and re.fullmatch(r"[0-9]{3,25}", str(x.get("id")))][:60] if isinstance(res, dict) else []
+            if g.get("kind") in ("interests", "meta_interests"):        # JSON بلا HTML: JS يرسمها بـtextContent
+                items = [{"id": str(x.get("id")), "name": str(x.get("name") or "")[:80], **({"size": int(x["size"])} if isinstance(x.get("size"), (int, float)) and not isinstance(x.get("size"), bool) and x["size"] > 0 else {})}
+                         for x in ((res or {}).get("items") or []) if isinstance(x, dict) and re.fullmatch(r"[0-9]{3,25}", str(x.get("id")))][:60] if isinstance(res, dict) else []
                 return self.send(200, json.dumps({"status": g.get("status"), "items": items, "market": str((res or {}).get("market") or "")[:80] if isinstance(res, dict) else "", "message": str(g.get("message") or "")[:200]}, ensure_ascii=False), "application/json; charset=utf-8")
             if g.get("kind") in ("snaptarget", "snapmedia"):      # حقول نموذج سناب (HTML جاهز: اختيارات من قراءة سناب فقط)
                 fld = pages.snap_target_field if g.get("kind") == "snaptarget" else pages.snap_media_field
@@ -526,7 +530,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 except Exception as e:
                     log("action_get_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
                 if not a: return self.send(404, pages.message_page("غير موجود", "ما لقيت هذي الرفعة."))
-                csrf, ck = self.csrf_cookie(); return self.send(200, pages.action_page(a, csrf), cookies=ck)
+                csrf, ck = self.csrf_cookie(); return self.send(200, pages.action_page(a, csrf, who), cookies=ck)
             return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
 
         def launch_preview(self, f):
@@ -554,7 +558,10 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 if wait:
                     csrf, ck = self.csrf_cookie(); return self.send(400, pages.snap_account_page(csrf, who, acct, True, [], wait, f, None, tgt, med), cookies=ck)
             ids = [str(x).strip() for x in (f.get("interest_pick") or []) if str(x).strip()][:60]
-            if ids and all(re.fullmatch(r"[0-9]{1,20}", i) for i in ids):
+            if ids and meta and all(re.fullmatch(r"[0-9]{4,25}", i) for i in ids):      # v53: اهتمامات فيسبوك من بحث المستخدم نفسه فقط (24 ساعة)
+                try: opts = {**opts, "meta_picked": store.meta_interest_valid(uid, ids)}
+                except Exception as e: log("meta_interest_valid_error %s" % type(e).__name__); opts = {**opts, "meta_picked": []}
+            elif ids and all(re.fullmatch(r"[0-9]{1,20}", i) for i in ids):
                 try: opts = {**opts, "picked": store.interest_valid(uid, ids)}
                 except Exception as e: log("interest_valid_error %s" % type(e).__name__); opts = {**opts, "picked": []}
             acct_in = {"id": acct_id, "name": acct.get("name"), "currency": acct.get("currency")}

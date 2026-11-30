@@ -23,7 +23,7 @@ class T84(B.WebDB):
     @classmethod
     def setUpClass(cls):
         B.WebDB.setUpClass.__func__(cls)
-        cls.sql(STUB2); cls.base2 = cls.sql(B.SNAP); cls.file("83_web_links.sql"); cls.file("84_web_actions.sql"); cls.file("85_web_chat.sql"); cls.file("86_web_signup.sql"); cls.file("87_web_platform_links.sql"); cls.file("88_web_notify.sql"); cls.file("89_web_reviews.sql"); cls.file("90_web_testimonials.sql"); cls.file("91_web_reads.sql"); cls.file("92_web_interests.sql"); cls.file("93_web_fb_shares.sql"); cls.file("94_web_fb_pages.sql"); cls.file("95_web_read_balance.sql"); cls.file("96_web_read_balance_meta.sql"); cls.file("97_web_bc_balance.sql"); cls.file("98_web_menu_balances.sql"); cls.file("99_web_snap_reads.sql"); cls.file("100_web_guard.sql"); cls.file("101_web_objectives.sql"); cls.file("101_web_objectives.sql"); cls.file("102_web_review.sql"); cls.file("102_web_review.sql")
+        cls.sql(STUB2); cls.base2 = cls.sql(B.SNAP); cls.file("83_web_links.sql"); cls.file("84_web_actions.sql"); cls.file("85_web_chat.sql"); cls.file("86_web_signup.sql"); cls.file("87_web_platform_links.sql"); cls.file("88_web_notify.sql"); cls.file("89_web_reviews.sql"); cls.file("90_web_testimonials.sql"); cls.file("91_web_reads.sql"); cls.file("92_web_interests.sql"); cls.file("93_web_fb_shares.sql"); cls.file("94_web_fb_pages.sql"); cls.file("95_web_read_balance.sql"); cls.file("96_web_read_balance_meta.sql"); cls.file("97_web_bc_balance.sql"); cls.file("98_web_menu_balances.sql"); cls.file("99_web_snap_reads.sql"); cls.file("100_web_guard.sql"); cls.file("101_web_objectives.sql"); cls.file("101_web_objectives.sql"); cls.file("102_web_review.sql"); cls.file("102_web_review.sql"); cls.file("103_web_first_launch_limit.sql"); cls.file("103_web_first_launch_limit.sql")
         for slug, tag in (("acme", "a1"), ("beta", "b1")):
             h = tag * 32; cls.sql("SELECT web.invite_create('%s','%s@x.co','%s',24)" % (slug, slug, h)); cls.sql("SELECT web.invite_accept('%s','%s')" % (h, B.PWD), "web_rt")
         cls.ua = cls.sql("SELECT user_id FROM web.users WHERE email = 'acme@x.co'"); cls.ub = cls.sql("SELECT user_id FROM web.users WHERE email = 'beta@x.co'")
@@ -74,9 +74,13 @@ class T84(B.WebDB):
         self.sql("UPDATE core.tenants SET features = '{\"trial\": true}'::jsonb WHERE slug = 'acme'")
         self.assertEqual(self.sql("SELECT web.is_trial('%s'::uuid)" % self.ua), "t"); self.raises("SELECT web.is_trial('%s'::uuid)" % self.ua, "permission denied"); self.assertEqual(json.loads(self.sql("SELECT web.targeting_options('%s'::uuid)" % self.ua, "web_rt"))["trial"], True)
         a1 = json.loads(mk(50, 1))["action_id"]; self.raises("SELECT web.action_create('%s'::uuid,'1111111','tiktok_launch','{}'::jsonb,'[]'::jsonb,50.01,'IQD','wa-%030x','%s')" % (self.ua, base + 2, h("t")), "trial_cap")
-        self.assertEqual(json.loads(self.confirm(a1, "t"))["status"], "confirmed"); self.sql("UPDATE web.actions SET status = 'done'")
-        a2 = json.loads(mk(40, 3))["action_id"]; self.assertEqual(json.loads(self.confirm(a2, "t"))["status"], "confirmed"); self.sql("UPDATE web.actions SET status = 'done'")      # 90 من 100
-        a3 = json.loads(mk(20, 4))["action_id"]; self.raises("SELECT web.action_confirm('%s'::uuid,'%s'::uuid,'%s')" % (self.ua, a3, h("x")), "action_invalid"); self.assertEqual(self.st(a3), "draft")
+        self.sql("ALTER TABLE web.actions DISABLE TRIGGER web_trial_limit")      # v53: حد «حملة واحدة» يمنع أكثر من رفعة لحساب التجربة؛ هون نطفّيه فقط لفحص سقف اليوم (100$) بشكل مستقل (الحد نفسه مفحوص بـtest_105)
+        try:
+            self.assertEqual(json.loads(self.confirm(a1, "t"))["status"], "confirmed"); self.sql("UPDATE web.actions SET status = 'done'")
+            a2 = json.loads(mk(40, 3))["action_id"]; self.assertEqual(json.loads(self.confirm(a2, "t"))["status"], "confirmed"); self.sql("UPDATE web.actions SET status = 'done'")      # 90 من 100
+            a3 = json.loads(mk(20, 4))["action_id"]
+        finally: self.sql("ALTER TABLE web.actions ENABLE TRIGGER web_trial_limit")
+        self.raises("SELECT web.action_confirm('%s'::uuid,'%s'::uuid,'%s')" % (self.ua, a3, h("x")), "action_invalid"); self.assertEqual(self.st(a3), "draft")
         r = self.psql("SELECT web.action_confirm('%s'::uuid,'%s'::uuid,'%s')" % (self.ua, a3, h("t")), "web_rt"); self.assertNotEqual(r.returncode, 0); self.assertIn("daily_cap", r.stderr)            # 110 > 100
         self.sql("UPDATE core.tenants SET features = '{}'::jsonb WHERE slug = 'acme'"); self.assertEqual(self.sql("SELECT web.is_trial('%s'::uuid)" % self.ua), "f")
         a4 = json.loads(mk(200, 5))["action_id"]; self.assertTrue(a4)                                                                          # المشترك: حتى 300 للرفعة
@@ -267,8 +271,8 @@ class T84(B.WebDB):
         for i in range(40): self.sql("INSERT INTO web.signup_requests (token_hash, name, email, pwd, ip_hash) VALUES ('%064x','N%d','g%d@sg.co','%s','%064x')" % (0x9000 + i, i, i, B.PWD, 0xA000 + i))
         self.raises("SELECT web.signup_create('Eve','eve@sg.co','%s','%s','%s','07701234567')" % (B.PWD, "7" * 64, "c" * 64), "signup_busy", "web_rt")                  # 40 عالمياً
         self.sql("UPDATE web.signup_requests SET created_at = now() - interval '2 hours'")
-        self.sql("INSERT INTO web.users (tenant_id, email, pwd, status, trial_ends_at) SELECT '%s', 'tr' || g || '@sg.co', '%s', 'active', now() + interval '1 day' FROM generate_series(1, 100) g" % (B.TA, B.PWD))
-        self.raises("SELECT web.signup_create('Eve','eve@sg.co','%s','%s','%s','07701234567')" % (B.PWD, "7" * 64, "c" * 64), "signup_closed", "web_rt")                 # سقف 100 تجربة
+        self.sql("INSERT INTO web.signup_requests (token_hash, name, email, pwd, ip_hash, created_at) SELECT lpad(to_hex(45056 + g), 64, '0'), 'M' || g, 'm' || g || '@sg.co', '%s', lpad(to_hex(49152 + g), 64, '0'), now() - interval '2 hours' FROM generate_series(1, 70) g" % B.PWD)
+        self.raises("SELECT web.signup_create('Eve','eve@sg.co','%s','%s','%s','07701234567')" % (B.PWD, "7" * 64, "c" * 64), "signup_closed", "web_rt")                 # v53: 100 طلب قيد المعالجة (أو 150 بـ24 ساعة) ← مغلق
         self.sql("DELETE FROM web.users WHERE email LIKE '%@sg.co'"); self.sql("DELETE FROM web.signup_requests")
         r = self.psql("SELECT * FROM web.signup_requests", "web_rt"); self.assertNotEqual(r.returncode, 0)                                                 # web_rt ما يقرأ الجدول مباشرة
         r = self.psql("INSERT INTO web.signup_requests (token_hash, name, email, pwd, ip_hash) VALUES ('%s','x','x@y.co','%s','%s')" % ("a" * 64, B.PWD, "b" * 64), "web_rt"); self.assertNotEqual(r.returncode, 0)
@@ -287,15 +291,15 @@ class T84(B.WebDB):
         self.assertEqual(self.sql("SELECT phone FROM web.users WHERE email = 'new@sg.co'"), "07701234567")                                                             # انتقل الهاتف من الطلب للمستخدم self.assertRegex(slug, r"^t-[0-9a-f]{10}$")
         f = json.loads(self.sql("SELECT features FROM core.tenants WHERE slug = '%s'" % slug)); self.assertEqual(f, {"web_only": True, "telegram": False, "tiktok": True, "schedule": True, "trial": True, "web_chat": True}); self.assertNotIn("web_launch", f)
         self.assertEqual(self.sql("SELECT status || '|' || display_name || '|' || currency || '|' || active_config_version FROM core.tenants WHERE slug = '%s'" % slug), "TESTING|Sara Ali|USD|1")
-        self.assertEqual(self.sql("SELECT s.plan || '|' || s.status || '|' || s.grace || '|' || (s.ends > now() + interval '71 hours' AND s.ends < now() + interval '73 hours') FROM core.subs_stub s JOIN core.tenants t ON t.tenant_id = s.tenant_id WHERE t.slug = '%s'" % slug), "standard|active|3|true")
+        self.assertEqual(self.sql("SELECT s.plan || '|' || s.status || '|' || s.grace || '|' || (s.ends > now() + interval '364 days' AND s.ends < now() + interval '366 days') FROM core.subs_stub s JOIN core.tenants t ON t.tenant_id = s.tenant_id WHERE t.slug = '%s'" % slug), "standard|active|3|true")
         self.assertEqual(self.sql("SELECT status || '|' || (user_id IS NOT NULL) FROM web.signup_requests WHERE req_id = '%s'" % rid), "done|true")
         uid = self.sql("SELECT user_id FROM web.users WHERE email = 'new@sg.co'"); self.assertEqual(json.loads(self.sql("SELECT web.signup_state('%s')" % tok, "web_rt")), {"status": "done", "user_id": uid})
-        self.assertEqual(self.sql("SELECT status FROM web.users WHERE user_id = '%s'" % uid), "active"); self.assertTrue(self.sql("SELECT trial_ends_at > now() + interval '71 hours' FROM web.users WHERE user_id = '%s'" % uid) == "t")
+        self.assertEqual(self.sql("SELECT status FROM web.users WHERE user_id = '%s'" % uid), "active"); self.assertEqual(self.sql("SELECT (trial_ends_at IS NULL AND free)::text FROM web.users WHERE user_id = '%s'" % uid), "true")      # v53: بدون تاريخ انتهاء، حساب مجاني (حملة واحدة)
         # التجربة: المحادثة مفعّلة بلا رفع؛ الرفع مطفّى؛ session_get يرجع حالة التجربة؛ بعد الانتهاء كل شي يقفل
         self.sql("UPDATE core.tenants SET status = 'READY' WHERE slug = '%s'" % slug)
         self.assertEqual(self.sql("SELECT web.chat_enabled('%s')" % uid), "t"); self.assertEqual(self.sql("SELECT web.launch_enabled('%s')" % uid), "t")      # v38: التجربة ترفع (بسقوف أقل)
         self.sql("SELECT web.chat_send('%s'::uuid, 'سؤال')" % uid, "web_rt")
-        sh = "9" * 64; self.sql("SELECT web.session_create('%s'::uuid, '%s', 24)" % (uid, sh), "web_rt"); s = json.loads(self.sql("SELECT web.session_get('%s')" % sh, "web_rt")); self.assertIs(s["trial_expired"], False); self.assertTrue(s["trial_ends_at"])
+        sh = "9" * 64; self.sql("SELECT web.session_create('%s'::uuid, '%s', 24)" % (uid, sh), "web_rt"); s = json.loads(self.sql("SELECT web.session_get('%s')" % sh, "web_rt")); self.assertIs(s["trial_expired"], False); self.assertIsNone(s["trial_ends_at"]); self.assertIs(s["trial"], True)
         self.sql("UPDATE web.users SET trial_ends_at = now() - interval '1 minute' WHERE user_id = '%s'" % uid)
         self.assertEqual(self.sql("SELECT web.chat_enabled('%s')" % uid), "f"); self.raises("SELECT web.chat_send('%s'::uuid, 'سؤال')" % uid, "chat_disabled", "web_rt"); self.assertIs(json.loads(self.sql("SELECT web.session_get('%s')" % sh, "web_rt"))["trial_expired"], True)
         self.sql("UPDATE web.users SET trial_ends_at = NULL WHERE user_id = '%s'" % uid); self.assertEqual(self.sql("SELECT web.chat_enabled('%s')" % uid), "t")                  # extend: يرجع
@@ -348,6 +352,8 @@ class T84(B.WebDB):
         self.assertEqual((mref["kind"], mref["value"]), ("meta_user_token", "EAAB_token_value"))
         self.assertEqual(self.sql("SELECT count(*) FROM core.ad_accounts a JOIN core.platform_connections c ON c.connection_id = a.connection_id WHERE a.platform = 'meta' AND c.secret_ref = '%s' AND a.currency = 'USD'" % mref["secret_ref"]), "2")
         self.assertEqual(self.sql("SELECT string_agg(coalesce(ig_business_id, '-'), ',' ORDER BY page_id) FROM core.pages WHERE tenant_id = '%s'" % B.TA), "17841400000000000,-"); self.assertEqual(self.sql("SELECT auth_mode FROM core.platform_connections WHERE platform = 'meta'"), "system_user")
+        self.assertEqual(self.sql("SELECT string_agg(ig::text, ',' ORDER BY page_id) FROM web.page_ig WHERE tenant_id = '%s'" % B.TA), "true,false")                 # v53: علم إنستغرام ينكتب مع الربط (لخيار أماكن العرض)
+        self.sql("DELETE FROM web.page_ig")
         self.assertEqual(self.sql("SELECT features->>'meta' FROM core.tenants WHERE tenant_id = '%s'" % B.TA), "true")
         self.sql("UPDATE core.ad_accounts SET unlinked_at = now() WHERE external_id = 'act_9000001'"); self.sql("UPDATE core.pages SET unlinked_at = now()")
         live.save_meta("acme", B.TA, "EAAB_token_value2", "1122334455", ma[:1], pg[:1])                                                                          # إعادة الربط تفكّ unlinked_at
@@ -521,14 +527,30 @@ class T84(B.WebDB):
                  "GRANT EXECUTE ON FUNCTION api.list_pages(text) TO app_owner; GRANT SELECT ON core.pages_stub TO app_owner")
         self.sql("INSERT INTO core.pages_stub VALUES ('%s','109876543210','Zeta'), ('%s','209876543210','Alpha'), ('%s','bad-id','Evil'), ('%s','309876543210','Other tenant')" % (B.TA, B.TA, B.TA, B.TB))
         fp = lambda u: json.loads(self.sql("SELECT web.fb_pages('%s'::uuid)" % u, "web_rt"))
-        self.assertEqual(fp(self.ua), [{"id": "209876543210", "name": "Alpha"}, {"id": "109876543210", "name": "Zeta"}])                                      # مرتّبة بالاسم، بلا id غريب
-        self.assertEqual(fp(self.ub), [{"id": "309876543210", "name": "Other tenant"}])                                                                    # عزل
+        self.assertEqual(fp(self.ua), [{"id": "209876543210", "name": "Alpha", "ig": False}, {"id": "109876543210", "name": "Zeta", "ig": False}])                                      # مرتّبة بالاسم، بلا id غريب
+        self.assertEqual(fp(self.ub), [{"id": "309876543210", "name": "Other tenant", "ig": False}])                                                                    # عزل
         self.assertEqual(fp("00000000-0000-0000-0000-000000000000"), [])
         self.sql("UPDATE web.users SET status = 'disabled' WHERE user_id = '%s'" % self.ua)
         try: self.assertEqual(fp(self.ua), [])
         finally: self.sql("UPDATE web.users SET status = 'active' WHERE user_id = '%s'" % self.ua)
         self.raises("SELECT * FROM core.pages_stub", "permission denied")
         self.sql("DELETE FROM core.pages_stub")
+
+    def test_37b_fb_pages_ig_flag_from_page_ig_backfill_and_linker_upsert(self):
+        """هجرة 103: كل صفحة تحمل ig من web.page_ig (يُملأ من core.pages وقت التطبيق، ويحدّثه الرابط)؛ ما في قراءة مباشرة من core.* (عليها RLS)."""
+        self.sql("CREATE TABLE IF NOT EXISTS core.pages_stub (tenant_id uuid, page_id text, name text); DELETE FROM core.pages_stub")
+        self.sql("INSERT INTO core.pages_stub VALUES ('%s','109876543210','Zeta'), ('%s','209876543210','Alpha'), ('%s','309876543210','Beta3')" % (B.TA, B.TA, B.TA))
+        self.sql("CREATE TABLE IF NOT EXISTS core.pages (tenant_id uuid, page_id text, name text, connection_id uuid, ig_business_id text, unlinked_at timestamptz, PRIMARY KEY (tenant_id, page_id)); DELETE FROM core.pages; DELETE FROM web.page_ig")
+        self.sql("INSERT INTO core.pages (tenant_id, page_id, name, ig_business_id) VALUES ('%s','209876543210','Alpha','17841400000000000'), ('%s','109876543210','Zeta',''), ('%s','309876543210','Beta3',NULL), ('%s','109876543210','Zeta','17841499999999999')" % (B.TA, B.TA, B.TA, B.TB))
+        fp = lambda u: {x["id"]: x["ig"] for x in json.loads(self.sql("SELECT web.fb_pages('%s'::uuid)" % u, "web_rt"))}
+        try:
+            self.assertEqual(fp(self.ua), {"209876543210": False, "109876543210": False, "309876543210": False})                                  # قبل التعبئة: false (ما نخمّن)
+            self.file("103_web_first_launch_limit.sql")                                                                                           # التطبيق يملأ من core.pages
+            self.assertEqual(fp(self.ua), {"209876543210": True, "109876543210": False, "309876543210": False})
+            self.assertEqual(self.sql("SELECT ig::text FROM web.page_ig WHERE tenant_id = '%s' AND page_id = '109876543210'" % B.TB), "true")     # tenant ثاني: نفس الصفحة بتعبئته هو (ما تتداخل)
+            self.sql("INSERT INTO web.page_ig VALUES ('%s','309876543210',true) ON CONFLICT (tenant_id, page_id) DO UPDATE SET ig = true" % B.TA); self.assertTrue(fp(self.ua)["309876543210"])
+            self.raises("SELECT * FROM web.page_ig", "permission denied")                                                                          # web_rt ما يقرأ الجدول مباشرة
+        finally: self.sql("DELETE FROM core.pages_stub; DELETE FROM core.pages; DELETE FROM web.page_ig")
 
     def test_38_balance_read_account_rules_reuse_and_down_keeps_91_kinds(self):
         """هجرة 95: قراءة الرصيد لحساب تيك توك مفعّل للمستخدم نفسه فقط، تنعاد خلال ttl، وحساب غريب/غير مفعّل/فيسبوك مرفوض."""
@@ -688,10 +710,78 @@ class T84(B.WebDB):
         try: self.assertEqual(self.sql("SELECT web.admin_overview('%s'::uuid)" % self.ua, "web_rt"), "")
         finally: self.sql("UPDATE web.users SET status = 'active', is_admin = false WHERE user_id = '%s'; DELETE FROM web.camp_guard; DELETE FROM web.actions" % self.ua)
 
+    # ---- v53 (هجرة 103): حد الحملة الأولى + اهتمامات فيسبوك + علم إنستغرام
+    def trial_on(self, slug="acme", on=True):
+        self.sql("UPDATE core.tenants SET features = %s WHERE slug = '%s'" % ("'{\"trial\": true}'::jsonb" if on else "'{}'::jsonb", slug))
+
+    def test_105_trial_gets_exactly_one_launch_then_trial_limit_but_subscribers_and_others_unaffected(self):
+        self.trial_on()
+        try:
+            a1 = self.create(); self.assertEqual(self.st(a1), "draft")
+            a2 = self.create(token="y")                                                                  # مسودتين قبل أي تأكيد: مسموح (ما رفع بعد)
+            self.assertIn("confirmed", self.confirm(a1)); self.sql("UPDATE web.actions SET status = 'done' WHERE action_id = '%s'" % a1)
+            self.raises("SELECT web.action_create('%s'::uuid,'1111111','tiktok_launch','{}'::jsonb,'[]'::jsonb,25,'IQD','wa-%s','%s')" % (self.ua, "5" * 30, "1" * 64), "trial_limit")   # مسودة جديدة بعد الأولى ← مرفوضة
+            self.raises("SELECT web.action_confirm('%s'::uuid,'%s'::uuid,'%s')" % (self.ua, a2, __import__("hashlib").sha256(b"y").hexdigest()), "trial_limit")           # وتأكيد المسودة القديمة ← مرفوض
+            self.assertEqual(self.st(a2), "draft")
+            q = json.loads(self.sql("SELECT web.launch_quota('%s'::uuid)" % self.ua, "web_rt")); self.assertEqual((q["limited"], q["used"], q["max"]), (True, 1, 1))
+            self.sql("UPDATE web.actions SET status = 'failed' WHERE action_id = '%s'" % a1)             # فشلت الأولى (ما انرفع شي) ← ما تنحسب، يقدر يحاول
+            self.assertTrue(self.create(token="z"))
+            self.assertEqual(json.loads(self.sql("SELECT web.launch_quota('%s'::uuid)" % self.ua, "web_rt"))["used"], 0)
+            self.sql("DELETE FROM web.actions"); self.trial_on(on=False)                                # مشترك: بدون حد
+            b1 = self.create(); self.confirm(b1); self.sql("UPDATE web.actions SET status = 'done'")
+            self.assertTrue(self.create(token="w")); self.assertFalse(json.loads(self.sql("SELECT web.launch_quota('%s'::uuid)" % self.ua, "web_rt"))["limited"])
+            self.sql("DELETE FROM web.actions"); self.trial_on(); self.enable("beta"); self.trial_on("beta", False)
+            c1 = self.create(); self.confirm(c1); self.sql("UPDATE web.actions SET status = 'done'")
+            self.assertTrue(self.create(user=self.ub, acct="2222222", token="b"))                       # tenant ثاني (مشترك) ما يتأثر
+        finally: self.sql("DELETE FROM web.actions"); self.sql("UPDATE core.tenants SET features = '{\"web_launch\": false}'::jsonb")
+
+    def test_105b_session_has_trial_and_launch_count_and_signup_cap_24h(self):
+        self.trial_on(); self.sql("UPDATE web.users SET free = true WHERE user_id = '%s'" % self.ua); h = "e" * 64
+        try:
+            self.sql("INSERT INTO web.sessions (session_hash, user_id, expires_at) VALUES ('%s', '%s', now() + interval '1 hour')" % (h, self.ua))
+            s1 = json.loads(self.sql("SELECT web.session_get('%s')" % h, "web_rt")); self.assertEqual((s1["trial"], s1["launches_used"], s1["trial_expired"]), (True, 0, False))
+            self.enable(); a = self.create(); self.confirm(a); self.sql("UPDATE web.actions SET status = 'done'")
+            self.assertEqual(json.loads(self.sql("SELECT web.session_get('%s')" % h, "web_rt"))["launches_used"], 1)
+            self.sql("UPDATE web.users SET free = false WHERE user_id = '%s'" % self.ua); self.assertFalse(json.loads(self.sql("SELECT web.session_get('%s')" % h, "web_rt"))["trial"])
+            self.sql("DELETE FROM web.signup_requests")
+            self.sql("INSERT INTO web.signup_requests (token_hash, name, email, pwd, ip_hash, phone, status, created_at) SELECT lpad(md5('t'||i), 64, '0'), 'nn', 'x'||i||'@x.co', '%s', lpad(md5('i'||i), 64, '0'), '07701234567', 'failed', now() - interval '5 hours' FROM generate_series(1, 150) i" % B.PWD)
+            self.raises("SELECT web.signup_create('Nn','new@x.co','%s',repeat('a',64),repeat('b',64),'07701234567')" % B.PWD, "signup_closed")
+            self.sql("DELETE FROM web.signup_requests WHERE ip_hash <> repeat('a',64)")
+            self.sql("SELECT web.signup_create('Nn','new@x.co','%s',repeat('a',64),repeat('b',64),'07701234567')" % B.PWD, "web_rt"); self.assertEqual(self.sql("SELECT count(*) FROM web.signup_requests WHERE email = 'new@x.co'"), "1")
+        finally: self.sql("DELETE FROM web.signup_requests; DELETE FROM web.sessions WHERE session_hash = '%s'; DELETE FROM web.actions" % h); self.sql("UPDATE core.tenants SET features = '{\"web_launch\": false}'::jsonb")
+
+    def test_105c_meta_interests_read_kind_account_rule_and_valid_isolation_expiry(self):
+        self.sql("DELETE FROM web.reads")
+        rq = lambda u, key, ttl=300: json.loads(self.sql("SELECT web.read_request('%s'::uuid,'meta_interests','%s',%d)" % (u, key, ttl), "web_rt"))
+        was = self.sql("SELECT coalesce(string_agg(external_id, ','), '') FROM core.ad_accounts WHERE platform = 'meta' AND enabled")
+        self.sql("UPDATE core.ad_accounts SET enabled = false WHERE platform = 'meta'")
+        self.raises("SELECT web.read_request('%s'::uuid,'meta_interests','cosmetic',300)" % self.ua, "account_invalid")                          # بدون حساب ميتا مفعّل ← مرفوض
+        self.sql("INSERT INTO core.ad_accounts VALUES ('%s','meta','act_9100001','FB','USD','ACTIVE',true,NULL)" % B.TA)
+        r1 = rq(self.ua, "Cosmetic"); self.assertFalse(r1["reused"]); self.assertTrue(rq(self.ua, "cosmetic")["reused"])                                   # المفتاح lower
+        for bad in ("a", "x" * 41): self.raises("SELECT web.read_request('%s'::uuid,'meta_interests','%s',300)" % (self.ua, bad), "bad_read")
+        self.assertFalse(rq(self.ub if False else self.ua, "تبييض")["reused"])
+        rid = r1["read_id"]
+        items = [{"id": "6003139266461", "name": "Cosmetics", "size": 1000}, {"id": "6003277229371", "name": "Skin care", "size": 2000}]
+        self.sql("UPDATE web.reads SET status = 'done', result = '%s'::jsonb, updated_at = now() WHERE read_id = '%s'" % (json.dumps({"items": items}), rid))
+        mv = lambda u, ids: json.loads(self.sql("SELECT web.meta_interest_valid('%s'::uuid, '{%s}'::text[])" % (u, ",".join(ids)), "web_rt"))
+        self.assertEqual(sorted(x["id"] for x in mv(self.ua, ["6003139266461", "6003277229371", "6009999999999"])), ["6003139266461", "6003277229371"])        # فقط اللي رجع من بحثه
+        self.assertEqual(mv(self.ub, ["6003139266461"]), [])                                                                                                  # مستخدم ثاني ما يشوفها
+        self.sql("UPDATE web.reads SET updated_at = now() - interval '25 hours' WHERE read_id = '%s'" % rid); self.assertEqual(mv(self.ua, ["6003139266461"]), [])      # انتهت 24 ساعة
+        self.sql("UPDATE web.reads SET updated_at = now() WHERE read_id = '%s'; UPDATE web.reads SET kind = 'interests' WHERE read_id = '%s'" % (rid, rid)); self.assertEqual(mv(self.ua, ["6003139266461"]), [])  # اهتمامات تيك توك ما تنفع لفيسبوك
+        self.sql("DELETE FROM web.reads; DELETE FROM core.ad_accounts WHERE external_id = 'act_9100001'")
+        for e in [x for x in was.split(",") if x]: self.sql("UPDATE core.ad_accounts SET enabled = true WHERE platform = 'meta' AND external_id = '%s'" % e)
+
+    def test_105d_admin_overview_marks_free_accounts(self):
+        self.sql("UPDATE web.users SET is_admin = true, free = true WHERE user_id = '%s'" % self.ua)
+        try:
+            us = {u["email"]: u for u in json.loads(self.sql("SELECT web.admin_overview('%s'::uuid)" % self.ua, "web_rt"))["users"]}
+            self.assertEqual((us["acme@x.co"]["free"], us["beta@x.co"]["free"]), (True, False))
+        finally: self.sql("UPDATE web.users SET is_admin = false, free = false WHERE user_id = '%s'" % self.ua)
+
     def test_22_idempotent_apply_changes_nothing_outside_web_and_down_cleans(self):
         self.assertEqual(self.sql(B.SNAP), self.base2); self.file("84_web_actions.sql"); self.assertEqual(self.sql(B.SNAP), self.base2)
-        self.file("102_web_review_down.sql"); self.file("101_web_objectives_down.sql"); self.file("99_web_snap_reads_down.sql"); self.file("98_web_menu_balances_down.sql"); self.file("97_web_bc_balance_down.sql"); self.file("96_web_read_balance_meta_down.sql"); self.file("95_web_read_balance_down.sql"); self.file("94_web_fb_pages_down.sql"); self.file("93_web_fb_shares_down.sql"); self.file("92_web_interests_down.sql"); self.file("91_web_reads_down.sql"); self.file("90_web_testimonials_down.sql"); self.file("89_web_reviews_down.sql"); self.file("88_web_notify_down.sql"); self.file("87_web_platform_links_down.sql"); self.file("86_web_signup_down.sql"); self.file("85_web_chat_down.sql"); self.file("84_web_actions_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND (p.proname LIKE 'action%' OR p.proname LIKE 'chat%')"), "0")
-        self.assertEqual(self.sql(B.SNAP), self.base2); self.file("81_web_portal.sql"); self.file("83_web_links.sql"); self.file("84_web_actions.sql"); self.file("85_web_chat.sql"); self.file("86_web_signup.sql"); self.file("87_web_platform_links.sql"); self.file("88_web_notify.sql"); self.file("89_web_reviews.sql"); self.file("90_web_testimonials.sql"); self.file("91_web_reads.sql"); self.file("92_web_interests.sql"); self.file("93_web_fb_shares.sql"); self.file("94_web_fb_pages.sql"); self.file("95_web_read_balance.sql"); self.file("96_web_read_balance_meta.sql"); self.file("97_web_bc_balance.sql"); self.file("98_web_menu_balances.sql"); self.file("99_web_snap_reads.sql")
+        self.file("103_web_first_launch_limit_down.sql"); self.file("102_web_review_down.sql"); self.file("101_web_objectives_down.sql"); self.file("99_web_snap_reads_down.sql"); self.file("98_web_menu_balances_down.sql"); self.file("97_web_bc_balance_down.sql"); self.file("96_web_read_balance_meta_down.sql"); self.file("95_web_read_balance_down.sql"); self.file("94_web_fb_pages_down.sql"); self.file("93_web_fb_shares_down.sql"); self.file("92_web_interests_down.sql"); self.file("91_web_reads_down.sql"); self.file("90_web_testimonials_down.sql"); self.file("89_web_reviews_down.sql"); self.file("88_web_notify_down.sql"); self.file("87_web_platform_links_down.sql"); self.file("86_web_signup_down.sql"); self.file("85_web_chat_down.sql"); self.file("84_web_actions_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND (p.proname LIKE 'action%' OR p.proname LIKE 'chat%')"), "0")
+        self.assertEqual(self.sql(B.SNAP), self.base2); self.file("81_web_portal.sql"); self.file("83_web_links.sql"); self.file("84_web_actions.sql"); self.file("85_web_chat.sql"); self.file("86_web_signup.sql"); self.file("87_web_platform_links.sql"); self.file("88_web_notify.sql"); self.file("89_web_reviews.sql"); self.file("90_web_testimonials.sql"); self.file("91_web_reads.sql"); self.file("92_web_interests.sql"); self.file("93_web_fb_shares.sql"); self.file("94_web_fb_pages.sql"); self.file("95_web_read_balance.sql"); self.file("96_web_read_balance_meta.sql"); self.file("97_web_bc_balance.sql"); self.file("98_web_menu_balances.sql"); self.file("99_web_snap_reads.sql"); self.file("103_web_first_launch_limit.sql")
 
     def test_101_objective_tag_isolation_draft_only_and_usage_admin_only(self):
         self.enable("acme"); self.enable("beta"); a = self.create(self.ua); b = self.create(self.ub, "2222222")

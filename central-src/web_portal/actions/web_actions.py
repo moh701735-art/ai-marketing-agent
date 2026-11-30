@@ -9,7 +9,7 @@ import hashlib, json, os, re, secrets, subprocess, sys, threading, time
 
 ROOT = os.environ.get("WEB_ACTIONS_ROOT", "/opt/central")
 sys.path.insert(0, os.path.join(ROOT, "web_portal"))
-ALLOWED_OPS = {"tiktok.read_bc_balance": "tiktok", "meta.read_account": "meta", "tiktok.read_advertiser": "tiktok", "tiktok.launch_spark": "tiktok", "tiktok.pause_by_name": "tiktok", "meta.launch_whatsapp": "meta", "llm.assist": "llm", "tiktok.read_campaigns": "tiktok", "tiktok.read_report": "tiktok", "tiktok.read_instant_pages": "tiktok", "tiktok.recommend_interests": "tiktok", "meta.read_insights": "meta", "meta.read_campaigns": "meta", "meta.get_object": "meta", "meta.set_status": "meta", "snapchat.launch_draft": "snapchat", "snapchat.t_regions": "snapchat", "snapchat.t_interests": "snapchat", "snapchat.media_list": "snapchat", "snapchat.set_status": "snapchat", "snapchat.stats": "snapchat", "tiktok.set_campaign_status": "tiktok"}   # العملية → المنصة (قائمة بيضاء بالكود فقط)
+ALLOWED_OPS = {"tiktok.read_bc_balance": "tiktok", "meta.read_account": "meta", "tiktok.read_advertiser": "tiktok", "tiktok.launch_spark": "tiktok", "tiktok.pause_by_name": "tiktok", "meta.launch_whatsapp": "meta", "llm.assist": "llm", "tiktok.read_campaigns": "tiktok", "tiktok.read_report": "tiktok", "tiktok.read_instant_pages": "tiktok", "tiktok.recommend_interests": "tiktok", "meta.read_insights": "meta", "meta.suggest_interests": "meta", "meta.read_campaigns": "meta", "meta.get_object": "meta", "meta.set_status": "meta", "snapchat.launch_draft": "snapchat", "snapchat.t_regions": "snapchat", "snapchat.t_interests": "snapchat", "snapchat.media_list": "snapchat", "snapchat.set_status": "snapchat", "snapchat.stats": "snapchat", "tiktok.set_campaign_status": "tiktok"}   # العملية → المنصة (قائمة بيضاء بالكود فقط)
 from service import launch, objectives   # noqa: E402  (وحدات نقية بدون شبكة)
 from actions import assistant, review   # noqa: E402
 
@@ -289,7 +289,7 @@ CHAT_REPLY_SQL = ("BEGIN;\n"
 RECORD_SQL = "SELECT api.record_campaign(:'ctx', :'platform', :'acct', :'ext', :'name', :'obj', :'usd'::numeric);"
 WATCH_SQL = "SELECT count(*) FROM api.start_watch(:'ctx', 'tiktok', :'ext', '{0.3,0.4}'::numeric[], 0.5);"
 CREATE_SQL = "SELECT web.action_create(:'u'::uuid, :'acct', :'kind', :'params'::jsonb, :'card'::jsonb, :'usd'::numeric, :'cur', :'idem', :'hash');"
-ACT_ERR = {"launch_disabled": "الرفع من الموقع غير مفعّل لحسابك.", "account_invalid": "الحساب أو عملته تغيّرت. جرّب من جديد.", "rate_limited": "طلبات كثيرة بالساعة، انتظر شوي.",
+ACT_ERR = {"trial_limit": "وصلت الحد الأقصى: حسابك المجاني يسمح بحملة واحدة وانرفعت. للمزيد اشترك أو تواصل مع الدعم واتساب 07811317191.", "launch_disabled": "الرفع من الموقع غير مفعّل لحسابك.", "account_invalid": "الحساب أو عملته تغيّرت. جرّب من جديد.", "rate_limited": "طلبات كثيرة بالساعة، انتظر شوي.",
            "action_in_progress": "عندك رفعة قيد التنفيذ. انتظر تخلص وبعدين ارفع ثانية."}
 
 
@@ -341,8 +341,8 @@ PROVISION_SQL = ("SELECT gen_random_uuid()::text AS tid \\gset\n"
                  "'{\"web_only\": true, \"telegram\": false, \"tiktok\": true, \"schedule\": true, \"trial\": true, \"web_chat\": true}'::jsonb FROM web.signup_requests r WHERE r.req_id = :'rid'::uuid AND r.status = 'processing';\n"
                  "INSERT INTO core.config_versions (tenant_id, version, config, author, reason) VALUES (:'tid', 1, jsonb_build_object('lang', 'ar'), 'web-signup', 'initial');\n"
                  "UPDATE core.tenants SET active_config_version = 1, status = 'TESTING' WHERE tenant_id = :'tid';\n"
-                 "SELECT api_admin.set_subscription(:'tid'::uuid, 'standard', 'active', now() + interval '3 days', 3, '{}'::jsonb);\n"
-                 "INSERT INTO web.users (tenant_id, email, tenant_slug, tenant_name, pwd, status, trial_ends_at, phone) SELECT :'tid', r.email, :'slug', r.name, r.pwd, 'active', now() + interval '3 days', r.phone FROM web.signup_requests r WHERE r.req_id = :'rid'::uuid AND r.status = 'processing' RETURNING user_id AS uid \\gset\n"
+                 "SELECT api_admin.set_subscription(:'tid'::uuid, 'standard', 'active', now() + interval '365 days', 3, '{}'::jsonb);\n"
+                 "INSERT INTO web.users (tenant_id, email, tenant_slug, tenant_name, pwd, status, trial_ends_at, phone, free) SELECT :'tid', r.email, :'slug', r.name, r.pwd, 'active', NULL, r.phone, true FROM web.signup_requests r WHERE r.req_id = :'rid'::uuid AND r.status = 'processing' RETURNING user_id AS uid \\gset\n"
                  "UPDATE web.signup_requests SET status = 'done', user_id = :'uid'::uuid, updated_at = now() WHERE req_id = :'rid'::uuid;\n"
                  "COMMIT;\n")
 
@@ -437,7 +437,7 @@ READ_SWEEP_SQL = ("UPDATE web.reads SET status = 'failed', message = 'انقطع
 READ_CLAIM_SQL = ("UPDATE web.reads r SET status = 'processing', updated_at = now() WHERE r.read_id = (SELECT q.read_id FROM web.reads q WHERE q.status = 'pending' ORDER BY q.created_at LIMIT 1 FOR UPDATE SKIP LOCKED) "
                   "RETURNING jsonb_build_object('read_id', r.read_id, 'user_id', r.user_id, 'tenant_id', r.tenant_id, 'kind', r.kind, 'key', r.key, "
                   "'currency', (SELECT a.currency FROM core.ad_accounts a WHERE r.kind IN ('campaigns','pages') AND a.tenant_id = r.tenant_id AND a.platform::text = 'tiktok' AND a.external_id = r.key LIMIT 1), "
-                  "'acct', (SELECT a.external_id FROM core.ad_accounts a WHERE r.kind = 'interests' AND a.tenant_id = r.tenant_id AND a.platform::text = 'tiktok' AND a.enabled AND a.unlinked_at IS NULL ORDER BY a.external_id LIMIT 1))::text;")
+                  "'acct', (SELECT a.external_id FROM core.ad_accounts a WHERE r.kind IN ('interests','meta_interests') AND a.tenant_id = r.tenant_id AND a.platform::text = CASE r.kind WHEN 'meta_interests' THEN 'meta' ELSE 'tiktok' END AND a.enabled AND a.unlinked_at IS NULL ORDER BY a.external_id LIMIT 1))::text;")
 READ_FINISH_SQL = "UPDATE web.reads SET status = :'st', message = :'msg', result = nullif(:'res', '')::jsonb, updated_at = now() WHERE read_id = :'rid'::uuid AND status = 'processing';"
 OFF_RE = re.compile(r"DISABLE|PAUSE|DELETE|BUDGET_EXCEED|TIME_DONE|NOT_START|NOT_ENOUGH|AUDIT|BALANCE|REJECT|DENY", re.I)
 
@@ -897,6 +897,30 @@ def read_interests(deps, ctx, acct, q, workers=4):
     return {"query": q[:40], "market": label, "seeds": seeds, "items": items[:60], "total": len(items)}
 
 
+def read_meta_interests(deps, ctx, acct, q):
+    """بحث اهتمامات فيسبوك (meta.suggest_interests، قراءة فقط): Broker يوسّع الكلمة (Gemini) ويبحث adinterest ويرجّع حتى 30 {id,name,size}. نسوي نداء ثاني بكلمات السوق (قاموس
+    تيك توك نفسه: كوزمتيك → makeup, skin care…) لنزيد الخيارات، وندمج بلا تكرار. ما نرجّع إلا معرفات رقمية رجعها فيسبوك، وفشل أحد النداءين ما يوقف الثاني."""
+    label, seeds = expand_seeds(q)
+    queries = [q]
+    extra = ", ".join(sd for sd in seeds[:3] if sd and sd.lower() != q.lower())[:110]
+    if extra: queries.append(extra)
+    items, seen, errs = [], set(), []
+    for pr in queries:
+        try: body = _call(deps, ctx, "meta.suggest_interests", acct, {"product": pr})
+        except Exception as e: errs.append(e); continue
+        lst = body.get("items") if isinstance(body.get("items"), list) else (body.get("data") or {}).get("items") if isinstance(body.get("data"), dict) else []
+        for x in (lst or []):
+            if not isinstance(x, dict): continue
+            i = str(x.get("id") or "")
+            if not re.fullmatch(r"[0-9]{4,25}", i) or i in seen: continue
+            nm = scrub(x.get("name") or "", 80).strip()
+            if not nm: continue
+            sz = x.get("size"); sz = int(sz) if isinstance(sz, (int, float)) and not isinstance(sz, bool) and sz > 0 else 0
+            seen.add(i); items.append({"id": i, "name": nm, "size": sz})
+    if not items and errs and len(errs) == len(queries): raise errs[0]
+    return {"query": q[:40], "market": label, "items": items[:60], "total": len(items)}
+
+
 # ---- سناب (هجرة 99): قوائم الاستهداف (محافظات العراق + فئات الاهتمام) ومكتبة فيديوات الحساب. قراءة فقط؛ كل الأسماء/المعرّفات من رد سناب نفسه.
 SNAP_GOV = (("baghdad", "بغداد"), ("basra", "البصرة"), ("basrah", "البصرة"), ("ninev", "نينوى"), ("ninaw", "نينوى"), ("nainaw", "نينوى"), ("mosul", "نينوى"), ("erbil", "أربيل"), ("arbil", "أربيل"), ("irbil", "أربيل"), ("sulaym", "السليمانية"), ("sulaim", "السليمانية"),
             ("dohuk", "دهوك"), ("duhok", "دهوك"), ("dahuk", "دهوك"), ("kirkuk", "كركوك"), ("tamim", "كركوك"), ("anbar", "الأنبار"), ("babil", "بابل"), ("babylon", "بابل"), ("karbala", "كربلاء"), ("najaf", "النجف"), ("diyala", "ديالى"), ("wasit", "واسط"), ("maysan", "ميسان"),
@@ -966,6 +990,8 @@ def process_reads(deps, out=print):
             res = read_campaigns(deps, ctx, key, j.get("currency")); fin("done", "", res); out("read campaigns %s n=%d" % (rid[:8], res["total"]))
         elif kind == "interests" and re.fullmatch(r"[0-9]{5,25}", str(j.get("acct") or "")) and 2 <= len(key) <= 40:
             res = read_interests(deps, ctx, str(j["acct"]), key); fin("done", "", res); out("read interests %s n=%d" % (rid[:8], res["total"]))
+        elif kind == "meta_interests" and re.fullmatch(r"act_[0-9]{5,25}", str(j.get("acct") or "")) and 2 <= len(key) <= 40:
+            res = read_meta_interests(deps, ctx, str(j["acct"]), key); fin("done", "", res); out("read meta interests %s n=%d" % (rid[:8], res["total"]))
         elif kind == "snaptarget" and launch.UUID_RE.fullmatch(key):
             res = read_snap_target(deps, ctx); fin("done", "", res); out("read snaptarget %s regions=%d interests=%d" % (rid[:8], len(res["regions"]), len(res["interests"])))
         elif kind == "snapmedia" and launch.UUID_RE.fullmatch(key):

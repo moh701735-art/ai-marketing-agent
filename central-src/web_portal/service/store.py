@@ -76,6 +76,8 @@ class Store:
     def read_request(self, uid, kind, key, ttl=120): return self._js(self._one("SELECT web.read_request(%s::uuid, %s, %s, %s)", (uid, kind, key, ttl)))
     def read_get(self, uid, rid): return self._js(self._one("SELECT web.read_get(%s::uuid, %s::uuid)", (uid, rid)))
 
+    def meta_interest_valid(self, uid, ids): return self._js(self._one("SELECT web.meta_interest_valid(%s::uuid, %s::text[])", (uid, list(ids)))) or []
+    def launch_quota(self, uid): return self._js(self._one("SELECT web.launch_quota(%s::uuid)", (uid,))) or {}
     def interest_valid(self, uid, ids): return self._js(self._one("SELECT web.interest_valid(%s::uuid, %s::text[])", (uid, list(ids)))) or []
 
     # ---- آراء العملاء (هجرة 89)

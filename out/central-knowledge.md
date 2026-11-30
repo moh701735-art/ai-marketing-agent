@@ -617,3 +617,10 @@ Ingress intercepts the legacy callback `wz:ac:act_<digits>` (Meta account) and r
 
 ## v51 (2026-11-30) — الموظف الذكي مدير حملات
 مراجعة ساعية (`process_review`) + أحكام ثابتة (`actions/review.py`) + اقتراحات مرقّمة (طفّي/بدّل جمهور أ-ب-ج/كرّر) بردود العميل؛ الرفع الجديد دائماً ببطاقة مراجعة وزر تأكيد، والقديمة تنوقّف فقط بعد نجاح الجديدة (`replaces_campaign`). «تعليم الموظف» من `/admin` (جدول `web.assistant_notes`) + ملخص آخر مراجعة يدخلان سياق `llm.assist` (≤1800). هجرة `102_web_review.sql`. لا تغيير بالـBroker. التفاصيل `web_portal/docs/employee.md`. التثبيت: p305s ثم `install` (يطبّق 102 ويعيد تشغيل العاملين). لم يُختبر حياً.
+
+## v53 (2026-11-30) — حملة أولى مجاناً + أماكن عرض فيسبوك + استهداف تفصيلي لفيسبوك (الموقع)
+- **إلغاء تجربة 3 أيام**: حساب التسجيل الذاتي يبقى `features.trial` لكن بلا `trial_ends_at` (يبقى NULL) واشتراك tenant سنة (PROVISION)؛ الحد = حملة وحدة: trigger `web.trial_limit_guard` على `web.actions` (INSERT/UPDATE status→confirmed) يرفع `trial_limit` إذا tenant تجربة عنده رفعة بحالة confirmed/processing/done. الفاشلة ما تنحسب؛ الإيقاف/التشغيل ما يتأثر. `web.users.free` = علم العرض (شريط/أدمن) ويُصفَّر بـctl `extend`. هجرة 103 تحوّل القدامى مرة وحدة (`free=true`, trial_ends_at NULL) و`install` يمدّد اشتراكهم سنة. رسالة: `pages.limit_page` (403) + واتساب 07811317191.
+- **درس RLS**: جداول `core.*` عليها RLS، فدوال `web.*` (app_owner) ما تقدر تقرأها مباشرة (ترجع صفر صفوف بدون خطأ). كل قراءة core تمر بـ`api.*` بسياق، أو بنسخة web (مثل `web.page_ig` و`web.users.free`).
+- **أماكن العرض**: params `placements` (facebook_/instagram_ feed/reels/stories)؛ `fb` أو `ig` أو `both`؛ إنستغرام فقط إذا `web.page_ig.ig` للصفحة المختارة (يكتبه الـlinker ويُملأ من core.pages بالـinstall).
+- **اهتمامات فيسبوك**: قراءة `meta_interests` (مفتاح = الكلمة؛ العامل يختار أول حساب ميتا مفعّل) ← `meta.suggest_interests {product}` نداءين ← `web.meta_interest_valid` (24 ساعة، من بحث نفس المستخدم) ← params `interests` (≤50). غير مجرّب حياً: صحة بحث ميتا بالعربي، وقبول `placements` مع كل هدف.
+

@@ -223,7 +223,7 @@ def menu_html():
     csrf = getattr(CTX, "csrf", "") or ""; bal = getattr(CTX, "bal", None)
     st = w.get("status")
     kv = [("الاسم", w.get("name") or "-"), ("البريد", w.get("email") or "-"), ("الحالة", STAT.get(st, st) if st else "-")]
-    tb = trial_banner(w.get("trial_ends_at")); tl = re.search(r"<b>(.*?)</b>", tb)
+    tb = trial_banner(w.get("trial_ends_at")) or quota_banner(w); tl = re.search(r"<b>(.*?)</b>", tb)
     if tl: kv.append(("التجربة المجانية", re.sub(r"<[^>]+>", "", tl.group(1))))
     acct = "<h3>تنقّل</h3><p><a class=\"b\" href=\"/\">اللوحة</a> <a class=\"b\" href=\"/campaigns\">حملاتي</a> <a class=\"b\" href=\"/launch\">ابدأ حملة</a></p><h3>حسابي</h3><dl class=\"kv\">%s</dl>" % "".join("<dt>%s</dt><dd%s>%s</dd>" % (esc(k), " dir=\"ltr\"" if k == "البريد" else "", esc(v)) for k, v in kv)
     if bal is None:
@@ -242,7 +242,7 @@ def menu_html():
 
 
 
-PUBLIC_DESC = "رفع ومتابعة وإيقاف حملاتك الإعلانية على تيك توك وفيسبوك وإنستغرام وسناب شات من مكان واحد، بمساعد ذكي وحارس صرف يوقف الحملة تلقائياً. جرّب مجاناً 3 أيام."
+PUBLIC_DESC = "رفع ومتابعة وإيقاف حملاتك الإعلانية على تيك توك وفيسبوك وإنستغرام وسناب شات من مكان واحد، بمساعد ذكي وحارس صرف يوقف الحملة تلقائياً. ارفع أول حملة مجاناً."
 
 
 def page(title, body, nav="", public=False):
@@ -258,7 +258,7 @@ def how_block():
     """«كيف يشتغل؟»: قيمة بثلاث خطوات + وعود صادقة (تظهر بصفحتي الدخول والتسجيل)."""
     return ("<div class=\"c\"><h2>كيف يشتغل؟</h2><ol class=\"m\" style=\"padding-inline-start:1.2rem;line-height:1.9\"><li><b>اربط حسابك</b> الإعلاني (تيك توك، فيسبوك/إنستغرام، سناب) بدقايق، بدون ما تراسل أحد.</li>"
             "<li><b>ارفع حملتك</b> من نموذج بسيط أو اكتب للموظف الذكي، وتراجع البطاقة قبل أي صرف.</li><li><b>تابع وأوقف</b> من «حملاتي»؛ وحارس الصرف يوقف الحملة تلقائياً إذا صرفت بدون نتائج أو سعر الرسالة ارتفع، ويبلّغك بالموقع.</li></ol>"
-            "<p class=\"m\">سقوف أمان على كل رفعة، وكل حملة تبدأ بمراجعتك. التجربة المجانية 3 أيام.</p></div>")
+            "<p class=\"m\">سقوف أمان على كل رفعة، وكل حملة تبدأ بمراجعتك. أول حملة مجاناً.</p></div>")
 
 
 def msg(kind, text):
@@ -269,11 +269,11 @@ def login_page(csrf, error="", ok="", rev=None):
     return page("تسجيل الدخول", "<div class=\"c\"><h1>تسجيل الدخول</h1>%s%s<form method=\"post\" action=\"/login\" autocomplete=\"on\">"
                 "<input type=\"hidden\" name=\"csrf\" value=\"%s\"><label>البريد الإلكتروني</label><input name=\"email\" type=\"email\" required autocomplete=\"username\">"
                 "<label>كلمة السر</label><input name=\"password\" type=\"password\" required autocomplete=\"current-password\"><button>دخول</button></form>"
-                "<p class=\"m\">ما عندك حساب؟ <a href=\"/signup\">جرّب مجاناً 3 أيام</a></p></div>" % (msg("e", error), msg("o", ok), esc(csrf)) + how_block() + site_blocks(rev, csrf, False), public=True)
+                "<p class=\"m\">ما عندك حساب؟ <a href=\"/signup\">ارفع أول حملة مجاناً</a></p></div>" % (msg("e", error), msg("o", ok), esc(csrf)) + how_block() + site_blocks(rev, csrf, False), public=True)
 
 
 def signup_page(csrf, error="", name="", email="", rev=None, phone=""):
-    return page("حساب جديد", "<div class=\"c\"><h1>جرّب مجاناً 3 أيام</h1><p class=\"m\">سجّل بالاسم والإيميل وكلمة السر، واربط حساباتك وشوف حملاتك واسأل الموظف الذكي. بعد 3 أيام يتوقف الحساب لحد ما تشترك.</p>%s"
+    return page("حساب جديد", "<div class=\"c\"><h1>ارفع أول حملة مجاناً</h1><p class=\"m\">سجّل بالاسم والإيميل وكلمة السر، واربط حساباتك وشوف حملاتك واسأل الموظف الذكي. تقدر ترفع حملة واحدة مجاناً، وبعدها للاستمرار اشترك أو تواصل مع الدعم عبر واتساب.</p>%s"
                 "<form method=\"post\" action=\"/signup\" autocomplete=\"on\"><input type=\"hidden\" name=\"csrf\" value=\"%s\">"
                 "<label>الاسم</label><input name=\"name\" value=\"%s\" maxlength=\"60\" required autocomplete=\"name\">"
                 "<label>البريد الإلكتروني</label><input name=\"email\" type=\"email\" value=\"%s\" maxlength=\"120\" required autocomplete=\"username\">"
@@ -290,7 +290,7 @@ def signup_wait_page(failed=False):
 
 
 def trial_expired_page(csrf, name=""):
-    return page("انتهت التجربة", "<div class=\"c\"><h1>انتهت تجربتك المجانية</h1><p>أهلاً <b>%s</b>، مرّت 3 أيام على تجربتك. للاستمرار تحتاج اشتراك: تواصل معنا واتساب ونفعّل حسابك بنفس اللحظة. بياناتك محفوظة.</p>"
+    return page("انتهت التجربة", "<div class=\"c\"><h1>انتهت تجربتك المجانية</h1><p>أهلاً <b>%s</b>، انتهت فترة حسابك. للاستمرار تحتاج اشتراك: تواصل معنا واتساب ونفعّل حسابك بنفس اللحظة. بياناتك محفوظة.</p>"
                 "<p><a class=\"b\" href=\"https://wa.me/%s\" target=\"_blank\" rel=\"noopener noreferrer\">اشترك عبر واتساب</a></p>"
                 "<form method=\"post\" action=\"/logout\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><button class=\"g\">خروج</button></form></div>" % (esc(name), SUPPORT_WA, esc(csrf)))
 
@@ -307,6 +307,25 @@ def trial_banner(ends_at):
     d, h = int(s // 86400), int((s % 86400) // 3600)
     txt = ("باقي %d يوم و%d ساعة" % (d, h)) if d else ("باقي %d ساعة" % max(h, 1))
     return ("<div class=\"c trial\"><span>🎁 تجربتك المجانية: <b>%s</b>. الرفع من الموقع يتفعّل بعد الاشتراك.</span><a class=\"b\" href=\"https://wa.me/%s\" target=\"_blank\" rel=\"noopener noreferrer\">اشترك</a></div>" % (esc(txt), SUPPORT_WA))
+
+
+def quota_banner(w):
+    """v53: حساب مجاني = حملة واحدة (بدل تجربة 3 أيام). w: ردّ الجلسة {trial, launches_used}. يرجع شريط أو ''."""
+    if not isinstance(w, dict) or w.get("trial") is not True: return ""
+    try: used = int(w.get("launches_used") or 0)
+    except Exception: used = 0
+    if used >= 1:
+        txt, sub = "حملتك الأولى انرفعت", "وصلت الحد الأقصى للحساب المجاني. لرفع حملات إضافية اشترك أو تواصل مع الدعم عبر واتساب. تقدر تتابع حملتك وتوقفها وتشغلها."
+    else:
+        txt, sub = "حملة واحدة مجاناً", "اربط حساباتك وارفع أول حملة بدون اشتراك. بعدها للاستمرار اشترك أو تواصل مع الدعم عبر واتساب."
+    return ("<div class=\"c trial\"><span>🎁 حسابك المجاني: <b>%s</b>. %s</span><a class=\"b\" href=\"https://wa.me/%s\" target=\"_blank\" rel=\"noopener noreferrer\">اشترك / الدعم</a></div>" % (esc(txt), esc(sub), SUPPORT_WA))
+
+
+def limit_page():
+    """رسالة الحد الأقصى بعد الحملة الأولى (تُعرض عند محاولة رفع ثانية). حملته الحالية تبقى شغالة ومراقبة."""
+    return page("وصلت الحد الأقصى", "<div class=\"c\"><h1>وصلت الحد الأقصى</h1><p>حسابك المجاني يسمح بحملة واحدة فقط، وانرفعت. لرفع حملات إضافية <b>اشترك</b> أو <b>تواصل مع الدعم</b> عبر واتساب (%s).</p>"
+                "<p class=\"m\">حملتك الحالية تبقى شغالة ومراقبة، وتقدر توقفها وتشغلها من «حملاتي».</p>"
+                "<p><a class=\"b\" href=\"https://wa.me/%s\" target=\"_blank\" rel=\"noopener noreferrer\">اشترك / تواصل واتساب</a> <a class=\"b\" href=\"/campaigns\">حملاتي</a></p></div>" % (esc(CONTACT_PHONE), SUPPORT_WA))
 
 
 def invite_page(csrf, token, email, error=""):
@@ -476,7 +495,7 @@ def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None, links=Non
                                    "<div class=\"two\"><div>%s <b>تيك توك</b><br><a class=\"b\" href=\"/link\">اربط تيك توك</a></div><div>%s <b>فيسبوك وإنستغرام</b><br>%s</div><div>%s <b>سناب شات</b><br>%s</div></div></div>" % (
                                        LOGO["tiktok"], LOGO["meta"], (("<a class=\"b fb\" href=\"%s\">%s</a>" % (esc(links.get("meta_share") or links["meta"]), "ربط فيسبوك بالمشاركة" if links.get("meta_share") else "سجّل بفيسبوك")) if (links.get("meta") or links.get("meta_share")) else soon("ربط فيسبوك")), LOGO["snapchat"],
                                        (("<a class=\"b snap\" href=\"%s\">اربط سناب شات</a>" % esc(links["snapchat"])) if links.get("snapchat") else soon("ربط سناب شات"))))
-    body = (nav + hero + trial_banner(who.get("trial_ends_at")) + (("<div class=\"c\">%s</div>" % msg("e", note)) if note else "") + hint + (start if not accounts and st == "READY" else lcard) + radios + "<div class=\"tiles\">" + tiles + "</div>" + panels + site_blocks(rev, csrf, True))
+    body = (nav + hero + (trial_banner(who.get("trial_ends_at")) or quota_banner(who)) + (("<div class=\"c\">%s</div>" % msg("e", note)) if note else "") + hint + (start if not accounts and st == "READY" else lcard) + radios + "<div class=\"tiles\">" + tiles + "</div>" + panels + site_blocks(rev, csrf, True))
     out = page("لوحة التحكم", body + assistant_widget(csrf, chat))
     return out.replace("<title>", "<noscript><meta http-equiv=\"refresh\" content=\"3\"></noscript>" + "<title>", 1) if chat and chat.get("pending") else out
 
@@ -605,8 +624,19 @@ def meta_account_page(csrf, who, acct, enabled, recent, note="", v=None, chat=No
         gsel = v.get("gender") or "all"
         gseg = "<div class=\"seg\">%s</div>" % "".join("<input type=\"radio\" name=\"gender\" id=\"g-%s\" value=\"%s\"%s><label for=\"g-%s\">%s</label>" % (k, k, " checked" if k == gsel else "", k, l) for k, l in (("all", "الكل"), ("male", "ذكور"), ("female", "إناث")))
         pgs = [p for p in (pgs or []) if isinstance(p, dict) and re.fullmatch(r"[0-9]{5,25}", str(p.get("id") or ""))]
-        psel = (("<label>الصفحة (المنشور لازم يكون منها)</label><select name=\"page_id\" required>%s</select>" % "".join("<option value=\"%s\"%s>%s</option>" % (esc(p["id"]), " selected" if str(v.get("page_id", "")) == str(p["id"]) or len(pgs) == 1 else "", esc(p.get("name") or p["id"])) for p in pgs))
+        psel = (("<label>الصفحة (المنشور لازم يكون منها)</label><select name=\"page_id\" required>%s</select>" % "".join("<option value=\"%s\" data-ig=\"%d\"%s>%s</option>" % (esc(p["id"]), 1 if p.get("ig") is True else 0, " selected" if str(v.get("page_id", "")) == str(p["id"]) or len(pgs) == 1 else "", esc(p.get("name") or p["id"])) for p in pgs))
                 if pgs else "<div class=\"warn\">ما في صفحة فيسبوك مربوطة بحسابك. اربط صفحة من «ربط فيسبوك بالمشاركة» (اكتب رقم الصفحة) قبل ما ترفع.</div>")
+        cur_pg = next((p for p in pgs if str(p["id"]) == str(v.get("page_id", ""))), pgs[0] if pgs else {})
+        any_ig = any(p.get("ig") is True for p in pgs); ig0 = cur_pg.get("ig") is True
+        plsel = v.get("placement") if v.get("placement") in ("fb", "ig", "both") else ("both" if ig0 else "fb")
+        if plsel != "fb" and not ig0 and not any_ig: plsel = "fb"
+        plh = ("<label>أماكن العرض (وين يطلع الإعلان)</label><div class=\"seg\" id=\"plseg\">%s</div><div class=\"cap\" id=\"plcap\">%s</div>" % (
+            "".join("<input type=\"radio\" name=\"placement\" id=\"pl-%s\" value=\"%s\"%s><label for=\"pl-%s\">%s</label>" % (k, k, " checked" if k == plsel else "", k, l)
+                    for k, l in (("fb", "فيسبوك فقط"), ("ig", "إنستغرام فقط"), ("both", "الاثنين (فيسبوك + إنستغرام)")) if k == "fb" or any_ig),
+            "الإنستغرام يظهر فقط إذا الصفحة المختارة مربوط بيها حساب إنستغرام." if any_ig else "ما في حساب إنستغرام مربوط بصفحاتك: الإعلان يطلع على فيسبوك فقط."))
+        ibox = ("<label>الاستهداف التفصيلي (اهتمامات فيسبوك)</label><div id=\"itg\"><div class=\"srch\"><input id=\"iq\" data-plat=\"meta\" type=\"search\" maxlength=\"40\" placeholder=\"اكتب اسم المنتج اللي تروّج له: كوزمتيك، تبييض، عطور، ملابس…\" autocomplete=\"off\"><button type=\"button\" id=\"ib\" class=\"g\">ابحث</button></div>"
+                "<div class=\"cap\" id=\"imsg\">اكتب اسم منتجك ويطلع لك اهتمامات فيسبوك القريبة منه مع حجم الجمهور. اضغط على اللي تريده (حتى 50)؛ بدون اختيار = استهداف عام.</div>"
+                "<div id=\"ires\" class=\"chips\"></div><div class=\"cap\" id=\"icnt\"></div><div id=\"isel\" class=\"chips sel\"></div></div>")
         picked = v.get("provinces") or []; picked = [picked] if isinstance(picked, str) else picked
         prov = ("<div class=\"fld only f-wa\"><label>المحافظات (إذا ما اخترت شي: كل العراق)</label><div class=\"seg\">%s</div></div>" % "".join("<input type=\"checkbox\" name=\"provinces\" id=\"pv-%d\" value=\"%s\"%s><label for=\"pv-%d\">%s</label>" % (i, esc(n), " checked" if n in picked else "", i, esc(n)) for i, n in enumerate(IQ_PROVINCES_UI)))
         form = ("<div class=\"c\"><h2>رفع حملة جديدة (فيسبوك/إنستغرام)</h2>%s<form method=\"post\" action=\"/launch/preview\" autocomplete=\"off\">%s<input type=\"hidden\" name=\"csrf\" value=\"%s\"><input type=\"hidden\" name=\"platform\" value=\"meta\"><input type=\"hidden\" name=\"account\" value=\"%s\">"
@@ -616,11 +646,11 @@ def meta_account_page(csrf, who, acct, enabled, recent, note="", v=None, chat=No
                 "<div class=\"two\"><div><label>عدد الأيام (1 إلى 30)</label><input name=\"days\" inputmode=\"numeric\" required dir=\"ltr\" value=\"%s\" placeholder=\"1\"></div><div><label>اسم الحملة (اختياري)</label><input name=\"name\" maxlength=\"120\" value=\"%s\"></div></div>"
                 "<div class=\"fld only f-wa\"><label>رقم واتساب (للرسائل)</label><input name=\"whatsapp\" inputmode=\"tel\" dir=\"ltr\" value=\"%s\" placeholder=\"0770XXXXXXX\"></div>%s"
                 "<div class=\"fld only f-url\"><label>رابط الموقع (للزيارات)</label><input name=\"url\" inputmode=\"url\" dir=\"ltr\" value=\"%s\" placeholder=\"https://...\"></div>"
-                "<div class=\"fld only f-nw\"><div class=\"two\"><div><label>العمر من</label>%s</div><div><label>إلى</label>%s</div></div><label>الجنس</label>%s</div>"
+                "<div class=\"fld only f-nw\"><div class=\"two\"><div><label>العمر من</label>%s</div><div><label>إلى</label>%s</div></div><label>الجنس</label>%s</div>%s%s"
                 "<p class=\"cap\">الميزانية إجمالية للحملة كلها (مو يومية). حد الموقع 300$ للرفعة. الدولة: العراق. العمر والجنس يطبّقون على الزيارات والوعي والتفاعل (مو رسائل واتساب). 🛡️ بعد التأكيد تنفعّل الحملة مباشرة وتصرف، وحارس الصرف يراقبها كل 5 دقايق: تنبيه عند سعر رسالة 0.30$ ثم 0.40$، وإيقاف تلقائي عند 0.50$ أو صرف 0.50$ بدون نتائج، ويوصلك إشعار هنا (وتقدر تتابعها من Ads Manager). راح تشوف بطاقة مراجعة قبل أي صرف.</p>"
-                "<button>مراجعة الحملة</button></form></div>" % (msg("e", note), radios, esc(csrf), esc(acct.get("external_id")), seg, psel, g("post"), g("budget"), curseg, g("days", "1"), g("name"), g("whatsapp"), prov, g("url"), ages("age_min"), ages("age_max"), gseg))
+                "<button>مراجعة الحملة</button></form></div>" % (msg("e", note), radios, esc(csrf), esc(acct.get("external_id")), seg, psel, g("post"), g("budget"), curseg, g("days", "1"), g("name"), g("whatsapp"), prov, g("url"), ages("age_min"), ages("age_max"), gseg, plh, ibox))
     body = head + form + "<div class=\"c\"><h2>آخر رفعات الموقع على هذا الحساب</h2>%s</div>" % _recent_rows(recent)
-    out = page("حساب فيسبوك", body + assistant_widget(csrf, chat) + "<script src=\"/static/chat.js\" defer></script>")
+    out = page("حساب فيسبوك", body + assistant_widget(csrf, chat) + "<script src=\"/static/chat.js\" defer></script><script src=\"/static/acct.js\" defer></script>")
     return out.replace("<title>", "<noscript><meta http-equiv=\"refresh\" content=\"3\"></noscript>" + "<title>", 1) if chat and chat.get("pending") else out
 
 
@@ -699,7 +729,7 @@ def preview_page(csrf, acct, plan, action_id, token):
     return page("مراجعة الحملة", body)
 
 
-def action_page(a, csrf=""):
+def action_page(a, csrf="", who=None):
     st = a.get("status"); res = a.get("result") or {}
     refresh = "<meta http-equiv=\"refresh\" content=\"3\">" if st in ("confirmed", "processing") else ""
     rows = "".join("<dt>%s</dt><dd>%s</dd>" % (esc(k), esc(v)) for k, v in (a.get("card") or []))
@@ -712,6 +742,8 @@ def action_page(a, csrf=""):
     ctl = ""
     if a.get("kind") in ("tiktok_launch", "meta_launch", "snap_launch") and st == "done" and res.get("campaign_id") and csrf and re.fullmatch(r"[0-9a-f-]{36}", str(a.get("action_id") or "")):
         ctl = "<div class=\"btns\">%s%s</div><p class=\"m\">الإيقاف ينفّذ فوراً. التشغيل يطلب منك تأكيد، وبعده تصرف الحملة من رصيدك. <a href=\"/campaigns\">كل حملاتي ‹</a></p>" % (status_form(csrf, a["action_id"], "resume", "▶ تشغيل الحملة"), status_form(csrf, a["action_id"], "pause", "⏸ إيقاف الحملة"))
+    if a.get("kind") in ("tiktok_launch", "meta_launch", "snap_launch") and st in ("confirmed", "processing", "done") and isinstance(who, dict) and who.get("trial") is True:
+        note += ("<p class=\"c trial\"><b>وصلت الحد الأقصى للحساب المجاني (حملة واحدة).</b> لرفع حملات إضافية اشترك أو تواصل مع الدعم عبر واتساب <a href=\"https://wa.me/%s\" target=\"_blank\" rel=\"noopener noreferrer\">%s</a>. حملتك تبقى شغالة ومراقبة.</p>" % (SUPPORT_WA, esc(CONTACT_PHONE)))
     ttl = "إيقاف/تشغيل حملة" if a.get("kind") == "campaign_status" else "رفع الحملة"
     body = ("<div class=\"c card\"><h1>%s</h1>%s%s%s<dl>%s</dl>%s<p><a href=\"/campaigns\">حملاتي</a> · <a href=\"/\">‹ رجوع للوحة</a></p></div>" % (ttl, stline, ("<dl>%s</dl>" % det) if det else "", note, rows, ctl))
     return page(ttl, body).replace("<title>", refresh + "<title>", 1)
@@ -777,7 +809,7 @@ def admin_page(ov, now=None, fb_business_set=True, usage=None, obj_enabled=froze
             phl = ("<a href=\"https://wa.me/%s\" dir=\"ltr\">%s</a>" % (esc(wa), esc(ph))) if wa else esc(ph or "-")
             d = u["_d"]; ago = "ما دخل أبداً" if d is None else ("اليوم" if d < 1 else "قبل %d يوم" % int(d))
             rows.append("<tr><td>%s</td><td dir=\"ltr\">%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s/%s</td><td>%s</td><td>%s</td></tr>" % (
-                esc(u.get("name") or "-"), esc(u.get("email")), phl, esc(u.get("status")), esc(str(u.get("trial_ends_at") or "مشترك")[:10]), esc(u.get("launches") or 0), esc(u.get("failed") or 0), esc(u.get("guard_stops") or 0), esc(ago)))
+                esc(u.get("name") or "-"), esc(u.get("email")), phl, esc(u.get("status")), esc(str(u.get("trial_ends_at") or ("مجاني (حملة وحدة)" if u.get("free") else "مشترك"))[:10]), esc(u.get("launches") or 0), esc(u.get("failed") or 0), esc(u.get("guard_stops") or 0), esc(ago)))
         body = ("<div style=\"overflow-x:auto\"><table style=\"width:100%%;border-collapse:collapse;font-size:.85rem\"><thead><tr><th>الاسم</th><th>الإيميل</th><th>الهاتف</th><th>الحالة</th><th>نهاية التجربة</th><th>رفعات (نجح/فشل)</th><th>إيقافات الحارس</th><th>آخر دخول</th></tr></thead><tbody>%s</tbody></table></div>" % "".join(rows)) if rows else "<p class=\"m\">ما في أحد بهذي الفئة.</p>"
         return "<div class=\"c seg-%s\"><h2>%s (%d)</h2><p class=\"m\">%s</p>%s</div>" % (cls, esc(title), len(us), esc(hint), body)
     cnt = "<div class=\"two\">%s%s</div><div class=\"two\">%s%s</div>" % (box("🟢 نشطين", len(seg["act"])), box("🟡 خاملين", len(seg["dor"])), box("🔴 غير نشطين", len(seg["ina"])), box("مستخدمين", t.get("users")))
@@ -914,7 +946,7 @@ ABOUT = (("🔗", "اربط حساباتك الإعلانية", "تيك توك �
          ("🤖", "موظف ذكي يفهمك", "اكتب له بالعراقي «ارفع حملة…» ويجهّز لك بطاقة مراجعة، وانت تأكد قبل ما يصرف أي شي."),
          ("🛡️", "حماية للميزانية", "تنبيه عند ارتفاع سعر الرسالة وإيقاف تلقائي لحملات تيك توك وفيسبوك عند حد الحماية (0.50$)، وإشعار فوري بالموقع."),
          ("📊", "متابعة بمكان واحد", "حساباتك وحملاتك ونتائجها وتنبيهات الحارس داخل الموقع."),
-         ("🎁", "تجربة مجانية 3 أيام", "ربط ومشاهدة وموظف ذكي، وبعدها اشتراك عبر واتساب الدعم."))
+         ("🎁", "أول حملة مجاناً", "سجّل، اربط حساباتك وارفع حملتك الأولى بدون اشتراك، وبعدها اشتراك عبر واتساب الدعم."))
 
 
 def stars_html(n):
@@ -1028,7 +1060,7 @@ LEGAL = {
     "terms": ("شروط الاستخدام", "Terms of Service", [
         ("الخدمة", "الموقع يساعدك على إدارة ومتابعة حملاتك الإعلانية بحساباتك أنت. أنت المسؤول عن حساباتك الإعلانية وميزانياتك وما تنشره، وعن الالتزام بسياسات المنصات (تيك توك، ميتا، سناب)."),
         ("الميزانيات والحملات", "أي حملة تُرفع من الموقع تتم بطلبك وتأكيدك. المنصة الإعلانية هي من تصرف وتفوتر، ولا نضمن نتائج أو مبيعات أو سعر معين للنتيجة. نحاول إيقاف الحملات تلقائياً عند حدود الحماية المعلنة لكن ذلك لا يغني عن مراقبتك."),
-        ("التجربة المجانية والاشتراك", "التجربة المجانية 3 أيام (ربط ومشاهدة وموظف ذكي بدون رفع حملات). بعدها يتوقف الحساب حتى تشترك عبر واتساب الدعم 07811317191."),
+        ("التجربة المجانية والاشتراك", "الحساب المجاني يتيح ربط حساباتك وتصفح الموقع ورفع حملة واحدة. بعدها لرفع حملات إضافية تحتاج اشتراك عبر واتساب الدعم 07811317191؛ حملتك الحالية تبقى شغالة ومراقبة."),
         ("إنهاء الخدمة", "تقدر تفصل ربط حساباتك وتطلب حذف بياناتك بأي وقت (/data-deletion). نحتفظ بحق إيقاف الحسابات التي تسيء استعمال الخدمة."),
         ("Summary (English)", "You are responsible for your advertising accounts, budgets and content and for complying with each platform's policies. Campaigns are created only on your request and confirmation; the ad platforms spend and bill, and we guarantee no results. The free trial lasts 3 days (connect, view, assistant; no campaign launching). You may disconnect and request deletion at any time. Contact: WhatsApp +964 781 131 7191."),
     ]),

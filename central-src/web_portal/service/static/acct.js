@@ -23,7 +23,8 @@
 (function () {
   var q = document.getElementById('iq'), btn = document.getElementById('ib'), res = document.getElementById('ires'), sel = document.getElementById('isel'), msg = document.getElementById('imsg'), cnt = document.getElementById('icnt');
   if (!q || !btn || !res || !sel || !window.fetch) return;
-  var MAX = 50, SHOW = 15, picked = {}, pool = [], busy = false;
+  var meta = q.getAttribute('data-plat') === 'meta', MAX = 50, SHOW = meta ? 30 : 15, picked = {}, pool = [], busy = false;
+  function fmt(n) { n = Number(n) || 0; return n >= 1e6 ? (Math.round(n / 1e5) / 10 + ' مليون') : n >= 1e3 ? (Math.round(n / 100) / 10 + ' ألف') : String(n); }
   function nPicked() { return Object.keys(picked).length; }
   function drawSel() {
     sel.textContent = '';
@@ -36,7 +37,7 @@
   function drawRes() {
     res.textContent = ''; var free = pool.filter(function (it) { return !picked[it.id]; });
     free.slice(0, SHOW).forEach(function (it) {
-      var c = document.createElement('span'); c.className = 'chip'; c.textContent = '+ ' + it.name;
+      var c = document.createElement('span'); c.className = 'chip'; c.textContent = '+ ' + it.name + (it.size ? ('  (' + fmt(it.size) + ')') : '');
       c.addEventListener('click', function () { if (nPicked() >= MAX) { msg.textContent = 'الحد الأقصى ' + MAX + ' اهتمام.'; return; } picked[it.id] = it.name; drawSel(); drawRes(); });
       res.appendChild(c);
     });
@@ -58,12 +59,31 @@
   function go() {
     var v = (q.value || '').trim(); if (busy) return;
     if (v.length < 2) { msg.textContent = 'اكتب اسم المنتج (حرفين أو أكثر).'; return; }
-    busy = true; btn.disabled = true; msg.textContent = 'جاري البحث بتيك توك (ياخذ بحدود 10 ثواني)…';
-    fetch('/interests/search?q=' + encodeURIComponent(v), { credentials: 'same-origin', headers: { 'X-Chat': '1' } }).then(function (r) { if (r.status === 401) { location.href = '/login'; return null; } return r.json().then(function (j) { return { s: r.status, j: j || {} }; }); }).then(function (x) {
+    busy = true; btn.disabled = true; msg.textContent = meta ? 'جاري البحث بفيسبوك (ياخذ بحدود 15 ثانية)…' : 'جاري البحث بتيك توك (ياخذ بحدود 10 ثواني)…';
+    fetch('/interests/search?q=' + encodeURIComponent(v) + (meta ? '&p=meta' : ''), { credentials: 'same-origin', headers: { 'X-Chat': '1' } }).then(function (r) { if (r.status === 401) { location.href = '/login'; return null; } return r.json().then(function (j) { return { s: r.status, j: j || {} }; }); }).then(function (x) {
       if (!x) return; if (x.s === 200 && x.j.id) { poll(x.j.id, 0, Date.now()); return; }
       msg.textContent = x.j.error || 'ما تم البحث. حاول بعد شوي.'; busy = false; btn.disabled = false;
     }).catch(function () { msg.textContent = 'تعذّر الاتصال بالموقع.'; busy = false; btn.disabled = false; });
   }
   btn.addEventListener('click', go);
   q.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); go(); } });
+})();
+
+/* v53: أماكن عرض فيسبوك: خيارات إنستغرام (إنستغرام فقط / الاثنين) تظهر فقط إذا الصفحة المختارة عندها حساب إنستغرام مربوط. الخادم يتحقق بنفس القاعدة. */
+(function () {
+  var sel = document.querySelector('select[name="page_id"]'), seg = document.getElementById('plseg');
+  if (!sel || !seg) return;
+  var touched = false;
+  seg.addEventListener('click', function (e) { if (e.target && e.target.name === 'placement') touched = true; });
+  function apply() {
+    var o = sel.options[sel.selectedIndex], ig = !!o && o.getAttribute('data-ig') === '1';
+    ['ig', 'both'].forEach(function (k) {
+      var r = document.getElementById('pl-' + k), l = seg.querySelector('label[for="pl-' + k + '"]');
+      if (r) r.style.display = ig ? '' : 'none';
+      if (l) l.style.display = ig ? '' : 'none';
+      if (r && !ig && r.checked) { var f = document.getElementById('pl-fb'); if (f) f.checked = true; }
+    });
+    if (ig && !touched) { var b = document.getElementById('pl-both'); if (b) b.checked = true; }      /* صفحة بإنستغرام ولسا ما اخترت: الافتراضي «الاثنين» */
+  }
+  sel.addEventListener('change', apply); apply();
 })();

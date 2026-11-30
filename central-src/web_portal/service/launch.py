@@ -242,9 +242,15 @@ def validate_params(params, usd, acct_currency):
 META_OBJECTIVES = {"whatsapp": "رسائل واتساب", "traffic": "زيارات للموقع", "awareness": "وعي (وصول)", "engagement": "تفاعل مع المنشور"}
 ACT_RE = re.compile(r"^act_[0-9]{5,25}$")
 POST_RE = re.compile(r"^https://(?:www\.|m\.|web\.|mbasic\.)?(?:facebook\.com|fb\.watch|fb\.com)/\S{3,800}$")
-META_ALLOWED = {"objective_key", "post_url", "budget_usd", "days", "name", "budget_mode", "countries", "activate_now", "whatsapp", "link_url", "age_min", "age_max", "genders", "page_id", "provinces"}
+META_ALLOWED = {"objective_key", "post_url", "budget_usd", "days", "name", "budget_mode", "countries", "activate_now", "whatsapp", "link_url", "age_min", "age_max", "genders", "page_id", "provinces", "placements", "interests"}
 IQ_PROVINCES = ("بغداد", "البصرة", "نينوى", "أربيل", "السليمانية", "دهوك", "كركوك", "الأنبار", "ديالى", "صلاح الدين", "بابل", "كربلاء", "النجف", "القادسية", "ذي قار", "ميسان", "المثنى", "واسط")
 GENDER_META = {"male": ["1"], "female": ["2"]}
+# v53: أماكن عرض فيسبوك/إنستغرام (قيم Broker: facebook_feed/reels/stories، instagram_feed/reels/stories). Messenger/Audience Network/الباقي خارج الاختيار.
+META_PLACE = {"fb": ["facebook_feed", "facebook_reels", "facebook_stories"], "ig": ["instagram_feed", "instagram_reels", "instagram_stories"]}
+META_PLACE["both"] = META_PLACE["fb"] + META_PLACE["ig"]
+META_PLACE_AR = {"fb": "فيسبوك فقط (فيد، ريلز، ستوري)", "ig": "إنستغرام فقط (فيد، ريلز، ستوري)", "both": "فيسبوك + إنستغرام (فيد، ريلز، ستوري)"}
+META_PLACE_TOKENS = frozenset(META_PLACE["both"])
+META_MAX_INTERESTS = 50
 
 
 def build_meta_plan(form, acct, opts=None):
@@ -275,6 +281,21 @@ def build_meta_plan(form, acct, opts=None):
         pid = str(form.get("page_id") or "").strip() or (next(iter(known)) if len(known) == 1 else "")
         if pid not in known: return None, "اختار الصفحة اللي منها المنشور."
         params["page_id"] = pid; page_name = clean_text(known[pid], 60)
+        page_ig = any(str(p.get("id")) == pid and p.get("ig") is True for p in pgs if isinstance(p, dict))
+    else: page_ig = False
+    place = str(form.get("placement") or "").strip()
+    if place:      # v53: فيسبوك فقط / إنستغرام فقط / الاثنين (إنستغرام يتطلب حساب إنستغرام مربوط بالصفحة المختارة)
+        if place not in META_PLACE: return None, "اختيار أماكن العرض غير صالح."
+        if place in ("ig", "both") and not page_ig: return None, "هذي الصفحة ما إلها حساب إنستغرام مربوط. اختار «فيسبوك فقط» أو اربط إنستغرام بالصفحة من فيسبوك."
+        params["placements"] = list(META_PLACE[place])
+    mpick = form.get("interest_pick") or []
+    mpick = [mpick] if isinstance(mpick, str) else list(mpick)
+    mpick = list(dict.fromkeys(str(x).strip() for x in mpick if str(x).strip()))
+    mnames = {str(x.get("id")): clean_text(x.get("name"), 80) for x in ((opts or {}).get("meta_picked") or []) if isinstance(x, dict)}
+    if mpick:      # الاستهداف التفصيلي: اهتمامات من نتائج بحث فيسبوك الخاصة بك فقط (آخر 24 ساعة)؛ الأسماء من الكاش مو من النموذج
+        if len(mpick) > META_MAX_INTERESTS: return None, "الحد الأقصى %d اهتمام بالحملة (اخترت %d)." % (META_MAX_INTERESTS, len(mpick))
+        if any(not re.fullmatch(r"[0-9]{4,25}", i) or i not in mnames for i in mpick): return None, "بعض الاهتمامات المختارة انتهت صلاحيتها (أكثر من 24 ساعة) أو غير صالحة. ابحث عنها من جديد."
+        params["interests"] = mpick
     if obj == "whatsapp":
         wa = wa_local(form.get("whatsapp"))
         if not wa: return None, "اكتب رقم واتساب عراقي صحيح (مثل 0770XXXXXXX) لحملة الرسائل."
@@ -304,6 +325,10 @@ def build_meta_plan(form, acct, opts=None):
             ("المدة", "%d يوم" % days), ("المنشور", post[:80]), ("الاسم", name)]
     if extra: card.append(("التفاصيل", extra))
     card.append(("الدول", "العراق" + ((" — " + "، ".join(provs)) if provs else "")))
+    if place: card.append(("أماكن العرض", META_PLACE_AR[place]))
+    if mpick:
+        shown = [mnames[i] for i in mpick if mnames.get(i) and mnames[i] != i][:6]
+        card.append(("الاستهداف التفصيلي", "%d اهتمام%s" % (len(mpick), (": " + "، ".join(shown) + (" …" if len(mpick) > len(shown) else "")) if shown else "")))
     card.append(("بعد التأكيد", "تنرفع الحملة وتنفعّل مباشرة وتبدأ تصرف. حارس الصرف يراقبها كل 5 دقايق: تنبيه عند سعر رسالة 0.30$ ثم 0.40$، وإيقاف تلقائي عند 0.50$ أو صرف 0.50$ بدون نتائج، ويوصلك إشعار هنا. المنشور لازم من صفحة مربوطة بالحساب."))
     return {"kind": "meta_launch", "params": params, "usd": usd, "currency": acur, "card": card}, None
 
@@ -330,6 +355,12 @@ def validate_meta_params(params, usd, acct_currency):
         pv = params["provinces"]
         if not isinstance(pv, list) or not 1 <= len(pv) <= 18 or any(not isinstance(x, str) or x not in IQ_PROVINCES for x in pv) or len(set(pv)) != len(pv): return "provinces"
         if params.get("objective_key") is not None: return "provinces"
+    if "placements" in params:
+        pl = params["placements"]
+        if not isinstance(pl, list) or not 1 <= len(pl) <= 6 or len(set(pl)) != len(pl) or any(x not in META_PLACE_TOKENS for x in pl): return "placements"
+    if "interests" in params:
+        it = params["interests"]
+        if not isinstance(it, list) or not 1 <= len(it) <= META_MAX_INTERESTS or len(set(it)) != len(it) or any(not isinstance(x, str) or not re.fullmatch(r"[0-9]{4,25}", x) for x in it): return "interests"
     key = params.get("objective_key")
     if key is None:
         if not re.fullmatch(r"07[3-9][0-9]{8}", str(params.get("whatsapp") or "")): return "whatsapp"
@@ -506,6 +537,7 @@ def fb_page_inputs(text, limit=5):
 # المعاملات المخزّنة سبق ومرّت بفحوص build_*_plan، فنعيد بناء الخطة بنفس البناة (نفس السقوف والبطاقة والتحقق) بدل تعديل المعاملات يدوياً.
 _INV_GENDER_SNAP = {v: k for k, v in SNAP_GENDER.items()}
 _INV_GENDER_META = {tuple(v): k for k, v in GENDER_META.items()}
+_INV_PLACE = {frozenset(v): k for k, v in META_PLACE.items()}
 
 
 def form_from_params(kind, params, acur):
@@ -513,8 +545,10 @@ def form_from_params(kind, params, acur):
     p = params if isinstance(params, dict) else {}; s = lambda k: ("" if p.get(k) is None else str(p.get(k)))
     if kind == "meta_launch":
         form = {"objective": p.get("objective_key") or "whatsapp", "post": s("post_url"), "budget": s("budget_usd"), "currency": "USD", "days": s("days"), "name": s("name"), "whatsapp": s("whatsapp"), "url": s("link_url"),
-                "age_min": s("age_min"), "age_max": s("age_max"), "gender": _INV_GENDER_META.get(tuple(p.get("genders") or []), "all"), "page_id": s("page_id"), "provinces": list(p.get("provinces") or [])}
-        return form, {"pages": [{"id": s("page_id"), "name": s("page_id")}] if p.get("page_id") else None}
+                "age_min": s("age_min"), "age_max": s("age_max"), "gender": _INV_GENDER_META.get(tuple(p.get("genders") or []), "all"), "page_id": s("page_id"), "provinces": list(p.get("provinces") or []),
+                "placement": _INV_PLACE.get(frozenset(p.get("placements") or []), ""), "interest_pick": [str(x) for x in (p.get("interests") or [])]}
+        ig = any(str(x).startswith("instagram_") for x in (p.get("placements") or []))
+        return form, {"pages": [{"id": s("page_id"), "name": s("page_id"), "ig": ig}] if p.get("page_id") else None, "meta_picked": [{"id": str(x), "name": str(x)} for x in (p.get("interests") or [])]}
     if kind == "snap_launch":
         form = {"objective": s("objective") or "trf", "url": s("landing_url"), "budget": s("budget"), "currency": acur, "days": s("days"), "name": s("name"), "headline": s("headline"), "brand_name": s("brand_name"),
                 "cta": s("cta") or "MORE", "media_id": s("media_id"), "regions": list(p.get("regions") or []), "interests": list(p.get("interests") or []), "age_min": s("min_age"), "age_max": s("max_age"),

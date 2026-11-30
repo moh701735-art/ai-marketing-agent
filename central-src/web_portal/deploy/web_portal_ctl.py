@@ -48,6 +48,9 @@ def run(cmd, input=None, check=True, timeout=300):
     return r.returncode, r.stdout, r.stderr
 
 
+TRIAL_CANCEL_SQL = ("SELECT count(api_admin.set_subscription(t.tenant_id, 'standard', 'active', now() + interval '365 days', 3, '{}'::jsonb)) FROM core.tenants t WHERE coalesce(t.features->>'trial', '') = 'true';\n")
+
+
 def psql(sql, v=None, check=True):
     cmd = ["docker", "exec", "-i", PG, "psql", "-U", "postgres", "-d", "central", "-X", "-q", "-At", "-v", "ON_ERROR_STOP=1"]
     for k, val in (v or {}).items(): cmd += ["-v", "%s=%s" % (k, val)]
@@ -217,7 +220,7 @@ def cmd_install(a, out=print):
         if not os.path.exists(os.path.join(ROOT, f)): raise Fail("FAIL: missing %s (install the package first)" % f)
     try: out("DNS: %s -> %s" % (HOST, socket.gethostbyname(HOST)))
     except Exception: out("⚠️ DNS: %s ما ينحل بعد (سجل A لازم يشير للسيرفر)" % HOST)
-    out("1) الهجرة 81 + 83 + 84 + 85 + 86 + 87 + 88 + 89 + 91 + 92 + 93 + 94 + 95 + 96 + 97 + 98 + 99 + 100 + 101 + 102 ..."); psql(open(os.path.join(ROOT, "db/81_web_portal.sql"), encoding="utf-8").read())
+    out("1) الهجرة 81 + 83 + 84 + 85 + 86 + 87 + 88 + 89 + 91 + 92 + 93 + 94 + 95 + 96 + 97 + 98 + 99 + 100 + 101 + 102 + 103 ..."); psql(open(os.path.join(ROOT, "db/81_web_portal.sql"), encoding="utf-8").read())
     if os.path.exists(os.path.join(ROOT, "db/83_web_links.sql")): psql(open(os.path.join(ROOT, "db/83_web_links.sql"), encoding="utf-8").read())
     if os.path.exists(os.path.join(ROOT, "db/84_web_actions.sql")): psql(open(os.path.join(ROOT, "db/84_web_actions.sql"), encoding="utf-8").read())
     if os.path.exists(os.path.join(ROOT, "db/85_web_chat.sql")): psql(open(os.path.join(ROOT, "db/85_web_chat.sql"), encoding="utf-8").read())
@@ -238,6 +241,9 @@ def cmd_install(a, out=print):
     if os.path.exists(os.path.join(ROOT, "db/102_web_review.sql")): psql(open(os.path.join(ROOT, "db/102_web_review.sql"), encoding="utf-8").read())      # مراجعة الحملات الساعية والاقتراحات (v51)
     if os.path.exists(os.path.join(ROOT, "db/99_web_snap_reads.sql")): psql(open(os.path.join(ROOT, "db/99_web_snap_reads.sql"), encoding="utf-8").read())      # قراءات سناب (استهداف + مكتبة الفيديو) لنموذج الرفع
     if os.path.exists(os.path.join(ROOT, "db/92_web_interests.sql")): psql(open(os.path.join(ROOT, "db/92_web_interests.sql"), encoding="utf-8").read())      # بحث اهتمامات تيك توك
+    if os.path.exists(os.path.join(ROOT, "db/103_web_first_launch_limit.sql")):      # آخر واحدة دائماً (تستبدل signup_create/fb_pages/read_request): حد الحملة الأولى + بحث اهتمامات فيسبوك (v53)
+        psql(open(os.path.join(ROOT, "db/103_web_first_launch_limit.sql"), encoding="utf-8").read())
+        psql(TRIAL_CANCEL_SQL)      # إلغاء تجربة الـ3 أيام لمرة وحدة (آمن لإعادة التطبيق): لا تاريخ انتهاء، واشتراك العميل المجاني سنة (الحد = حملة واحدة، مو الوقت)
     env = read_env()
     if not env.get("WEB_DB_DSN"):
         pw = secrets.token_urlsafe(32)
@@ -451,7 +457,7 @@ def cmd_extend(a, out=print):
     m = re.fullmatch(r"([0-9a-f-]{36})\|([a-z0-9_-]{2,40})", row)
     if rc or not m: raise Fail("FAIL: ما لقيت مستخدم بهذا الإيميل (%s)" % (e or o).strip()[-120:])
     tid, slug = m.group(1), m.group(2)
-    sql = ("BEGIN;\nUPDATE web.users SET trial_ends_at = NULL WHERE tenant_id = :'tid'::uuid;\n"
+    sql = ("BEGIN;\nUPDATE web.users SET trial_ends_at = NULL, free = false WHERE tenant_id = :'tid'::uuid;\n"
            "SELECT api_admin.set_subscription(:'tid'::uuid, :'plan', 'active', now() + (:'days' || ' days')::interval, 3, '{}'::jsonb);\n"
            "UPDATE core.tenants SET features = (coalesce(features, '{}'::jsonb) - 'trial') || jsonb_build_object('web_chat', true, 'web_launch', :'launch'::boolean) WHERE tenant_id = :'tid'::uuid;\nCOMMIT;\n")
     rc, o, e = psql(sql, {"tid": tid, "plan": a.plan, "days": str(a.days), "launch": "false" if getattr(a, "no_launch", False) else "true"}, check=False)

@@ -270,6 +270,7 @@ class Live:
             vars_.update({"pg%d" % i: p["id"], "pgn%d" % i: p["name"] or p["id"], "ig%d" % i: p["ig"]})
             stmts.append("INSERT INTO core.pages (tenant_id, page_id, name, connection_id, ig_business_id) SELECT :'tid', :'pg%d', :'pgn%d', connection_id, nullif(:'ig%d', '') FROM core.platform_connections WHERE secret_ref = :'ref' "
                          "ON CONFLICT (tenant_id, page_id) DO UPDATE SET connection_id = EXCLUDED.connection_id, name = EXCLUDED.name, ig_business_id = EXCLUDED.ig_business_id, unlinked_at = NULL;" % (i, i, i))
+            stmts.append("INSERT INTO web.page_ig (tenant_id, page_id, ig) VALUES (:'tid', :'pg%d', nullif(:'ig%d', '') IS NOT NULL) ON CONFLICT (tenant_id, page_id) DO UPDATE SET ig = EXCLUDED.ig, updated_at = now();" % (i, i))      # v53: علم إنستغرام لقائمة الرفع
         stmts += ["UPDATE core.tenants SET features = features || '{\"meta\": true}'::jsonb WHERE tenant_id = :'tid';", "COMMIT;"]
         try: self.at.psql(self.db, "\n".join(stmts), vars_, tx=False)
         except Exception as e: raise Stop("فشل تسجيل الربط بالقاعدة (%s). التوكن انحفظ بالخزنة بدون استعمال." % type(e).__name__)

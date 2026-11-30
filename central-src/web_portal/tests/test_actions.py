@@ -412,7 +412,7 @@ class SG(unittest.TestCase):
 
     def test_05_provision_sql_is_closed_by_construction(self):
         s = wa.PROVISION_SQL; self.assertIn("BEGIN;", s); self.assertTrue(s.rstrip().endswith("COMMIT;")); self.assertNotIn("web_launch", s); self.assertIn('"telegram\": false', s.replace('\\"', '"')) if False else None
-        self.assertIn("1 / (SELECT count(*)", s); self.assertIn("'standard'", s); self.assertIn("interval '3 days'", s); self.assertNotIn("password", s.lower())
+        self.assertIn("1 / (SELECT count(*)", s); self.assertIn("'standard'", s); self.assertNotIn("interval '3 days'", s); self.assertIn("interval '365 days'", s); self.assertIn("'active', NULL, r.phone, true", s); self.assertNotIn("password", s.lower())
 
 
 class TN(unittest.TestCase):
@@ -698,6 +698,44 @@ class TI(unittest.TestCase):
         self.assertTrue(wa.process_reads(D(), lambda m: None)); fin = [v for q, v in sq if q == wa.READ_FINISH_SQL][0]; self.assertEqual((fin["st"], json.loads(fin["res"])["items"]), ("done", [{"id": "101", "name": "Apparel"}])); self.assertEqual(set(seen), {("tiktok.recommend_interests", "7593807340588253185")})
         noacct = json.dumps({"read_id": TR.RID, "tenant_id": TR.TID, "kind": "interests", "key": "fashion", "acct": None}); sq.clear(); claim = noacct; wa.process_reads(D(), lambda m: None); self.assertEqual([v for q, v in sq if q == wa.READ_FINISH_SQL][0]["st"], "failed")      # بلا حساب تيك توك: فشل صريح
         self.assertEqual(wa.ALLOWED_OPS["tiktok.recommend_interests"], "tiktok")
+
+    def mk(self, by, fail=()):
+        """Broker مزيّف لـmeta.suggest_interests: يرد حسب نص product (نداءين: الكلمة نفسها + كلمات السوق)."""
+        calls = []
+        class D:
+            def psql(s, sql, v=None): return ""
+            def broker(s, job):
+                pr = job["params"]["product"]; calls.append((job["op"], dict(job["params"]), job["acct"], job["platform"]))
+                if pr in fail: return {"ok": False, "error": {"message": "Meta said no"}}
+                return {"ok": True, "data": {"items": by.get(pr, [])}}
+        return D(), calls
+
+    def test_read_meta_interests_two_calls_merge_dedupe_validate_and_partial_failure(self):
+        it = lambda i, n, sz=0: {"id": i, "name": n, "size": sz}
+        label, seeds = wa.expand_seeds("كوزمتيك"); extra = ", ".join(seeds[:3])
+        d, calls = self.mk({"كوزمتيك": [it("6003139266461", "Cosmetics", 5000000), it("bad", "x"), it("6003277229371", "Skin care", 0), "z"], extra: [it("6003139266461", "dup"), it("6003012345678", "Makeup", 900), {"id": "6003555555555", "name": ""}]})
+        r = wa.read_meta_interests(d, "ctx", "act_1419858500253406", "كوزمتيك")
+        self.assertEqual([(x["id"], x["name"], x["size"]) for x in r["items"]], [("6003139266461", "Cosmetics", 5000000), ("6003277229371", "Skin care", 0), ("6003012345678", "Makeup", 900)]); self.assertEqual(r["total"], 3)
+        self.assertEqual([(c[0], c[1], c[2], c[3]) for c in calls], [("meta.suggest_interests", {"product": "كوزمتيك"}, "act_1419858500253406", "meta"), ("meta.suggest_interests", {"product": extra}, "act_1419858500253406", "meta")])
+        d, _ = self.mk({"كوزمتيك": [it("6003139266461", "Cosmetics")]}, fail=(extra,)); r = wa.read_meta_interests(d, "c", "act_1419858500253406", "كوزمتيك"); self.assertEqual([x["id"] for x in r["items"]], ["6003139266461"])   # فشل النداء الثاني ما يوقف
+        d, _ = self.mk({}, fail=("كوزمتيك", extra))
+        with self.assertRaises(RuntimeError) as e: wa.read_meta_interests(d, "c", "act_1419858500253406", "كوزمتيك")
+        self.assertIn("Meta said no", str(e.exception))
+        d, calls = self.mk({"xyzzy": [it("6003139266461", "A")]}); r = wa.read_meta_interests(d, "c", "act_1419858500253406", "xyzzy"); self.assertEqual(len(calls), 1); self.assertEqual(r["total"], 1)         # كلمة بلا سوق: نداء واحد
+        many = [it(str(6000000000000 + i), "n%d" % i) for i in range(80)]; d, _ = self.mk({"xyzzy": many}); self.assertEqual(len(wa.read_meta_interests(d, "c", "act_1419858500253406", "xyzzy")["items"]), 60)
+
+    def test_process_reads_meta_interests_uses_meta_account_from_claim_and_rejects_bad_acct(self):
+        sq = []; seen = []; state = {"claim": json.dumps({"read_id": TR.RID, "tenant_id": TR.TID, "kind": "meta_interests", "key": "tabyeed", "acct": "act_1419858500253406"})}
+        class D:
+            def psql(s, sql, v=None):
+                sq.append((sql, v or {})); return state["claim"] if sql == wa.READ_CLAIM_SQL else "ctx-1|false" if sql.startswith("SELECT (SELECT ctx") else ""
+            def broker(s, job): seen.append((job["op"], job["acct"], job["platform"])); return {"ok": True, "data": {"items": [{"id": "6003139266461", "name": "Whitening", "size": 10}]}}
+        self.assertTrue(wa.process_reads(D(), lambda m: None)); fin = [v for q, v in sq if q == wa.READ_FINISH_SQL][0]
+        self.assertEqual((fin["st"], json.loads(fin["res"])["items"]), ("done", [{"id": "6003139266461", "name": "Whitening", "size": 10}])); self.assertEqual(seen[0], ("meta.suggest_interests", "act_1419858500253406", "meta"))
+        for bad in ("7593807340588253185", "", None, "act_1;x"):                                                                                    # حساب تيك توك أو ناقص ← ما ننده Broker
+            state["claim"] = json.dumps({"read_id": TR.RID, "tenant_id": TR.TID, "kind": "meta_interests", "key": "tabyeed", "acct": bad}); sq.clear(); seen.clear(); wa.process_reads(D(), lambda m: None)
+            self.assertEqual(seen, []); self.assertEqual([v for q, v in sq if q == wa.READ_FINISH_SQL][0]["st"], "failed")
+        self.assertEqual(wa.ALLOWED_OPS["meta.suggest_interests"], "meta"); self.assertIn("'meta_interests'", wa.READ_CLAIM_SQL); self.assertIn("WHEN 'meta_interests' THEN 'meta'", wa.READ_CLAIM_SQL)
 
     def test_smart_hybrid_registers_both_campaigns_or_says_so(self):
         calls = []

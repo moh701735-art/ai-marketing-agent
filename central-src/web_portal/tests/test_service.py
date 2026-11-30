@@ -28,7 +28,7 @@ class FakeStore:
     def session_get(self, h):
         uid = self.sessions.get(h)
         if not uid: return None
-        u = [x for x in self.users.values() if x["user_id"] == uid][0]; return {"user_id": uid, "email": u["email"], "name": u["name"], "status": u["status"], "slug": "acme", "tenant_id": "t", "trial_ends_at": u.get("trial_ends_at"), "trial_expired": bool(u.get("trial_expired"))}
+        u = [x for x in self.users.values() if x["user_id"] == uid][0]; return {"user_id": uid, "email": u["email"], "name": u["name"], "status": u["status"], "slug": "acme", "tenant_id": "t", "trial_ends_at": u.get("trial_ends_at"), "trial_expired": bool(u.get("trial_expired")), "trial": bool(u.get("trial")), "launches_used": u.get("launches_used", 0)}
     def session_delete(self, h): self.sessions.pop(h, None)
     def link_state_new(self, uid, h, platform="tiktok"): self._chk(); self.states = getattr(self, "states", {}); self.states[h] = (uid, platform)
     def link_begin(self, uid, h, code, platform="tiktok"):
@@ -61,12 +61,15 @@ class FakeStore:
     def read_request(self, uid, kind, key, ttl=120):
         self.read_calls = getattr(self, "read_calls", []) + [(uid, kind, key, ttl)]
         if getattr(self, "read_err", None): raise RuntimeError(self.read_err)
-        return {"read_id": {"campaigns": "11111111-2222-3333-4444-555555555555", "pages": "22222222-2222-3333-4444-555555555555", "interests": "33333333-2222-3333-4444-555555555555", "balance": "44444444-2222-3333-4444-555555555555", "bcbalance": "55555555-2222-3333-4444-555555555555", "menubal": "66666666-2222-3333-4444-555555555555", "snaptarget": "77777777-2222-3333-4444-555555555555", "snapmedia": "88888888-2222-3333-4444-555555555555"}[kind], "status": "pending", "reused": False}
+        return {"read_id": {"campaigns": "11111111-2222-3333-4444-555555555555", "pages": "22222222-2222-3333-4444-555555555555", "interests": "33333333-2222-3333-4444-555555555555", "balance": "44444444-2222-3333-4444-555555555555", "bcbalance": "55555555-2222-3333-4444-555555555555", "menubal": "66666666-2222-3333-4444-555555555555", "snaptarget": "77777777-2222-3333-4444-555555555555", "snapmedia": "88888888-2222-3333-4444-555555555555", "meta_interests": "aaaaaaaa-2222-3333-4444-555555555555"}[kind], "status": "pending", "reused": False}
     def read_get(self, uid, rid):
         if getattr(self, "read_down", False): raise RuntimeError("read down")
-        kind = {"11111111-2222-3333-4444-555555555555": "campaigns", "22222222-2222-3333-4444-555555555555": "pages", "33333333-2222-3333-4444-555555555555": "interests", "44444444-2222-3333-4444-555555555555": "balance", "55555555-2222-3333-4444-555555555555": "bcbalance", "66666666-2222-3333-4444-555555555555": "menubal", "77777777-2222-3333-4444-555555555555": "snaptarget", "88888888-2222-3333-4444-555555555555": "snapmedia"}.get(rid)
+        kind = {"11111111-2222-3333-4444-555555555555": "campaigns", "22222222-2222-3333-4444-555555555555": "pages", "33333333-2222-3333-4444-555555555555": "interests", "44444444-2222-3333-4444-555555555555": "balance", "55555555-2222-3333-4444-555555555555": "bcbalance", "66666666-2222-3333-4444-555555555555": "menubal", "77777777-2222-3333-4444-555555555555": "snaptarget", "88888888-2222-3333-4444-555555555555": "snapmedia", "aaaaaaaa-2222-3333-4444-555555555555": "meta_interests"}.get(rid)
         if not kind: return None
         return {**getattr(self, "reads", {}).get((uid, rid), {"status": "pending", "message": None, "result": None}), "kind": kind}
+    def meta_interest_valid(self, uid, ids):
+        self.miv_calls = getattr(self, "miv_calls", []) + [(uid, list(ids))]
+        return [x for x in getattr(self, "miv", []) if x["id"] in ids]
     def interest_valid(self, uid, ids):
         self.iv_calls = getattr(self, "iv_calls", []) + [(uid, list(ids))]
         if getattr(self, "iv_err", False): raise RuntimeError("iv down")
@@ -151,6 +154,9 @@ class Client:
         return r.status, b, dict((k.lower(), v) for k, v in r.getheaders())
     def csrf(self, path="/login"):
         s, b, _ = self.req("GET", path); m = re.search(r'name="csrf" value="([^"]+)"', b); return m.group(1) if m else None
+
+
+L_PL_BOTH = ["facebook_feed", "facebook_reels", "facebook_stories", "instagram_feed", "instagram_reels", "instagram_stories"]
 
 
 class T(unittest.TestCase):
@@ -397,7 +403,7 @@ class T(unittest.TestCase):
         self.assertIn("ابدأ بربط حساباتك", b); self.assertIn('href="/link"', b)                                                                            # عميل جديد: بطاقة بداية
 
     def test_12_open_signup_trial_flow_limits_and_gate(self):
-        s, b, h = self.cl.req("GET", "/signup"); self.assertEqual(s, 200); self.assertIn('name="phone" type="tel"', b); self.assertIn('input[type=tel]', b); self.assertIn("required", b.split('name="phone"')[1].split(">")[0]); self.assertIn('action="/signup"', b); self.assertIn('name="hp_field"', b); self.assertNotIn('left:-9999px', b); self.assertIn('class="hp"', b); self.assertIn("جرّب مجاناً 3 أيام", b)
+        s, b, h = self.cl.req("GET", "/signup"); self.assertEqual(s, 200); self.assertIn('name="phone" type="tel"', b); self.assertIn('input[type=tel]', b); self.assertIn("required", b.split('name="phone"')[1].split(">")[0]); self.assertIn('action="/signup"', b); self.assertIn('name="hp_field"', b); self.assertNotIn('left:-9999px', b); self.assertIn('class="hp"', b); self.assertIn("ارفع أول حملة مجاناً", b); self.assertNotIn("3 أيام", b)
         self.assertIn("/signup", self.cl.req("GET", "/login")[1]); tok = self.cl.csrf("/signup")
         good = {"csrf": tok, "name": "  أحمد   علي ", "email": "New.User@Mail.com", "phone": "٠٧٧٠١٢٣٤٥٦٧", "password": "abc123x", "confirm": "abc123x", "hp_field": ""}
         self.assertEqual(self.cl.req("POST", "/signup", {k: v for k, v in good.items() if k != "csrf"})[0], 403)                                              # بلا CSRF
@@ -657,6 +663,48 @@ class T(unittest.TestCase):
         self.st.launch_on = False; self.assertEqual(self.cl.req("POST", "/launch/preview", {**self.MFORM, "csrf": tok})[0], 403); self.st.launch_on = True
         tt = self.cl.req("POST", "/launch/preview", {"account": "111", "csrf": tok, "objective": "whatsapp"})                                                   # تيك توك ما تغيّر
         self.assertIn(tt[0], (200, 400, 404))
+
+    def test_11i_v53_placements_choice_instagram_only_when_linked_and_interest_search(self):
+        """v53: «أماكن العرض» (فيسبوك/إنستغرام/الاثنين) تظهر بخيارات إنستغرام فقط لو عند صفحة إنستغرام، وبحث اهتمامات فيسبوك + اختيار من نتائج المستخدم فقط."""
+        import json as _j
+        self.st.extra_accts = [self.MACCT]; self.st.launch_on = True; self.login(); path = "/account/meta/act_1419858500253406"
+        self.st.pages_list = [{"id": "109876543210", "name": "بدون", "ig": False}]
+        b = self.cl.req("GET", path)[1]; self.assertIn('name="placement"', b); self.assertIn('id="pl-fb"', b); self.assertNotIn('id="pl-ig"', b); self.assertNotIn('id="pl-both"', b); self.assertIn("فيسبوك فقط", b)
+        self.assertIn('data-plat="meta"', b); self.assertIn('id="iq"', b); self.assertIn("اهتمامات فيسبوك", b); self.assertIn('/static/acct.js', b)
+        self.st.pages_list = [{"id": "109876543210", "name": "بدون", "ig": False}, {"id": "209876543210", "name": "مع", "ig": True}]
+        b = self.cl.req("GET", path)[1]
+        for frag in ('id="pl-fb"', 'id="pl-ig"', 'id="pl-both"', 'data-ig="1"', 'data-ig="0"', "الاثنين"): self.assertIn(frag, b, frag)
+        _, js, h = self.cl.req("GET", "/static/acct.js"); self.assertIn("plseg", js); self.assertIn("data-ig", js); self.assertIn("p=meta", js)
+        tok = self.cl.csrf(path); base = {**self.MFORM, "csrf": tok, "page_id": "209876543210"}
+        s, b, _ = self.cl.req("POST", "/launch/preview", {**base, "placement": "both"}); self.assertEqual(s, 200); self.assertIn("أماكن العرض", b)
+        (aid, a), = self.st.actions.items(); self.assertEqual(a["params"]["placements"], L_PL_BOTH); self.st.actions.clear()
+        s, b, _ = self.cl.req("POST", "/launch/preview", {**base, "placement": "ig", "page_id": "109876543210"}); self.assertEqual(s, 400); self.assertIn("إنستغرام", b); self.assertEqual(len(self.st.actions), 0)    # صفحة بلا إنستغرام
+        s, b, _ = self.cl.req("POST", "/launch/preview", {**base, "placement": "evil"}); self.assertEqual(s, 400); self.assertEqual(len(self.st.actions), 0)
+        # بحث الاهتمامات
+        s, r, _ = self.cl.req("GET", "/interests/search?q=cosmetic&p=meta"); self.assertEqual((s, _j.loads(r)["id"]), (200, "aaaaaaaa-2222-3333-4444-555555555555")); self.assertEqual(self.st.read_calls[-1][1:], ("meta_interests", "cosmetic", 86400))
+        s, r, _ = self.cl.req("GET", "/interests/search?q=fashion"); self.assertEqual(self.st.read_calls[-1][1], "interests")                                                                  # بدون p = تيك توك كما كان
+        R = "aaaaaaaa-2222-3333-4444-555555555555"; self.st.reads = {(self.st.users["client@acme.com"]["user_id"], R): {"status": "done", "message": None, "result": {"items": [{"id": "6003139266461", "name": "<b>Cosmetics</b>", "size": 5000000}, {"id": "bad", "name": "x"}]}}}
+        d = _j.loads(self.cl.req("GET", "/read/status?id=" + R)[1]); self.assertEqual(d["status"], "done"); self.assertEqual(d["items"], [{"id": "6003139266461", "name": "<b>Cosmetics</b>", "size": 5000000}])
+        self.st.miv = [{"id": "6003139266461", "name": "Cosmetics"}]
+        s, b, _ = self.cl.req("POST", "/launch/preview", {**base, "interest_pick": ["6003139266461"]}); self.assertEqual(s, 200); self.assertIn("الاستهداف التفصيلي", b); self.assertIn("Cosmetics", b)
+        self.assertEqual(self.st.miv_calls[-1][1], ["6003139266461"]); (aid, a), = self.st.actions.items(); self.assertEqual(a["params"]["interests"], ["6003139266461"]); self.st.actions.clear()
+        s, b, _ = self.cl.req("POST", "/launch/preview", {**base, "interest_pick": ["6009999999999"]}); self.assertEqual(s, 400); self.assertIn("انتهت صلاحيتها", b); self.assertEqual(len(self.st.actions), 0)   # ما رجع من بحثه
+        s, b, _ = self.cl.req("POST", "/launch/preview", {**base, "interest_pick": ["abc"]}); self.assertEqual(s, 400)
+
+    def test_11j_v53_first_launch_limit_banner_action_note_and_limit_page(self):
+        """v53: حساب مجاني = حملة واحدة: شريط بالوحة، سطر «وصلت الحد الأقصى» بصفحة نتيجة الرفعة، ورفض الرفع الثاني بصفحة واضحة (واتساب الدعم)، وبلا أي «3 أيام»."""
+        self.st.extra_accts = [self.ACCT]; self.st.launch_on = True; self.login()
+        u = self.st.users["client@acme.com"]; u.update({"trial": True, "launches_used": 0})
+        b = self.cl.req("GET", "/")[1]; self.assertIn("حملة واحدة مجاناً", b); self.assertNotIn("3 أيام", b); self.assertIn("wa.me/9647811317191", b)
+        u["launches_used"] = 1; b = self.cl.req("GET", "/")[1]; self.assertIn("حملتك الأولى انرفعت", b); self.assertIn("الحد الأقصى", b)
+        u.update({"trial": False, "launches_used": 1}); b = self.cl.req("GET", "/")[1]; self.assertNotIn("حسابك المجاني", b)                       # مشترك: بدون شريط
+        u["trial"] = True; tok = self.cl.csrf("/account/tiktok/" + self.ACCT["external_id"])
+        self.st.act_err = "trial_limit"
+        s, b, _ = self.cl.req("POST", "/launch/preview", {"csrf": tok, "platform": "tiktok", "account": self.ACCT["external_id"], "objective": "traffic", "codes": "AbCdEf123456789", "budget": "25000", "currency": "IQD", "days": "1", "url": "https://example.com/x"})
+        self.assertEqual(s, 403); self.assertIn("وصلت الحد الأقصى", b); self.assertIn("wa.me/9647811317191", b); self.assertIn("07811317191", b); self.assertIn('href="/campaigns"', b); self.assertNotIn("3 أيام", b)
+        self.st.act_err = None; self.st.actions = {"00000001-0000-0000-0000-000000000001": {"kind": "tiktok_launch", "user": u["user_id"], "acct": self.ACCT["external_id"], "params": {}, "card": [["a", "b"]], "usd": 5, "cur": "IQD", "idem": "wa-" + "0" * 30, "hash": "h", "status": "done", "message": "تم", "result": {"campaign_id": "123456"}}}
+        b = self.cl.req("GET", "/action/00000001-0000-0000-0000-000000000001")[1]; self.assertIn("وصلت الحد الأقصى للحساب المجاني", b)
+        u["trial"] = False; b = self.cl.req("GET", "/action/00000001-0000-0000-0000-000000000001")[1]; self.assertNotIn("وصلت الحد الأقصى للحساب المجاني", b)
 
     def test_11h_facebook_form_page_choice_provinces_and_server_side_validation(self):
         self.st.extra_accts = [self.MACCT]; self.st.launch_on = True; self.login(); path = "/account/meta/act_1419858500253406"

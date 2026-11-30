@@ -294,4 +294,62 @@ class TFB(unittest.TestCase):
         assert P("109876543210, 209876543210\n109876543210 https://x/?id=309876543210 abc 12") == ["109876543210", "209876543210", "309876543210"]; assert len(P(" ".join(str(10000 + i) for i in range(20)))) == 5 and P(None) == []
 
 
+class TV53(unittest.TestCase):
+    """v53: أماكن عرض فيسبوك (فيس/إنستغرام/الاثنين) + الاستهداف التفصيلي بالاهتمامات (من بحث المستخدم نفسه فقط)."""
+    FB = {"id": "act_1143673748321865", "name": "محمد جديد 1", "currency": "USD"}
+    PGS = [{"id": "109876543210", "name": "بدون إنستغرام", "ig": False}, {"id": "209876543210", "name": "مع إنستغرام", "ig": True}]
+    PK = [{"id": "6003139266461", "name": "Cosmetics"}, {"id": "6003277229371", "name": "Skin care"}, {"id": "6003012345678", "name": "Makeup"}]
+
+    def F(self, **k):
+        d = {"objective": "whatsapp", "post": "https://fb.watch/L9MP0g4T2x/", "budget": "10", "currency": "USD", "days": "1", "name": "ت", "whatsapp": "07811317191", "page_id": "209876543210"}; d.update(k); return d
+
+    def build(self, form, **o): return L.build_meta_plan(form, self.FB, {"pages": self.PGS, **o})
+
+    def test_01_placements_tokens_and_cards(self):
+        for k, toks, lab in (("fb", ["facebook_feed", "facebook_reels", "facebook_stories"], "فيسبوك فقط"), ("ig", ["instagram_feed", "instagram_reels", "instagram_stories"], "إنستغرام فقط"), ("both", None, "فيسبوك + إنستغرام")):
+            p, e = self.build(self.F(placement=k)); self.assertIsNone(e, k)
+            self.assertEqual(p["params"]["placements"], toks or L.META_PLACE["fb"] + L.META_PLACE["ig"]); self.assertIn(lab, dict(p["card"])["أماكن العرض"])
+            self.assertIsNone(L.validate_meta_params(p["params"], p["usd"], "USD"), k)
+        p, e = self.build(self.F()); self.assertNotIn("placements", p["params"])                      # بدون اختيار = السلوك القديم (ميتا تلقائي)
+        p, e = self.build(self.F(placement="fb", page_id="109876543210")); self.assertIsNone(e)       # فيسبوك فقط مسموح لصفحة بلا إنستغرام
+
+    def test_02_instagram_needs_linked_instagram_and_bad_values(self):
+        for pl in ("ig", "both"):
+            p, e = self.build(self.F(placement=pl, page_id="109876543210")); self.assertIsNone(p); self.assertIn("إنستغرام", e)
+        p, e = self.build(self.F(placement="messenger")); self.assertIsNone(p); self.assertIn("أماكن العرض", e)
+        p, e = L.build_meta_plan(self.F(placement="ig"), self.FB); self.assertIsNone(p)             # بدون قائمة صفحات ما نقدر نتحقق ← رفض (ما نخمّن)
+
+    def test_03_placements_validation_tamper(self):
+        p, _ = self.build(self.F(placement="both")); pr, usd = p["params"], p["usd"]
+        for bad in (["messenger_inbox"], [], ["facebook_feed", "facebook_feed"], "facebook_feed", ["x"] * 7, [1]):
+            q = dict(pr); q["placements"] = bad; self.assertTrue(L.validate_meta_params(q, usd, "USD"), bad)
+        q = dict(pr); q["placements"] = ["instagram_explore"]; self.assertTrue(L.validate_meta_params(q, usd, "USD"))
+
+    def test_04_interests_only_from_own_search(self):
+        ids = [x["id"] for x in self.PK]
+        p, e = self.build(self.F(interest_pick=ids), meta_picked=self.PK); self.assertIsNone(e); self.assertEqual(p["params"]["interests"], ids)
+        self.assertIn("3 اهتمام", dict(p["card"])["الاستهداف التفصيلي"]); self.assertIn("Cosmetics", dict(p["card"])["الاستهداف التفصيلي"])
+        self.assertIsNone(L.validate_meta_params(p["params"], p["usd"], "USD"))
+        p, e = self.build(self.F(interest_pick=["6009999999999"]), meta_picked=self.PK); self.assertIsNone(p); self.assertIn("انتهت صلاحيتها", e)      # id ما رجع من بحثه
+        p, e = self.build(self.F(interest_pick=ids)); self.assertIsNone(p)                                                                        # بدون نتائج بحث ← رفض
+        p, e = self.build(self.F(interest_pick=["12"]), meta_picked=self.PK); self.assertIsNone(p)
+        many = [{"id": str(6000000000000 + i), "name": "n%d" % i} for i in range(51)]
+        p, e = self.build(self.F(interest_pick=[x["id"] for x in many]), meta_picked=many); self.assertIsNone(p); self.assertIn("50", e)
+        p, e = self.build(self.F(interest_pick=[x["id"] for x in many[:50]]), meta_picked=many); self.assertIsNone(e); self.assertEqual(len(p["params"]["interests"]), 50)
+
+    def test_05_interests_validation_tamper_and_all_objectives(self):
+        for obj, extra in (("whatsapp", {}), ("traffic", {"url": "https://a.com"}), ("awareness", {}), ("engagement", {})):
+            p, e = self.build(self.F(objective=obj, interest_pick=[self.PK[0]["id"]], placement="both", **extra), meta_picked=self.PK); self.assertIsNone(e, obj)
+            self.assertIsNone(L.validate_meta_params(p["params"], p["usd"], "USD"), obj)
+        pr, usd = p["params"], p["usd"]
+        for bad in ([], ["abc"], ["6003139266461", "6003139266461"], "6003139266461", ["1"] * 51, [6003139266461]):
+            q = dict(pr); q["interests"] = bad; self.assertTrue(L.validate_meta_params(q, usd, "USD"), bad)
+
+    def test_06_rebuild_keeps_placements_and_interests(self):
+        p, e = self.build(self.F(placement="both", interest_pick=[self.PK[0]["id"]]), meta_picked=self.PK); self.assertIsNone(e)
+        p2, e2 = L.rebuild_plan("meta_launch", p["params"], self.FB, {}); self.assertIsNone(e2, e2)
+        self.assertEqual((p2["params"]["placements"], p2["params"]["interests"]), (p["params"]["placements"], p["params"]["interests"]))
+        p3, e3 = L.rebuild_plan("meta_launch", p["params"], self.FB, {}, {"age_min": "20", "age_max": "30"} if False else {"placement": "fb"}); self.assertIsNone(e3); self.assertEqual(p3["params"]["placements"], L.META_PLACE["fb"])
+
+
 if __name__ == "__main__": unittest.main()
