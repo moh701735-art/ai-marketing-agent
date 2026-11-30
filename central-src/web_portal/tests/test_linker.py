@@ -370,10 +370,10 @@ class TShare(unittest.TestCase):
 
     def test_05c_not_shared_waits_for_invite_alerts_owner_once_rechecks_and_expires(self):
         d = ShDeps(); out = []; wl.process_share(d, SCFG2, out.append, fgraph(acct_ok=False), lambda: 1.7e9); (st, msg, res), = d.fin
-        self.assertEqual((st, res["invite"], res["alerted"]), ("awaiting", True, False)); self.assertIn("بانتظار قبولنا لدعوتك", msg); self.assertIn("ما تحتاج تسوي شي", msg); self.assertNotIn(ATOK, json.dumps(d.fin, ensure_ascii=False) + " ".join(out))
+        self.assertEqual((st, res["invite"], res["alerted"]), ("awaiting", True, False)); self.assertIn("بانتظار مشاركتك الحساب معنا", msg); self.assertIn("الشركاء", msg); self.assertNotIn(ATOK, json.dumps(d.fin, ensure_ascii=False) + " ".join(out))
         self.assertEqual(d.alerts, [])                                                                                                                       # أول دقايق: العميل غالباً يشارك الحين، ما نزعج المالك
         d = ShDeps(); d.extra = {"invite": True, "age_s": 700}; wl.process_share(d, SCFG2, lambda m: None, fgraph(acct_ok=False), lambda: 1.7e9); self.assertTrue(d.fin[0][2]["alerted"])
-        (al,) = d.alerts; self.assertIn("بانتظار قبول دعوته", al["body"]); self.assertIn("الطلبات", al["body"]); self.assertIn("1234567890123", al["body"]); self.assertEqual(al["slug"], "mohm"); self.assertNotIn(ATOK, al["body"])
+        (al,) = d.alerts; self.assertIn("لسا ما ظهر عندنا", al["body"]); self.assertIn("ما في دعوة تنقبل", al["body"]); self.assertIn("1234567890123", al["body"]); self.assertEqual(al["slug"], "mohm"); self.assertNotIn(ATOK, al["body"])
         d = ShDeps(); d.extra = {"invite": True, "alerted": True, "age_s": 3600}; wl.process_share(d, SCFG2, lambda m: None, fgraph(acct_ok=False), lambda: 1.7e9); self.assertEqual(d.fin[0][0], "awaiting"); self.assertEqual(d.alerts, [])   # مرة وحدة فقط
         d = ShDeps(auto=True); d.extra = {"invite": True, "age_s": 3600}; wl.process_share(d, SCFG2, lambda m: None, fgraph(), lambda: 1.7e9); self.assertEqual(d.fin[0][0], "approved"); self.assertNotIn("invite", d.fin[0][2]); self.assertEqual(d.alerts, [])   # انقبلت: يكمل المسار العادي
         d = ShDeps(); d.extra = {"invite": True, "age_s": 25 * 3600}; wl.process_share(d, SCFG2, lambda m: None, fgraph(acct_ok=False), lambda: 1.7e9); (st, msg, _), = d.fin; self.assertEqual(st, "expired"); self.assertIn("24 ساعة", msg); self.assertEqual(d.alerts, [])

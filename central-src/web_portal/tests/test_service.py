@@ -902,7 +902,7 @@ class T(unittest.TestCase):
             bp = c.req("GET", "/link/facebook-share")[1]; self.assertIn("act_1234567890123", bp); self.assertIn("الخطوة 3 من 3", bp)
             s, b2, _ = c.req("POST", "/link/facebook-share", {"csrf": csrf, "account": "مو رقم"}); self.assertEqual(s, 400); self.assertIn("ما قدرت أقرأ رقم الحساب", b2)
             self.st.share = {"status": "checking", "account": "act_1", "pages": [], "message": None, "result": None}; b3 = c.req("GET", "/link/facebook-share")[1]; self.assertIn("⏳ نتحقق إن الحساب مشارك معنا", b3); self.assertIn("✅ طلبك وصلنا", b3)
-            self.st.share = {"status": "awaiting", "account": "act_1", "pages": [], "message": "بانتظار قبولنا لدعوتك. ما تحتاج تسوي شي", "result": {"invite": True}}; b3b = c.req("GET", "/link/facebook-share")[1]; self.assertIn("بانتظار قبولنا لدعوتك", b3b); self.assertNotIn("بانتظار موافقة الإدارة", b3b); self.assertIn('http-equiv="refresh"', b3b)
+            self.st.share = {"status": "awaiting", "account": "act_1", "pages": [], "message": "بانتظار مشاركتك الحساب معنا", "result": {"invite": True}}; b3b = c.req("GET", "/link/facebook-share")[1]; self.assertIn("بانتظار مشاركتك الحساب معنا", b3b); self.assertNotIn("قبولنا", b3b); self.assertNotIn("بانتظار موافقة الإدارة", b3b); self.assertIn('http-equiv="refresh"', b3b)
             self.st.share = {"status": "done", "account": "act_1", "pages": [], "message": "انربط", "result": {}}; b4 = c.req("GET", "/link/facebook-share")[1]; self.assertIn("✅ نربط الحساب والصفحات", b4); self.assertNotIn('http-equiv="refresh"', b4)
             self.st.share = {"status": "failed", "account": "act_1", "pages": [], "message": "ما لقيت الحساب", "result": None}; b5 = c.req("GET", "/link/facebook-share")[1]; self.assertIn("فشل الطلب", b5); self.assertIn("ابدأ ربط حساب ثاني", b5)
         finally: srv.shutdown(); srv.server_close()
@@ -925,7 +925,7 @@ class T(unittest.TestCase):
         s, b, h = self.cl.req("GET", "/admin"); self.assertEqual(s, 200)
         for frag in ("لوحة المالك", "https://wa.me/9647701234567", "07701234567", "2026-12-02", "2/1", "علي &lt;i&gt;", "a&lt;b&gt;@x.co", "bad&lt;x&gt;", "🟢 نشطين (2)", "🟡 خاملين (1)", "🔴 غير نشطين (2)", "اليوم", "قبل 9 يوم", "قبل 40 يوم", "ما دخل أبداً"): self.assertIn(frag, b, frag)
         self.assertNotIn("علي <i>", b); self.assertNotIn("wa.me/bad", b)
-        for frag in ("طلبات فيسبوك بانتظار قبولك (1)", "عميل &lt;u&gt;", "https://wa.me/9647701112223", "act_1234567890123", "الإشعارات"): self.assertIn(frag, b, frag)
+        for frag in ("طلبات فيسبوك بانتظار مشاركة العميل (1)", "عميل &lt;u&gt;", "https://wa.me/9647701112223", "act_1234567890123", "الشركاء"): self.assertIn(frag, b, frag)
         self.assertNotIn("<u>", b)
         seg = lambda c: re.search(r'class="c seg-%s">(.*?)</table>' % c, b, re.S).group(1)       # كل مستخدم بفئته الصحيحة
         self.assertIn("a&lt;b&gt;@x.co", seg("act")); self.assertIn("act2@x.co", seg("act")); self.assertIn("dor@x.co", seg("dor")); self.assertNotIn("dor@x.co", seg("act")); self.assertIn("ina@x.co", seg("ina")); self.assertIn("never@x.co", seg("ina"))
