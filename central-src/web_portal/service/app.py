@@ -281,6 +281,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/launch/preview": return self.launch_preview(f)
             if path == "/launch/confirm": return self.launch_confirm(f)
             if path == "/campaign/status": return self.campaign_status(f)
+            if path in ("/admin/note", "/admin/note/off"): return self.admin_note(path, f)
             if path.startswith("/invite/"): return self.invite(path[len("/invite/"):], f)
             return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
 
@@ -585,7 +586,29 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if not ov: return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))      # غير المدير: نفس رد الصفحة غير الموجودة
             try: usage = store.objective_usage(who["user_id"]) or []
             except Exception as e: log("obj_usage_error %s" % type(e).__name__); usage = []
-            return self.send(200, pages.admin_page(ov, usage=usage, obj_enabled=objectives.parse_enabled(cfg.get("obj_enabled")), fb_business_set=bool(re.fullmatch(r"[0-9]{5,25}", str(cfg.get("fb_agency_business") or "")))))
+            try: rv = store.review_overview(who["user_id"]); notes = store.assistant_notes(who["user_id"]) or []
+            except Exception as e: log("admin_review_error %s" % type(e).__name__); rv, notes = None, []
+            csrf, ck = self.csrf_cookie()
+            return self.send(200, pages.admin_page(ov, usage=usage, review=rv, notes=notes, csrf=csrf, obj_enabled=objectives.parse_enabled(cfg.get("obj_enabled")), fb_business_set=bool(re.fullmatch(r"[0-9]{5,25}", str(cfg.get("fb_agency_business") or "")))), cookies=ck)
+
+        def admin_note(self, path, f):
+            """«تعليم الموظف»: المدير يضيف/يعطّل ملاحظة (نصيحة بصياغته). الأذونات بالقاعدة (is_admin)، وللمدير فقط."""
+            who = self.session()
+            if not who: return self.send(302, "", location="/login")
+            try:
+                if path == "/admin/note":
+                    t, b, g = str(f.get("title", "")).strip()[:80], str(f.get("body", "")).strip()[:600], str(f.get("tags", "")).strip()[:120]
+                    if not t or not b: return self.send(400, pages.message_page("ناقص", "اكتب العنوان والنص."))
+                    store.assistant_note_add(who["user_id"], t, b, g)
+                else:
+                    nid = str(f.get("id", "")).strip()
+                    if not nid.isdigit(): return self.send(400, pages.message_page("ما تم", "طلب غير صالح."))
+                    store.assistant_note_set(who["user_id"], nid, str(f.get("to", "")) == "1")
+            except Exception as e:
+                msg = str(e); log("admin_note_error %s" % type(e).__name__)
+                if "forbidden" in msg: return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
+                return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
+            return self.send(302, "", location="/admin#notes")
 
         def pre_obj(self, plat):
             """?obj=<هدف> من صفحة «ابدأ حملة»: يسبق اختيار هدف متاح فقط (غير المتاح ما يُحدَّد مسبقاً)."""

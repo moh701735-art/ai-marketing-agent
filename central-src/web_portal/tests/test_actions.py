@@ -1096,3 +1096,24 @@ class TObjAssistant(unittest.TestCase):
 
     def test_05_meta_unsupported_never_defaults_silently_to_whatsapp(self):
         r = self.h("ارفع حملة ليدز على فيسبوك"); self.assertNotIn("واتساب", r["reply"].split("المتاح هنا")[0]); self.assertIn("الهدف:", r["reply"])
+
+
+class TProposalChat(unittest.TestCase):
+    """v51: ردّ العميل على اقتراح الموظف يُعترض قبل فهم الرسالة كأمر جديد؛ غيره يمر كالمعتاد."""
+    PROPS = [{"proposal_id": "33333333-0000-0000-0000-000000000001", "seq": 1, "kind": "relaunch", "platform": "tiktok", "cid": "1883000000000001", "src": "11111111-0000-0000-0000-000000000001", "ad_account": IQ["id"], "variants": []}]
+
+    def run1(self, text, props=None):
+        pr = self.PROPS if props is None else props
+        class D(CDeps):
+            def psql(s, sql, v=None):
+                if sql.startswith("SELECT coalesce(jsonb_agg(jsonb_build_object('proposal_id'"): return json.dumps(pr)
+                if sql.startswith("UPDATE web.proposals SET status"): s.sets = getattr(s, "sets", []) + [v["st"]]; return ""
+                return super().psql(sql, v)
+        d = D(text); out = []; wa.process_chat(d, out.append, spawn=lambda fn: fn()); return d
+
+    def test_01_decline_is_handled_by_proposal_flow(self):
+        d = self.run1("لا"); self.assertEqual(d.sets, ["declined"]); self.assertIn("خليتها مثل ما هي", d.replies[-1]["body"]); self.assertEqual(d.created + d.jobs, [])
+
+    def test_02_normal_commands_pass_through_when_proposals_open(self):
+        d = self.run1("ارفع حملة على حساب poost واتساب"); self.assertIn("ناقصني", d.replies[-1]["body"]); self.assertFalse(getattr(d, "sets", []))
+        d = self.run1("نعم"); self.assertEqual(d.sets, ["failed"]); self.assertIn("ما لقيت بيانات رفعة", d.replies[-1]["body"])      # «نعم» مع اقتراح وحيد = قبول: يمر لمسار الاقتراح، وبدون رفعة مصدر يفشل بصدق

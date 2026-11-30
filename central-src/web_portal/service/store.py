@@ -56,6 +56,10 @@ class Store:
     def campaign_status_create(self, uid, src, status, idem, chash): return self._js(self._one("SELECT web.campaign_status_create(%s::uuid, %s::uuid, %s, %s, %s)", (uid, src, status, idem, chash)))
     def admin_overview(self, uid): return self._js(self._one("SELECT web.admin_overview(%s::uuid)", (uid,)))      # None = مو مدير
     def action_tag_objective(self, uid, aid, unified, platform_obj, optimization, event): return bool(self._one("SELECT web.action_tag_objective(%s::uuid, %s::uuid, %s, %s, %s, %s)", (uid, aid, unified, platform_obj, optimization, event)))
+    def review_overview(self, uid): return self._js(self._one("SELECT web.review_overview(%s::uuid)", (uid,)))      # None = مو مدير
+    def assistant_notes(self, uid): return self._js(self._one("SELECT web.assistant_notes_list(%s::uuid)", (uid,)))      # None = مو مدير
+    def assistant_note_add(self, uid, title, body, tags): return self._one("SELECT web.assistant_note_add(%s::uuid, %s, %s, %s)", (uid, title, body, tags))
+    def assistant_note_set(self, uid, nid, active): return bool(self._one("SELECT web.assistant_note_set(%s::uuid, %s, %s)", (uid, int(nid), bool(active))))
     def objective_usage(self, uid): return self._js(self._one("SELECT web.objective_usage(%s::uuid)", (uid,)))      # None = مو مدير
     def my_campaigns(self, uid): return self._js(self._one("SELECT web.my_campaigns(%s::uuid)", (uid,))) or []
     def targeting_options(self, uid): return self._js(self._one("SELECT web.targeting_options(%s::uuid)", (uid,))) or {"countries": ["IQ"], "audiences": []}

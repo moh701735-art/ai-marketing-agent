@@ -11,7 +11,7 @@ ROOT = os.environ.get("WEB_ACTIONS_ROOT", "/opt/central")
 sys.path.insert(0, os.path.join(ROOT, "web_portal"))
 ALLOWED_OPS = {"tiktok.read_bc_balance": "tiktok", "meta.read_account": "meta", "tiktok.read_advertiser": "tiktok", "tiktok.launch_spark": "tiktok", "tiktok.pause_by_name": "tiktok", "meta.launch_whatsapp": "meta", "llm.assist": "llm", "tiktok.read_campaigns": "tiktok", "tiktok.read_report": "tiktok", "tiktok.read_instant_pages": "tiktok", "tiktok.recommend_interests": "tiktok", "meta.read_insights": "meta", "meta.read_campaigns": "meta", "meta.get_object": "meta", "meta.set_status": "meta", "snapchat.launch_draft": "snapchat", "snapchat.t_regions": "snapchat", "snapchat.t_interests": "snapchat", "snapchat.media_list": "snapchat", "snapchat.set_status": "snapchat", "snapchat.stats": "snapchat", "tiktok.set_campaign_status": "tiktok"}   # العملية → المنصة (قائمة بيضاء بالكود فقط)
 from service import launch, objectives   # noqa: E402  (وحدات نقية بدون شبكة)
-from actions import assistant   # noqa: E402
+from actions import assistant, review   # noqa: E402
 
 PG = os.environ.get("PG_CONTAINER", "central-stg-pg")
 NET = os.environ.get("BROKER_NETWORK", "central-stg_backend")
@@ -207,7 +207,11 @@ def process_one(deps, out=print):
     if st == "done" and not snap:      # سناب: كلها متوقفة، ما في صرف ولا حارس (الحارس لتيك توك/ميتا فقط)
         try: msg, res = register_guard(deps, ctx.strip(), j, meta, res, msg, out)
         except Exception as e: msg += " ⚠️ تعذّر تسجيلها بالحارس (%s): راقبها يدوياً." % scrub(e, 80)
-    finish(deps, aid, st, msg, res); out("%s %s" % (st, aid[:8])); return True
+    finish(deps, aid, st, msg, res); out("%s %s" % (st, aid[:8]))
+    if st == "done":
+        try: replace_old(deps, aid, out)      # «بدّل الحملة»: القديمة تنوقّف فقط بعد نجاح الجديدة
+        except Exception as e: out("replace_old failed: %s" % scrub(e, 100))
+    return True
 
 
 # ---- إيقاف/تشغيل حملة من «حملاتي» (v38). المنصة/الحساب/رقم الحملة تجي من رفعة المستخدم نفسه (قاعدة البيانات)، والعامل يفحصها ثانية. الإيقاف أمر PAUSED فقط؛ التشغيل ACTIVE بتأكيد المستخدم.
@@ -1020,6 +1024,9 @@ def ask_assist(deps, uid, tid, mid, text, ctx):
             if tx: h.append({"r": x["r"], "t": tx})
     params = {"text": redact_text(text)[:800] or "."}
     c = assist_context(ctx)
+    try: extra = json.loads(deps.psql(ASSIST_EXTRA_SQL, {"u": uid}) or "{}")
+    except Exception: extra = {}
+    c = review.compose_context(c, str(extra.get("digest") or ""), review.pick_notes(extra.get("notes"), text))      # + ملخص آخر مراجعة + نصائح المالك الأقرب للسؤال (ضمن حد 1800)
     if c: params["context"] = c
     if h: params["history"] = h
     try: resp = deps.broker({"ctx": scrub_ctx(deps, tid) if ctx.get("launch", True) else service_ctx(deps), "host": HOST, "acct": "", "params": params, "idem": "wl-" + secrets.token_hex(15), "platform": "llm", "op": "llm.assist"})
@@ -1050,6 +1057,13 @@ def process_chat(deps, out=print, spawn=_spawn):
     except Exception as e: reply("ما قدرت أجهّز سياق المحادثة (%s). حاول بعد شوي." % scrub(e, 80), st="failed"); return True
     if not ctx.get("enabled"): reply("المحادثة غير مفعّلة لحسابك (أو انتهت تجربتك).", st="failed"); return True
     can_launch = bool(ctx.get("launch", ctx.get("enabled")))
+    try: props = json.loads(deps.psql(PROPOSALS_OPEN_SQL, {"u": uid}) or "[]")
+    except Exception: props = []
+    rv = review.parse_reply(j.get("text"), props) if props else None
+    if rv:      # رد على اقتراح الموظف (نعم/طفّي/بدّل/كرّر/لا): قبل فهم الرسالة كأمر جديد
+        if rv["act"] in ("accept", "change", "repeat") and not can_launch: reply(TRIAL_NO_LAUNCH, None, None); return True
+        try: return handle_proposal(deps, ctx, uid, tid, rv, props, reply, spawn, out)
+        except Exception as e: out("proposal error %s" % type(e).__name__); reply("صار خطأ بتنفيذ ردّك. جرّب من جديد أو اكتب الأمر كامل.", st="failed"); return True
     try: r = assistant.handle(j.get("text"), ctx.get("accounts") or [], {**(ctx.get("opts") or {}), "obj_enabled": read_obj_enabled()}, ctx.get("state"))
     except Exception as e: out("assistant error %s" % type(e).__name__); reply("صار خطأ بفهم الرسالة. اكتبها من جديد أو اكتب «إلغاء».", st="failed"); return True
     if (r.get("launch") or r.get("pause")) and not can_launch:
@@ -1085,6 +1099,201 @@ def process_chat(deps, out=print, spawn=_spawn):
     reply(r.get("reply") or assistant.HELP, None, r.get("state") or None); return True
 
 
+# ---- v51: مراجعة الحملات الساعية + اقتراحات الموظف الذكي (طفّي/بدّل الجمهور/كرّر) بموافقة العميل. الأحكام بقواعد ثابتة (actions/review.py)، والتنفيذ بنفس مسارات الأمان ----
+REVIEW_EVERY_MIN = 55
+ACT_KINDS = "('tiktok_launch','meta_launch','snap_launch')"
+REVIEW_DUE_SQL = ("SELECT jsonb_build_object('user_id', u.user_id, 'tenant_id', u.tenant_id)::text FROM web.users u LEFT JOIN web.review_state s ON s.user_id = u.user_id "
+                  "WHERE u.status = 'active' AND (u.trial_ends_at IS NULL OR u.trial_ends_at > now()) AND web.chat_enabled(u.user_id) "
+                  "AND EXISTS (SELECT 1 FROM web.actions a WHERE a.user_id = u.user_id AND a.kind IN " + ACT_KINDS + " AND a.status = 'done' AND a.created_at > now() - interval '14 days' AND a.result->>'campaign_id' IS NOT NULL) "
+                  "AND (s.last_review_at IS NULL OR s.last_review_at < now() - interval '%d minutes') ORDER BY coalesce(s.last_review_at, 'epoch'::timestamptz) LIMIT 1;" % REVIEW_EVERY_MIN)
+REVIEW_MARK_SQL = "INSERT INTO web.review_state (user_id, last_review_at) VALUES (:'u'::uuid, now()) ON CONFLICT (user_id) DO UPDATE SET last_review_at = now();"
+REVIEW_ACTIONS_SQL = ("SELECT jsonb_build_object('action_id', a.action_id, 'kind', a.kind, 'ad_account', a.ad_account, 'currency', a.currency, 'params', a.params, 'cid', a.result->>'campaign_id', 'created', extract(epoch from a.created_at)::bigint, "
+                      "'g_spend', g.last_spend_usd, 'g_results', g.last_results, 'g_stopped', coalesce(g.stopped, false), 'g_why', g.stop_reason, "
+                      "'last_status', (SELECT p.params->>'status' FROM web.actions p WHERE p.user_id = a.user_id AND p.kind = 'campaign_status' AND p.status = 'done' AND p.params->>'campaign_id' = a.result->>'campaign_id' ORDER BY p.created_at DESC LIMIT 1), "
+                      "'seq', (SELECT x.seq FROM web.proposals x WHERE x.user_id = a.user_id AND x.campaign_id = a.result->>'campaign_id' AND x.status = 'open' LIMIT 1), "
+                      "'recent', EXISTS (SELECT 1 FROM web.proposals y WHERE y.user_id = a.user_id AND y.campaign_id = a.result->>'campaign_id' AND y.status IN ('declined','accepted','done') AND y.updated_at > now() - interval '12 hours'), "
+                      "'variants', (SELECT x.variants FROM web.proposals x WHERE x.user_id = a.user_id AND x.campaign_id = a.result->>'campaign_id' AND x.status = 'open' LIMIT 1))::text "
+                      "FROM web.actions a LEFT JOIN web.camp_guard g ON g.tenant_id = a.tenant_id AND g.campaign_id = a.result->>'campaign_id' AND g.platform = CASE a.kind WHEN 'meta_launch' THEN 'meta' ELSE 'snapchat' END "
+                      "WHERE a.user_id = :'u'::uuid AND a.kind IN " + ACT_KINDS + " AND a.status = 'done' AND a.created_at > now() - interval '14 days' AND a.result->>'campaign_id' IS NOT NULL ORDER BY a.created_at DESC LIMIT 60;")
+PROPOSAL_NEW_SQL = ("INSERT INTO web.proposals (user_id, tenant_id, seq, kind, platform, ad_account, campaign_id, source_action, variants, verdict) "
+                    "SELECT :'u'::uuid, :'t'::uuid, (SELECT coalesce(max(seq), 0) + 1 FROM web.proposals WHERE user_id = :'u'::uuid AND status = 'open'), :'kind', :'plat', :'acct', :'cid', :'src'::uuid, :'vars'::jsonb, :'verdict' "
+                    "WHERE EXISTS (SELECT 1 FROM web.actions WHERE action_id = :'src'::uuid AND user_id = :'u'::uuid AND status = 'done') ON CONFLICT DO NOTHING RETURNING seq;")
+PROPOSAL_EXPIRE_SQL = "UPDATE web.proposals SET status = 'expired', updated_at = now() WHERE status = 'open' AND expires_at < now();"
+PROPOSALS_OPEN_SQL = ("SELECT coalesce(jsonb_agg(jsonb_build_object('proposal_id', proposal_id, 'seq', seq, 'kind', kind, 'platform', platform, 'cid', campaign_id, 'src', source_action, 'ad_account', ad_account, 'variants', variants) ORDER BY seq), '[]'::jsonb)::text "
+                      "FROM web.proposals WHERE user_id = :'u'::uuid AND status = 'open' AND expires_at > now();")
+PROPOSAL_SET_SQL = "UPDATE web.proposals SET status = :'st', message = nullif(:'msg', ''), updated_at = now() WHERE proposal_id = :'p'::uuid AND user_id = :'u'::uuid AND status IN ('open','accepted');"
+SRC_ACTION_SQL = ("SELECT jsonb_build_object('kind', kind, 'params', params, 'ad_account', ad_account, 'currency', currency, 'cid', result->>'campaign_id', "
+                  "'name', coalesce(params->>'campaign_name', params->>'name', ''))::text FROM web.actions WHERE action_id = :'a'::uuid AND user_id = :'u'::uuid AND status = 'done' AND kind IN " + ACT_KINDS + ";")
+REPLACE_SET_SQL = "UPDATE web.actions SET replaces_campaign = :'cid' WHERE action_id = :'a'::uuid AND user_id = :'u'::uuid AND status = 'draft';"
+REPLACES_SQL = ("SELECT jsonb_build_object('user_id', a.user_id, 'tenant_id', a.tenant_id, 'cid', a.replaces_campaign, 'src', (SELECT p.source_action FROM web.proposals p WHERE p.user_id = a.user_id AND p.campaign_id = a.replaces_campaign ORDER BY p.created_at DESC LIMIT 1), "
+                "'name', coalesce(a.params->>'campaign_name', a.params->>'name', ''))::text FROM web.actions a WHERE a.action_id = :'a'::uuid AND a.status = 'done' AND a.replaces_campaign IS NOT NULL;")
+STATUS_CREATE_SQL = "SELECT web.campaign_status_create(:'u'::uuid, :'src'::uuid, 'PAUSED', :'idem', :'hash');"
+ACTION_STATE_SQL = "SELECT jsonb_build_object('status', status, 'message', coalesce(message, ''))::text FROM web.actions WHERE action_id = :'a'::uuid;"
+REVIEW_MSG_SQL = ("INSERT INTO web.chat_messages (user_id, tenant_id, role, body, payload) SELECT u.user_id, u.tenant_id, 'assistant', :'body', :'payload'::jsonb FROM web.users u "
+                  "WHERE u.user_id = :'u'::uuid AND u.status = 'active' AND web.chat_enabled(u.user_id);")
+REVIEW_DIGEST_SQL = "UPDATE web.review_state SET last_digest = :'d' WHERE user_id = :'u'::uuid;"
+ASSIST_EXTRA_SQL = ("SELECT jsonb_build_object('digest', coalesce((SELECT last_digest FROM web.review_state WHERE user_id = :'u'::uuid), ''), "
+                    "'notes', coalesce((SELECT jsonb_agg(jsonb_build_object('title', title, 'body', body, 'tags', tags)) FROM (SELECT title, body, tags FROM web.assistant_notes WHERE active ORDER BY note_id DESC LIMIT 60) x), '[]'::jsonb))::text;")
+TT_RUNNING = {"on": True, "warn": True, "wait": True, "off": False, "done": False}
+
+
+def _act_obj(kind, p):
+    p = p if isinstance(p, dict) else {}
+    return (p.get("objective_key") or "whatsapp") if kind == "meta_launch" else (p.get("objective") or "traffic")
+
+
+def collect_review_items(deps, tid, acts, now_ts):
+    """حملات المستخدم (من إجراءات الرفع الناجحة) مع الصرف والنتائج: تيك توك من قراءة الحساب، فيسبوك/سناب من حالة الحارس المخزّنة (تتحدّث كل 5 دقايق). ما نخترع رقم: غير المقروء = nodata."""
+    items, tt, ctx = [], {}, ""
+    for a in acts:
+        kind = a.get("kind"); plat = {"meta_launch": "meta", "snap_launch": "snapchat"}.get(kind, "tiktok"); p = a.get("params") if isinstance(a.get("params"), dict) else {}
+        cid = str(a.get("cid") or ""); obj = _act_obj(kind, p); age = max(0.0, (now_ts - float(a.get("created") or now_ts)) / 3600.0)
+        if a.get("last_status") == "PAUSED": continue                              # أوقفها العميل من الموقع: ما تظهر بالتقرير
+        base = {"plat": plat, "name": scrub(p.get("campaign_name") or p.get("name") or "حملة", 60), "obj": obj, "age_h": age, "cid": cid, "action": a, "kind": kind}
+        sp = rs = None; running = None; stopped_by = None
+        if plat == "tiktok":
+            acct = str(a.get("ad_account") or "")
+            if acct not in tt:
+                try:
+                    ctx = ctx or read_ctx(deps, tid); tt[acct] = {x["id"]: x for x in read_campaigns(deps, ctx, acct, a.get("currency")).get("items", [])}
+                except Exception as e: tt[acct] = None; deps.last_review_err = scrub(e, 80)
+            m = (tt.get(acct) or {}).get(cid) if tt.get(acct) is not None else None
+            if m is not None:
+                sp = review.usd(m.get("spend"), a.get("currency")); rs = m.get("results"); running = TT_RUNNING.get(m.get("code"))
+        else:
+            try: sp = float(a["g_spend"]) if a.get("g_spend") is not None else None; rs = float(a["g_results"]) if a.get("g_results") is not None else None
+            except Exception: sp = rs = None
+            if a.get("g_stopped"): stopped_by = scrub(a.get("g_why") or "أوقفها الحارس", 100)
+        ev = review.evaluate({"obj": obj, "spend_usd": sp, "results": rs, "age_h": age, "running": running, "stopped_by": stopped_by})
+        base.update(ev); base.update({"spend_usd": sp, "results": rs})
+        if base["v"] in ("paused",) or (base["v"] == "stopped" and age > 48): continue
+        items.append(base)
+    return items
+
+
+def process_review(deps, out=print, now=time.time):
+    """تقرير ساعي لكل مستخدم عنده حملات شغّالة (كل ~55 دقيقة): حكم كل حملة + اقتراحات مرقّمة. يرجع True لو أرسل شي."""
+    try: deps.psql(PROPOSAL_EXPIRE_SQL); row = deps.psql(REVIEW_DUE_SQL)
+    except Exception as e: out("review due failed: %s" % scrub(e, 100)); return False
+    if not row: return False
+    try: j = json.loads(row.splitlines()[0])
+    except Exception: return False
+    uid, tid = str(j.get("user_id") or ""), str(j.get("tenant_id") or "")
+    if not (UUID_RE.fullmatch(uid) and UUID_RE.fullmatch(tid)): return False
+    try: deps.psql(REVIEW_MARK_SQL, {"u": uid})                                    # نسجّل أول: بدون عاصفة إعادة محاولة لو فشل شي
+    except Exception as e: out("review mark failed: %s" % scrub(e, 100)); return False
+    try: acts = [json.loads(x) for x in deps.psql(REVIEW_ACTIONS_SQL, {"u": uid}).splitlines() if x.strip()]
+    except Exception as e: out("review actions failed: %s" % scrub(e, 100)); return True
+    deps.last_review_err = ""
+    items = collect_review_items(deps, tid, acts, now())
+    if not items: return True
+    for it in items:
+        a = it["action"]; it["seq"] = a.get("seq") if it["v"] in ("weak", "strong") else None
+        if it["v"] not in ("weak", "strong") or it["seq"] or a.get("recent") or not UUID_RE.fullmatch(str(a.get("action_id") or "")): continue
+        kind = "relaunch" if it["v"] == "weak" else "repeat"; vs = review.make_variants(it["kind"], it["obj"], a.get("params")) if kind == "relaunch" else []
+        try:
+            r = deps.psql(PROPOSAL_NEW_SQL, {"u": uid, "t": tid, "kind": kind, "plat": it["plat"], "acct": str(a.get("ad_account")), "cid": it["cid"], "src": str(a["action_id"]), "vars": json.dumps(vs, ensure_ascii=False), "verdict": it["v"]})
+            if r.strip().isdigit(): it["seq"] = int(r.strip()); a["variants"] = vs
+        except Exception as e: out("proposal insert failed: %s" % scrub(e, 100))
+    for it in items:
+        vs = it["action"].get("variants"); it["variants"] = [x.get("label") for x in vs if isinstance(x, dict) and x.get("label")] if isinstance(vs, list) else []
+    msgs = review.build_report(items)
+    try: deps.psql(REVIEW_DIGEST_SQL, {"u": uid, "d": review.digest(items)})
+    except Exception as e: out("review digest failed: %s" % scrub(e, 80))
+    if deps.last_review_err: msgs[-1] = (msgs[-1] + "\nℹ️ ما كدرت أقرأ بعض حسابات تيك توك الحين (%s). أحاول بالساعة الجاية." % deps.last_review_err)[:2900]
+    for m in msgs:
+        try: deps.psql(REVIEW_MSG_SQL, {"u": uid, "body": m, "payload": json.dumps({"kind": "report"})})
+        except Exception as e: out("review send failed: %s" % scrub(e, 100)); break
+    out("review sent %s (%d campaigns)" % (uid[:8], len(items))); return True
+
+
+def _post(deps, uid, tid, body, kind="alert"):
+    deps.psql(CHAT_REPLY_SQL, {"u": uid, "t": tid, "mid": "0", "st": "done", "body": body[:2900], "payload": json.dumps({"kind": kind}) if kind else "", "state": ""})
+
+
+def _await_action(deps, aid, tries=40, gap=3.0, sleep=time.sleep):
+    for _ in range(tries):
+        try: st = json.loads(deps.psql(ACTION_STATE_SQL, {"a": aid}) or "{}")
+        except Exception: st = {}
+        if st.get("status") in ("done", "failed", "expired"): return st
+        sleep(gap)
+    return {"status": "processing", "message": ""}
+
+
+def _pause_source(deps, uid, src):
+    """يطلب إيقاف الحملة اللي رفعتها رفعة src (مسار «حملاتي»: إيقاف فوري، بدون تأكيد). يرجّع action_id."""
+    res = json.loads(deps.psql(STATUS_CREATE_SQL, {"u": uid, "src": src, "idem": "wa-" + secrets.token_hex(15), "hash": hashlib.sha256(secrets.token_bytes(16)).hexdigest()}) or "{}")
+    aid = str(res.get("action_id") or "")
+    if not UUID_RE.fullmatch(aid): raise RuntimeError("no action id")
+    return aid
+
+
+def replace_old(deps, aid, out=print, spawn=None, sleep=time.sleep):
+    """بعد نجاح رفعة فيها replaces_campaign: نوقّف القديمة ونخبر العميل بنتيجة حقيقية (وإذا فشل الإيقاف نقول يوقفها بنفسه)."""
+    spawn = spawn or _spawn
+    row = deps.psql(REPLACES_SQL, {"a": aid})
+    if not row: return
+    j = json.loads(row.splitlines()[0]); uid, tid, src = str(j.get("user_id") or ""), str(j.get("tenant_id") or ""), str(j.get("src") or "")
+    nm = scrub(j.get("name") or "الحملة القديمة", 60)
+    if not (UUID_RE.fullmatch(uid) and UUID_RE.fullmatch(tid)): return
+    if not UUID_RE.fullmatch(src):
+        _post(deps, uid, tid, "✅ انرفعت الحملة الجديدة. ما لقيت الحملة القديمة بسجلاتي: أوقفها بنفسك من «حملاتي».", "alert"); return
+    def go():
+        try: pa = _pause_source(deps, uid, src)
+        except Exception as e: _post(deps, uid, tid, "✅ انرفعت الحملة الجديدة، بس ما كدرت أوقف القديمة (%s). أوقفها بنفسك من «حملاتي» حتى ما تصرف الاثنين." % scrub(e, 80), "alert"); return
+        st = _await_action(deps, pa, sleep=sleep)
+        if st.get("status") == "done": _post(deps, uid, tid, "✅ انرفعت الحملة الجديدة، وطفّيت القديمة «%s». تتابعها بتقرير الساعة." % nm, "alert")
+        elif st.get("status") in ("failed", "expired"): _post(deps, uid, tid, "✅ انرفعت الجديدة، بس إيقاف القديمة «%s» فشل: %s أوقفها بنفسك من «حملاتي»." % (nm, scrub(st.get("message") or "", 120)), "alert")
+        else: _post(deps, uid, tid, "✅ انرفعت الجديدة، وإيقاف القديمة «%s» قيد التنفيذ. تأكد منها بـ«حملاتي»." % nm, "alert")
+    spawn(go)
+
+
+def handle_proposal(deps, ctx, uid, tid, rv, props, reply, spawn, out=print, sleep=time.sleep):
+    """رد العميل على اقتراح: لا (نترك)، طفّي (فوري)، بدّل/كرّر (مسودة ببطاقة مراجعة وزر تأكيد: ما نرفع بدون ضغطته). يرجّع True (الرسالة انعالجت)."""
+    act = rv["act"]; opened = "، ".join(str(p["seq"]) for p in props)
+    if act == "ask": reply("أي اقتراح تقصد؟ المفتوح عندي: %s. اكتب مثل «بدّل %s أ» أو «كرر %s» أو «طفّي %s»." % (opened, props[0]["seq"], props[0]["seq"], props[0]["seq"]), None, None); return True
+    p = next((x for x in props if int(x["seq"]) == rv["seq"]), None)
+    if not p: reply("ما لقيت اقتراح بهذا الرقم. المفتوح: %s." % opened, None, None); return True
+    pid = str(p["proposal_id"]); setp = lambda st, msg="": deps.psql(PROPOSAL_SET_SQL, {"st": st, "msg": msg, "p": pid, "u": uid})
+    if act == "decline": setp("declined"); reply("تمام، خليتها مثل ما هي. أتابعها وأخبرك بتقرير الساعة الجاية.", None, None); return True
+    if not UUID_RE.fullmatch(str(p.get("src") or "")): reply("ما كدرت أرجع لرفعة هذي الحملة.", None, None); return True
+    try: src = json.loads(deps.psql(SRC_ACTION_SQL, {"a": str(p["src"]), "u": uid}) or "{}")
+    except Exception: src = {}
+    if not src.get("kind"): setp("failed", "src"); reply("ما لقيت بيانات رفعة هذي الحملة. اطلب مني حملة جديدة.", None, None); return True
+    nm = scrub(src.get("name") or "الحملة", 60)
+    if act == "pause":
+        try: pa = _pause_source(deps, uid, str(p["src"]))
+        except Exception as e: reply("ما كدرت أطفيها (%s). جرّب من «حملاتي»." % scrub(e, 80), None, None); return True
+        setp("accepted"); reply("جاري إيقاف «%s»…" % nm, None, None)
+
+        def go():
+            st = _await_action(deps, pa, sleep=sleep); setp("done" if st.get("status") == "done" else "failed", st.get("message") or "")
+            _post(deps, uid, tid, ("⏸ طفّيت «%s». تريد أرفعها من جديد بجمهور غير؟ اكتب «بدّل %s»." % (nm, p["seq"])) if st.get("status") == "done" else "⚠️ إيقاف «%s» لسا ما تأكد (%s). تأكد من «حملاتي»." % (nm, scrub(st.get("message") or "قيد التنفيذ", 100)), "alert")
+        spawn(go); return True
+    variants = p.get("variants") if isinstance(p.get("variants"), list) else []
+    replace = (p.get("kind") == "relaunch") and act != "repeat"; delta = {}; vlabel = ""
+    if replace and variants:
+        k = rv.get("variant") if rv.get("variant") is not None else 0
+        if not (0 <= int(k) < len(variants)): reply("اختار أ أو ب أو ج حسب الاقتراحات (عندي %d خيار)." % len(variants), None, None); return True
+        delta = variants[int(k)].get("delta") or {}; vlabel = variants[int(k)].get("label") or ""
+    acct = next(({"id": a.get("external_id") or a.get("id"), "name": a.get("name"), "currency": a.get("currency")} for a in (ctx.get("accounts") or []) if str(a.get("external_id") or a.get("id")) == str(src.get("ad_account"))), {"id": src.get("ad_account"), "name": src.get("ad_account"), "currency": src.get("currency")})
+    plan, err = launch.rebuild_plan(src["kind"], src.get("params"), acct, dict(ctx.get("opts") or {}), delta)
+    if err: setp("failed", err); reply("⚠️ ما كدرت أجهّز الحملة الجديدة: " + err, None, None); return True
+    token = secrets.token_hex(16); idem = "wa-" + secrets.token_hex(15)
+    try:
+        res = json.loads(deps.psql(CREATE_SQL, {"u": uid, "acct": str(src["ad_account"]), "kind": plan.get("kind", "tiktok_launch"), "params": json.dumps(plan["params"], ensure_ascii=False), "card": json.dumps(plan["card"], ensure_ascii=False),
+                                               "usd": str(plan["usd"]), "cur": plan["currency"], "idem": idem, "hash": hashlib.sha256(token.encode()).hexdigest()}) or "{}")
+        new = str(res.get("action_id") or "")
+        if not UUID_RE.fullmatch(new): raise RuntimeError("no action id")
+        if replace and src.get("cid"): deps.psql(REPLACE_SET_SQL, {"cid": str(src["cid"]), "a": new, "u": uid})
+    except Exception as e:
+        msg = str(e); why = next((v for k, v in ACT_ERR.items() if k in msg), "ما قدرت أجهّز المسودة. حاول بعد شوي."); setp("failed", why); reply("⚠️ " + why, None, None); return True
+    setp("accepted")
+    txt = ("جهّزت لك «%s» من جديد%s.\nراجع البطاقة واضغط «تأكيد وارفع»؛ %s" % (nm, (" بجمهور: " + vlabel) if vlabel else " بنفس الإعدادات",
+           ("وأول ما تنرفع وتنجح أطفّي القديمة تلقائياً (وإذا فشلت الجديدة تبقى القديمة شغّالة)." if replace else "القديمة تبقى شغّالة.")))
+    reply(txt, {"confirm": {"action_id": new, "token": token}, "card": plan["card"]}, None); out("proposal draft %s" % new[:8]); return True
+
+
 def scrub_ctx(deps, tid):
     """ctx من نوع job للعميل READY (نفس طريقة عامل الرفع). فارغ = ما نقدر ننفّذ."""
     raw = deps.psql(CTX_SQL.format(t=tid)); ctx, sep, flag = raw.rpartition("|")
@@ -1105,6 +1314,7 @@ def main():
     threading.Thread(target=loop, args=(process_chat, "chat", 0.8, 0.25), daemon=True).start()      # المحادثة بخيطها: ما تنتظر رفعة طويلة
     threading.Thread(target=loop, args=(process_signup, "signup", 1.5, 0.3), daemon=True).start()
     threading.Thread(target=loop, args=(process_notify, "notify", 30, 5), daemon=True).start()
+    threading.Thread(target=loop, args=(process_review, "review", 60, 10), daemon=True).start()      # تقرير الحملات الساعي والاقتراحات (v51)
     threading.Thread(target=loop, args=(process_guard, "guard", 60, 15), daemon=True).start()      # حارس الصرف لحملات فيسبوك من الموقع
     threading.Thread(target=loop, args=(process_backfill, "backfill", 120, 20), daemon=True).start()      # تعبئة اسم/عملة الحسابات الناقصة
     threading.Thread(target=loop, args=(process_reads, "reads", 0.8, 0.2), daemon=True).start()      # قراءة حملات الحساب لصفحة الموقع (بخيطها حتى ما تنتظر رفعة طويلة)      # تنبيهات الحارس بالموقع (قراءة DB فقط)

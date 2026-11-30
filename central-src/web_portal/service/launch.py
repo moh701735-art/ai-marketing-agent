@@ -500,3 +500,39 @@ def fb_page_inputs(text, limit=5):
         if x not in out: out.append(x)
     return out[:limit]
 
+
+
+# ---------- v51: إعادة بناء النموذج من معاملات إجراء سابق (للموظف الذكي: «كرّر» و«بدّل الجمهور») ----------
+# المعاملات المخزّنة سبق ومرّت بفحوص build_*_plan، فنعيد بناء الخطة بنفس البناة (نفس السقوف والبطاقة والتحقق) بدل تعديل المعاملات يدوياً.
+_INV_GENDER_SNAP = {v: k for k, v in SNAP_GENDER.items()}
+_INV_GENDER_META = {tuple(v): k for k, v in GENDER_META.items()}
+
+
+def form_from_params(kind, params, acur):
+    """(form, opts_extra) تُمرَّر لـ build_plan/build_meta_plan/build_snap_plan. acur = عملة حساب الإعلان (عملة الميزانية المخزّنة بتيك توك/سناب؛ فيسبوك دولار)."""
+    p = params if isinstance(params, dict) else {}; s = lambda k: ("" if p.get(k) is None else str(p.get(k)))
+    if kind == "meta_launch":
+        form = {"objective": p.get("objective_key") or "whatsapp", "post": s("post_url"), "budget": s("budget_usd"), "currency": "USD", "days": s("days"), "name": s("name"), "whatsapp": s("whatsapp"), "url": s("link_url"),
+                "age_min": s("age_min"), "age_max": s("age_max"), "gender": _INV_GENDER_META.get(tuple(p.get("genders") or []), "all"), "page_id": s("page_id"), "provinces": list(p.get("provinces") or [])}
+        return form, {"pages": [{"id": s("page_id"), "name": s("page_id")}] if p.get("page_id") else None}
+    if kind == "snap_launch":
+        form = {"objective": s("objective") or "trf", "url": s("landing_url"), "budget": s("budget"), "currency": acur, "days": s("days"), "name": s("name"), "headline": s("headline"), "brand_name": s("brand_name"),
+                "cta": s("cta") or "MORE", "media_id": s("media_id"), "regions": list(p.get("regions") or []), "interests": list(p.get("interests") or []), "age_min": s("min_age"), "age_max": s("max_age"),
+                "gender": _INV_GENDER_SNAP.get(p.get("gender"), "all"), "lang": s("lang")}
+        return form, {"snap_media": [{"id": s("media_id"), "name": "v"}], "snap_regions": [{"id": r, "name": r} for r in (p.get("regions") or [])], "snap_interests": [{"id": i, "name": i} for i in (p.get("interests") or [])]}
+    ids = [str(x) for x in (p.get("interest_ids") or [])]; names = [str(x) for x in (p.get("interest_names") or [])]
+    form = {"objective": s("objective"), "codes": "\n".join(str(c) for c in (p.get("spark_codes") or [])), "budget": s("budget"), "currency": acur, "days": s("days"), "name": s("campaign_name"),
+            "whatsapp": s("whatsapp_number"), "url": s("landing_url"), "page_name": s("page_name"), "countries": list(p.get("countries") or []), "age_min": s("age_min"), "age_max": s("age_max"),
+            "gender": s("gender") or "all", "mode": "smart" if p.get("smart") else "manual", "interest_pick": ids}
+    return form, {"picked": [{"id": i, "name": names[k] if k < len(names) else ""} for k, i in enumerate(ids)]}
+
+
+def rebuild_plan(kind, params, acct, opts=None, delta=None):
+    """يبني خطة جديدة من معاملات إجراء سابق + تعديل اختياري (age_min/age_max/gender/provinces…). يرجّع (plan, error) من نفس البناة."""
+    acur = str((acct or {}).get("currency") or "").upper()
+    form, extra = form_from_params(kind, params, acur); form.update(delta or {}); o = {**(opts or {})}
+    for k, v in extra.items():
+        if v is not None: o[k] = v
+    if kind == "meta_launch": return build_meta_plan(form, acct, o)
+    if kind == "snap_launch": return build_snap_plan(form, acct, o)
+    return build_plan(form, acct, o)

@@ -1,0 +1,154 @@
+# -*- coding: utf-8 -*-
+import hashlib, importlib.util, json, os, sys, time, unittest
+H = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.join(H, "..")
+os.environ["WEB_ACTIONS_ROOT"] = ROOT; sys.path.insert(0, ROOT)
+spec = importlib.util.spec_from_file_location("wa_rv", os.path.join(ROOT, "actions", "web_actions.py")); wa = importlib.util.module_from_spec(spec); spec.loader.exec_module(wa)
+from service import launch as L
+UID, TID = "b0000000-0000-0000-0000-000000000001", "a0000000-0000-0000-0000-000000000001"
+SRC1, SRC2, SRC3 = "11111111-0000-0000-0000-000000000001", "11111111-0000-0000-0000-000000000002", "11111111-0000-0000-0000-000000000003"
+NEWA, PAUSEA = "22222222-0000-0000-0000-000000000001", "22222222-0000-0000-0000-000000000002"
+TT = {"id": "7593807340588253185", "name": "tt", "currency": "IQD"}
+TP_PLAN, _e = L.build_plan({"objective": "whatsapp", "codes": "AbCdEf123456789", "budget": "25000", "currency": "IQD", "days": "1", "whatsapp": "07701234567", "name": "عبايه"}, TT, {})
+MP_PLAN, _e = L.build_meta_plan({"objective": "traffic", "post": "https://fb.watch/abcDEF123/", "budget": "5", "currency": "USD", "days": "1", "url": "https://x.com/a", "page_id": "109876543210", "name": "نور"}, {"id": "act_1419858500253406", "name": "fb", "currency": "USD"}, {"pages": [{"id": "109876543210", "name": "p"}]})
+
+
+MW_PLAN, _e = L.build_meta_plan({"objective": "whatsapp", "post": "https://fb.watch/abcDEF123/", "budget": "5", "currency": "USD", "days": "1", "whatsapp": "07701234567", "page_id": "109876543210", "name": "نور"}, {"id": "act_1419858500253406", "name": "fb", "currency": "USD"}, {"pages": [{"id": "109876543210", "name": "p"}]})
+
+
+def act(aid, kind, params, acct, cur, cid, age_h=24, **k):
+    return {"action_id": aid, "kind": kind, "ad_account": acct, "currency": cur, "params": params, "cid": cid, "created": int(time.time() - age_h * 3600), "g_spend": None, "g_results": None, "g_stopped": False, "g_why": None, "last_status": None, "seq": None, "recent": False, "variants": None, **k}
+
+
+class FD:
+    def __init__(self, acts=None, due=True, fail_tt=False, props=None):
+        self.acts, self.due, self.fail_tt, self.props = acts or [], due, fail_tt, props or []; self.msgs = []; self.marked = []; self.new_props = []; self.sets = []; self.created = []; self.replaces = []; self.status_calls = []; self.state = {"status": "done", "message": ""}; self.last_review_err = ""
+    def psql(self, sql, v=None):
+        v = v or {}
+        if sql.startswith("UPDATE web.proposals SET status = 'expired'"): return ""
+        if sql.startswith("SELECT jsonb_build_object('user_id', u.user_id"): return json.dumps({"user_id": UID, "tenant_id": TID}) if self.due else ""
+        if sql.startswith("INSERT INTO web.review_state"): self.marked.append(v["u"]); return ""
+        if "FROM web.actions a LEFT JOIN web.camp_guard" in sql: return "\n".join(json.dumps(a) for a in self.acts)
+        if sql.startswith("INSERT INTO web.proposals"): self.new_props.append(v); return str(len(self.new_props))
+        if "INSERT INTO web.chat_messages" in sql: self.msgs.append(v); return ""
+        if sql.startswith("SELECT coalesce(jsonb_agg(jsonb_build_object('proposal_id'"): return json.dumps(self.props)
+        if sql.startswith("UPDATE web.proposals SET status = :'st'"): self.sets.append((v["st"], v["p"])); return ""
+        if sql.startswith("SELECT jsonb_build_object('kind', kind, 'params', params"): return json.dumps({"kind": "tiktok_launch", "params": TP_PLAN["params"], "ad_account": TT["id"], "currency": "IQD", "cid": "1883000000000001", "name": "عبايه"})
+        if sql.startswith("SELECT web.action_create"): self.created.append(v); return json.dumps({"action_id": NEWA})
+        if sql.startswith("UPDATE web.actions SET replaces_campaign"): self.replaces.append(v); return ""
+        if sql.startswith("SELECT web.campaign_status_create"): self.status_calls.append(v); return json.dumps({"action_id": PAUSEA})
+        if sql.startswith("SELECT jsonb_build_object('status', status"): return json.dumps(self.state)
+        if sql.startswith("SELECT jsonb_build_object('user_id', a.user_id"): return json.dumps({"user_id": UID, "tenant_id": TID, "cid": "1883000000000001", "src": SRC1, "name": "عبايه"}) if getattr(self, "repl", False) else ""
+        if sql.startswith("SELECT (SELECT ctx"): return "ctx-abc|true"
+        return ""
+
+
+class TReview(unittest.TestCase):
+    def setUp(self):
+        self._rc, self._rx = wa.read_campaigns, wa.read_ctx
+        wa.read_ctx = lambda d, t: "ctx"
+        self.camps = [{"id": "1883000000000001", "code": "on", "spend": 7 * 1555, "results": 10}]
+        wa.read_campaigns = lambda d, c, a, cur: (_ for _ in ()).throw(RuntimeError("tiktok down")) if d.fail_tt else {"items": self.camps}
+
+    def tearDown(self): wa.read_campaigns, wa.read_ctx = self._rc, self._rx
+
+    def acts(self):
+        return [act(SRC1, "tiktok_launch", TP_PLAN["params"], TT["id"], "IQD", "1883000000000001"),
+                act(SRC2, "meta_launch", MW_PLAN["params"], "act_1419858500253406", "USD", "1883000000000002", g_spend=3.0, g_results=10),
+                act(SRC3, "meta_launch", MP_PLAN["params"], "act_1419858500253406", "USD", "1883000000000003", age_h=1, g_spend=0.2, g_results=0)]
+
+    def test_01_hourly_report_verdicts_proposals_and_marking(self):
+        d = FD(self.acts()); self.assertTrue(wa.process_review(d, lambda m: None)); self.assertEqual(d.marked, [UID])
+        body = "\n".join(m["body"] for m in d.msgs); self.assertIn("📊 تقرير الساعة", body); self.assertIn("سعر ال", body)
+        self.assertIn("⚠️", body); self.assertIn("«بدّل 1 أ»", body); self.assertIn("نساء فقط", body); self.assertIn("✅", body); self.assertIn("«كرر 2»", body); self.assertIn("⏳", body)
+        self.assertEqual([(p["kind"], p["plat"]) for p in d.new_props], [("relaunch", "tiktok"), ("repeat", "meta")])                                  # اقتراحات للضعيفة والقوية فقط
+        self.assertTrue(all(len(m["body"]) <= 2900 for m in d.msgs)); self.assertTrue(all(json.loads(m["payload"])["kind"] == "report" for m in d.msgs))
+        self.assertFalse(wa.process_review(FD(self.acts(), due=False), lambda m: None))                                                             # مو مستحقة: ما يرسل
+
+    def test_02_site_paused_and_recently_declined_are_not_reproposed(self):
+        a = self.acts(); a[0]["last_status"] = "PAUSED"; a[1]["recent"] = True; d = FD(a); wa.process_review(d, lambda m: None)
+        body = "\n".join(m["body"] for m in d.msgs); self.assertNotIn("عبايه", body); self.assertEqual(d.new_props, []); self.assertNotIn("«كرر", body)
+
+    def test_03_tiktok_read_failure_is_honest_not_silent_and_not_fake(self):
+        d = FD(self.acts()[:1], fail_tt=True); wa.process_review(d, lambda m: None); body = "\n".join(m["body"] for m in d.msgs)
+        self.assertIn("ما قدرت أقرأها", body); self.assertIn("ما كدرت أقرأ بعض حسابات تيك توك", body); self.assertEqual(d.new_props, [])
+
+    def test_04_stopped_by_guard_shown_without_proposal_and_old_dropped(self):
+        a = self.acts()[1:2]; a[0].update({"g_stopped": True, "g_why": "سعر الرسالة وصل 0.50$"}); d = FD(a); wa.process_review(d, lambda m: None)
+        body = "\n".join(m["body"] for m in d.msgs); self.assertIn("أوقفها الحارس", body); self.assertEqual(d.new_props, [])
+
+    def test_05_no_campaigns_no_message_and_still_marked(self):
+        d = FD([]); self.assertTrue(wa.process_review(d, lambda m: None)); self.assertEqual(d.msgs, []); self.assertEqual(d.marked, [UID])
+
+
+class TProposals(unittest.TestCase):
+    def props(self): return [{"proposal_id": "33333333-0000-0000-0000-000000000001", "seq": 1, "kind": "relaunch", "platform": "tiktok", "cid": "1883000000000001", "src": SRC1, "ad_account": TT["id"],
+                              "variants": [{"label": "نساء فقط", "delta": {"gender": "female"}}, {"label": "أعمار 18–34", "delta": {"age_min": "18", "age_max": "34"}}]},
+                             {"proposal_id": "33333333-0000-0000-0000-000000000002", "seq": 2, "kind": "repeat", "platform": "tiktok", "cid": "1883000000000009", "src": SRC1, "ad_account": TT["id"], "variants": []}]
+
+    def run_(self, text, props=None, ctx=None, **kw):
+        from actions import review
+        d = FD(props=self.props() if props is None else props); out = []
+        reply = lambda body, payload=None, state=None, st="done": out.append((body, payload))
+        ps = d.psql(wa.PROPOSALS_OPEN_SQL, {"u": UID}); rv = review.parse_reply(text, json.loads(ps)); self.assertIsNotNone(rv, text)
+        ctx = ctx or {"accounts": [{"external_id": TT["id"], "name": "tt", "currency": "IQD", "platform": "tiktok"}], "opts": {"countries": ["IQ"]}}
+        r = wa.handle_proposal(d, ctx, UID, TID, rv, json.loads(ps), reply, lambda fn: fn(), sleep=lambda x: None); self.assertTrue(r); return d, out
+
+    def test_01_change_builds_draft_with_variant_replaces_old_and_requires_confirmation(self):
+        d, out = self.run_("بدّل 1 أ"); (body, payload), = out
+        self.assertIn("بجمهور: نساء فقط", body); self.assertIn("تأكيد وارفع", body); self.assertEqual(payload["confirm"]["action_id"], NEWA); self.assertTrue(payload["confirm"]["token"])
+        c = d.created[0]; params = json.loads(c["params"]); self.assertEqual(params["gender"], "female"); self.assertEqual(params["budget"], TP_PLAN["params"]["budget"]); self.assertEqual(params["spark_codes"], TP_PLAN["params"]["spark_codes"])
+        self.assertEqual(c["hash"], hashlib.sha256(payload["confirm"]["token"].encode()).hexdigest()); self.assertEqual(d.replaces[0]["cid"], "1883000000000001"); self.assertEqual(d.sets[-1][0], "accepted")
+        self.assertEqual(d.status_calls, [])                                                                    # ما نوقّف القديمة قبل نجاح الجديدة
+
+    def test_02_variant_letters_and_defaults_and_bounds(self):
+        d, out = self.run_("نعم 1"); self.assertEqual(json.loads(d.created[0]["params"])["gender"], "female")                                   # نعم = الخيار الأول
+        d, out = self.run_("بدّل 1 ب"); p = json.loads(d.created[0]["params"]); self.assertEqual((p["age_min"], p["age_max"]), (18, 34))
+        d, out = self.run_("بدّل 1 ج"); self.assertEqual(d.created, []); self.assertIn("اختار أ أو ب", out[0][0])                                 # خيار غير موجود
+
+    def test_03_repeat_creates_copy_without_replacing(self):
+        d, out = self.run_("كرر 2"); self.assertEqual(d.replaces, []); self.assertIn("القديمة تبقى شغّالة", out[0][0]); self.assertEqual(json.loads(d.created[0]["params"]), TP_PLAN["params"])
+
+    def test_04_pause_is_immediate_and_reports_real_result(self):
+        d, out = self.run_("طفّي 1"); self.assertEqual(len(d.status_calls), 1); self.assertEqual(d.status_calls[0]["src"], SRC1); self.assertIn("جاري إيقاف", out[0][0]); self.assertEqual(d.created, [])
+        self.assertTrue(any("طفّيت" in m["body"] for m in d.msgs)); self.assertEqual(d.sets[-1][0], "done")
+        d2 = FD(props=self.props()); d2.state = {"status": "failed", "message": "tiktok رفض"}
+        from actions import review
+        wa.handle_proposal(d2, {"accounts": []}, UID, TID, review.parse_reply("طفّي 1", self.props()), self.props(), lambda *a, **k: None, lambda fn: fn(), sleep=lambda x: None)
+        self.assertTrue(any("لسا ما تأكد" in m["body"] for m in d2.msgs)); self.assertEqual(d2.sets[-1][0], "failed")                          # فشل ← نقول بصدق
+
+    def test_05_decline_and_ask_and_unknown(self):
+        d, out = self.run_("لا 1"); self.assertEqual(d.sets[-1][0], "declined"); self.assertEqual(d.created + d.status_calls, [])
+        d, out = self.run_("نعم"); self.assertIn("أي اقتراح تقصد", out[0][0]); self.assertEqual(d.created, [])                                   # غامض ← نسأل
+        d, out = self.run_("كرر 9"); self.assertIn("أي اقتراح تقصد", out[0][0])
+
+    def test_06_replace_old_only_after_new_done_and_honest_failure(self):
+        d = FD(); d.repl = True; wa.replace_old(d, NEWA, spawn=lambda fn: fn(), sleep=lambda x: None)
+        self.assertEqual(d.status_calls[0]["src"], SRC1); self.assertTrue(any("طفّيت القديمة" in m["body"] for m in d.msgs))
+        d = FD(); d.repl = True; d.state = {"status": "failed", "message": "x"}; wa.replace_old(d, NEWA, spawn=lambda fn: fn(), sleep=lambda x: None); self.assertTrue(any("إيقاف القديمة" in m["body"] and "فشل" in m["body"] for m in d.msgs))
+        d = FD(); wa.replace_old(d, NEWA, spawn=lambda fn: fn()); self.assertEqual((d.status_calls, d.msgs), ([], []))                              # رفعة عادية: ما يصير شي
+
+    def test_07_invalid_variant_error_is_surfaced_and_nothing_created(self):
+        pr = self.props(); pr[0]["variants"] = [{"label": "x", "delta": {"age_min": "99"}}]
+        d, out = self.run_("بدّل 1 أ", props=pr); self.assertEqual(d.created, []); self.assertIn("ما كدرت أجهّز", out[0][0]); self.assertEqual(d.sets[-1][0], "failed")
+
+
+if __name__ == "__main__": unittest.main()
+
+
+class TAssistContext(unittest.TestCase):
+    def test_01_ask_assist_gets_digest_and_relevant_notes_within_cap_and_never_crashes_without_extra(self):
+        sent = []
+        class D(FD):
+            def psql(s, sql, v=None):
+                if sql.startswith("SELECT jsonb_build_object('digest'"): return json.dumps({"digest": "آخر مراجعة: تيك توك «عبايه» ضعيفة", "notes": [{"title": "مرحلة التعلم", "body": "أول 24 ساعة لا تغيّر الحملة", "tags": "تعلم نتائج"}, {"title": "ميزانية", "body": "ابدأ صغير", "tags": "ميزانية"}]})
+                if sql.startswith("SELECT jsonb_agg") or "chat_messages" in sql and "SELECT" in sql[:10]: return "[]"
+                return super().psql(sql, v)
+            def broker(s, job): sent.append(job); return {"ok": True, "data": {"reply": "رد"}}
+        d = D(); orig = wa.scrub_ctx; wa.scrub_ctx = lambda dd, t: "ctx"
+        try: txt, ok = wa.ask_assist(d, UID, TID, "5", "ليش النتائج ضعيفة بأول يوم", {"accounts": [], "launch": True})
+        finally: wa.scrub_ctx = orig
+        self.assertTrue(ok); ctx = sent[0]["params"]["context"]; self.assertLessEqual(len(ctx), 1800); self.assertIn("«عبايه» ضعيفة", ctx); self.assertIn("مرحلة التعلم", ctx); self.assertNotIn("ابدأ صغير", ctx)
+        sent.clear(); d2 = FD(); wa.scrub_ctx = lambda dd, t: "ctx"
+        try: d2.broker = lambda job: (sent.append(job), {"ok": True, "data": {"reply": "رد"}})[1]; txt, ok = wa.ask_assist(d2, UID, TID, "5", "سؤال", {"accounts": [], "launch": True})
+        finally: wa.scrub_ctx = orig
+        self.assertTrue(ok)                                                                       # بدون ملخص/ملاحظات: يشتغل عادي

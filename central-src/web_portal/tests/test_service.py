@@ -111,6 +111,16 @@ class FakeStore:
     def admin_overview(self, uid): self._chk(); return getattr(self, "admin", None)
     def action_tag_objective(self, uid, aid, unified, platform_obj, optimization, event): self._chk(); self.tags = getattr(self, "tags", []) + [(aid, unified, platform_obj, optimization, event)]; return True
     def objective_usage(self, uid): self._chk(); return getattr(self, "usage", None)
+    def review_overview(self, uid): self._chk(); return getattr(self, "review", None)
+    def assistant_notes(self, uid): self._chk(); return getattr(self, "notes", None)
+    def assistant_note_add(self, uid, t, b, g):
+        self._chk()
+        if not getattr(self, "admin", None): raise RuntimeError("forbidden")
+        self.notes_added = getattr(self, "notes_added", []) + [(t, b, g)]; return 1
+    def assistant_note_set(self, uid, nid, active):
+        self._chk()
+        if not getattr(self, "admin", None): raise RuntimeError("forbidden")
+        self.notes_set = getattr(self, "notes_set", []) + [(int(nid), bool(active))]; return True
     def my_campaigns(self, uid):
         self._chk(); return [{"action_id": k, "platform": {"meta_launch": "meta", "snap_launch": "snapchat"}.get(v["kind"], "tiktok"), "ad_account": v["acct"], "currency": v["cur"], "name": v["params"].get("name") or v["params"].get("campaign_name"), "campaign_id": v["result"]["campaign_id"],
                                                   "created_at": "2026-11-28T10:00:00Z", "last_cmd": getattr(self, "last_cmd", None), "guard": getattr(self, "guard", None)} for k, v in getattr(self, "actions", {}).items() if v["user"] == uid and v["kind"] != "campaign_status" and v["status"] == "done" and (v.get("result") or {}).get("campaign_id")]
@@ -773,6 +783,20 @@ class T(unittest.TestCase):
         self.st.admin = {"fb_waiting": [], "totals": {"users": 1}, "users": []}; self.st.usage = [{"unified": "messages", "platform": "tiktok", "total": 5, "done": 4}, {"unified": "legacy", "platform": "meta", "total": 3, "done": 3}]
         s, b, _ = self.cl.req("GET", "/admin"); self.assertEqual(s, 200)
         for frag in ("أهداف الحملات", "استعمال: 5 (نجح 4)", "حملات قديمة بدون هدف موحد مسجّل", "فيسبوك/إنستغرام 3", "مخفي (قيد الاختبار)", "WEB_CONVERSIONS · CONVERT · BUTTON", "objectives-enable"): self.assertIn(frag, b, frag)
+
+    def test_11v_admin_employee_section_notes_form_csrf_and_admin_only(self):
+        self.login(); self.st.admin = {"fb_waiting": [], "totals": {"users": 1}, "users": []}
+        self.st.review = {"proposals": {"open": 2, "accepted": 1}, "reviewed_users": 3}; self.st.notes = [{"id": 7, "title": "مرحلة <التعلم>", "body": "لا تغيّر <b>بسرعة</b>", "tags": "تعلم", "active": True}, {"id": 8, "title": "قديمة", "body": "x", "tags": "", "active": False}]
+        s, b, _ = self.cl.req("GET", "/admin"); self.assertEqual(s, 200)
+        for frag in ("🤖 الموظف الذكي", "مفتوحة: 2", "قُبلت: 1", "مستخدمون راجعهم آخر ساعتين: 3", "تعليم الموظف", 'action="/admin/note"', "مرحلة &lt;التعلم&gt;", "لا تغيّر &lt;b&gt;بسرعة&lt;/b&gt;", "تعطيل", "تفعيل"): self.assertIn(frag, b, frag)
+        self.assertNotIn("<b>بسرعة</b>", b)
+        tok = self.cl.csrf("/admin")
+        s, b, h = self.cl.req("POST", "/admin/note", {"csrf": tok, "title": "عنوان", "body": "نصيحة", "tags": "وسم"}); self.assertEqual((s, h["location"]), (302, "/admin#notes")); self.assertEqual(self.st.notes_added, [("عنوان", "نصيحة", "وسم")])
+        s, b, h = self.cl.req("POST", "/admin/note/off", {"csrf": tok, "id": "7", "to": "0"}); self.assertEqual(s, 302); self.assertEqual(self.st.notes_set, [(7, False)])
+        self.assertEqual(self.cl.req("POST", "/admin/note", {"csrf": tok, "title": "", "body": ""})[0], 400); self.assertEqual(self.cl.req("POST", "/admin/note/off", {"csrf": tok, "id": "x"})[0], 400)
+        self.assertEqual(self.cl.req("POST", "/admin/note", {"csrf": "bad", "title": "a", "body": "b"})[0], 403)                      # CSRF
+        self.st.admin = None; s, b, _ = self.cl.req("POST", "/admin/note", {"csrf": self.cl.csrf("/"), "title": "a", "body": "b"}); self.assertEqual(s, 404)              # غير المدير: كأنها غير موجودة
+        self.assertEqual(Client(self.port).req("POST", "/admin/note", {"title": "a", "body": "b"})[0], 403)
 
     def done_launch(self, kind="tiktok_launch", cid="7000000000001", name="عبايه <b>x</b>", user=None):
         self.st.launch_on = True; self.login(); uid = user or [x for x in self.st.users.values()][0]["user_id"]; self.st.actions = getattr(self.st, "actions", {}); aid = "%08x-0000-0000-0000-%012x" % (len(self.st.actions) + 1, len(self.st.actions) + 1)

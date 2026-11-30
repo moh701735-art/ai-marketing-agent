@@ -217,7 +217,7 @@ def cmd_install(a, out=print):
         if not os.path.exists(os.path.join(ROOT, f)): raise Fail("FAIL: missing %s (install the package first)" % f)
     try: out("DNS: %s -> %s" % (HOST, socket.gethostbyname(HOST)))
     except Exception: out("⚠️ DNS: %s ما ينحل بعد (سجل A لازم يشير للسيرفر)" % HOST)
-    out("1) الهجرة 81 + 83 + 84 + 85 + 86 + 87 + 88 + 89 + 91 + 92 + 93 + 94 + 95 + 96 + 97 + 98 + 99 + 100 + 101 ..."); psql(open(os.path.join(ROOT, "db/81_web_portal.sql"), encoding="utf-8").read())
+    out("1) الهجرة 81 + 83 + 84 + 85 + 86 + 87 + 88 + 89 + 91 + 92 + 93 + 94 + 95 + 96 + 97 + 98 + 99 + 100 + 101 + 102 ..."); psql(open(os.path.join(ROOT, "db/81_web_portal.sql"), encoding="utf-8").read())
     if os.path.exists(os.path.join(ROOT, "db/83_web_links.sql")): psql(open(os.path.join(ROOT, "db/83_web_links.sql"), encoding="utf-8").read())
     if os.path.exists(os.path.join(ROOT, "db/84_web_actions.sql")): psql(open(os.path.join(ROOT, "db/84_web_actions.sql"), encoding="utf-8").read())
     if os.path.exists(os.path.join(ROOT, "db/85_web_chat.sql")): psql(open(os.path.join(ROOT, "db/85_web_chat.sql"), encoding="utf-8").read())
@@ -235,6 +235,7 @@ def cmd_install(a, out=print):
     if os.path.exists(os.path.join(ROOT, "db/98_web_menu_balances.sql")): psql(open(os.path.join(ROOT, "db/98_web_menu_balances.sql"), encoding="utf-8").read())      # أرصدة قائمة الموقع (3 منصات)
     if os.path.exists(os.path.join(ROOT, "db/100_web_guard.sql")): psql(open(os.path.join(ROOT, "db/100_web_guard.sql"), encoding="utf-8").read())      # حارس الصرف لفيسبوك/سناب
     if os.path.exists(os.path.join(ROOT, "db/101_web_objectives.sql")): psql(open(os.path.join(ROOT, "db/101_web_objectives.sql"), encoding="utf-8").read())      # أهداف الحملات الموحّدة (v48)
+    if os.path.exists(os.path.join(ROOT, "db/102_web_review.sql")): psql(open(os.path.join(ROOT, "db/102_web_review.sql"), encoding="utf-8").read())      # مراجعة الحملات الساعية والاقتراحات (v51)
     if os.path.exists(os.path.join(ROOT, "db/99_web_snap_reads.sql")): psql(open(os.path.join(ROOT, "db/99_web_snap_reads.sql"), encoding="utf-8").read())      # قراءات سناب (استهداف + مكتبة الفيديو) لنموذج الرفع
     if os.path.exists(os.path.join(ROOT, "db/92_web_interests.sql")): psql(open(os.path.join(ROOT, "db/92_web_interests.sql"), encoding="utf-8").read())      # بحث اهتمامات تيك توك
     env = read_env()

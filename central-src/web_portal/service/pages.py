@@ -744,7 +744,7 @@ def _days_since(ts, now):
     except Exception: return None
 
 
-def admin_page(ov, now=None, fb_business_set=True, usage=None, obj_enabled=frozenset()):
+def admin_page(ov, now=None, fb_business_set=True, usage=None, obj_enabled=frozenset(), review=None, notes=None, csrf=""):
     """نظرة المالك (مدير فقط): أرقام عامة + المستخدمون بثلاث فئات حسب آخر دخول: نشطين / خاملين / غير نشطين. كل القيم مهروبة. للقراءة فقط."""
     import datetime
     now = now or datetime.datetime.now(datetime.timezone.utc)
@@ -777,7 +777,7 @@ def admin_page(ov, now=None, fb_business_set=True, usage=None, obj_enabled=froze
     head = nobid + fwb + "%s<div class=\"two\">%s%s</div>%s" % (cnt, box("تسجيلات آخر 7 أيام", t.get("signups_7d")), box("رفعات ناجحة آخر 7 أيام", t.get("launches_7d")), box("رفعات فاشلة آخر 7 أيام", t.get("failed_7d")))
     secs = (tbl(seg["act"], "🟢 نشطين", "دخلوا الموقع خلال آخر %d أيام (يستعملونه شبه يومياً)." % ACTIVE_DAYS, "act") + tbl(seg["dor"], "🟡 خاملين", "آخر دخول قبل %d إلى %d يوم (يفتحونه مرة بالأسبوع تقريباً): كلمهم قبل ما يبرد." % (ACTIVE_DAYS + 1, DORMANT_DAYS), "dor")
             + tbl(seg["ina"], "🔴 غير نشطين", "أكثر من %d يوم بدون دخول، أو ما دخلوا أبداً." % DORMANT_DAYS, "ina"))
-    return page("لوحة المالك", "<div class=\"c\"><h1>لوحة المالك</h1><p class=\"m\">للقراءة فقط. التصنيف حسب آخر تسجيل دخول (مو حسب كل فتحة صفحة). الأرقام للتواصل والمتابعة، ما تظهر لأي عميل ثاني. <a href=\"/\">‹ رجوع</a></p></div>" + head + secs + objectives_admin(usage, obj_enabled))
+    return page("لوحة المالك", "<div class=\"c\"><h1>لوحة المالك</h1><p class=\"m\">للقراءة فقط. التصنيف حسب آخر تسجيل دخول (مو حسب كل فتحة صفحة). الأرقام للتواصل والمتابعة، ما تظهر لأي عميل ثاني. <a href=\"/\">‹ رجوع</a></p></div>" + head + secs + objectives_admin(usage, obj_enabled) + employee_admin(review, notes, csrf))
 
 
 def objectives_admin(usage, enabled=frozenset()):
@@ -832,6 +832,25 @@ def launch_accounts_page(plat, accounts):
     rows = "".join("<a class=\"row\" href=\"%s\">%s<div class=\"nm\"><b>%s</b><small>%s</small></div><span class=\"chip\">%s</span><span class=\"go\">اختر ‹</span></a>" % (
         esc(_LAUNCH_PATH[plat] % a["external_id"]), logo, esc(str(a.get("name") or a["external_id"])[:40]), esc(a["external_id"]), esc(a.get("currency") or "-")) for a in acc[:40])
     return page("اختر الحساب", "<div class=\"c\">%s<h1>%s: اختر الحساب</h1>%s<p><a href=\"/launch\">‹ رجوع للمنصات</a></p></div>" % (launch_steps(2), esc(objectives.PLAT_AR[plat]), rows or "<p class=\"m\">ما عندك حساب مربوط بهالمنصة.</p>"))
+
+
+def employee_admin(review, notes, csrf=""):
+    """«الموظف الذكي» بصفحة المالك: ملخص المراجعات والاقتراحات + «تعليم الموظف» (ملاحظات/نصائح بصياغتك تُمرَّر للذكاء الاصطناعي، تؤثر على الصياغة فقط)."""
+    rv = review if isinstance(review, dict) else {}; pr = rv.get("proposals") if isinstance(rv.get("proposals"), dict) else {}
+    lab = {"open": "مفتوحة", "accepted": "قُبلت", "declined": "رُفضت", "done": "نُفّذت", "failed": "فشلت", "expired": "انتهت"}
+    stats = "، ".join("%s: %d" % (lab.get(k, esc(k)), int(v)) for k, v in sorted(pr.items())) or "لا اقتراحات بعد"
+    rows = []
+    for n in notes or []:
+        if not isinstance(n, dict): continue
+        on = bool(n.get("active"))
+        rows.append("<li style=\"margin:.6rem 0;opacity:%s\"><b>%s</b> <span class=\"m\">%s</span><div>%s</div><form method=\"post\" action=\"/admin/note/off\" style=\"display:inline\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><input type=\"hidden\" name=\"id\" value=\"%d\"><input type=\"hidden\" name=\"to\" value=\"%s\"><button class=\"g\">%s</button></form></li>" % (
+            "1" if on else ".5", esc(n.get("title")), esc(n.get("tags") or ""), esc(n.get("body")), esc(csrf), int(n.get("id") or 0), "0" if on else "1", "تعطيل" if on else "تفعيل"))
+    form = ("<form method=\"post\" action=\"/admin/note\" autocomplete=\"off\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><label>العنوان (قصير)</label><input name=\"title\" maxlength=\"80\" required placeholder=\"مثال: مرحلة التعلّم\">"
+            "<label>النصيحة/الشرح (بصياغتك، حتى 600 حرف)</label><textarea name=\"body\" maxlength=\"600\" rows=\"4\" required placeholder=\"مثال: أول 24 ساعة الحملة تتعلّم، لا تغيّر الجمهور بسرعة…\"></textarea>"
+            "<label>كلمات مفتاحية (اختياري، تساعد الموظف يلقى الملاحظة المناسبة)</label><input name=\"tags\" maxlength=\"120\" placeholder=\"تعلم نتائج ضعيفة\"><button>أضف للموظف</button></form>" % esc(csrf)) if csrf else ""
+    return ("<div class=\"c\" id=\"notes\"><h2>🤖 الموظف الذكي</h2><p class=\"m\">مراجعة كل ساعة لكل عميل عنده حملات (حكم + اقتراحات). آخر 30 يوم: %s. مستخدمون راجعهم آخر ساعتين: %d.</p>"
+            "<h3>تعليم الموظف</h3><p class=\"m\">اكتب هنا شرحك ونصائحك (شنو يقول للعميل بكل موقف). الموظف يستعملها بصياغته لما العميل يسأل عن موضوع قريب منها. ما تغيّر شي بتنفيذ الحملات.</p>%s<ul style=\"list-style:none;padding:0\">%s</ul></div>" % (
+                stats, int(rv.get("reviewed_users") or 0), form, "".join(rows) or "<li class=\"m\">ما أضفت ملاحظات بعد.</li>"))
 
 
 def status_confirm_page(csrf, name, plat, action_id, token):
