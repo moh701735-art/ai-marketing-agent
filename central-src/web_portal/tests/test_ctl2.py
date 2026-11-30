@@ -370,7 +370,7 @@ class TFB(unittest.TestCase):
             if path.endswith("/pending_users"): return 400, {"error": {"code": 100, "error_subcode": 33, "message": "Unsupported " + FBTOK}}
             return None
         a = self.A(); a.account = ""; ctl.cmd_fb_agency_probe(a, self.p, graph=g, now=self.now); txt = "\n".join(self.out)
-        self.assertNotIn(FBTOK, txt); self.assertIn("pending_client_ad_accounts: http 200، 1 صف", txt); self.assertIn("pending_users: http 400 code=100 sub=33", txt); self.assertIn("pending_client_pages: http 0", txt)
+        self.assertNotIn(FBTOK, txt); self.assertIn("pending_client_ad_accounts: http 200، 1 صف", txt); self.assertIn("pending_users: http 400 code=100 sub=33", txt); self.assertIn("pending_client_pages: http 0", txt); self.assertIn("client_ad_accounts: http 0", txt)
         self.assertTrue(all(c[0] == "/debug_token" or c[0].startswith("/me/") or "/902995544761908/" in c[0] for c in calls))      # قراءات GET فقط على البزنس؛ ما في نداء كتابة
 
     def test_06_parser_has_new_commands(self):

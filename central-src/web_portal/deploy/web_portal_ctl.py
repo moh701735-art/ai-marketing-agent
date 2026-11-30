@@ -600,9 +600,9 @@ def cmd_fb_agency_probe(a, out=print, graph=None, now=time.time):
     if re.fullmatch(r"[0-9]{5,25}", bid):      # v53b: قراءة فقط: هل تظهر طلبات المشاركة المعلّقة (الشريك) عبر Graph؟ نطبع الحقيقة بدون ما نقبل شي (لنعرف نبني زر «قبول» بالأدمن أو لا)
         import json as _json
         out("طلبات معلّقة عند البزنس %s (قراءة فقط؛ الأخطاء تنطبع كما هي):" % bid)
-        for edge in ("pending_client_ad_accounts", "pending_client_pages", "pending_users", "business_asset_sharing_agreements"):
-            r = graph("/%s/%s" % (bid, edge), {"limit": 25, "access_token": tok}); st, d = r if r else (0, {}); d = d or {}; er = d.get("error") or {}; rows = d.get("data") or []
-            if st == 200: out("  %s: http 200، %d صف. %s" % (edge, len(rows), safe(_json.dumps(rows[:3], ensure_ascii=False))[:300]))
+        for edge in ("pending_client_ad_accounts", "pending_client_pages", "pending_users", "client_ad_accounts", "client_pages", "owned_ad_accounts"):
+            r = graph("/%s/%s" % (bid, edge), {"limit": 100, "fields": "id,name" if edge in ("client_ad_accounts", "client_pages", "owned_ad_accounts") else "id", "access_token": tok}); st, d = r if r else (0, {}); d = d or {}; er = d.get("error") or {}; rows = d.get("data") or []
+            if st == 200: out("  %s: http 200، %d صف. %s" % (edge, len(rows), safe("; ".join("%s %s" % (x.get("id"), str(x.get("name") or "")[:30]) for x in rows[:12] if isinstance(x, dict)))[:420]))
             else: out("  %s: http %s code=%s sub=%s msg=%s" % (edge, st, er.get("code"), er.get("error_subcode"), safe(er.get("message") or "")))
     if acct:
         acct = acct if acct.startswith("act_") else "act_" + acct
