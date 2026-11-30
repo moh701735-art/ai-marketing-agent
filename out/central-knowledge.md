@@ -575,3 +575,8 @@ Ingress intercepts the legacy callback `wz:ac:act_<digits>` (Meta account) and r
 - **Broker p288** (`out/p288s.txt`): `snapchat.set_status` مركّب (قراءة الكيان ← PUT بنفس الجسم + status؛ التفعيل: إعلانات ثم مجموعات ثم الحملة آخر شي؛ الإيقاف: الحملة فقط؛ قراءة راجعة) + 6 عمليات كتالوج (3 قراءة GET + 3 PUT). **غير مثبت حياً**: شكل PUT عند سناب كُتب من الذاكرة؛ أول اختبار على مسودة، ورفض سناب يظهر حرفياً. الباتش يفشل بأمان إذا الكود الحي ما يمرر op.method (PUT).
 - **/admin** (مدير فقط: `ops/web-portal.py make-admin --email X`): مستخدمين+هواتف (رابط واتساب)+رفعات+إيقافات الحارس. **SEO**: صفحات الدخول/التسجيل/القانونية قابلة للفهرسة + description + Open Graph + كتلة «كيف يشتغل؟». **self-check**: `ops/web-portal.py self-check` (حاوية، صفحات، عاملين، دوال DB، حارس، Broker).
 - اختبارات: `bash web_portal/tests/run_all.sh` + `python3 web_portal/tests/smoke_browser.py` (Chromium).
+
+## 30-11 v39 — ربط فيسبوك أسهل (Track A موقع + Track B ملف مراجعة ميتا)
+- **صفحة `/link/facebook-share` صارت خطوات**: اختيار (حساب شخصي / إدارة أعمال) ← 1 شارك مع حسابنا (أزرار نسخ للاسم/الإيميل، أزرار فتح صفحات ميتا) ← 2 اكتب رقم الحساب (أو الصق رابط مدير الإعلانات كما هو؛ نستخرج `act=`؛ أرقام عربية مقبولة) ← 3 تقدّم الربط (✅/⏳). `/static/fb.js` (نسخ بدون inline script). فيديو شرح اختياري: `ops/web-portal.py fb-help-video --url https://…` (أو `--clear`).
+- **الصفحات تنكتشف تلقائياً** بالـlinker: `/{act}/promote_pages` (غير مثبت حياً؛ فشله ما يفشّل الربط) + الصفحات المكتوبة، سقف 5، بدون تكرار، بدون عرض أصول عملاء ثانيين.
+- **Track B**: `web_portal/docs/meta-app-review/` (SUBMISSION.md نصوص الصلاحيات الخمس، SCREENCAST.md سيناريو الفيديو، CHECKLIST.md إعدادات التطبيق + Live بعد الموافقة، REVIEWER_NOTES.txt). القرار لميتا (1–4 أسابيع)، والبزنس موثّق حسب المالك.

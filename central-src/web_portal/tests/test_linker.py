@@ -318,12 +318,15 @@ class ShDeps:
 SCFG2 = {"FB_AGENCY_TOKEN": ATOK, "FB_AGENCY_UID": "10000123456789", "FB_AGENCY_EXPIRES": "2000000000"}
 
 
-def fgraph(acct_status="1", cur="IQD", pages=None, acct_ok=True, seen=None):
+def fgraph(acct_status="1", cur="IQD", pages=None, acct_ok=True, seen=None, promote=None, promote_err=False):
     pages = {"109876543210": {"id": "109876543210", "name": "My Page", "instagram_business_account": {"id": "17841400000000001"}}} if pages is None else pages
     def g(path, q, timeout=30):
         if seen is not None: seen.append((path, dict(q)))
         assert q["access_token"] == ATOK
         if path == "/act_1234567890123": return (200, {"id": "act_1234567890123", "name": "Acme Ads", "currency": cur, "account_status": int(acct_status)}) if acct_ok else (400, {"error": {"message": "Unsupported get request " + ATOK}})
+        if path.endswith("/promote_pages"):
+            if promote_err: raise RuntimeError("graph down " + ATOK[:3])
+            return (200, {"data": promote}) if promote is not None else (403, {"error": {"message": "no"}})
         pid = path[1:]
         return (200, pages[pid]) if pid in pages else (403, {"error": {"message": "no"}})
     return g
@@ -369,6 +372,16 @@ class TShare(unittest.TestCase):
         d = ShDeps(ptaken="109876543210"); self.go(d); (st, msg, res), = d.fin; self.assertEqual((st, res["pages"]), ("awaiting", [])); self.assertTrue(res["notes"])
         d = ShDeps(pages=["109876543210", "209876543210"]); self.go(d); (st, msg, res), = d.fin; self.assertEqual([p["id"] for p in res["pages"]], ["109876543210"]); self.assertIn("ما انقرت", res["notes"][0])   # صفحة غير مشاركة تُتخطى
         d = ShDeps(link=True, pages=[]); self.go(d); (st, msg, _), = d.fin; self.assertEqual(st, "done"); self.assertIn("لازم صفحة", msg)
+
+    def test_06b_pages_are_auto_discovered_from_promote_pages(self):
+        pr = [{"id": "209876543210", "name": "صفحة <b>ثانية</b>", "instagram_business_account": {"id": "17841400000000009"}}, {"id": "109876543210", "name": "dup"}, {"id": "bad", "name": "x"}, {"id": "309876543210", "name": "taken"}]
+        d = ShDeps(pages=(), ptaken="309876543210"); self.go(d, fgraph(promote=pr)); (st, msg, res), = d.fin; self.assertEqual(st, "awaiting")                           # العميل ما كتب صفحة: نلقاها لحالنا
+        self.assertEqual([p["id"] for p in res["pages"]], ["209876543210", "109876543210"]); self.assertTrue(any("مربوطة بحساب ثاني" in n for n in res["notes"]))
+        d = ShDeps(link=True, pages=()); self.go(d, fgraph(promote=pr[:2])); self.assertEqual([p["id"] for p in d.saved[5]], ["209876543210", "109876543210"]); self.assertEqual(d.saved[5][0]["ig"], "17841400000000009")
+        d = ShDeps(pages=("109876543210",)); self.go(d, fgraph(promote=pr[:1])); (st, _, res), = d.fin; self.assertEqual([p["id"] for p in res["pages"]], ["109876543210", "209876543210"])      # الصفحة المكتوبة + المكتشفة بدون تكرار
+        many = [{"id": "5%011d" % i, "name": "p%d" % i} for i in range(12)]; d = ShDeps(pages=()); self.go(d, fgraph(promote=many)); self.assertEqual(len(d.fin[0][2]["pages"]), 5)           # سقف 5
+        for kw in (dict(promote=None), dict(promote_err=True)):                                                                                                      # فشل الاكتشاف ما يفشّل الربط
+            d = ShDeps(pages=()); self.go(d, fgraph(**kw)); (st, msg, res), = d.fin; self.assertEqual((st, res["pages"]), ("awaiting", [])); self.assertNotIn(ATOK, json.dumps(d.fin, ensure_ascii=False))
 
     def test_07_missing_or_expired_agency_token_refuses_without_calling_graph(self):
         for cfg, frag in (({}, "متوقف مؤقتاً"), ({**SCFG2, "FB_AGENCY_EXPIRES": "1600000000"}, "تجديد"), ({**SCFG2, "FB_AGENCY_UID": "abc"}, "متوقف مؤقتاً")):

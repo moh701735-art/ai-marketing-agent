@@ -1,0 +1,8 @@
+Notes for reviewer (paste into the "Notes for reviewer" field)
+1. Open https://app.mohammedai.tech/login and sign in with the demo account: email: <DEMO_EMAIL>  password: <DEMO_PASSWORD>   (create a dedicated demo web user for Meta; never reuse a real client account).
+2. On the dashboard click the Facebook tile, then "Connect with Facebook" (a Facebook consent dialog opens). Use the provided Meta test user: <TEST_USER> / <TEST_PASSWORD>. Select the test ad account and test Page.
+3. After connecting, open the Facebook account page: choose the Page, paste a post URL of that Page, enter a small budget (e.g. 1 USD) and press "Review campaign", then "Confirm". A campaign is created in the test ad account (initially for review only).
+4. Open "My campaigns" (/campaigns) and use Pause / Resume.
+5. Data deletion: https://app.mohammedai.tech/data-deletion
+Contact: <YOUR_EMAIL>
+(ملاحظة لك: بدّل الأقواس <> ببياناتك. حساب العرض يتسوّى بـ `ops/web-portal.py invite --slug <tenant-demo> --email <demo-email>`، والـTest user من Meta → Roles → Test users.)

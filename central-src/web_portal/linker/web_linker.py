@@ -456,6 +456,16 @@ def share_check(deps, cfg, row, call=graph_get, now=time.time):
         sp, p = call("/" + pid, {"fields": "id,name,instagram_business_account{id}", "access_token": tok})
         if sp != 200 or not isinstance(p, dict) or str(p.get("id") or "") != pid: notes.append("الصفحة %s ما انقرت (شاركها مع الإدارة كمسؤول)" % pid[-6:]); continue
         pages.append({"id": pid, "name": scrub(p.get("name") or pid, tok)[:80], "ig": str(((p.get("instagram_business_account") or {}).get("id")) or "")})
+    # v39: صفحات الحساب الإعلاني تنكتشف تلقائياً (promote_pages = الصفحات اللي تقدر تروّج منها هذا الحساب)، فالعميل يكتب رقم الحساب فقط. فشل الاكتشاف ما يفشّل الربط.
+    try:
+        sd, d = call("/" + acct + "/promote_pages", {"fields": "id,name,instagram_business_account{id}", "limit": 25, "access_token": tok})
+        have = {p["id"] for p in pages}
+        for p in ((d or {}).get("data") or []) if sd == 200 and isinstance(d, dict) else []:
+            pid = str((p or {}).get("id") or "")
+            if len(pages) >= 5 or not PAGE_RE.fullmatch(pid) or pid in have: continue
+            if pid in ptaken: notes.append("الصفحة %s مربوطة بحساب ثاني" % pid[-6:]); continue
+            pages.append({"id": pid, "name": scrub((p or {}).get("name") or pid, tok)[:80], "ig": str((((p or {}).get("instagram_business_account") or {}).get("id")) or "")}); have.add(pid)
+    except Exception: pass
     return {"id": acct, "name": name, "cur": cur}, pages, notes, tok, uid
 
 

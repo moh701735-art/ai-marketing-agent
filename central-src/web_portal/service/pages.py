@@ -77,6 +77,12 @@ select option{color:#111}textarea:focus,select:focus{border-color:var(--pink);bo
 #o-whatsapp:checked~.seg label[for=o-whatsapp],#o-traffic:checked~.seg label[for=o-traffic],#o-leads:checked~.seg label[for=o-leads],#o-sales:checked~.seg label[for=o-sales],#o-views:checked~.seg label[for=o-views]{background:linear-gradient(90deg,#ff3d8b66,#7c3aed66);border-color:var(--pink2);box-shadow:0 8px 22px -10px var(--pink)}
 #o-video:checked~.seg label[for=o-video]{background:linear-gradient(90deg,#ff3d8b66,#7c3aed66);border-color:var(--pink2);box-shadow:0 8px 22px -10px var(--pink)}
 #o-video:focus-visible~.seg label[for=o-video]{outline:3px solid #fff}
+#b-no:checked~.bz,#b-yes:checked~.pz{display:none}
+#b-no:checked~.seg label[for=b-no],#b-yes:checked~.seg label[for=b-yes]{background:linear-gradient(90deg,#ff3d8b66,#7c3aed66);border-color:var(--pink2);box-shadow:0 8px 22px -10px var(--pink)}
+#b-no:focus-visible~.seg label[for=b-no],#b-yes:focus-visible~.seg label[for=b-yes]{outline:3px solid #fff}
+.stp h2{display:flex;align-items:center;gap:10px}.stp .n{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:50%;background:linear-gradient(90deg,#ff3d8b,#7c3aed);color:#fff;font-weight:800;flex:none}
+.cprow{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:.4rem 0}.cprow button{margin:0;padding:6px 12px;font-size:.85rem}
+.prog{list-style:none;padding:0;margin:.4rem 0}.prog li{padding:6px 0}.prog li.ok{color:#9ff5c0}.prog li.bad{color:#ffb4b4}
 .scr{max-height:230px;overflow:auto;padding:6px;border:1px solid rgba(255,255,255,.18);border-radius:12px;margin:6px 0}
 #o-whatsapp:focus-visible~.seg label[for=o-whatsapp],#o-traffic:focus-visible~.seg label[for=o-traffic],#o-leads:focus-visible~.seg label[for=o-leads],#o-sales:focus-visible~.seg label[for=o-sales],#o-views:focus-visible~.seg label[for=o-views]{outline:3px solid #fff}
 .card dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:6px 16px}.card dt{color:var(--mut)}.card dd{margin:0;font-weight:600;overflow-wrap:anywhere}
@@ -794,19 +800,29 @@ def site_blocks(rev, csrf, logged):
 SHARE_STAT = {"pending": "بالانتظار", "checking": "جاري التحقق", "awaiting": "بانتظار موافقة الإدارة", "approved": "تم التحقق، جاري الربط", "linking": "جاري الربط", "done": "تم الربط", "failed": "فشل", "rejected": "رفضته الإدارة", "expired": "انتهى"}
 
 
-def fb_share_page(csrf, last, label, profile, note="", email=""):
-    """صفحة «ربط فيسبوك بالمشاركة»: خطوات المشاركة مع حساب الإدارة + نموذج رقم الحساب (والصفحات) + حالة آخر طلب. ما نطلب أي كلمة سر."""
+def fb_share_page(csrf, last, label, profile, note="", email="", video=""):
+    """صفحة «ربط فيسبوك بالمشاركة» بخطوات مرتبة: اختيار (حساب شخصي/إدارة أعمال) ← 1 شارك مع حسابنا (نسخ بضغطة + أزرار فتح) ← 2 اكتب رقم الحساب (أو الصق الرابط) ← 3 تقدّم الربط. ما نطلب أي كلمة سر."""
     prof = str(profile or ""); link = ("https://www.facebook.com/profile.php?id=" + prof) if re.fullmatch(r"[0-9]{5,25}", prof) else prof
-    who = "<b>%s</b>%s" % (esc(label), (" (<a href=\"%s\" target=\"_blank\" rel=\"noopener noreferrer\" dir=\"ltr\">رابط حسابنا</a>)" % esc(link)) if link.startswith("https://") else "")
     em = str(email or "").strip(); em = em if re.fullmatch(r"[^@\s'\";<>]+@[^@\s'\";<>]+\.[A-Za-z]{2,20}", em) else ""
-    em_html = (": <code dir=\"ltr\">%s</code>. قبول الدعوة عندنا، والتحقق يتم بعد القبول." % esc(em)) if em else " (اطلب منا الإيميل إذا ما ظهر هنا)."
-    steps = ("<div class=\"c\"><h1>ربط فيسبوك بالمشاركة</h1><p class=\"m\">بدون تسجيل دخول ولا تطبيق مطوّرين: تشارك حسابك الإعلاني وصفحتك مع حساب الإدارة، وتكتب رقم الحساب أدناه.</p>%s"
-             "<h2>الخطوة 1: شارك مع %s</h2>"
-             "<p><b>إذا حسابك الإعلاني بحسابك الشخصي (الأغلب):</b></p><ol><li>افتح <b>مدير الإعلانات</b> ← الإعدادات ← <b>وصول الحساب الإعلاني</b> ← <b>إضافة أشخاص</b> ← ابحث عن حسابنا ← صلاحية <b>مسؤول (تحكم كامل)</b>.</li>"
-             "<li>صفحتك ← الإعدادات ← <b>وصول الصفحة</b> ← <b>إضافة</b> ← حسابنا ← <b>مسؤول (تحكم كامل)</b>.</li></ol>"
-             "<p><b>إذا عندك إدارة أعمال (Business Portfolio):</b> ميتا تطلب <b>إيميل</b> الشخص%s</p><ol><li>إعدادات الأعمال ← <b>المستخدمون</b> ← <b>الأشخاص</b> ← <b>إضافة</b> ← اكتب الإيميل أعلاه.</li>"
-             "<li><b>طفّي «وصول مؤقت»</b> (لو تركته شغّال الصلاحية تنتهي بعد مدة ويتعطل الربط).</li><li>أعطِ الحساب الإعلاني صلاحية <b>تحكم كامل</b>، وبنفس الطريقة الصفحة، ثم أرسل الدعوة.</li></ol>"
-             "<p class=\"m\">رقم الحساب الإعلاني تلقاه بمدير الإعلانات (الرابط يحتوي <code dir=\"ltr\">act=</code> وبعده الرقم، أو بإعدادات الحساب الإعلاني). رقم الصفحة: إعدادات الصفحة ← <b>شفافية الصفحة</b> ← معرّف الصفحة (Page ID).</p></div>") % (msg("e", note), who, em_html)
+    vid = str(video or "").strip(); vid = vid if re.fullmatch(r"https://[^\s\"'<>]{4,300}", vid) else ""
+    cp = lambda txt, what: "<button type=\"button\" class=\"g\" data-copy=\"%s\">نسخ %s</button>" % (esc(txt), esc(what))
+    opn = lambda url, txt: "<a class=\"b\" href=\"%s\" target=\"_blank\" rel=\"noopener noreferrer\">%s ↗</a>" % (esc(url), esc(txt))
+    who = "<div class=\"cprow\"><span>حسابنا:</span><b>%s</b>%s%s</div>" % (esc(label), (opn(link, "افتح حسابنا") if link.startswith("https://") else ""), cp(str(label), "الاسم"))
+    mail = ("<div class=\"cprow\"><span>الإيميل (لإدارة الأعمال):</span><code dir=\"ltr\">%s</code>%s</div><p class=\"m\">قبول الدعوة عندنا، والتحقق يتم بعد القبول.</p>" % (esc(em), cp(em, "الإيميل"))) if em else "<p class=\"m\">الإيميل لإدارة الأعمال: اطلب منا الإيميل إذا ما ظهر هنا.</p>"
+    hdr = ("<div class=\"c\"><h1>اربط فيسبوك بـ3 خطوات</h1><p class=\"m\">بدون ما تعطينا كلمة سرك: تشارك حسابك الإعلاني مع حسابنا من فيسبوك نفسه، وتكتب رقم الحساب هنا، والباقي علينا (نلقى صفحاتك لحالنا).</p>%s"
+           "<p class=\"m\"><b>أول شي اختر:</b></p></div>" % (("<p>%s</p>" % opn(vid, "▶ شاهد شرح الربط (دقيقة)")) if vid else ""))
+    pz = ("<div class=\"c stp pz\"><h2><span class=\"n\">1</span>شارك حسابك الإعلاني وصفحتك مع حسابنا</h2>%s"
+          "<ol><li>افتح <b>مدير الإعلانات</b> ← الإعدادات ← <b>وصول الحساب الإعلاني</b> ← <b>إضافة أشخاص</b> ← ابحث عن حسابنا (انسخ الاسم من فوق) ← صلاحية <b>مسؤول (تحكم كامل)</b> ← تأكيد.</li>"
+          "<li>صفحتك ← الإعدادات ← <b>وصول الصفحة</b> ← <b>إضافة</b> ← حسابنا ← <b>مسؤول (تحكم كامل)</b>. (لازم صفحة حتى ترفع حملات فيسبوك.)</li></ol>"
+          "<div class=\"btns\">%s%s</div></div>" % (who, opn("https://adsmanager.facebook.com/adsmanager/manage/accounts", "افتح مدير الإعلانات"), opn("https://www.facebook.com/pages/?category=your_pages", "افتح صفحاتك")))
+    bz = ("<div class=\"c stp bz\"><h2><span class=\"n\">1</span>شارك من إدارة الأعمال (Business Portfolio) مع حسابنا</h2>%s%s"
+          "<ol><li>افتح <b>إعدادات الأعمال</b> ← <b>المستخدمون</b> ← <b>الأشخاص</b> ← <b>إضافة</b> ← الصق الإيميل أعلاه.</li>"
+          "<li><b>طفّي «وصول مؤقت»</b> (لو تركته شغّال الصلاحية تنتهي بعد مدة ويتعطل الربط).</li>"
+          "<li>أعطِ الحساب الإعلاني صلاحية <b>تحكم كامل</b>، وبنفس الطريقة الصفحة، ثم أرسل الدعوة.</li></ol>"
+          "<div class=\"btns\">%s</div></div>" % (who, mail, opn("https://business.facebook.com/settings/people", "افتح إعدادات الأعمال")))
+    steps = ("<div class=\"c\">%s</div>" % msg("e", note) if note else "") + hdr
+    seg = "<div class=\"seg\"><label for=\"b-no\">حسابي الإعلاني شخصي</label><label for=\"b-yes\">عندي إدارة أعمال (Business)</label></div>"
+    radios = "<input class=\"r\" type=\"radio\" name=\"bz\" id=\"b-no\" checked><input class=\"r\" type=\"radio\" name=\"bz\" id=\"b-yes\">"
     last = last if isinstance(last, dict) else None; stt = (last or {}).get("status"); active = stt in ("pending", "checking", "awaiting", "approved", "linking")
     refresh = "<meta http-equiv=\"refresh\" content=\"%d\">" % (30 if stt == "awaiting" else 3) if active else ""
     st = ""
@@ -818,11 +834,18 @@ def fb_share_page(csrf, last, label, profile, note="", email=""):
             esc(SHARE_STAT.get(stt, stt)), esc(last.get("account") or ""), ("<p class=\"%s\">%s</p>" % ("o" if stt == "done" else "m", esc(last.get("message")))) if last.get("message") else "",
             ("<p class=\"m\">الحساب: %s (%s)</p>" % (esc(a.get("name")), esc(a.get("cur")))) if a else "", ("<p class=\"m\">الصفحات: %s</p>" % esc("، ".join(str(x.get("name") or x.get("id")) for x in pg))) if pg else "",
             ("<form method=\"post\" action=\"/link/facebook-share/cancel\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><button class=\"g\">إلغاء الطلب</button></form>" % esc(csrf)) if stt in ("pending", "awaiting") else ""))
-    form = "" if active else ("<div class=\"c\"><h2>الخطوة 2: اكتب الأرقام</h2><form method=\"post\" action=\"/link/facebook-share\" autocomplete=\"off\"><input type=\"hidden\" name=\"csrf\" value=\"%s\">"
-                              "<label>رقم الحساب الإعلاني</label><input name=\"account\" inputmode=\"numeric\" dir=\"ltr\" maxlength=\"40\" required placeholder=\"1234567890123456\">"
-                              "<label>رقم الصفحة (اختياري؛ لازم صفحة حتى ترفع حملات فيسبوك. إذا أكثر من صفحة افصل بفاصلة)</label><input name=\"pages\" inputmode=\"numeric\" dir=\"ltr\" maxlength=\"200\" placeholder=\"109876543210987\">"
+    form = "" if active else ("<div class=\"c stp\"><h2><span class=\"n\">2</span>اكتب رقم حسابك الإعلاني</h2><form method=\"post\" action=\"/link/facebook-share\" autocomplete=\"off\"><input type=\"hidden\" name=\"csrf\" value=\"%s\">"
+                              "<label>رقم الحساب الإعلاني (أو الصق رابط مدير الإعلانات كما هو، نستخرج الرقم)</label><input name=\"account\" dir=\"ltr\" maxlength=\"600\" required placeholder=\"1234567890123456\">"
+                              "<p class=\"m\">وين ألقاه؟ بمدير الإعلانات: الرقم بالرابط بعد <code dir=\"ltr\">act=</code>، أو بقائمة الحسابات الإعلانية (فوق يسار).</p>"
+                              "<details><summary class=\"m\">أريد أحدد صفحة بنفسي (اختياري، نلقى صفحاتك لحالنا)</summary><label>رقم الصفحة (إذا أكثر من صفحة افصل بفاصلة)</label><input name=\"pages\" dir=\"ltr\" maxlength=\"400\" placeholder=\"109876543210987\">"
+                              "<p class=\"m\">رقم الصفحة: إعدادات الصفحة ← <b>شفافية الصفحة</b> ← معرّف الصفحة.</p></details>"
                               "<button>تحقّق واربط</button><p class=\"m\">نتحقق إن الحساب مشارك معنا، ثم نربطه تلقائياً بدون أي موافقة. تصير الحسابات جاهزة للرفع خلال دقائق.</p></form></div>" % esc(csrf))
-    return page("ربط فيسبوك بالمشاركة", steps + st + form + "<p><a href=\"/\">رجوع للوحة</a></p>").replace("<title>", refresh + "<title>", 1)
+    pr = {"pending": 1, "checking": 1, "awaiting": 1, "approved": 2, "linking": 2, "done": 3}.get(stt, 0)
+    item = lambda text, done, doing: "<li class=\"%s\">%s %s</li>" % ("ok" if done else "", "✅" if done else ("⏳" if doing else "⬜"), text)
+    prog = ("<div class=\"c stp\"><h2><span class=\"n\">3</span>تقدّم الربط</h2><ul class=\"prog\">%s%s%s</ul>%s</div>" % (
+        item("طلبك وصلنا", pr >= 1, False), item("نتحقق إن الحساب مشارك معنا", pr >= 2, pr == 1), item("نربط الحساب والصفحات (جاهز للرفع خلال دقائق)", pr == 3, pr == 2),
+        ("<p class=\"bad\">%s</p>" % esc("فشل الطلب: صحّح الملاحظة أعلاه وأرسله من جديد.")) if stt in ("failed", "rejected", "expired") else ""))
+    return page("ربط فيسبوك بالمشاركة", steps + radios + seg + pz + bz + st + form + prog + "<p><a href=\"/\">رجوع للوحة</a></p><script src=\"/static/fb.js\" defer></script>").replace("<title>", refresh + "<title>", 1)
 
 
 # ---------- صفحات قانونية عامة (بلا تسجيل دخول): مطلوبة بإعدادات تطبيق فيسبوك (سياسة الخصوصية، الشروط، تعليمات حذف البيانات) وقبل مراجعة التطبيق ----------

@@ -7,7 +7,7 @@ const { chromium } = require('playwright'); const [base, out, snid] = process.ar
   await go('/login', 'login', 'كيف يشتغل؟'); await go('/signup', 'signup', 'رقم الهاتف');
   await pg.goto(base + '/login'); await pg.fill('input[name=email]', 'client@acme.com'); await pg.fill('input[name=password]', 'correct-horse-9'); await Promise.all([pg.waitForNavigation(), pg.click('button')]);
   steps.push(['login', new URL(pg.url()).pathname === '/', 200]); await pg.screenshot({ path: `${out}/dashboard.png` });
-  await go('/campaigns', 'campaigns', 'حملاتي'); await go('/account/tiktok/7593807340588253185', 'tiktok', 'تيك توك'); await go('/account/meta/act_1419858500253406', 'meta', 'فيسبوك'); await go('/account/snapchat/' + snid, 'snapchat', 'سناب'); await go('/privacy', 'privacy', 'الخصوصية');
+  await go('/campaigns', 'campaigns', 'حملاتي'); await go('/account/tiktok/7593807340588253185', 'tiktok', 'تيك توك'); await go('/account/meta/act_1419858500253406', 'meta', 'فيسبوك'); await go('/account/snapchat/' + snid, 'snapchat', 'سناب'); await go('/privacy', 'privacy', 'الخصوصية'); await go('/link/facebook-share', 'fbshare', 'اربط فيسبوك بـ3 خطوات');
   await b.close();
   for (const s of steps) console.log((s[1] ? 'OK  ' : 'BAD ') + s[0] + ' ' + s[2]); console.log('console errors:', errs.slice(0, 5).length ? errs.slice(0, 5) : 'none');
   process.exit(steps.some(s => !s[1]) || errs.length ? 1 : 0);

@@ -481,3 +481,22 @@ def validate_snap_params(params, usd, acct_currency):
     if "gender" in params and params["gender"] not in ("m", "f"): return "gender"
     if params.get("lang") not in SNAP_LANGS: return "lang"
     return None
+
+
+_AR_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+
+
+def fb_account_input(text):
+    """رقم الحساب الإعلاني من أي صيغة يلصقها العميل: 1234…، act_1234…، أو رابط مدير الإعلانات (act=1234…). يرجّع أرقام فقط (5-25) أو ''."""
+    t = str(text or "").translate(_AR_DIGITS)[:600]
+    m = re.search(r"act[=_]\s*([0-9]{5,25})", t, re.I) or re.search(r"(?<![0-9])([0-9]{5,25})(?![0-9])", re.sub(r"[\s,._-]+", "", t) if re.fullmatch(r"[0-9\s,._-]+", t.strip()) else t)
+    return m.group(1) if m else ""
+
+
+def fb_page_inputs(text, limit=5):
+    """أرقام صفحات من نص حر (فواصل/أسطر/روابط فيها id=…). فقط الأرقام الصالحة (5-25)، بدون تكرار، حتى limit."""
+    t = str(text or "").translate(_AR_DIGITS)[:400]; out = []
+    for x in re.findall(r"(?<![0-9])([0-9]{5,25})(?![0-9])", t):
+        if x not in out: out.append(x)
+    return out[:limit]
+

@@ -21,6 +21,8 @@ def log(msg):
 SESSION_HOURS = 72
 try: MENU_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "menu.js"), encoding="utf-8").read()
 except OSError: MENU_JS = ""
+try: FB_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "fb.js"), encoding="utf-8").read()
+except OSError: FB_JS = ""
 try: ACCT_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "acct.js"), encoding="utf-8").read()
 except OSError: ACCT_JS = ""
 try: CHAT_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "chat.js"), encoding="utf-8").read()
@@ -152,13 +154,14 @@ def make_handler(store, cookie_secure=True, cfg=None):
             except Exception as e:
                 log("share_status_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
             csrf, ck = self.csrf_cookie()
-            return self.send(code, pages.fb_share_page(csrf, last, cfg.get("fb_agency_label"), cfg.get("fb_agency_profile"), note, cfg.get("fb_agency_email")), cookies=ck)
+            return self.send(code, pages.fb_share_page(csrf, last, cfg.get("fb_agency_label"), cfg.get("fb_agency_profile"), note, cfg.get("fb_agency_email"), cfg.get("fb_help_video")), cookies=ck)
 
         def share_post(self, f):
             who = self.session()
             if not who: return self.send(302, "", location="/login")
             if not (cfg.get("fb_share") and cfg.get("fb_agency_label")): return self.send(503, pages.message_page("غير مفعّل", "الربط بالمشاركة غير مفعّل بعد."))
-            acct = " ".join(str(f.get("account", "")).split())[:40]; pgs = [x for x in re.split(r"[,\s،]+", str(f.get("pages", ""))[:200]) if x]
+            raw_a = str(f.get("account", "")).strip(); acct = launch.fb_account_input(raw_a); pgs = launch.fb_page_inputs(f.get("pages", ""))
+            if not acct: return self.share_page("ما قدرت أقرأ رقم الحساب الإعلاني. الصق رقمه (أرقام فقط) أو الصق رابط مدير الإعلانات كما هو (فيه act=رقم).", 400)
             try: store.share_begin(who["user_id"], acct, pgs)
             except Exception as e:
                 m = str(e); k = next((k for k in self.SHARE_ERR if k in m), "")
@@ -200,6 +203,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 return self.send(200 if ok else 503, "ok" if ok else "db", "text/plain")
             if path == "/static/chat.js": return self.send(200 if CHAT_JS else 404, CHAT_JS, "application/javascript; charset=utf-8")
             if path == "/static/menu.js": return self.send(200 if MENU_JS else 404, MENU_JS, "application/javascript; charset=utf-8")
+            if path == "/static/fb.js": return self.send(200 if FB_JS else 404, FB_JS, "application/javascript; charset=utf-8")
             if path == "/static/acct.js": return self.send(200 if ACCT_JS else 404, ACCT_JS, "application/javascript; charset=utf-8")
             if path == "/read/status": return self.read_status()
             if path == "/interests/search": return self.interests_search()
@@ -638,7 +642,7 @@ def main():
     from .store import Store
     port = int(os.environ.get("WEB_PORT", "8090"))
     cfg = {"app_id": os.environ.get("TIKTOK_APP_ID", ""), "base_url": os.environ.get("WEB_BASE_URL", ""), "redirect_uri": os.environ.get("TIKTOK_REDIRECT", ""),
-           "snap_client_id": os.environ.get("SNAP_CLIENT_ID", ""), "snap_redirect": os.environ.get("SNAP_REDIRECT", ""), "meta_app_id": os.environ.get("META_APP_ID", ""), "meta_redirect": os.environ.get("META_REDIRECT", ""), "fb_share": os.environ.get("FB_SHARE", "") == "1", "fb_agency_label": os.environ.get("FB_AGENCY_LABEL", ""), "fb_agency_profile": os.environ.get("FB_AGENCY_PROFILE", ""), "fb_agency_email": os.environ.get("FB_AGENCY_EMAIL", "")}
+           "snap_client_id": os.environ.get("SNAP_CLIENT_ID", ""), "snap_redirect": os.environ.get("SNAP_REDIRECT", ""), "meta_app_id": os.environ.get("META_APP_ID", ""), "meta_redirect": os.environ.get("META_REDIRECT", ""), "fb_share": os.environ.get("FB_SHARE", "") == "1", "fb_agency_label": os.environ.get("FB_AGENCY_LABEL", ""), "fb_agency_profile": os.environ.get("FB_AGENCY_PROFILE", ""), "fb_agency_email": os.environ.get("FB_AGENCY_EMAIL", ""), "fb_help_video": os.environ.get("FB_HELP_VIDEO", "")}
     srv = ThreadingHTTPServer(("0.0.0.0", port), make_handler(Store(dsn), os.environ.get("WEB_COOKIE_SECURE", "1") != "0", cfg))
     srv.daemon_threads = True
     srv.serve_forever()

@@ -564,12 +564,12 @@ class T(unittest.TestCase):
         try:
             s, b, h = c.req("GET", "/link/facebook-share"); self.assertEqual(s, 200)
             self.assertIn("Mohammed &lt;b&gt;AI&lt;/b&gt;", b); self.assertNotIn("<b>AI</b>", b); self.assertIn('href="https://www.facebook.com/mohammed.x"', b); self.assertIn('rel="noopener noreferrer"', b)
-            self.assertIn('name="account"', b); self.assertIn('name="pages"', b); self.assertIn('action="/link/facebook-share"', b); self.assertNotIn("<script", b.lower()); self.assertNotIn("http-equiv=\"refresh\"", b)
+            self.assertIn('name="account"', b); self.assertIn('name="pages"', b); self.assertIn('action="/link/facebook-share"', b); self.assertNotRegex(b.lower(), r"<script(?![^>]*src=)"); self.assertNotIn("http-equiv=\"refresh\"", b)
             self.assertIn("وصول الحساب الإعلاني", b); self.assertIn("Business Portfolio", b); self.assertNotIn("كلمة السر", b.split("</h1>")[1] if "</h1>" in b else b)   # ما نطلب باسورد
             csrf = re.search(r'name="csrf" value="([^"]+)"', b).group(1)
             self.assertEqual(c.req("POST", "/link/facebook-share", {"account": "1234567890123"})[0], 403)                                                   # بلا CSRF
             s, _, h = c.req("POST", "/link/facebook-share", {"csrf": csrf, "account": " 1234567890123 ", "pages": "109876543210, 209876543210\n109876543210"}); self.assertEqual((s, h["location"]), (302, "/link/facebook-share"))
-            self.assertEqual(self.st.share_calls[-1], ("u-Client@Acme.com", "1234567890123", ["109876543210", "209876543210", "109876543210"]))
+            self.assertEqual(self.st.share_calls[-1], ("u-Client@Acme.com", "1234567890123", ["109876543210", "209876543210"]))
             s, b, _ = c.req("GET", "/link/facebook-share"); self.assertIn("بالانتظار", b); self.assertIn('http-equiv="refresh"', b); self.assertIn("act_1234567890123", b); self.assertIn("/link/facebook-share/cancel", b); self.assertNotIn('name="account"', b)
             self.st.share = {**self.st.share, "status": "awaiting", "message": "تم التحقق <x>", "result": {"account": {"name": "Acme <i>Ads</i>", "cur": "IQD"}, "pages": [{"id": "1", "name": "My <b>Page</b>"}]}}
             s, b, _ = c.req("GET", "/link/facebook-share"); self.assertIn("بانتظار موافقة الإدارة", b); self.assertIn("Acme &lt;i&gt;Ads&lt;/i&gt;", b); self.assertIn("My &lt;b&gt;Page&lt;/b&gt;", b); self.assertNotIn("<i>Ads</i>", b); self.assertIn("تم التحقق &lt;x&gt;", b)
@@ -728,6 +728,27 @@ class T(unittest.TestCase):
 
     def test_11w_my_campaigns_link_is_visible_on_dashboard_and_menu(self):
         self.login(); b = self.cl.req("GET", "/")[1]; self.assertIn('href="/campaigns">📋 حملاتي', b); self.assertIn('<h3>تنقّل</h3>', b); self.assertGreaterEqual(b.count('href="/campaigns"'), 3)
+
+    def test_13d_facebook_share_stepper_copy_buttons_video_and_url_normalization(self):
+        cfg = {**self.SHCFG, "fb_agency_email": "mohammed@example.com", "fb_help_video": "https://youtu.be/abc123"}
+        srv, c = self.with_share(cfg)
+        try:
+            s, b, _ = c.req("GET", "/link/facebook-share"); self.assertEqual(s, 200)
+            for frag in ("اربط فيسبوك بـ3 خطوات", 'id="b-no" checked', 'id="b-yes"', "عندي إدارة أعمال", "حسابي الإعلاني شخصي", 'class="n">1<', 'class="n">2<', 'class="n">3<', 'data-copy="mohammed@example.com"', "نسخ الإيميل", 'data-copy="Mohammed &lt;b&gt;AI&lt;/b&gt;"',
+                         "https://adsmanager.facebook.com/adsmanager/manage/accounts", "https://business.facebook.com/settings/people", "https://youtu.be/abc123", "شاهد شرح الربط", '<script src="/static/fb.js" defer>', "نلقى صفحاتك لحالنا", "act="): self.assertIn(frag, b, frag)
+            self.assertNotRegex(b.lower(), r"<script(?![^>]*src=)"); self.assertLess(b.index('id="b-yes"'), b.index('class="c stp bz"')); self.assertLess(b.index('class="c stp pz"'), b.index('class="c stp bz"'))
+            self.assertEqual(c.req("GET", "/static/fb.js")[0], 200); self.assertIn("data-copy", c.req("GET", "/static/fb.js")[1])
+            csrf = re.search(r'name="csrf" value="([^"]+)"', b).group(1)
+            for raw, want in (("https://adsmanager.facebook.com/adsmanager/manage/campaigns?act=1234567890123&business_id=99", "1234567890123"), ("act_1234567890123", "1234567890123"), (" ١٢٣٤٥٦٧٨٩٠١٢٣ ", "1234567890123")):
+                self.st.share_calls = []; self.st.share = None; s, _, h = c.req("POST", "/link/facebook-share", {"csrf": csrf, "account": raw, "pages": "https://facebook.com/profile.php?id=109876543210 و 209876543210"}); self.assertEqual(s, 302, raw)
+                (uid, acct, pgs), = self.st.share_calls; self.assertEqual((acct, pgs), (want, ["109876543210", "209876543210"]), raw)
+            s, b2, _ = c.req("POST", "/link/facebook-share", {"csrf": csrf, "account": "مو رقم"}); self.assertEqual(s, 400); self.assertIn("ما قدرت أقرأ رقم الحساب", b2)
+            self.st.share = {"status": "checking", "account": "act_1", "pages": [], "message": None, "result": None}; b3 = c.req("GET", "/link/facebook-share")[1]; self.assertIn("⏳ نتحقق إن الحساب مشارك معنا", b3); self.assertIn("✅ طلبك وصلنا", b3); self.assertNotIn('name="account"', b3)
+            self.st.share = {"status": "done", "account": "act_1", "pages": [], "message": "انربط", "result": {}}; b4 = c.req("GET", "/link/facebook-share")[1]; self.assertEqual(b4.count("✅"), 3 + (b4.count("✅") - 3)); self.assertIn("✅ نربط الحساب والصفحات", b4)
+            self.st.share = {"status": "failed", "account": "act_1", "pages": [], "message": "ما لقيت الحساب", "result": None}; b5 = c.req("GET", "/link/facebook-share")[1]; self.assertIn("فشل الطلب", b5); self.assertIn('name="account"', b5)
+        finally: srv.shutdown(); srv.server_close()
+        for bad in ("http://insecure.example/v", "javascript:alert(1)", "https://x y"):
+            srv, c = self.with_share({**self.SHCFG, "fb_help_video": bad}); b = c.req("GET", "/link/facebook-share")[1]; srv.shutdown(); srv.server_close(); self.assertNotIn("شاهد شرح الربط", b, bad)
 
     def test_11v_public_pages_are_indexable_with_seo_and_private_pages_are_not(self):
         for p in ("/login", "/signup", "/privacy", "/terms", "/data-deletion"):

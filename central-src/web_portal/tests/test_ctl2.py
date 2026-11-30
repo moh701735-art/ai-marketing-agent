@@ -70,6 +70,20 @@ class T(unittest.TestCase):
         for f in ctl.SELF_CHECK_FUNCS: self.assertIn("FUNCTION " + f + "(", sql, f)
         self.assertIn("redirect_request", open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read())      # الفحص ما يتتبع التحويلات
 
+    def test_95_fb_help_video_validates_https_and_writes_public_env(self):
+        a = self.A(); a.url = "https://youtu.be/abc123"; a.clear = False; envs = []; old = (ctl.read_env, ctl.write_env, ctl.start_container, ctl.time.sleep)
+        ctl.read_env = lambda: {"X": "1"}; ctl.write_env = lambda d: envs.append(dict(d)); ctl.start_container = lambda: None; ctl.time.sleep = lambda x: None
+        try:
+            ctl.cmd_fb_help_video(a, self.p); self.assertEqual(envs[-1], {"X": "1", "FB_HELP_VIDEO": "https://youtu.be/abc123"}); self.assertIn("يظهر للعملاء", self.out[-1])
+            a.url = None; a.clear = True; ctl.read_env = lambda: {"FB_HELP_VIDEO": "https://x.co/v"}; ctl.cmd_fb_help_video(a, self.p); self.assertNotIn("FB_HELP_VIDEO", envs[-1]); self.assertIn("انمسح", self.out[-1])
+            for bad in ("http://x.co/v", "javascript:alert(1)", "https://a b", "https://x.co/'v"):
+                a.url = bad; a.clear = False
+                with self.assertRaises(ctl.Fail): ctl.cmd_fb_help_video(a, self.p)
+            a.url = None; a.clear = False
+            with self.assertRaises(ctl.Fail): ctl.cmd_fb_help_video(a, self.p)
+        finally: ctl.read_env, ctl.write_env, ctl.start_container, ctl.time.sleep = old
+        self.assertIn('"fb-help-video": cmd_fb_help_video', open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read())
+
     def test_90_review_moderation_commands(self):
         a = self.A(); a.email = "Client@Acme.com"; calls = []
         def ps(sql, v=None, check=True): calls.append((sql, dict(v or {}))); return 0, ("client@acme.com\n" if "UPDATE web.reviews" in sql else "pending | 5★ | client@acme.com | علي | ممتاز\n"), ""

@@ -285,4 +285,13 @@ class TSNAP(unittest.TestCase):
         self.assertIsNotNone(L.validate_snap_params([], usd, "USD"))
         v, _ = L.build_snap_plan(self.F(objective="vid", url=""), self.SN, self.OPTS); self.assertIsNotNone(L.validate_snap_params({**v["params"], "landing_url": "https://a.com"}, v["usd"], "USD")); self.assertIsNotNone(L.validate_snap_params({**v["params"], "cta": "MORE"}, v["usd"], "USD"))
 
+
+class TFB(unittest.TestCase):
+    def test_fb_account_and_pages_input(self):
+        F, P = L.fb_account_input, L.fb_page_inputs
+        for raw, want in (("1234567890123", "1234567890123"), ("act_1234567890123", "1234567890123"), (" 1234 5678 90123 ", "1234567890123"), ("https://adsmanager.facebook.com/x?act=1234567890123&business_id=99", "1234567890123"),
+                          ("٣٤٥٦٧٨٩٠١٢٣٤٥", "3456789012345"), ("abc", ""), ("12", ""), ("", ""), (None, ""), ("act=123456&x=1", "123456")): assert F(raw) == want, (raw, F(raw))
+        assert P("109876543210, 209876543210\n109876543210 https://x/?id=309876543210 abc 12") == ["109876543210", "209876543210", "309876543210"]; assert len(P(" ".join(str(10000 + i) for i in range(20)))) == 5 and P(None) == []
+
+
 if __name__ == "__main__": unittest.main()
