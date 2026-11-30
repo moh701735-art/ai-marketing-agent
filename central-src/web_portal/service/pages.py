@@ -675,20 +675,46 @@ def campaigns_page(csrf, who, items, note=""):
     return page("حملاتي", body)
 
 
-def admin_page(ov):
-    """نظرة المالك (مدير فقط): أرقام عامة + جدول المستخدمين (هاتف/إيميل/نشاط). كل القيم مهروبة. للقراءة فقط."""
+ACTIVE_DAYS, DORMANT_DAYS = 3, 14      # نشط: دخل خلال 3 أيام | خامل: 4-14 يوم | غير نشط: أكثر من 14 يوم أو ما دخل أبداً
+
+
+def _days_since(ts, now):
+    """عدد الأيام من آخر دخول (ISO) لين الآن، أو None لو ما دخل/التاريخ غير مفهوم."""
+    import datetime
+    try:
+        d = datetime.datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+        if d.tzinfo is None: d = d.replace(tzinfo=datetime.timezone.utc)
+        return max(0, (now - d).total_seconds() / 86400.0)
+    except Exception: return None
+
+
+def admin_page(ov, now=None):
+    """نظرة المالك (مدير فقط): أرقام عامة + المستخدمون بثلاث فئات حسب آخر دخول: نشطين / خاملين / غير نشطين. كل القيم مهروبة. للقراءة فقط."""
+    import datetime
+    now = now or datetime.datetime.now(datetime.timezone.utc)
     t = (ov or {}).get("totals") or {}
     box = lambda lab, v: "<div class=\"c\"><h2>%s</h2><p><b>%s</b></p></div>" % (esc(lab), esc(v if v is not None else "؟"))
-    head = "<div class=\"two\">%s%s</div><div class=\"two\">%s%s</div>%s" % (box("مستخدمين", t.get("users")), box("فعّالين", t.get("active")), box("تسجيلات آخر 7 أيام", t.get("signups_7d")), box("رفعات ناجحة آخر 7 أيام", t.get("launches_7d")), box("رفعات فاشلة آخر 7 أيام", t.get("failed_7d")))
-    rows = []
-    for u in (ov or {}).get("users") or []:
-        if not isinstance(u, dict): continue
-        ph = str(u.get("phone") or ""); wa = re.sub(r"\D", "", ph); wa = ("964" + wa[1:]) if wa.startswith("07") and len(wa) == 11 else ""
-        phl = ("<a href=\"https://wa.me/%s\" dir=\"ltr\">%s</a>" % (esc(wa), esc(ph))) if wa else esc(ph or "-")
-        rows.append("<tr><td>%s</td><td dir=\"ltr\">%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s/%s</td><td>%s</td><td>%s</td></tr>" % (
-            esc(u.get("name") or "-"), esc(u.get("email")), phl, esc(u.get("status")), esc(str(u.get("trial_ends_at") or "مشترك")[:10]), esc(u.get("launches") or 0), esc(u.get("failed") or 0), esc(u.get("guard_stops") or 0), esc(str(u.get("last_login_at") or "-")[:16])))
-    tbl = ("<div class=\"c\"><h2>المستخدمين</h2><div style=\"overflow-x:auto\"><table style=\"width:100%%;border-collapse:collapse;font-size:.85rem\"><thead><tr><th>الاسم</th><th>الإيميل</th><th>الهاتف</th><th>الحالة</th><th>نهاية التجربة</th><th>رفعات (نجح/فشل)</th><th>إيقافات الحارس</th><th>آخر دخول</th></tr></thead><tbody>%s</tbody></table></div></div>" % "".join(rows)) if rows else "<div class=\"c\"><p class=\"m\">ما في مستخدمين.</p></div>"
-    return page("لوحة المالك", "<div class=\"c\"><h1>لوحة المالك</h1><p class=\"m\">للقراءة فقط. الأرقام للتواصل والمتابعة، ما تظهر لأي عميل ثاني. <a href=\"/\">‹ رجوع</a></p></div>" + head + tbl)
+    users = [u for u in (ov or {}).get("users") or [] if isinstance(u, dict)]
+    seg = {"act": [], "dor": [], "ina": []}
+    for u in users:
+        d = _days_since(u.get("last_login_at"), now); u["_d"] = d
+        seg["ina" if d is None or d > DORMANT_DAYS else "dor" if d > ACTIVE_DAYS else "act"].append(u)
+    for k in seg: seg[k].sort(key=lambda u: (u["_d"] is None, u["_d"] or 0))
+    def tbl(us, title, hint, cls):
+        rows = []
+        for u in us:
+            ph = str(u.get("phone") or ""); wa = re.sub(r"\D", "", ph); wa = ("964" + wa[1:]) if wa.startswith("07") and len(wa) == 11 else ""
+            phl = ("<a href=\"https://wa.me/%s\" dir=\"ltr\">%s</a>" % (esc(wa), esc(ph))) if wa else esc(ph or "-")
+            d = u["_d"]; ago = "ما دخل أبداً" if d is None else ("اليوم" if d < 1 else "قبل %d يوم" % int(d))
+            rows.append("<tr><td>%s</td><td dir=\"ltr\">%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s/%s</td><td>%s</td><td>%s</td></tr>" % (
+                esc(u.get("name") or "-"), esc(u.get("email")), phl, esc(u.get("status")), esc(str(u.get("trial_ends_at") or "مشترك")[:10]), esc(u.get("launches") or 0), esc(u.get("failed") or 0), esc(u.get("guard_stops") or 0), esc(ago)))
+        body = ("<div style=\"overflow-x:auto\"><table style=\"width:100%%;border-collapse:collapse;font-size:.85rem\"><thead><tr><th>الاسم</th><th>الإيميل</th><th>الهاتف</th><th>الحالة</th><th>نهاية التجربة</th><th>رفعات (نجح/فشل)</th><th>إيقافات الحارس</th><th>آخر دخول</th></tr></thead><tbody>%s</tbody></table></div>" % "".join(rows)) if rows else "<p class=\"m\">ما في أحد بهذي الفئة.</p>"
+        return "<div class=\"c seg-%s\"><h2>%s (%d)</h2><p class=\"m\">%s</p>%s</div>" % (cls, esc(title), len(us), esc(hint), body)
+    cnt = "<div class=\"two\">%s%s</div><div class=\"two\">%s%s</div>" % (box("🟢 نشطين", len(seg["act"])), box("🟡 خاملين", len(seg["dor"])), box("🔴 غير نشطين", len(seg["ina"])), box("مستخدمين", t.get("users")))
+    head = "%s<div class=\"two\">%s%s</div>%s" % (cnt, box("تسجيلات آخر 7 أيام", t.get("signups_7d")), box("رفعات ناجحة آخر 7 أيام", t.get("launches_7d")), box("رفعات فاشلة آخر 7 أيام", t.get("failed_7d")))
+    secs = (tbl(seg["act"], "🟢 نشطين", "دخلوا الموقع خلال آخر %d أيام (يستعملونه شبه يومياً)." % ACTIVE_DAYS, "act") + tbl(seg["dor"], "🟡 خاملين", "آخر دخول قبل %d إلى %d يوم (يفتحونه مرة بالأسبوع تقريباً): كلمهم قبل ما يبرد." % (ACTIVE_DAYS + 1, DORMANT_DAYS), "dor")
+            + tbl(seg["ina"], "🔴 غير نشطين", "أكثر من %d يوم بدون دخول، أو ما دخلوا أبداً." % DORMANT_DAYS, "ina"))
+    return page("لوحة المالك", "<div class=\"c\"><h1>لوحة المالك</h1><p class=\"m\">للقراءة فقط. التصنيف حسب آخر تسجيل دخول (مو حسب كل فتحة صفحة). الأرقام للتواصل والمتابعة، ما تظهر لأي عميل ثاني. <a href=\"/\">‹ رجوع</a></p></div>" + head + secs)
 
 
 def status_confirm_page(csrf, name, plat, action_id, token):

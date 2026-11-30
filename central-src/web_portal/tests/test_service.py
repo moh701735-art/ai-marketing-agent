@@ -736,12 +736,18 @@ class T(unittest.TestCase):
         self.login(); self.assertIn("noindex,nofollow", self.cl.req("GET", "/campaigns")[1]); self.assertIn("noindex,nofollow", self.cl.req("GET", "/")[1])
 
     def test_11u_admin_page_only_for_admin_and_escaped(self):
+        import datetime; ago = lambda d: (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=d)).strftime("%Y-%m-%dT%H:%M:%SZ")
         self.login(); self.assertEqual(self.cl.req("GET", "/admin")[0], 404); self.assertEqual(Client(self.port).req("GET", "/admin")[0], 302)
-        self.st.admin = {"totals": {"users": 3, "active": 2, "signups_7d": 1, "launches_7d": 4, "failed_7d": 1}, "users": [{"email": "a<b>@x.co", "name": "علي <i>", "phone": "07701234567", "status": "active", "trial_ends_at": "2026-12-02T00:00:00Z", "launches": 2, "failed": 1, "guard_stops": 1, "last_login_at": "2026-11-29T10:00:00Z"},
-                                                                                                                {"email": "b@x.co", "phone": "bad<x>", "status": "invited"}]}
+        self.st.admin = {"totals": {"users": 5, "active": 2, "signups_7d": 1, "launches_7d": 4, "failed_7d": 1}, "users": [
+            {"email": "a<b>@x.co", "name": "علي <i>", "phone": "07701234567", "status": "active", "trial_ends_at": "2026-12-02T00:00:00Z", "launches": 2, "failed": 1, "guard_stops": 1, "last_login_at": ago(0.1)},
+            {"email": "dor@x.co", "name": "خامل", "phone": "bad<x>", "status": "active", "last_login_at": ago(9)},
+            {"email": "ina@x.co", "name": "قديم", "status": "active", "last_login_at": ago(40)}, {"email": "never@x.co", "name": "جديد", "status": "invited", "last_login_at": None}, {"email": "act2@x.co", "name": "ثاني", "status": "active", "last_login_at": ago(2.5)}]}
         s, b, h = self.cl.req("GET", "/admin"); self.assertEqual(s, 200)
-        for frag in ("لوحة المالك", "https://wa.me/9647701234567", "07701234567", "2026-12-02", "2/1", "علي &lt;i&gt;", "a&lt;b&gt;@x.co", "bad&lt;x&gt;"): self.assertIn(frag, b, frag)
+        for frag in ("لوحة المالك", "https://wa.me/9647701234567", "07701234567", "2026-12-02", "2/1", "علي &lt;i&gt;", "a&lt;b&gt;@x.co", "bad&lt;x&gt;", "🟢 نشطين (2)", "🟡 خاملين (1)", "🔴 غير نشطين (2)", "اليوم", "قبل 9 يوم", "قبل 40 يوم", "ما دخل أبداً"): self.assertIn(frag, b, frag)
         self.assertNotIn("علي <i>", b); self.assertNotIn("wa.me/bad", b)
+        seg = lambda c: re.search(r'class="c seg-%s">(.*?)</table>' % c, b, re.S).group(1)       # كل مستخدم بفئته الصحيحة
+        self.assertIn("a&lt;b&gt;@x.co", seg("act")); self.assertIn("act2@x.co", seg("act")); self.assertIn("dor@x.co", seg("dor")); self.assertNotIn("dor@x.co", seg("act")); self.assertIn("ina@x.co", seg("ina")); self.assertIn("never@x.co", seg("ina"))
+        self.assertEqual(pages._days_since("bad", datetime.datetime.now(datetime.timezone.utc)), None); self.assertEqual((pages.ACTIVE_DAYS, pages.DORMANT_DAYS), (3, 14))
 
     SNID = "5a1b2c3d-1111-4222-8333-444455556666"; SNMA, SNMB = "11111111-2222-4333-8444-555555555555", "22222222-3333-4444-8555-666666666666"
     SACCT = {"platform": "snapchat", "external_id": "5a1b2c3d-1111-4222-8333-444455556666", "name": "سناب <i>x</i>", "currency": "USD", "enabled": True}
