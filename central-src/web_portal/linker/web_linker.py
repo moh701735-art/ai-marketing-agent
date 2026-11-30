@@ -196,8 +196,8 @@ def meta_assets(tok, call=graph_get):
 
 
 def pick_currency(deps, tid, cur, counts, commit=True):
-    """زبون تجربة (features.trial) بدون أي حساب مربوط: عملة الزبون (placeholder) تتحدد من أول ربط = العملة الأكثر (USD/IQD). غير هيك ما نغيّر شي."""
-    try: row = deps.psql("SELECT coalesce((features->>'trial')::boolean, false) AND NOT EXISTS (SELECT 1 FROM core.ad_accounts a WHERE a.tenant_id = :'tid'::uuid AND a.unlinked_at IS NULL) FROM core.tenants WHERE tenant_id = :'tid'::uuid;", {"tid": tid}).strip()
+    """زبون تجربة (features.trial) بدون أي حساب مربوط (حسابات فيسبوك لا تُحسب: عملتها مستقلة): عملة الزبون (placeholder) تتحدد من أول ربط = العملة الأكثر (USD/IQD). غير هيك ما نغيّر شي."""
+    try: row = deps.psql("SELECT coalesce((features->>'trial')::boolean, false) AND NOT EXISTS (SELECT 1 FROM core.ad_accounts a WHERE a.tenant_id = :'tid'::uuid AND a.unlinked_at IS NULL AND a.platform::text <> 'meta') FROM core.tenants WHERE tenant_id = :'tid'::uuid;", {"tid": tid}).strip()
     except Exception: return cur
     if row.splitlines()[:1] != ["t"]: return cur
     best = sorted(((counts.get(c, 0), c == cur, c) for c in ("IQD", "USD")), reverse=True)[0]
@@ -385,9 +385,8 @@ def process_meta(deps, cfg, rid, tid, code, slug, cur, out, done, ex, lst):
         ok_cur = [a for a in accts if a["cur"] in ("USD", "IQD")]
         active = [a for a in ok_cur if a["status"] == "1"]
         cand = [a for a in active if a["id"] not in taken]
-        cur = pick_currency(deps, tid, cur, __import__("collections").Counter(a["cur"] for a in cand))
-        chosen = [a for a in cand if a["cur"] == cur] if cur else []
-        sk_taken = len([a for a in active if a["id"] in taken]); sk_cur = len(cand) - len(chosen); sk_inactive = len(ok_cur) - len(active); sk_unsup = len(accts) - len(ok_cur)
+        chosen = cand                                                  # فيسبوك: عملة الحساب نفسه (USD/IQD) تكفي، بدون مطابقة عملة الزبون ولا تغييرها (فيسبوك دولار غالباً وتيك توك دولار/دينار)
+        sk_taken = len([a for a in active if a["id"] in taken]); sk_cur = 0; sk_inactive = len(ok_cur) - len(active); sk_unsup = len(accts) - len(ok_cur)
         if not chosen:
             why = []
             if sk_taken: why.append("%d حساب مربوط بحساب ثاني" % sk_taken)
@@ -450,8 +449,6 @@ def share_check(deps, cfg, row, call=graph_get, now=time.time):
     if str(j.get("account_status") or "") != "1": raise Stop("هذا الحساب الإعلاني غير نشط (غالباً الدفع/الفاتورة بميتا). عدّل طريقة الدفع بإدارة الأعمال وجرّب من جديد.")
     taken = set(deps.psql("SELECT external_id FROM core.ad_accounts WHERE platform = 'meta' AND unlinked_at IS NULL AND tenant_id <> :'tid'::uuid;", {"tid": tid}).split())
     if acct in taken: raise Stop("هذا الحساب مربوط أصلاً بحساب ثاني. إذا هو حسابك تواصل مع الإدارة.")
-    want = pick_currency(deps, tid, cur_t, __import__("collections").Counter({cur: 1}), commit=False)
-    if want != cur: raise Stop("عملة هذا الحساب (%s) غير عملة حسابك بالموقع (%s). للحسابات بعملة ثانية تواصل مع الدعم." % (cur, want or "؟"))
     ptaken = set(deps.psql("SELECT page_id FROM core.pages WHERE unlinked_at IS NULL AND tenant_id <> :'tid'::uuid;", {"tid": tid}).split())
     pages, notes = [], []
     for pid in (row.get("page_ids") or [])[:5]:
@@ -500,8 +497,6 @@ def process_share(deps, cfg, out=print, call=graph_get, now=time.time):
                 except Exception as e: out("share alert failed: %s" % type(e).__name__)
                 out("share %s checked, awaiting approval" % sid[:8])
             return True
-        want = pick_currency(deps, str(row["tenant_id"]), str(row.get("currency") or ""), __import__("collections").Counter({acct["cur"]: 1}))
-        if want != acct["cur"]: raise Stop("عملة الحساب تغيّرت. أرسل الطلب من جديد.")
         deps.save_meta(str(row["slug"]), str(row["tenant_id"]), tok, uid, [acct], pages)
         msg = "انربط الحساب «%s» (%s) و%d صفحة بفيسبوك. جاري تجهيز الحساب تلقائياً: يصير جاهزاً للرفع خلال دقائق." % (acct["name"], acct["cur"], len(pages)) + ((" (" + "، ".join(notes) + ")") if notes else "") + ("" if pages else " ما حددت صفحة: لازم صفحة حتى ترفع حملات فيسبوك.")
         fin("done", msg, {**pend, "linked_at": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime())}); out("share %s linked tenant=%s" % (sid[:8], str(row.get("slug"))))

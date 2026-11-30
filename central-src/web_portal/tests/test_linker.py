@@ -246,11 +246,12 @@ class TM(unittest.TestCase):
 
     def test_02_only_active_supported_not_taken_matching_currency(self):
         d = MDeps(taken_meta="act_%d" % 1000001); r, out = mrun(d, [ma(1), ma(2, "USD"), ma(3, "EUR"), ma(4, status="9"), ma(5)]); (st, msg, res), = d.finish()
-        self.assertEqual(st, "done"); self.assertEqual([a["id"] for a in d.saved_meta[4]], ["act_1000005"]); self.assertEqual((res["skipped_taken"], res["skipped_currency"], res["skipped_inactive"], res["skipped_unsupported"]), (1, 1, 1, 1))
+        self.assertEqual(st, "done"); self.assertEqual([a["id"] for a in d.saved_meta[4]], ["act_1000002", "act_1000005"]); self.assertEqual((res["skipped_taken"], res["skipped_currency"], res["skipped_inactive"], res["skipped_unsupported"]), (1, 0, 1, 1))     # فيسبوك: USD وIQD كلاهما يُربط (عملة الحساب نفسه)
         d = MDeps(); mrun(d, [ma(4, status="9")]); (st, msg, _), = d.finish(); self.assertEqual(st, "failed"); self.assertIn("غير نشط", msg); self.assertIsNone(d.saved_meta)
 
     def test_03_trial_adopts_currency(self):
-        d = MDeps(trial=True, cur="USD"); mrun(d, [ma(1), ma(2), ma(3, "USD")]); self.assertEqual(d.cur_updates, ["IQD"]); self.assertEqual(len(d.saved_meta[4]), 2)
+        d = MDeps(trial=True, cur="USD"); mrun(d, [ma(1), ma(2), ma(3, "USD")]); self.assertEqual(d.cur_updates, []); self.assertEqual(len(d.saved_meta[4]), 3)      # فيسبوك ما يغيّر ولا يقيّد عملة الزبون
+        d = MDeps(cur="IQD"); mrun(d, [ma(1, "USD")]); (st, _, _), = d.finish(); self.assertEqual(st, "done"); self.assertEqual(len(d.saved_meta[4]), 1); self.assertEqual(d.cur_updates, [])    # زبون دينار + حساب فيسبوك دولار نشط ← يُربط
 
     def test_04_failures_are_clean(self):
         d = MDeps(); mrun(d, [ma(1)], ex_err="ناقصة صلاحيات بالموافقة: ads_management"); (st, msg, _), = d.finish(); self.assertEqual(st, "failed"); self.assertIn("ads_management", msg); self.assertIsNone(d.saved_meta)
@@ -357,9 +358,9 @@ class TShare(unittest.TestCase):
     def test_05_account_not_shared_inactive_unsupported_or_wrong_currency_fail_clean(self):
         for kw, frag in ((dict(acct_status="2"), "غير نشط"), (dict(cur="EUR"), "غير مدعومة")):
             d = ShDeps(); self.go(d, fgraph(**kw)); (st, msg, _), = d.fin; self.assertEqual(st, "failed", kw); self.assertIn(frag, msg); self.assertNotIn(ATOK, msg); self.assertEqual(d.alerts, [])
-        d = ShDeps(cur="USD"); self.go(d, fgraph(cur="IQD")); (st, msg, _), = d.fin; self.assertEqual(st, "failed"); self.assertIn("غير عملة حسابك", msg)
+        d = ShDeps(cur="IQD"); self.go(d, fgraph(cur="USD")); (st, msg, _), = d.fin; self.assertEqual(st, "awaiting"); self.assertNotIn("غير عملة حسابك", msg)      # زبون دينار + حساب دولار: مقبول
         d = ShDeps(cur="USD", trial=True); self.go(d, fgraph(cur="IQD")); (st, _, _), = d.fin; self.assertEqual(st, "awaiting"); self.assertEqual(d.cur, "USD")   # التحقق ما يغيّر عملة التجربة (ما commit)
-        d = ShDeps(link=True, cur="USD", trial=True); self.go(d, fgraph(cur="IQD")); (st, _, _), = d.fin; self.assertEqual(st, "done"); self.assertEqual(d.cur, "IQD")        # التبنّي يصير فقط عند الربط الفعلي
+        d = ShDeps(link=True, cur="USD", trial=True); self.go(d, fgraph(cur="IQD")); (st, _, _), = d.fin; self.assertEqual(st, "done"); self.assertEqual(d.cur, "USD")        # فيسبوك لا يغيّر عملة الزبون حتى عند الربط الفعلي
 
     def test_05b_graph_failure_detail_goes_to_log_not_to_client(self):
         d = ShDeps(); out = []
