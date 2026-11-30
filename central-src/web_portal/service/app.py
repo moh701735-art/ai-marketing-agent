@@ -153,8 +153,9 @@ def make_handler(store, cookie_secure=True, cfg=None):
             try: last = store.share_status(who["user_id"])
             except Exception as e:
                 log("share_status_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
+            qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query); step = int((qs.get("s") or ["0"])[0]) if re.fullmatch(r"[0-9]{1,2}", (qs.get("s") or ["0"])[0]) else 0; mode = (qs.get("b") or [""])[0]
             csrf, ck = self.csrf_cookie()
-            return self.send(code, pages.fb_share_page(csrf, last, cfg.get("fb_agency_label"), cfg.get("fb_agency_profile"), note, cfg.get("fb_agency_email"), cfg.get("fb_help_video"), cfg.get("fb_agency_business")), cookies=ck)
+            return self.send(code, pages.fb_share_page(csrf, last, cfg.get("fb_agency_label"), cfg.get("fb_agency_profile"), note, cfg.get("fb_agency_email"), cfg.get("fb_help_video"), cfg.get("fb_agency_business"), step, mode), cookies=ck)
 
         def share_post(self, f):
             who = self.session()
@@ -167,7 +168,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 m = str(e); k = next((k for k in self.SHARE_ERR if k in m), "")
                 log("share_begin_error %s" % (k or type(e).__name__))
                 return self.share_page(self.SHARE_ERR.get(k, "تعذّر إرسال الطلب. حاول بعد شوي."), 400 if k else 503)
-            return self.send(302, "", location="/link/facebook-share")
+            return self.send(302, "", location="/link/facebook-share?s=2")
 
         def share_cancel_post(self):
             who = self.session()

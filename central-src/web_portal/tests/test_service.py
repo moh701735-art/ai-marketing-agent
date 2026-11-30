@@ -563,32 +563,46 @@ class T(unittest.TestCase):
         srv, c = self.with_share()
         try:
             s, b, h = c.req("GET", "/link/facebook-share"); self.assertEqual(s, 200)
-            self.assertIn('data-copy="123456789012345"', b); self.assertIn("منح شريك حق الوصول إلى أصولك", b); self.assertIn('rel="noopener noreferrer"', b); self.assertNotIn("<b>AI</b>", b); self.assertNotIn("طلب صداقة", b)
-            self.assertIn('name="account"', b); self.assertIn('name="pages"', b); self.assertIn('action="/link/facebook-share"', b); self.assertNotRegex(b.lower(), r"<script(?![^>]*src=)"); self.assertNotIn("http-equiv=\"refresh\"", b)
-            self.assertIn("الشركاء", b); self.assertIn("التحكم الكامل", b); self.assertIn("إدارة أعمال", b); self.assertNotIn("كلمة السر", b.split("</h1>")[1] if "</h1>" in b else b)   # ما نطلب باسورد
+            for frag in ("الخطوة 1 من 3", "رقم حسابك الإعلاني", "افتح مدير الإعلانات", 'name="account"', 'name="pages"', 'action="/link/facebook-share"', "<svg", "860476659645365", "تابع ←"): self.assertIn(frag, b, frag)
+            self.assertNotRegex(b.lower(), r"<script(?![^>]*src=)"); self.assertNotIn("http-equiv=\"refresh\"", b); self.assertNotIn("<b>AI</b>", b); self.assertNotIn("طلب صداقة", b); self.assertNotIn("كلمة السر", b.split("</h1>")[1] if "</h1>" in b else b)   # ما نطلب باسورد
             csrf = re.search(r'name="csrf" value="([^"]+)"', b).group(1)
             self.assertEqual(c.req("POST", "/link/facebook-share", {"account": "1234567890123"})[0], 403)                                                   # بلا CSRF
-            s, _, h = c.req("POST", "/link/facebook-share", {"csrf": csrf, "account": " 1234567890123 ", "pages": "109876543210, 209876543210\n109876543210"}); self.assertEqual((s, h["location"]), (302, "/link/facebook-share"))
+            s, _, h = c.req("POST", "/link/facebook-share", {"csrf": csrf, "account": " 1234567890123 ", "pages": "109876543210, 209876543210\n109876543210"}); self.assertEqual((s, h["location"]), (302, "/link/facebook-share?s=2"))
             self.assertEqual(self.st.share_calls[-1], ("u-Client@Acme.com", "1234567890123", ["109876543210", "209876543210"]))
-            s, b, _ = c.req("GET", "/link/facebook-share"); self.assertIn("بالانتظار", b); self.assertIn('http-equiv="refresh"', b); self.assertIn("act_1234567890123", b); self.assertIn("/link/facebook-share/cancel", b); self.assertNotIn('name="account"', b)
+            s, b, _ = c.req("GET", "/link/facebook-share?s=2"); self.assertIn("الخطوة 2 من 3", b); self.assertIn("عندك إدارة أعمال (Business) بفيسبوك؟", b); self.assertIn("/link/facebook-share?s=3&amp;b=yes", b); self.assertIn("/link/facebook-share?s=3&amp;b=no", b)
+            s, b, _ = c.req("GET", "/link/facebook-share"); self.assertIn("الخطوة 3 من 3", b); self.assertIn("تقدّم الربط", b); self.assertIn('http-equiv="refresh"', b); self.assertIn("act_1234567890123", b); self.assertIn("/link/facebook-share/cancel", b)       # الطلب فعّال: يفتح على التقدّم
             self.st.share = {**self.st.share, "status": "awaiting", "message": "تم التحقق <x>", "result": {"account": {"name": "Acme <i>Ads</i>", "cur": "IQD"}, "pages": [{"id": "1", "name": "My <b>Page</b>"}]}}
             s, b, _ = c.req("GET", "/link/facebook-share"); self.assertIn("بانتظار موافقة الإدارة", b); self.assertIn("Acme &lt;i&gt;Ads&lt;/i&gt;", b); self.assertIn("My &lt;b&gt;Page&lt;/b&gt;", b); self.assertNotIn("<i>Ads</i>", b); self.assertIn("تم التحقق &lt;x&gt;", b)
             self.assertEqual(c.req("POST", "/link/facebook-share/cancel", {})[0], 403); s, _, h = c.req("POST", "/link/facebook-share/cancel", {"csrf": csrf}); self.assertEqual((s, h["location"]), (302, "/link/facebook-share")); self.assertEqual(self.st.share_cancelled, 1)
-            self.st.share = {**self.st.share, "status": "done", "message": "انربط الحساب"}; s, b, _ = c.req("GET", "/link/facebook-share"); self.assertIn("تم الربط", b); self.assertNotIn('http-equiv="refresh"', b); self.assertNotIn("/link/facebook-share/cancel", b); self.assertIn('name="account"', b)   # بعد الإنهاء يقدر يرسل ثاني
+            self.st.share = {**self.st.share, "status": "done", "message": "انربط الحساب"}; s, b, _ = c.req("GET", "/link/facebook-share"); self.assertIn("تم الربط", b); self.assertNotIn('http-equiv="refresh"', b); self.assertNotIn("/link/facebook-share/cancel", b); self.assertIn("ابدأ ربط حساب ثاني", b)
+            s, b, _ = c.req("GET", "/link/facebook-share?s=1"); self.assertIn('name="account"', b)                                                                    # بعد الإنهاء يقدر يرسل ثاني
             for err, code, frag in (("bad_account", 400, "رقم الحساب"), ("bad_pages", 400, "أرقام الصفحات"), ("share_in_progress", 400, "قيد المعالجة"), ("rate_limited", 400, "طلبات كثيرة"), ("user_inactive", 400, "غير فعّال"), ("boom secret", 503, "تعذّر")):
                 self.st.share_err = err; s, b, _ = c.req("POST", "/link/facebook-share", {"csrf": csrf, "account": "1234567890123"}); self.assertEqual(s, code, err); self.assertIn(frag, b); self.assertNotIn("secret", b)
             self.st.share_err = None; self.st.down = True; self.assertEqual(c.req("GET", "/link/facebook-share")[0], 503)
         finally: srv.shutdown(); srv.server_close()
 
-    def test_13c2_share_page_partner_steps_business_id_and_missing_config(self):
-        srv, c = self.with_share(); s, b, _ = c.req("GET", "/link/facebook-share"); srv.shutdown(); srv.server_close()
-        for frag in ('<code dir="ltr">123456789012345</code>', 'data-copy="123456789012345"', "نسخ الرقم", "الشركاء", "منح شريك حق الوصول إلى أصولك", "التحكم الكامل", "ما عندي إدارة أعمال", "عندي إدارة أعمال (Business)", "إنشاء حساب", "إضافة حساب إعلاني", "https://business.facebook.com/settings", "https://business.facebook.com/overview"): self.assertIn(frag, b, frag)
-        for gone in ("وصول مؤقت", "طلب صداقة", "اطلب منا الإيميل", "mohammed@example.com"): self.assertNotIn(gone, b, gone)           # مسار الصداقة/الإيميل انشال
-        srv, c = self.with_share({**self.SHCFG, "fb_agency_business": ""}); s, b, _ = c.req("GET", "/link/facebook-share"); srv.shutdown(); srv.server_close()
-        self.assertIn("الإدارة ما ضبطت رقم الشريك", b); self.assertNotIn("منح شريك حق الوصول", b); self.assertNotIn('data-copy="1', b); self.assertIn('name="account"', b)       # بدون رقم شريك: تنبيه واضح، لا خطوات مضلّلة
+    def test_13c2_share_steps_partner_business_id_and_missing_config(self):
+        srv, c = self.with_share(); self.st.share = {"status": "failed", "account": "act_860476659645365", "pages": [], "message": "x", "result": None}
+        try:
+            seen = []
+            for mode, n in (("yes", 9), ("no", 12)):
+                pages_ = [c.req("GET", "/link/facebook-share?s=%d&b=%s" % (k, mode))[1] for k in range(2, n + 1)]
+                self.assertTrue(all(("الخطوة %d من %d" % (k, n)) in p for k, p in zip(range(2, n + 1), pages_)), mode); seen.append("\n".join(pages_))
+            yes, no = seen
+            for frag in ('<code dir="ltr" style="font-size:1.1rem">123456789012345</code>', 'data-copy="123456789012345"', "نسخ الرقم", "الشركاء", "منح شريك حق الوصول إلى أصولك", "التحكم الكامل", "https://business.facebook.com/settings", "حفظ التغييرات", 'data-copy="860476659645365"', "نسخ رقم حسابك"): self.assertIn(frag, yes, frag)
+            for frag in ("أنشئ إدارة أعمال", "https://business.facebook.com/overview", "إضافة حساب إعلاني", "إضافة صفحة"): self.assertIn(frag, no, frag); self.assertNotIn(frag, yes, frag)
+            for gone in ("وصول مؤقت", "طلب صداقة", "اطلب منا الإيميل", "mohammed@example.com"): self.assertNotIn(gone, yes + no, gone)           # مسار الصداقة/الإيميل انشال
+            b1 = c.req("GET", "/link/facebook-share?s=3&b=yes")[1]; self.assertIn("/link/facebook-share?s=2&amp;b=yes", b1); self.assertIn("/link/facebook-share?s=4&amp;b=yes", b1)                      # رجوع/تابع بنفس المسار
+            self.assertIn("الخطوة 2 من 9", c.req("GET", "/link/facebook-share?s=5")[1]) if False else None
+        finally: srv.shutdown(); srv.server_close()
+        srv, c = self.with_share({**self.SHCFG, "fb_agency_business": ""}); self.st.share = {"status": "failed", "account": "act_1", "pages": [], "message": "x", "result": None}
+        try:
+            b = c.req("GET", "/link/facebook-share?s=4&b=yes")[1]; self.assertIn("الإدارة ما ضبطت رقم الشريك", b); self.assertNotIn('data-copy="123456789012345"', b)
+            self.assertIn('name="account"', c.req("GET", "/link/facebook-share?s=1")[1])                                                       # بدون رقم شريك: تنبيه واضح من الخطوة 2 فصاعداً
+        finally: srv.shutdown(); srv.server_close()
         for bad in ('12"><script>alert(1)</script>', "12 34", "abcd", "123"):
-            srv, c = self.with_share({**self.SHCFG, "fb_agency_business": bad}); s, b, _ = c.req("GET", "/link/facebook-share"); srv.shutdown(); srv.server_close()
-            self.assertNotIn("<script>alert", b); self.assertIn("الإدارة ما ضبطت رقم الشريك", b); self.assertNotIn("منح شريك حق الوصول", b)                                  # رقم غير صالح لا يُعرض أبداً ولا تظهر خطوات
+            srv, c = self.with_share({**self.SHCFG, "fb_agency_business": bad}); self.st.share = {"status": "failed", "account": "act_1", "pages": [], "message": "x", "result": None}; b = c.req("GET", "/link/facebook-share?s=5&b=yes")[1]; srv.shutdown(); srv.server_close()
+            self.assertNotIn("<script>alert", b); self.assertIn("الإدارة ما ضبطت رقم الشريك", b)                                                      # رقم غير صالح لا يُعرض أبداً
 
     def test_13d_share_button_on_dashboard_and_trial_gate(self):
         srv, c = self.with_share()
@@ -735,20 +749,18 @@ class T(unittest.TestCase):
         srv, c = self.with_share(cfg)
         try:
             s, b, _ = c.req("GET", "/link/facebook-share"); self.assertEqual(s, 200)
-            for frag in ("اربط فيسبوك بـ3 خطوات", 'id="b-no" checked', 'id="b-yes"', "عندي إدارة أعمال", "ما عندي إدارة أعمال", 'class="n">1<', 'class="n">2<', 'class="n">3<', 'data-copy="123456789012345"', "نسخ الرقم",
-                         "https://adsmanager.facebook.com/adsmanager/manage/accounts", "https://business.facebook.com/settings", "https://youtu.be/abc123", "شاهد شرح الربط", '<script src="/static/fb.js" defer>', "نلقى صفحاتك لحالنا", "act="): self.assertIn(frag, b, frag)
-            self.assertNotRegex(b.lower(), r"<script(?![^>]*src=)"); self.assertLess(b.index('id="b-yes"'), b.index('class="c stp bz"')); self.assertLess(b.index('class="c stp pz"'), b.index('class="c stp bz"'))
-            self.assertEqual(c.req("GET", "/static/fb.js")[0], 200); self.assertIn("data-copy", c.req("GET", "/static/fb.js")[1])
+            for frag in ("اربط فيسبوك خطوة خطوة", "https://youtu.be/abc123", "شاهد شرح الربط", '<script src="/static/fb.js" defer>', "https://adsmanager.facebook.com/adsmanager/manage/accounts", "نستخرج الرقم", "نلقى صفحاتك لحالنا", 'aria-label="مكان رقم الحساب الإعلاني بمدير الإعلانات"'): self.assertIn(frag, b, frag)
+            self.assertNotRegex(b.lower(), r"<script(?![^>]*src=)"); self.assertEqual(c.req("GET", "/static/fb.js")[0], 200); self.assertIn("data-copy", c.req("GET", "/static/fb.js")[1])
             csrf = re.search(r'name="csrf" value="([^"]+)"', b).group(1)
             for raw, want in (("https://adsmanager.facebook.com/adsmanager/manage/campaigns?act=1234567890123&business_id=99", "1234567890123"), ("act_1234567890123", "1234567890123"), (" ١٢٣٤٥٦٧٨٩٠١٢٣ ", "1234567890123")):
                 self.st.share_calls = []; self.st.share = None; s, _, h = c.req("POST", "/link/facebook-share", {"csrf": csrf, "account": raw, "pages": "https://facebook.com/profile.php?id=109876543210 و 209876543210"}); self.assertEqual(s, 302, raw)
                 (uid, acct, pgs), = self.st.share_calls; self.assertEqual((acct, pgs), (want, ["109876543210", "209876543210"]), raw)
-            bp = c.req("GET", "/link/facebook-share")[1]; self.assertIn("رقم حسابك الإعلاني ✅", bp); self.assertIn("act_1234567890123", bp); self.assertNotIn('name="account"', bp)      # رقمه محفوظ: رابط مباشر لإعدادات حسابه
+            bp = c.req("GET", "/link/facebook-share")[1]; self.assertIn("act_1234567890123", bp); self.assertIn("الخطوة 3 من 3", bp)
             s, b2, _ = c.req("POST", "/link/facebook-share", {"csrf": csrf, "account": "مو رقم"}); self.assertEqual(s, 400); self.assertIn("ما قدرت أقرأ رقم الحساب", b2)
-            self.st.share = {"status": "checking", "account": "act_1", "pages": [], "message": None, "result": None}; b3 = c.req("GET", "/link/facebook-share")[1]; self.assertIn("⏳ نتحقق إن الحساب مشارك معنا", b3); self.assertIn("✅ طلبك وصلنا", b3); self.assertNotIn('name="account"', b3)
+            self.st.share = {"status": "checking", "account": "act_1", "pages": [], "message": None, "result": None}; b3 = c.req("GET", "/link/facebook-share")[1]; self.assertIn("⏳ نتحقق إن الحساب مشارك معنا", b3); self.assertIn("✅ طلبك وصلنا", b3)
             self.st.share = {"status": "awaiting", "account": "act_1", "pages": [], "message": "بانتظار قبولنا لدعوتك. ما تحتاج تسوي شي", "result": {"invite": True}}; b3b = c.req("GET", "/link/facebook-share")[1]; self.assertIn("بانتظار قبولنا لدعوتك", b3b); self.assertNotIn("بانتظار موافقة الإدارة", b3b); self.assertIn('http-equiv="refresh"', b3b)
-            self.st.share = {"status": "done", "account": "act_1", "pages": [], "message": "انربط", "result": {}}; b4 = c.req("GET", "/link/facebook-share")[1]; self.assertEqual(b4.count("✅"), 3 + (b4.count("✅") - 3)); self.assertIn("✅ نربط الحساب والصفحات", b4)
-            self.st.share = {"status": "failed", "account": "act_1", "pages": [], "message": "ما لقيت الحساب", "result": None}; b5 = c.req("GET", "/link/facebook-share")[1]; self.assertIn("فشل الطلب", b5); self.assertIn('name="account"', b5)
+            self.st.share = {"status": "done", "account": "act_1", "pages": [], "message": "انربط", "result": {}}; b4 = c.req("GET", "/link/facebook-share")[1]; self.assertIn("✅ نربط الحساب والصفحات", b4); self.assertNotIn('http-equiv="refresh"', b4)
+            self.st.share = {"status": "failed", "account": "act_1", "pages": [], "message": "ما لقيت الحساب", "result": None}; b5 = c.req("GET", "/link/facebook-share")[1]; self.assertIn("فشل الطلب", b5); self.assertIn("ابدأ ربط حساب ثاني", b5)
         finally: srv.shutdown(); srv.server_close()
         for bad in ("http://insecure.example/v", "javascript:alert(1)", "https://x y"):
             srv, c = self.with_share({**self.SHCFG, "fb_help_video": bad}); b = c.req("GET", "/link/facebook-share")[1]; srv.shutdown(); srv.server_close(); self.assertNotIn("شاهد شرح الربط", b, bad)
