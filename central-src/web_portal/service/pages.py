@@ -183,7 +183,7 @@ _SNAP_RID = {"trf": "traffic", "vid": "video"}      # صفحة سناب: id ال
 
 def obj_cards(platform, sel):
     """بطاقات اختيار الهدف من الكتالوج الموحد: المتاح يُختار، غير المتاح يظهر معطّلاً مع السبب، المخفي ما يظهر. يرجّع (radios, seg)."""
-    cards = objectives.available(platform, OBJ_ENABLED)
+    cards = objectives.available(platform, OBJ_ENABLED, include_unsupported=False)      # للعميل: المتاح فقط (أسباب غير المتاح بصفحة المالك/ردود الموظف الذكي)
     rid = lambda k: _SNAP_RID.get(k, k) if platform == "snapchat" else k
     ok = [c for c in cards if c["status"] in (objectives.READY, objectives.LIMITED)]
     if ok and sel not in [c["key"] for c in ok]: sel = ok[0]["key"]
@@ -803,25 +803,36 @@ def objectives_admin(usage, enabled=frozenset()):
                 esc(objectives.CATALOG_UPDATED), "".join("<th>%s</th>" % esc(objectives.PLAT_AR[p]) for p in objectives.PLATFORMS), "".join(rows), leg))
 
 
-def launch_hub_page(accounts):
-    """«ابدأ حملة»: بطاقات الأهداف الموحدة؛ لكل هدف حالة التوفر بكل منصة، ورابط لصفحة حسابك المناسب (يفتحها بالهدف مختار). غير المتاح معطّل مع السبب."""
-    path = {"tiktok": "/account/tiktok/%s", "meta": "/account/meta/%s", "snapchat": "/account/snapchat/%s"}; link = {"tiktok": "/link/tiktok", "meta": "/link/facebook", "snapchat": "/link/snapchat"}
-    by = {p: [a for a in accounts if a.get("platform") == p and a.get("enabled", True) and re.fullmatch(r"[A-Za-z0-9_-]{5,60}", str(a.get("external_id") or ""))] for p in objectives.PLATFORMS}
-    cards = []
-    for u in objectives.ORDER:
-        i = objectives.INFO[u]; rows = []
-        for p in objectives.PLATFORMS:
-            c = objectives.cell(p, u); st = objectives.effective_status(p, u, OBJ_ENABLED)
-            if st == objectives.HIDDEN: continue
-            tag = "<span class=\"chip %s\">%s</span>" % ("ok" if st == objectives.READY else "off" if st == objectives.UNSUPPORTED else "", esc(objectives.STATUS_AR[st]))
-            if st in (objectives.READY, objectives.LIMITED):
-                accs = by[p][:3]
-                act = "".join("<a class=\"b\" href=\"%s?obj=%s\">%s</a> " % (path[p] % esc(a["external_id"]), esc(u), esc(str(a.get("name") or a["external_id"])[:24])) for a in accs) or "<a class=\"g\" href=\"%s\">اربط حسابك أول</a>" % link[p]
-                note = ("<div class=\"m\">⚠ %s</div>" % esc(c["warn"])) if st == objectives.LIMITED and c["warn"] else ""
-                rows.append("<div class=\"mrow\"><span>%s %s</span><span>%s</span></div>%s" % (esc(objectives.PLAT_AR[p]), tag, act, note))
-            else: rows.append("<div class=\"mrow\" style=\"opacity:.55\"><span>%s %s</span><span class=\"m\">%s</span></div>" % (esc(objectives.PLAT_AR[p]), tag, esc(c["reason"])))
-        cards.append("<div class=\"c\"><h2>%s %s</h2><p class=\"m\">%s</p>%s</div>" % (esc(i["icon"]), esc(i["ar"]), esc(i["desc"]), "".join(rows)))
-    return page("ابدأ حملة", "<div class=\"c\"><h1>اختر هدف حملتك</h1><p class=\"m\">اختر الهدف أولاً، ونوريك المنصات اللي تدعمه. النظام يترجم هدفك لإعدادات كل منصة. الرفع يمر دائماً بمراجعة وتأكيد منك. <a href=\"/\">‹ رجوع</a></p></div>" + "".join(cards))
+_LAUNCH_PATH = {"tiktok": "/account/tiktok/%s", "meta": "/account/meta/%s", "snapchat": "/account/snapchat/%s"}
+_LAUNCH_LINK = {"tiktok": "/link/tiktok", "meta": "/link/facebook", "snapchat": "/link/snapchat"}
+_PQ = {"tiktok": "tiktok", "meta": "meta", "snapchat": "snapchat"}
+
+
+def launch_accounts_by_platform(accounts):
+    return {p: [a for a in accounts if a.get("platform") == p and a.get("enabled", True) and re.fullmatch(r"[A-Za-z0-9_-]{5,60}", str(a.get("external_id") or ""))] for p in objectives.PLATFORMS}
+
+
+def launch_steps(n):
+    labs = ("١ المنصة", "٢ الحساب", "٣ الحملة")
+    return "<p class=\"m\" style=\"display:flex;gap:10px;flex-wrap:wrap\">%s</p>" % " ← ".join(("<b style=\"color:#fff\">%s</b>" if k == n else "%s") % esc(l) for k, l in enumerate(labs, 1))
+
+
+def launch_platforms_page(accounts):
+    """«ابدأ حملة» الخطوة 1: اختر المنصة فقط (3 بطاقات). الباقي (الحساب ثم الهدف) بالخطوات التالية."""
+    by = launch_accounts_by_platform(accounts); cards = []
+    for p in objectives.PLATFORMS:
+        n = len(by[p]); logo = LOGO.get({"meta": "meta", "snapchat": "snapchat", "tiktok": "tiktok"}[p], "")
+        if n: cards.append("<a class=\"row\" href=\"/launch?p=%s\">%s<div class=\"nm\"><b>%s</b><small>%d %s</small></div><span class=\"go\">اختر ‹</span></a>" % (_PQ[p], logo, esc(objectives.PLAT_AR[p]), n, "حساب" if n == 1 else "حسابات"))
+        else: cards.append("<a class=\"row\" href=\"%s\" style=\"opacity:.7\">%s<div class=\"nm\"><b>%s</b><small>ما عندك حساب مربوط</small></div><span class=\"go\">اربط حسابك ‹</span></a>" % (_LAUNCH_LINK[p], logo, esc(objectives.PLAT_AR[p])))
+    return page("ابدأ حملة", "<div class=\"c\">%s<h1>على أي منصة تريد تعلن؟</h1>%s<p><a href=\"/\">‹ رجوع</a></p></div>" % (launch_steps(1), "".join(cards)))
+
+
+def launch_accounts_page(plat, accounts):
+    """الخطوة 2: حسابات المنصة المختارة (بطاقات كبيرة)؛ الضغط يفتح نموذج الحملة."""
+    acc = launch_accounts_by_platform(accounts).get(plat) or []; logo = LOGO.get(plat, "")
+    rows = "".join("<a class=\"row\" href=\"%s\">%s<div class=\"nm\"><b>%s</b><small>%s</small></div><span class=\"chip\">%s</span><span class=\"go\">اختر ‹</span></a>" % (
+        esc(_LAUNCH_PATH[plat] % a["external_id"]), logo, esc(str(a.get("name") or a["external_id"])[:40]), esc(a["external_id"]), esc(a.get("currency") or "-")) for a in acc[:40])
+    return page("اختر الحساب", "<div class=\"c\">%s<h1>%s: اختر الحساب</h1>%s<p><a href=\"/launch\">‹ رجوع للمنصات</a></p></div>" % (launch_steps(2), esc(objectives.PLAT_AR[plat]), rows or "<p class=\"m\">ما عندك حساب مربوط بهالمنصة.</p>"))
 
 
 def status_confirm_page(csrf, name, plat, action_id, token):

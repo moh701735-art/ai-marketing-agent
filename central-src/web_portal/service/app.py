@@ -594,13 +594,20 @@ def make_handler(store, cookie_secure=True, cfg=None):
             return {"objective": c["key"]} if c else None
 
         def launch_hub(self):
-            """«ابدأ حملة»: اختيار الهدف الموحد أولاً، وكل بطاقة تبيّن توفره بكل منصة وتفتح صفحة حسابك المناسب (مسبقة الاختيار)."""
+            """«ابدأ حملة» بخطوات مرتبة: ١ المنصة ← ٢ الحساب ← ٣ نموذج الحملة (صفحة الحساب). حساب واحد بالمنصة = نقفز للنموذج مباشرة."""
             who = self.session()
             if not who: return self.send(302, "", location="/login")
             try: dash = store.dashboard(who["user_id"]) or {}
             except Exception as e: log("launch_hub_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
+            accts = [a for a in (dash.get("accounts") or []) if isinstance(a, dict)]
             csrf, ck = self.csrf_cookie(); pages.CTX.who = who; pages.CTX.csrf = csrf
-            return self.send(200, pages.launch_hub_page([a for a in (dash.get("accounts") or []) if isinstance(a, dict)]), cookies=ck)
+            plat = (urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, max_num_fields=4).get("p") or [""])[0]
+            if plat in objectives.PLATFORMS:
+                acc = pages.launch_accounts_by_platform(accts)[plat]
+                if not acc: return self.send(302, "", location={"tiktok": "/link/tiktok", "meta": "/link/facebook", "snapchat": "/link/snapchat"}[plat])
+                if len(acc) == 1: return self.send(302, "", location=pages._LAUNCH_PATH[plat] % acc[0]["external_id"])
+                return self.send(200, pages.launch_accounts_page(plat, accts), cookies=ck)
+            return self.send(200, pages.launch_platforms_page(accts), cookies=ck)
 
         def campaigns_view(self):
             who = self.session()

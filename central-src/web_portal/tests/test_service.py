@@ -732,13 +732,13 @@ class T(unittest.TestCase):
         self.st.extra_accts = [self.ACCT, self.MACCT, self.SACCT]; self.st.launch_on = True; self.login()
         b = self.cl.req("GET", "/account/tiktok/" + self.ACCT["external_id"])[1]                                   # تيك توك: المتاح يُختار، الناقص معطّل بسبب، «مبيعات» بتحذير، «مشاهدات» مخفية
         for k in ("whatsapp", "traffic", "leads", "sales"): self.assertIn('id="o-%s" value="%s"' % (k, k), b)
-        self.assertNotIn('id="o-views"', b); self.assertIn("بتحذير", b); self.assertIn("ما انثبتت له قيم API", b); self.assertIn("غير متاح: ", b); self.assertIn('class="oc off"', b)
-        self.assertNotIn('id="o-live"', b); self.assertNotIn('id="o-conversions"', b); self.assertIn("🎥", b); self.assertIn("📈", b)
+        self.assertNotIn('id="o-views"', b); self.assertIn("بتحذير", b)
+        for gone in ('class="oc off"', "غير متاح", "ما انثبتت له قيم API", 'id="o-live"', 'id="o-conversions"', "🎥", "📈"): self.assertNotIn(gone, b, gone)      # العميل يشوف المتاح فقط (بدون بطاقات معطّلة)
         b = self.cl.req("GET", "/account/meta/" + self.MACCT["external_id"])[1]
         for k in ("whatsapp", "traffic", "awareness", "engagement"): self.assertIn('id="o-%s" value="%s"' % (k, k), b)
-        self.assertNotIn('id="o-sales"', b); self.assertIn("نموذج Lead Form", b)
+        self.assertNotIn('id="o-sales"', b); self.assertNotIn("Lead Form", b); self.assertNotIn("غير متاح", b)
         b = self.cl.req("GET", "/account/snapchat/" + self.SACCT["external_id"])[1]
-        self.assertIn('id="o-traffic" value="trf"', b); self.assertIn('id="o-video" value="vid"', b); self.assertIn("غير متاح: ", b); self.assertNotIn('id="o-whatsapp"', b)
+        self.assertIn('id="o-traffic" value="trf"', b); self.assertIn('id="o-video" value="vid"', b); self.assertNotIn("غير متاح", b); self.assertNotIn('id="o-whatsapp"', b)
 
     def test_11s_unsupported_or_tampered_objective_rejected_before_any_plan_and_legacy_still_works(self):
         self.st.extra_accts = [self.ACCT, self.MACCT]; self.st.launch_on = True; self.login(); path = "/account/meta/" + self.MACCT["external_id"]; tok = self.cl.csrf(path)
@@ -756,13 +756,20 @@ class T(unittest.TestCase):
         s, b, _ = self.cl.req("POST", "/launch/preview", {"account": self.ACCT["external_id"], "csrf": tok3, "objective": "sales", "codes": "AbCdEf123456789", "budget": "10", "currency": "USD", "days": "1"})
         self.assertEqual(s, 200); self.assertIn("🛒 مبيعات", b); self.assertIn("ضغطات", b)                           # مبيعات تيك توك: تمر مع تحذير صريح بالبطاقة
 
-    def test_11t_launch_hub_and_admin_objectives_section(self):
-        self.st.extra_accts = [self.ACCT, self.MACCT, self.SACCT]; self.st.launch_on = True; self.login()
-        s, b, _ = self.cl.req("GET", "/launch"); self.assertEqual(s, 200)
-        for frag in ("اختر هدف حملتك", "💬 رسائل", "🌐 زيارات", "🛒 مبيعات", "👥 عملاء محتملون", "👁️ مشاهدات", "📈 تحويلات", "🎥 لايف", "?obj=traffic", "?obj=video_views", "?obj=messages", "غير متاح"): self.assertIn(frag, b, frag)
-        self.assertNotIn("p-hidden", b); self.assertEqual(Client(self.port).req("GET", "/launch")[0], 302)                                       # يتطلب دخول
-        s, b, _ = self.cl.req("GET", "/account/tiktok/%s?obj=sales" % self.ACCT["external_id"]); self.assertRegex(b, r'id="o-sales" value="sales" checked')   # اختيار مسبق من الصفحة
-        s, b, _ = self.cl.req("GET", "/account/tiktok/%s?obj=live" % self.ACCT["external_id"]); self.assertNotRegex(b, r'id="o-live"')                  # غير المتاح ما يُحدَّد مسبقاً
+    def test_11t_launch_flow_three_steps_and_admin_objectives_section(self):
+        self.st.extra_accts = [self.ACCT, self.MACCT, self.SACCT, {**self.ACCT, "external_id": "7700000000000000001", "name": "حساب ثاني <b>"}]; self.st.launch_on = True; self.login()
+        s, b, _ = self.cl.req("GET", "/launch"); self.assertEqual(s, 200)                                                                                       # الخطوة 1: المنصة فقط
+        for frag in ("على أي منصة تريد تعلن؟", "١ المنصة", "/launch?p=tiktok", "2 حسابات", "/launch?p=meta", "/launch?p=snapchat", "1 حساب"): self.assertIn(frag, b, frag)
+        for gone in ("💬", "🎥", "غير متاح", "الأهداف", "?obj="): self.assertNotIn(gone, b, gone)                                                                   # بدون فوضى الأهداف هنا
+        s, b, _ = self.cl.req("GET", "/launch?p=tiktok"); self.assertEqual(s, 200)                                                                               # الخطوة 2: حسابات المنصة (أكثر من حساب)
+        for frag in ("تيك توك: اختر الحساب", "٢ الحساب", "/account/tiktok/" + self.ACCT["external_id"], "/account/tiktok/7700000000000000001", "حساب ثاني &lt;b&gt;", "رجوع للمنصات"): self.assertIn(frag, b, frag)
+        self.assertNotIn("<b>ثاني", b)
+        s, b, h = self.cl.req("GET", "/launch?p=meta"); self.assertEqual((s, h["location"]), (302, "/account/meta/" + self.MACCT["external_id"]))             # حساب واحد ← نقفز للنموذج
+        s, b, h = self.cl.req("GET", "/launch?p=snapchat"); self.assertEqual((s, h["location"]), (302, "/account/snapchat/" + self.SACCT["external_id"]))
+        self.st.extra_accts = [self.ACCT]; s, b, h = self.cl.req("GET", "/launch?p=meta"); self.assertEqual((s, h["location"]), (302, "/link/facebook"))             # بدون حساب ← اربط حسابك
+        s, b, _ = self.cl.req("GET", "/launch"); self.assertIn("ما عندك حساب مربوط", b); self.assertIn('href="/link/facebook"', b)
+        self.assertEqual(self.cl.req("GET", "/launch?p=bogus")[0], 200); self.assertEqual(Client(self.port).req("GET", "/launch")[0], 302)                         # منصة مجهولة ← الصفحة الأولى؛ بدون دخول ← login
+        s, b, _ = self.cl.req("GET", "/account/tiktok/%s?obj=sales" % self.ACCT["external_id"]); self.assertRegex(b, r'id="o-sales" value="sales" checked')          # روابط ?obj= القديمة تعمل
         self.st.admin = {"fb_waiting": [], "totals": {"users": 1}, "users": []}; self.st.usage = [{"unified": "messages", "platform": "tiktok", "total": 5, "done": 4}, {"unified": "legacy", "platform": "meta", "total": 3, "done": 3}]
         s, b, _ = self.cl.req("GET", "/admin"); self.assertEqual(s, 200)
         for frag in ("أهداف الحملات", "استعمال: 5 (نجح 4)", "حملات قديمة بدون هدف موحد مسجّل", "فيسبوك/إنستغرام 3", "مخفي (قيد الاختبار)", "WEB_CONVERSIONS · CONVERT · BUTTON", "objectives-enable"): self.assertIn(frag, b, frag)
