@@ -360,6 +360,19 @@ class TFB(unittest.TestCase):
         a.account = "bad;id"
         with self.assertRaises(ctl.Fail): ctl.cmd_fb_agency_probe(a, self.p, graph=g, now=self.now)
 
+    def test_05d_probe_prints_pending_partner_edges_read_only_and_tolerates_errors(self):
+        open(ctl.LINKER_ENV(), "a").write("FB_AGENCY_TOKEN=%s\nFB_AGENCY_UID=10000123456789\n" % FBTOK); open(ctl.ENV, "a").write("FB_AGENCY_BUSINESS_ID=902995544761908\n"); calls = []
+        def g(path, q, timeout=20):
+            calls.append((path, dict(q)))
+            if path == "/debug_token": return 200, {"data": {"is_valid": True, "expires_at": 0, "user_id": "1", "scopes": [], "granular_scopes": []}}
+            if path in ("/me/adaccounts", "/me/businesses"): return 200, {"data": []}
+            if path.endswith("/pending_client_ad_accounts"): return 200, {"data": [{"id": "5551", "tok": FBTOK}]}
+            if path.endswith("/pending_users"): return 400, {"error": {"code": 100, "error_subcode": 33, "message": "Unsupported " + FBTOK}}
+            return None
+        a = self.A(); a.account = ""; ctl.cmd_fb_agency_probe(a, self.p, graph=g, now=self.now); txt = "\n".join(self.out)
+        self.assertNotIn(FBTOK, txt); self.assertIn("pending_client_ad_accounts: http 200، 1 صف", txt); self.assertIn("pending_users: http 400 code=100 sub=33", txt); self.assertIn("pending_client_pages: http 0", txt)
+        self.assertTrue(all(c[0] == "/debug_token" or c[0].startswith("/me/") or "/902995544761908/" in c[0] for c in calls))      # قراءات GET فقط على البزنس؛ ما في نداء كتابة
+
     def test_06_parser_has_new_commands(self):
         src = open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read()
         for c in ("install-fb-agency", "fb-agency-email", "fb-agency-probe", "fb-agency-status", "fb-shares", "fb-approve", "fb-reject", "fb-auto"): self.assertIn('"%s": cmd_' % c, src, c)

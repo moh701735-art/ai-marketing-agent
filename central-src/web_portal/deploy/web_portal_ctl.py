@@ -596,6 +596,14 @@ def cmd_fb_agency_probe(a, out=print, graph=None, now=time.time):
     st, d = graph("/me/businesses", {"fields": "id,name", "limit": 50, "access_token": tok}); bz = (d or {}).get("data") or []
     out("بزنسات (http %s): %d" % (st, len(bz)))
     for b in bz[:15]: out("  %s | %s" % (b.get("id"), safe(b.get("name") or "")))
+    bid = str(read_env().get("FB_AGENCY_BUSINESS_ID", "")).strip()
+    if re.fullmatch(r"[0-9]{5,25}", bid):      # v53b: قراءة فقط: هل تظهر طلبات المشاركة المعلّقة (الشريك) عبر Graph؟ نطبع الحقيقة بدون ما نقبل شي (لنعرف نبني زر «قبول» بالأدمن أو لا)
+        import json as _json
+        out("طلبات معلّقة عند البزنس %s (قراءة فقط؛ الأخطاء تنطبع كما هي):" % bid)
+        for edge in ("pending_client_ad_accounts", "pending_client_pages", "pending_users", "business_asset_sharing_agreements"):
+            r = graph("/%s/%s" % (bid, edge), {"limit": 25, "access_token": tok}); st, d = r if r else (0, {}); d = d or {}; er = d.get("error") or {}; rows = d.get("data") or []
+            if st == 200: out("  %s: http 200، %d صف. %s" % (edge, len(rows), safe(_json.dumps(rows[:3], ensure_ascii=False))[:300]))
+            else: out("  %s: http %s code=%s sub=%s msg=%s" % (edge, st, er.get("code"), er.get("error_subcode"), safe(er.get("message") or "")))
     if acct:
         acct = acct if acct.startswith("act_") else "act_" + acct
         st, d = graph("/" + acct, {"fields": "id,name,currency,account_status", "access_token": tok}); er = (d or {}).get("error") or {}
