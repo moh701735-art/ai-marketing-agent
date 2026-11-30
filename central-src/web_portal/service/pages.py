@@ -816,12 +816,22 @@ def fb_share_page(csrf, last, label, profile, note="", email="", video=""):
     who = "<div class=\"cprow\"><span>حسابنا:</span><b>%s</b>%s%s</div>" % (esc(label), (opn(link, "افتح حسابنا") if link.startswith("https://") else ""), cp(str(label), "الاسم"))
     mail = ("<div class=\"cprow\"><span>الإيميل (لإدارة الأعمال):</span><code dir=\"ltr\">%s</code>%s</div><p class=\"m\">قبول الدعوة عندنا، والتحقق يتم بعد القبول.</p>" % (esc(em), cp(em, "الإيميل"))) if em else "<p class=\"m\">الإيميل لإدارة الأعمال: اطلب منا الإيميل إذا ما ظهر هنا.</p>"
     hdr = ("<div class=\"c\"><h1>اربط فيسبوك بـ3 خطوات</h1><p class=\"m\">بدون ما تعطينا كلمة سرك: تشارك حسابك الإعلاني مع حسابنا من فيسبوك نفسه، وتكتب رقم الحساب هنا، والباقي علينا (نلقى صفحاتك لحالنا).</p>%s"
-           "<p class=\"m\"><b>أول شي اختر:</b></p></div>" % (("<p>%s</p>" % opn(vid, "▶ شاهد شرح الربط (دقيقة)")) if vid else ""))
-    pz = ("<div class=\"c stp pz\"><h2><span class=\"n\">1</span>شارك حسابك الإعلاني وصفحتك مع حسابنا</h2>%s"
-          "<ol><li>افتح <b>مدير الإعلانات</b> ← الإعدادات ← <b>وصول الحساب الإعلاني</b> ← <b>إضافة أشخاص</b> ← ابحث عن حسابنا (انسخ الاسم من فوق) ← صلاحية <b>مسؤول (تحكم كامل)</b> ← تأكيد.</li>"
-          "<li>صفحتك ← الإعدادات ← <b>وصول الصفحة</b> ← <b>إضافة</b> ← حسابنا ← <b>مسؤول (تحكم كامل)</b>. (لازم صفحة حتى ترفع حملات فيسبوك.)</li></ol>"
-          "<div class=\"btns\">%s%s</div></div>" % (who, opn("https://adsmanager.facebook.com/adsmanager/manage/accounts", "افتح مدير الإعلانات"), opn("https://www.facebook.com/pages/?category=your_pages", "افتح صفحاتك")))
-    bz = ("<div class=\"c stp bz\"><h2><span class=\"n\">1</span>شارك من إدارة الأعمال (Business Portfolio) مع حسابنا</h2>%s%s"
+           "</div>" % (("<p>%s</p>" % opn(vid, "▶ شاهد شرح الربط (دقيقة)")) if vid else ""))
+    last = last if isinstance(last, dict) else None; stt = (last or {}).get("status"); active = stt in ("pending", "checking", "awaiting", "approved", "linking")
+    ad = re.sub(r"\D", "", str((last or {}).get("account") or "")); ad = ad if re.fullmatch(r"[0-9]{5,25}", ad) else ""
+    set_url = ("https://adsmanager.facebook.com/adsmanager/manage/ad_account_settings/ad_account_setup?act=" + ad) if ad else "https://adsmanager.facebook.com/adsmanager/manage/accounts"
+    set_btn = opn(set_url, "افتح إعدادات حسابي الإعلاني" + (" (رقمك جاهز)" if ad else ""))
+    pz = ("<div class=\"c stp pz\"><h2><span class=\"n\">2</span>شارك حسابك الإعلاني وصفحتك مع حسابنا</h2>%s"
+          "<ol><li>اضغط الزر «<b>افتح إعدادات حسابي الإعلاني</b>» تحت (يفتح إعدادات حسابك بفيسبوك).</li>"
+          "<li>نزّل بالصفحة لتحت لين تلقى قسم «<b>أدوار الحساب الإعلاني</b>» (Ad account roles).</li>"
+          "<li>اضغط الزر الأزرق «<b>إضافة أشخاص</b>».</li>"
+          "<li>الصق اسم حسابنا (اضغط «نسخ الاسم» فوق) واختاره من القائمة.</li>"
+          "<li>فعّل صلاحية «<b>التحكم الكامل / مسؤول</b>» ثم اضغط «<b>تأكيد</b>».</li>"
+          "<li>للصفحة: اضغط «افتح صفحاتي» ← اختر صفحتك ← الإعدادات ← «<b>وصول الصفحة</b>» ← «<b>إضافة</b>» ← حسابنا ← «<b>تحكم كامل</b>». (لازم صفحة حتى ترفع حملات فيسبوك.)</li>"
+          "<li>ارجع هنا وانتظر: الصفحة تتحدث لحالها وتقول «تم الربط». ما تحتاج تسوي شي ثاني.</li></ol>"
+          "<p class=\"m\">إذا ميتا عرضت لك شاشة مختلفة شوي (تغيّر واجهتها أحياناً)، دزّ لنا لقطة شاشة بزر «الدعم» وندلّك.</p>"
+          "<div class=\"btns\">%s%s</div></div>" % (who, set_btn, opn("https://www.facebook.com/pages/?category=your_pages", "افتح صفحاتي")))
+    bz = ("<div class=\"c stp bz\"><h2><span class=\"n\">2</span>شارك من إدارة الأعمال (Business Portfolio) مع حسابنا</h2>%s%s"
           "<ol><li>افتح <b>إعدادات الأعمال</b> ← <b>المستخدمون</b> ← <b>الأشخاص</b> ← <b>إضافة</b> ← الصق الإيميل أعلاه.</li>"
           "<li><b>طفّي «وصول مؤقت»</b> (لو تركته شغّال الصلاحية تنتهي بعد مدة ويتعطل الربط).</li>"
           "<li>أعطِ الحساب الإعلاني صلاحية <b>تحكم كامل</b>، وبنفس الطريقة الصفحة، ثم أرسل الدعوة.</li></ol>"
@@ -829,7 +839,6 @@ def fb_share_page(csrf, last, label, profile, note="", email="", video=""):
     steps = ("<div class=\"c\">%s</div>" % msg("e", note) if note else "") + hdr
     seg = "<div class=\"seg\"><label for=\"b-no\">حسابي الإعلاني شخصي</label><label for=\"b-yes\">عندي إدارة أعمال (Business)</label></div>"
     radios = "<input class=\"r\" type=\"radio\" name=\"bz\" id=\"b-no\" checked><input class=\"r\" type=\"radio\" name=\"bz\" id=\"b-yes\">"
-    last = last if isinstance(last, dict) else None; stt = (last or {}).get("status"); active = stt in ("pending", "checking", "awaiting", "approved", "linking")
     refresh = "<meta http-equiv=\"refresh\" content=\"%d\">" % (30 if stt == "awaiting" else 3) if active else ""
     st = ""
     if last:
@@ -840,18 +849,19 @@ def fb_share_page(csrf, last, label, profile, note="", email="", video=""):
             esc("بانتظار قبولنا لدعوتك" if (stt == "awaiting" and res.get("invite")) else SHARE_STAT.get(stt, stt)), esc(last.get("account") or ""), ("<p class=\"%s\">%s</p>" % ("o" if stt == "done" else "m", esc(last.get("message")))) if last.get("message") else "",
             ("<p class=\"m\">الحساب: %s (%s)</p>" % (esc(a.get("name")), esc(a.get("cur")))) if a else "", ("<p class=\"m\">الصفحات: %s</p>" % esc("، ".join(str(x.get("name") or x.get("id")) for x in pg))) if pg else "",
             ("<form method=\"post\" action=\"/link/facebook-share/cancel\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><button class=\"g\">إلغاء الطلب</button></form>" % esc(csrf)) if stt in ("pending", "awaiting") else ""))
-    form = "" if active else ("<div class=\"c stp\"><h2><span class=\"n\">2</span>اكتب رقم حسابك الإعلاني</h2><form method=\"post\" action=\"/link/facebook-share\" autocomplete=\"off\"><input type=\"hidden\" name=\"csrf\" value=\"%s\">"
+    form = "" if active else ("<div class=\"c stp\"><h2><span class=\"n\">1</span>اكتب رقم حسابك الإعلاني</h2><p>%s</p><form method=\"post\" action=\"/link/facebook-share\" autocomplete=\"off\"><input type=\"hidden\" name=\"csrf\" value=\"%s\">"
                               "<label>رقم الحساب الإعلاني (أو الصق رابط مدير الإعلانات كما هو، نستخرج الرقم)</label><input name=\"account\" dir=\"ltr\" maxlength=\"600\" required placeholder=\"1234567890123456\">"
                               "<p class=\"m\">وين ألقاه؟ بمدير الإعلانات: الرقم بالرابط بعد <code dir=\"ltr\">act=</code>، أو بقائمة الحسابات الإعلانية (فوق يسار).</p>"
                               "<details><summary class=\"m\">أريد أحدد صفحة بنفسي (اختياري، نلقى صفحاتك لحالنا)</summary><label>رقم الصفحة (إذا أكثر من صفحة افصل بفاصلة)</label><input name=\"pages\" dir=\"ltr\" maxlength=\"400\" placeholder=\"109876543210987\">"
                               "<p class=\"m\">رقم الصفحة: إعدادات الصفحة ← <b>شفافية الصفحة</b> ← معرّف الصفحة.</p></details>"
-                              "<button>تحقّق واربط</button><p class=\"m\">نتحقق إن الحساب مشارك معنا، ثم نربطه تلقائياً بدون أي موافقة. تصير الحسابات جاهزة للرفع خلال دقائق.</p></form></div>" % esc(csrf))
+                              "<button>تابع</button><p class=\"m\">بعد ما تضغط «تابع» سجّلنا رقمك وتقدر تشارك الحساب (الخطوة 2). نتحقق تلقائياً ونربطه أول ما نلقاه مشارك معنا، بدون أي موافقة.</p></form></div>" % (opn("https://adsmanager.facebook.com/adsmanager/manage/accounts", "افتح مدير الإعلانات وانسخ رقم حسابك"), esc(csrf)))
+    if active: form = "<div class=\"c stp\"><h2><span class=\"n\">1</span>رقم حسابك الإعلاني ✅</h2><p dir=\"ltr\"><code>%s</code></p></div>" % esc(str((last or {}).get("account") or ""))
     pr = {"pending": 1, "checking": 1, "awaiting": 1, "approved": 2, "linking": 2, "done": 3}.get(stt, 0)
     item = lambda text, done, doing: "<li class=\"%s\">%s %s</li>" % ("ok" if done else "", "✅" if done else ("⏳" if doing else "⬜"), text)
     prog = ("<div class=\"c stp\"><h2><span class=\"n\">3</span>تقدّم الربط</h2><ul class=\"prog\">%s%s%s</ul>%s</div>" % (
         item("طلبك وصلنا", pr >= 1, False), item("نتحقق إن الحساب مشارك معنا", pr >= 2, pr == 1), item("نربط الحساب والصفحات (جاهز للرفع خلال دقائق)", pr == 3, pr == 2),
         ("<p class=\"bad\">%s</p>" % esc("فشل الطلب: صحّح الملاحظة أعلاه وأرسله من جديد.")) if stt in ("failed", "rejected", "expired") else ""))
-    return page("ربط فيسبوك بالمشاركة", steps + radios + seg + pz + bz + st + form + prog + "<p><a href=\"/\">رجوع للوحة</a></p><script src=\"/static/fb.js\" defer></script>").replace("<title>", refresh + "<title>", 1)
+    return page("ربط فيسبوك بالمشاركة", steps + form + "<p class=\"m\"><b>اختر نوع حسابك الإعلاني، وبعدها اتبع الخطوات:</b></p>" + radios + seg + pz + bz + st + prog + "<p><a href=\"/\">رجوع للوحة</a></p><script src=\"/static/fb.js\" defer></script>").replace("<title>", refresh + "<title>", 1)
 
 
 # ---------- صفحات قانونية عامة (بلا تسجيل دخول): مطلوبة بإعدادات تطبيق فيسبوك (سياسة الخصوصية، الشروط، تعليمات حذف البيانات) وقبل مراجعة التطبيق ----------

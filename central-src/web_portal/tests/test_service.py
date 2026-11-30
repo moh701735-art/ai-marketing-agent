@@ -565,7 +565,7 @@ class T(unittest.TestCase):
             s, b, h = c.req("GET", "/link/facebook-share"); self.assertEqual(s, 200)
             self.assertIn("Mohammed &lt;b&gt;AI&lt;/b&gt;", b); self.assertNotIn("<b>AI</b>", b); self.assertIn('href="https://www.facebook.com/mohammed.x"', b); self.assertIn('rel="noopener noreferrer"', b)
             self.assertIn('name="account"', b); self.assertIn('name="pages"', b); self.assertIn('action="/link/facebook-share"', b); self.assertNotRegex(b.lower(), r"<script(?![^>]*src=)"); self.assertNotIn("http-equiv=\"refresh\"", b)
-            self.assertIn("وصول الحساب الإعلاني", b); self.assertIn("Business Portfolio", b); self.assertNotIn("كلمة السر", b.split("</h1>")[1] if "</h1>" in b else b)   # ما نطلب باسورد
+            self.assertIn("أدوار الحساب الإعلاني", b); self.assertIn("إضافة أشخاص", b); self.assertIn("Business Portfolio", b); self.assertNotIn("كلمة السر", b.split("</h1>")[1] if "</h1>" in b else b)   # ما نطلب باسورد
             csrf = re.search(r'name="csrf" value="([^"]+)"', b).group(1)
             self.assertEqual(c.req("POST", "/link/facebook-share", {"account": "1234567890123"})[0], 403)                                                   # بلا CSRF
             s, _, h = c.req("POST", "/link/facebook-share", {"csrf": csrf, "account": " 1234567890123 ", "pages": "109876543210, 209876543210\n109876543210"}); self.assertEqual((s, h["location"]), (302, "/link/facebook-share"))
@@ -742,6 +742,8 @@ class T(unittest.TestCase):
             for raw, want in (("https://adsmanager.facebook.com/adsmanager/manage/campaigns?act=1234567890123&business_id=99", "1234567890123"), ("act_1234567890123", "1234567890123"), (" ١٢٣٤٥٦٧٨٩٠١٢٣ ", "1234567890123")):
                 self.st.share_calls = []; self.st.share = None; s, _, h = c.req("POST", "/link/facebook-share", {"csrf": csrf, "account": raw, "pages": "https://facebook.com/profile.php?id=109876543210 و 209876543210"}); self.assertEqual(s, 302, raw)
                 (uid, acct, pgs), = self.st.share_calls; self.assertEqual((acct, pgs), (want, ["109876543210", "209876543210"]), raw)
+            bp = c.req("GET", "/link/facebook-share")[1]; self.assertIn("ad_account_setup?act=1234567890123", bp); self.assertIn("رقمك جاهز", bp); self.assertIn("رقم حسابك الإعلاني ✅", bp); self.assertNotIn('name="account"', bp)      # رقمه محفوظ: رابط مباشر لإعدادات حسابه
+            bi = Client(self.port); self.assertNotIn("ad_account_setup?act=", b)                                                                                                                          # بدون طلب: رابط عام
             s, b2, _ = c.req("POST", "/link/facebook-share", {"csrf": csrf, "account": "مو رقم"}); self.assertEqual(s, 400); self.assertIn("ما قدرت أقرأ رقم الحساب", b2)
             self.st.share = {"status": "checking", "account": "act_1", "pages": [], "message": None, "result": None}; b3 = c.req("GET", "/link/facebook-share")[1]; self.assertIn("⏳ نتحقق إن الحساب مشارك معنا", b3); self.assertIn("✅ طلبك وصلنا", b3); self.assertNotIn('name="account"', b3)
             self.st.share = {"status": "awaiting", "account": "act_1", "pages": [], "message": "بانتظار قبولنا لدعوتك. ما تحتاج تسوي شي", "result": {"invite": True}}; b3b = c.req("GET", "/link/facebook-share")[1]; self.assertIn("بانتظار قبولنا لدعوتك", b3b); self.assertNotIn("بانتظار موافقة الإدارة", b3b); self.assertIn('http-equiv="refresh"', b3b)

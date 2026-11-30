@@ -414,7 +414,7 @@ def process_meta(deps, cfg, rid, tid, code, slug, cur, out, done, ex, lst):
 # العميل يشارك حسابه الإعلاني/صفحته مع حساب فيسبوك الإدارة (مسؤول) ويكتب الأرقام بالموقع؛ نتحقق بتوكن الإدارة (FB_AGENCY_TOKEN بـlinker.env 600، ما ينكتب بالقاعدة ولا ينطبع)، المالك يوافق، ثم نربط بخزنة العميل نفسها.
 SHARE_SWEEP_SQL = ("UPDATE web.fb_shares SET status = 'failed', message = 'انقطعت المعالجة. أرسل الطلب من جديد.', updated_at = now() WHERE status IN ('checking','linking') AND updated_at < now() - interval '5 minutes';\n"
                    "UPDATE web.fb_shares SET status = 'expired', message = 'انتهى الطلب بدون موافقة (أكثر من 7 أيام). أرسله من جديد.', updated_at = now() WHERE status IN ('pending','awaiting') AND created_at < now() - interval '7 days';")
-_SHARE_ROW = ("RETURNING jsonb_build_object('share_id', s.share_id, 'tenant_id', s.tenant_id, 'account_id', s.account_id, 'page_ids', to_jsonb(s.page_ids), 'age_s', extract(epoch FROM now() - s.created_at)::bigint, 'invite', coalesce(s.result @> '{\"invite\": true}'::jsonb, false), "
+_SHARE_ROW = ("RETURNING jsonb_build_object('share_id', s.share_id, 'tenant_id', s.tenant_id, 'account_id', s.account_id, 'page_ids', to_jsonb(s.page_ids), 'age_s', extract(epoch FROM now() - s.created_at)::bigint, 'invite', coalesce(s.result @> '{\"invite\": true}'::jsonb, false), 'alerted', coalesce(s.result @> '{\"alerted\": true}'::jsonb, false), "
               "'slug', (SELECT t.slug FROM core.tenants t WHERE t.tenant_id = s.tenant_id), 'currency', (SELECT coalesce(t.currency, '') FROM core.tenants t WHERE t.tenant_id = s.tenant_id), "
               "'name', (SELECT coalesce(t.display_name, t.slug) FROM core.tenants t WHERE t.tenant_id = s.tenant_id), "
               "'auto', coalesce((SELECT (t.features->>'fb_share_auto')::boolean FROM core.tenants t WHERE t.tenant_id = s.tenant_id), true))::text;")      # v38: موافقة تلقائية لكل العملاء (ما في موافقة إدارة)؛ تُطفّأ فقط بـfb_share_auto=false
@@ -509,9 +509,9 @@ def process_share(deps, cfg, out=print, call=graph_get, now=time.time):
         det = scrub(getattr(e, "detail", ""), tok, cfg.get("FB_AGENCY_TOKEN"))
         if link or int(row.get("age_s") or 0) > 24 * 3600:
             fin("expired" if not link else "failed", ("انتهى الانتظار (24 ساعة) بدون ما نقدر نقرا الحساب. تأكد إنك شاركته (مسؤول) مع حسابنا وأرسل الطلب من جديد." if not link else scrub(e, tok, cfg.get("FB_AGENCY_TOKEN")))); out("share %s not shared (%s) %s" % (sid[:8], "expired" if not link else "link", det)); return True
-        fin("awaiting", "بانتظار قبولنا لدعوتك (الحساب لسا مو مقروء عندنا). ما تحتاج تسوي شي: نكمل ربطه تلقائياً أول ما نقبل الدعوة، عادة خلال ساعات. تأكد إنك شاركته كمسؤول (تحكم كامل) مع الحساب/الإيميل المكتوب أعلاه.", {"invite": True, "account": {"id": str(row.get("account_id") or ""), "name": "", "cur": ""}})
+        fin("awaiting", "بانتظار قبولنا لدعوتك (الحساب لسا مو مقروء عندنا). ما تحتاج تسوي شي: نكمل ربطه تلقائياً أول ما نقبل الدعوة، عادة خلال ساعات. تأكد إنك شاركته كمسؤول (تحكم كامل) مع الحساب/الإيميل المكتوب أعلاه.", {"invite": True, "alerted": bool(row.get("alerted")) or int(row.get("age_s") or 0) >= 600, "account": {"id": str(row.get("account_id") or ""), "name": "", "cur": ""}})
         out("share %s waiting for invite acceptance %s" % (sid[:8], det))
-        if not row.get("invite"):
+        if not row.get("alerted") and int(row.get("age_s") or 0) >= 600:      # تنبيه المالك مرة وحدة، بعد 10 دقايق انتظار (العميل غالباً يشارك الحين، ما نزعجك فوراً)
             try: deps.psql(SHARE_ALERT_SQL, {"slug": os.environ.get("FB_SHARE_ADMIN_SLUG", "mohm"), "body": "🔗 «%s» أرسل ربط فيسبوك (حساب %s) وبانتظار قبول دعوته: افتح فيسبوك ← الإشعارات (جرس حساب الإدارة) أو إيميل الإدارة أو إدارة الأعمال ← الطلبات ← اقبل. أول ما تقبل ينربط حسابه لحاله بدون أي شي ثاني." % (scrub(row.get("name") or row.get("slug") or "عميل", tok)[:60], str(row.get("account_id") or ""))})
             except Exception as ex: out("share invite alert failed: %s" % type(ex).__name__)
     except Stop as e:
