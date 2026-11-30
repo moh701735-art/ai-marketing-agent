@@ -61,6 +61,7 @@ class Store:
     def assistant_notes(self, uid): return self._js(self._one("SELECT web.assistant_notes_list(%s::uuid)", (uid,)))      # None = مو مدير
     def assistant_note_add(self, uid, title, body, tags): return self._one("SELECT web.assistant_note_add(%s::uuid, %s, %s, %s)", (uid, title, body, tags))
     def assistant_note_set(self, uid, nid, active): return bool(self._one("SELECT web.assistant_note_set(%s::uuid, %s, %s)", (uid, int(nid), bool(active))))
+    def admin_message(self, uid, email, body): return self._js(self._one("SELECT web.admin_message(%s::uuid, %s, %s)", (uid, email, body)))      # v53c: رسالة المالك لعميل (مدير فقط)
     def objective_usage(self, uid): return self._js(self._one("SELECT web.objective_usage(%s::uuid)", (uid,)))      # None = مو مدير
     def my_campaigns(self, uid): return self._js(self._one("SELECT web.my_campaigns(%s::uuid)", (uid,))) or []
     def targeting_options(self, uid): return self._js(self._one("SELECT web.targeting_options(%s::uuid)", (uid,))) or {"countries": ["IQ"], "audiences": []}

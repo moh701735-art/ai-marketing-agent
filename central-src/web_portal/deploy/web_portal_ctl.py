@@ -220,7 +220,7 @@ def cmd_install(a, out=print):
         if not os.path.exists(os.path.join(ROOT, f)): raise Fail("FAIL: missing %s (install the package first)" % f)
     try: out("DNS: %s -> %s" % (HOST, socket.gethostbyname(HOST)))
     except Exception: out("⚠️ DNS: %s ما ينحل بعد (سجل A لازم يشير للسيرفر)" % HOST)
-    out("1) الهجرة 81 + 83 + 84 + 85 + 86 + 87 + 88 + 89 + 91 + 92 + 93 + 94 + 95 + 96 + 97 + 98 + 99 + 100 + 101 + 102 + 103 ..."); psql(open(os.path.join(ROOT, "db/81_web_portal.sql"), encoding="utf-8").read())
+    out("1) الهجرة 81 + 83 + 84 + 85 + 86 + 87 + 88 + 89 + 91 + 92 + 93 + 94 + 95 + 96 + 97 + 98 + 99 + 100 + 101 + 102 + 103 + 104 ..."); psql(open(os.path.join(ROOT, "db/81_web_portal.sql"), encoding="utf-8").read())
     if os.path.exists(os.path.join(ROOT, "db/83_web_links.sql")): psql(open(os.path.join(ROOT, "db/83_web_links.sql"), encoding="utf-8").read())
     if os.path.exists(os.path.join(ROOT, "db/84_web_actions.sql")): psql(open(os.path.join(ROOT, "db/84_web_actions.sql"), encoding="utf-8").read())
     if os.path.exists(os.path.join(ROOT, "db/85_web_chat.sql")): psql(open(os.path.join(ROOT, "db/85_web_chat.sql"), encoding="utf-8").read())
@@ -244,6 +244,7 @@ def cmd_install(a, out=print):
     if os.path.exists(os.path.join(ROOT, "db/103_web_first_launch_limit.sql")):      # آخر واحدة دائماً (تستبدل signup_create/fb_pages/read_request): حد الحملة الأولى + بحث اهتمامات فيسبوك (v53)
         psql(open(os.path.join(ROOT, "db/103_web_first_launch_limit.sql"), encoding="utf-8").read())
         psql(TRIAL_CANCEL_SQL)      # إلغاء تجربة الـ3 أيام لمرة وحدة (آمن لإعادة التطبيق): لا تاريخ انتهاء، واشتراك العميل المجاني سنة (الحد = حملة واحدة، مو الوقت)
+    if os.path.exists(os.path.join(ROOT, "db/104_web_admin_message.sql")): psql(open(os.path.join(ROOT, "db/104_web_admin_message.sql"), encoding="utf-8").read())      # رسالة المالك لعميل من /admin (v53c)
     env = read_env()
     if not env.get("WEB_DB_DSN"):
         pw = secrets.token_urlsafe(32)

@@ -284,6 +284,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/launch/confirm": return self.launch_confirm(f)
             if path == "/campaign/status": return self.campaign_status(f)
             if path in ("/admin/note", "/admin/note/off"): return self.admin_note(path, f)
+            if path == "/admin/message": return self.admin_message(f)
             if path.startswith("/invite/"): return self.invite(path[len("/invite/"):], f)
             return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
 
@@ -598,7 +599,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
             try: rv = store.review_overview(who["user_id"]); notes = store.assistant_notes(who["user_id"]) or []
             except Exception as e: log("admin_review_error %s" % type(e).__name__); rv, notes = None, []
             csrf, ck = self.csrf_cookie()
-            return self.send(200, pages.admin_page(ov, usage=usage, review=rv, notes=notes, csrf=csrf, obj_enabled=objectives.parse_enabled(cfg.get("obj_enabled")), fb_business_set=bool(re.fullmatch(r"[0-9]{5,25}", str(cfg.get("fb_agency_business") or "")))), cookies=ck)
+            sent = (urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("sent") or [""])[0]
+            return self.send(200, pages.admin_page(ov, usage=usage, review=rv, notes=notes, csrf=csrf, sent=sent if sent in ("ok", "bad", "err") else "", biz_id=str(cfg.get("fb_agency_business") or ""), obj_enabled=objectives.parse_enabled(cfg.get("obj_enabled")), fb_business_set=bool(re.fullmatch(r"[0-9]{5,25}", str(cfg.get("fb_agency_business") or "")))), cookies=ck)
 
         def admin_note(self, path, f):
             """«تعليم الموظف»: المدير يضيف/يعطّل ملاحظة (نصيحة بصياغته). الأذونات بالقاعدة (is_admin)، وللمدير فقط."""
@@ -618,6 +620,22 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 if "forbidden" in msg: return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
                 return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
             return self.send(302, "", location="/admin#notes")
+
+        def admin_message(self, f):
+            """v53c: المالك يرسل تذكير لعميل بمحادثة الموظف الذكي (قالب جاهز أو نص خاص). الصلاحية بالقاعدة (is_admin)."""
+            who = self.session()
+            if not who: return self.send(302, "", location="/login")
+            email = str(f.get("email", "")).strip()[:120]; body = str(f.get("body", "")).strip()[:1500]
+            if not body:
+                tp = pages.admin_templates(cfg.get("fb_agency_business")).get(str(f.get("template", "")))
+                body = tp[1] if tp else ""
+            if not email or len(body) < 5: return self.send(302, "", location="/admin?sent=bad#msg")
+            try: store.admin_message(who["user_id"], email, body)
+            except Exception as e:
+                msg = str(e); log("admin_message_error %s" % ("forbidden" if "forbidden" in msg else type(e).__name__))
+                if "forbidden" in msg: return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
+                return self.send(302, "", location="/admin?sent=%s#msg" % ("bad" if ("bad_message" in msg or "user_not_found" in msg) else "err"))
+            return self.send(302, "", location="/admin?sent=ok#msg")
 
         def pre_obj(self, plat):
             """?obj=<هدف> من صفحة «ابدأ حملة»: يسبق اختيار هدف متاح فقط (غير المتاح ما يُحدَّد مسبقاً)."""

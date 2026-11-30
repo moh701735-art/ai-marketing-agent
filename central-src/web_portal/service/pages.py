@@ -790,7 +790,7 @@ def _days_since(ts, now):
     except Exception: return None
 
 
-def admin_page(ov, now=None, fb_business_set=True, usage=None, obj_enabled=frozenset(), review=None, notes=None, csrf=""):
+def admin_page(ov, now=None, fb_business_set=True, usage=None, obj_enabled=frozenset(), review=None, notes=None, csrf="", sent="", biz_id=""):
     """نظرة المالك (مدير فقط): أرقام عامة + المستخدمون بثلاث فئات حسب آخر دخول: نشطين / خاملين / غير نشطين. كل القيم مهروبة. للقراءة فقط."""
     import datetime
     now = now or datetime.datetime.now(datetime.timezone.utc)
@@ -823,7 +823,29 @@ def admin_page(ov, now=None, fb_business_set=True, usage=None, obj_enabled=froze
     head = nobid + fwb + "%s<div class=\"two\">%s%s</div>%s" % (cnt, box("تسجيلات آخر 7 أيام", t.get("signups_7d")), box("رفعات ناجحة آخر 7 أيام", t.get("launches_7d")), box("رفعات فاشلة آخر 7 أيام", t.get("failed_7d")))
     secs = (tbl(seg["act"], "🟢 نشطين", "دخلوا الموقع خلال آخر %d أيام (يستعملونه شبه يومياً)." % ACTIVE_DAYS, "act") + tbl(seg["dor"], "🟡 خاملين", "آخر دخول قبل %d إلى %d يوم (يفتحونه مرة بالأسبوع تقريباً): كلمهم قبل ما يبرد." % (ACTIVE_DAYS + 1, DORMANT_DAYS), "dor")
             + tbl(seg["ina"], "🔴 غير نشطين", "أكثر من %d يوم بدون دخول، أو ما دخلوا أبداً." % DORMANT_DAYS, "ina"))
-    return page("لوحة المالك", "<div class=\"c\"><h1>لوحة المالك</h1><p class=\"m\">للقراءة فقط. التصنيف حسب آخر تسجيل دخول (مو حسب كل فتحة صفحة). الأرقام للتواصل والمتابعة، ما تظهر لأي عميل ثاني. <a href=\"/\">‹ رجوع</a></p></div>" + head + secs + objectives_admin(usage, obj_enabled) + employee_admin(review, notes, csrf))
+    return page("لوحة المالك", "<div class=\"c\"><h1>لوحة المالك</h1><p class=\"m\">للقراءة فقط. التصنيف حسب آخر تسجيل دخول (مو حسب كل فتحة صفحة). الأرقام للتواصل والمتابعة، ما تظهر لأي عميل ثاني. <a href=\"/\">‹ رجوع</a></p></div>" + head + admin_message_form(users, csrf, sent, biz_id) + secs + objectives_admin(usage, obj_enabled) + employee_admin(review, notes, csrf))
+
+
+def admin_templates(biz_id=""):
+    """قوالب رسائل المالك الجاهزة (مفتاح ← (عنوان، نص)). نص مخصّص بالنموذج يتغلّب على القالب."""
+    bz = biz_id if re.fullmatch(r"[0-9]{5,25}", str(biz_id or "")) else "الرقم المكتوب بصفحة «ربط فيسبوك بالمشاركة»"
+    return {
+        "fb_share": ("تذكير: شارك حساب فيسبوك معنا", "أهلاً 👋 طلب ربط فيسبوك الخاص بك لسا ما اكتمل: الحساب ما ظهر عندنا مشارك معنا.\n\nللإكمال (دقيقتين):\n1) افتح فيسبوك ← إعدادات الأعمال ← المستخدمون ← الشركاء ← إضافة.\n2) اكتب رقم الشريك: %s\n3) شارك الحساب الإعلاني والصفحة بصلاحية «تحكم كامل» واحفظ.\n4) ارجع هنا وأعد طلب الربط من صفحة «ربط فيسبوك بالمشاركة».\n\nإذا ما عندك إعدادات أعمال: أنشئ بزنس مجاني من business.facebook.com وأضف حسابك الإعلاني والصفحة له، وبعدها شاركه بنفس الطريقة. أي مشكلة كلمنا واتساب %s." % (bz, CONTACT_PHONE)),
+        "tiktok_link": ("تذكير: اربط حساب تيك توك", "أهلاً 👋 لسا ما ربطت حساب تيك توك. من اللوحة اضغط «اربط تيك توك»، سجّل بحسابك ووافق على الصلاحيات، وبعدها تقدر ترفع حملتك الأولى. أي مشكلة كلمنا واتساب %s." % CONTACT_PHONE),
+        "first_launch": ("تذكير: ارفع حملتك الأولى", "أهلاً 👋 حساباتك مربوطة وجاهزة. افتح «ابدأ حملة» ← اختار المنصة والحساب وعبّي الميزانية ورابط المنشور، وراجع بطاقة المراجعة وأكّد. أول حملة مجاناً. إذا تحتاج مساعدة كلمنا واتساب %s." % CONTACT_PHONE),
+        "subscribe": ("تذكير: الاشتراك", "أهلاً 👋 استعملت حملتك المجانية. لرفع حملات إضافية اشترك أو تواصل معنا عبر واتساب %s. حملتك الحالية تبقى شغالة ومراقبة." % CONTACT_PHONE),
+    }
+
+
+def admin_message_form(users, csrf="", sent="", biz_id=""):
+    """«أرسل تذكير لعميل»: تختار العميل + قالب جاهز (أو نص مخصّص يتغلّب عليه) ← يوصله بمحادثة الموظف الذكي (تنبيه أحمر). للمدير فقط (POST /admin/message + قاعدة البيانات)."""
+    if not csrf: return ""
+    opts = "".join("<option value=\"%s\">%s — %s</option>" % (esc(u.get("email")), esc(u.get("name") or "-"), esc(u.get("email"))) for u in users if isinstance(u, dict) and u.get("email") and u.get("status") == "active")
+    tp = "".join("<option value=\"%s\">%s</option>" % (esc(k), esc(v[0])) for k, v in admin_templates(biz_id).items())
+    note = {"ok": "<p class=\"o\">✅ انرسلت الرسالة لمحادثة العميل.</p>", "bad": "<p class=\"e\">ما انرسلت: اختار عميل واكتب نص (5 أحرف فأكثر) أو اختار قالب.</p>", "err": "<p class=\"e\">تعذّر الإرسال هسه. حاول بعد قليل.</p>"}.get(sent, "")
+    return ("<div class=\"c\" id=\"msg\"><h2>📨 أرسل تذكير لعميل</h2><p class=\"m\">تظهر الرسالة بمحادثة «الموظف الذكي» عند العميل مع نقطة حمراء. اختار قالب جاهز، أو اكتب نص خاص (إذا كتبت نص يُرسل هو بدل القالب).</p>%s"
+            "<form method=\"post\" action=\"/admin/message\" autocomplete=\"off\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><label>العميل</label><select name=\"email\" required><option value=\"\">— اختار —</option>%s</select>"
+            "<label>القالب</label><select name=\"template\">%s</select><label>نص خاص (اختياري، حتى 1500 حرف)</label><textarea name=\"body\" maxlength=\"1500\" rows=\"4\"></textarea><button>أرسل</button></form></div>" % (note, esc(csrf), opts, tp))
 
 
 def objectives_admin(usage, enabled=frozenset()):

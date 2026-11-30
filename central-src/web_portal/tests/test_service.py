@@ -117,6 +117,11 @@ class FakeStore:
     def latest_report(self, uid): self._chk(); return getattr(self, "report", None)
     def review_overview(self, uid): self._chk(); return getattr(self, "review", None)
     def assistant_notes(self, uid): self._chk(); return getattr(self, "notes", None)
+    def admin_message(self, uid, email, body):
+        self._chk()
+        if not getattr(self, "admin", None): raise RuntimeError("forbidden")
+        if getattr(self, "msg_err", None): raise RuntimeError(self.msg_err)
+        self.msgs_sent = getattr(self, "msgs_sent", []) + [(email, body)]; return {"sent": True}
     def assistant_note_add(self, uid, t, b, g):
         self._chk()
         if not getattr(self, "admin", None): raise RuntimeError("forbidden")
@@ -832,6 +837,26 @@ class T(unittest.TestCase):
         self.st.admin = {"fb_waiting": [], "totals": {"users": 1}, "users": []}; self.st.usage = [{"unified": "messages", "platform": "tiktok", "total": 5, "done": 4}, {"unified": "legacy", "platform": "meta", "total": 3, "done": 3}]
         s, b, _ = self.cl.req("GET", "/admin"); self.assertEqual(s, 200)
         for frag in ("أهداف الحملات", "استعمال: 5 (نجح 4)", "حملات قديمة بدون هدف موحد مسجّل", "فيسبوك/إنستغرام 3", "مخفي (قيد الاختبار)", "WEB_CONVERSIONS · CONVERT · BUTTON", "objectives-enable"): self.assertIn(frag, b, frag)
+
+    def test_11w_admin_send_reminder_button_templates_custom_csrf_admin_only_and_flash(self):
+        self.login(); self.st.admin = {"fb_waiting": [], "totals": {"users": 1}, "users": [{"email": "mus@x.com", "name": "مصطفى <b>x</b>", "status": "active"}, {"email": "off@x.com", "name": "معطّل", "status": "disabled"}]}
+        s, b, _ = self.cl.req("GET", "/admin"); self.assertEqual(s, 200)
+        for frag in ('action="/admin/message"', "أرسل تذكير لعميل", 'value="mus@x.com"', "مصطفى &lt;b&gt;x&lt;/b&gt;", 'name="template"', "تذكير: شارك حساب فيسبوك معنا", 'id="msg"'): self.assertIn(frag, b, frag)
+        self.assertNotIn("<b>x</b>", b); self.assertNotIn('value="off@x.com"', b)                                                                      # المعطّل ما يظهر بالقائمة
+        tok = self.cl.csrf("/admin")
+        s, b, h = self.cl.req("POST", "/admin/message", {"csrf": tok, "email": "mus@x.com", "template": "fb_share", "body": ""}); self.assertEqual((s, h["location"]), (302, "/admin?sent=ok#msg"))
+        (em, body), = self.st.msgs_sent; self.assertEqual(em, "mus@x.com"); self.assertIn("الشركاء", body); self.assertIn("07811317191", body); self.assertIn("الرقم المكتوب بصفحة", body)      # بدون Business ID مضبوط
+        self.st.msgs_sent.clear(); s, b, h = self.cl.req("POST", "/admin/message", {"csrf": tok, "email": "mus@x.com", "template": "fb_share", "body": "نص خاص مني"}); self.assertEqual(self.st.msgs_sent, [("mus@x.com", "نص خاص مني")])   # النص الخاص يتغلّب
+        self.st.msgs_sent.clear()
+        for bad in ({"email": "", "template": "fb_share"}, {"email": "mus@x.com", "template": "nope", "body": ""}, {"email": "mus@x.com", "template": "", "body": "abc"}):
+            s, b, h = self.cl.req("POST", "/admin/message", {"csrf": tok, **bad}); self.assertEqual((s, h["location"]), (302, "/admin?sent=bad#msg"), bad)
+        self.assertEqual(self.st.msgs_sent, [])
+        self.st.msg_err = "user_not_found"; s, b, h = self.cl.req("POST", "/admin/message", {"csrf": tok, "email": "zz@x.com", "template": "subscribe"}); self.assertEqual(h["location"], "/admin?sent=bad#msg")
+        self.st.msg_err = "boom"; s, b, h = self.cl.req("POST", "/admin/message", {"csrf": tok, "email": "mus@x.com", "template": "subscribe"}); self.assertEqual(h["location"], "/admin?sent=err#msg"); self.st.msg_err = None
+        b = self.cl.req("GET", "/admin?sent=ok")[1]; self.assertIn("انرسلت الرسالة", b); self.assertNotIn("انرسلت", self.cl.req("GET", "/admin?sent=evil")[1])
+        self.assertEqual(self.cl.req("POST", "/admin/message", {"csrf": "bad", "email": "mus@x.com", "template": "subscribe"})[0], 403)             # CSRF
+        self.assertEqual(Client(self.port).req("POST", "/admin/message", {"email": "mus@x.com", "template": "subscribe"})[0], 403)
+        self.st.admin = None; s, b, _ = self.cl.req("POST", "/admin/message", {"csrf": self.cl.csrf("/"), "email": "mus@x.com", "template": "subscribe"}); self.assertEqual(s, 404)      # غير المدير
 
     def test_11v_admin_employee_section_notes_form_csrf_and_admin_only(self):
         self.login(); self.st.admin = {"fb_waiting": [], "totals": {"users": 1}, "users": []}
