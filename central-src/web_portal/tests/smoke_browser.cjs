@@ -3,7 +3,7 @@ const { chromium } = require('playwright'); const [base, out, snid] = process.ar
 (async () => {
   const b = await chromium.launch(); const pg = await b.newPage({ viewport: { width: 390, height: 844 } });
   pg.on('console', m => { if (m.type() === 'error') errs.push(m.text()); }); pg.on('pageerror', e => errs.push(String(e)));
-  const go = async (path, name, expect) => { const r = await pg.goto(base + path, { waitUntil: 'load' }); const ok = r.status() === 200 && (await pg.content()).includes(expect); await pg.waitForTimeout(1200); await pg.screenshot({ path: `${out}/${name}.png` }); steps.push([path, ok, r.status()]); };
+  const go = async (path, name, expect) => { const r = await pg.goto(base + path, { waitUntil: 'load' }); const ok = r.status() === 200 && (await pg.content()).includes(expect); await pg.waitForTimeout(1200); await pg.screenshot({ path: `${out}/${name}.png`, fullPage: name === 'fbshare' }); steps.push([path, ok, r.status()]); };
   await go('/login', 'login', 'كيف يشتغل؟'); await go('/signup', 'signup', 'رقم الهاتف');
   await pg.goto(base + '/login'); await pg.fill('input[name=email]', 'client@acme.com'); await pg.fill('input[name=password]', 'correct-horse-9'); await Promise.all([pg.waitForNavigation(), pg.click('button')]);
   steps.push(['login', new URL(pg.url()).pathname === '/', 200]); await pg.screenshot({ path: `${out}/dashboard.png` });

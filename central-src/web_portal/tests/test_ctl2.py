@@ -56,13 +56,13 @@ class T(unittest.TestCase):
             if "string_agg(p.proname" in sql: return 0, ",".join(f.split(".")[1] for f in ctl.SELF_CHECK_FUNCS if f.split(".")[1] not in self.missing) + "\n", ""
             if "to_regclass" in sql: return 0, "t\n", ""
             return 0, self.late + "\n", ""
-        old = ctl.run, ctl.psql; ctl.run, ctl.psql = run, ps
+        old = ctl.run, ctl.psql, ctl.read_env; ctl.run, ctl.psql = run, ps; self.env = {"FB_AGENCY_BUSINESS_ID": "123456789012345"}; ctl.read_env = lambda: self.env
         try:
             self.units = {}; self.missing = set(); self.late = "0"; ctl.cmd_self_check(a2, outp.append); self.assertTrue(all(l.startswith("✅") for l in outp[:-2]), outp); self.assertIn("النتيجة", outp[-1]); self.assertNotIn("❌", "\n".join(outp))
-            outp.clear(); self.units = {"web-actions": "inactive"}; self.missing = {"my_campaigns"}; self.late = "3"
+            outp.clear(); self.env = {}; self.units = {"web-actions": "inactive"}; self.missing = {"my_campaigns"}; self.late = "3"
             with self.assertRaises(ctl.Fail): ctl.cmd_self_check(a2, outp.append)
-            txt = "\n".join(outp); self.assertIn("❌ خدمة web-actions", txt); self.assertIn("my_campaigns", txt); self.assertIn("متأخرة: 3", txt); self.assertIn("فشل", outp[-1])
-        finally: ctl.run, ctl.psql = old
+            txt = "\n".join(outp); self.assertIn("❌ رقم الشريك لربط فيسبوك", txt); self.assertIn("fb-agency-business --id", txt); self.assertIn("❌ خدمة web-actions", txt); self.assertIn("my_campaigns", txt); self.assertIn("متأخرة: 3", txt); self.assertIn("فشل", outp[-1])
+        finally: ctl.run, ctl.psql, ctl.read_env = old
         self.assertIn('"self-check": cmd_self_check', open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read())
 
     def test_94_self_check_function_names_really_exist_in_migrations(self):
@@ -83,6 +83,20 @@ class T(unittest.TestCase):
             with self.assertRaises(ctl.Fail): ctl.cmd_fb_help_video(a, self.p)
         finally: ctl.read_env, ctl.write_env, ctl.start_container, ctl.time.sleep = old
         self.assertIn('"fb-help-video": cmd_fb_help_video', open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read())
+
+    def test_96_fb_agency_business_validates_digits_and_self_check_flags_missing(self):
+        a = self.A(); a.id = "123456789012345"; a.clear = False; envs = []; old = (ctl.read_env, ctl.write_env, ctl.start_container, ctl.time.sleep)
+        ctl.read_env = lambda: {"X": "1"}; ctl.write_env = lambda d: envs.append(dict(d)); ctl.start_container = lambda: None; ctl.time.sleep = lambda x: None
+        try:
+            ctl.cmd_fb_agency_business(a, self.p); self.assertEqual(envs[-1], {"X": "1", "FB_AGENCY_BUSINESS_ID": "123456789012345"}); self.assertIn("يظهر للعملاء", self.out[-1])
+            a.id = None; a.clear = True; ctl.read_env = lambda: {"FB_AGENCY_BUSINESS_ID": "1234567"}; ctl.cmd_fb_agency_business(a, self.p); self.assertNotIn("FB_AGENCY_BUSINESS_ID", envs[-1]); self.assertIn("انمسح", self.out[-1])
+            for bad in ("12", "abc", "123 456 789", "1234567; rm", "9" * 30):
+                a.id = bad; a.clear = False
+                with self.assertRaises(ctl.Fail): ctl.cmd_fb_agency_business(a, self.p)
+            a.id = None; a.clear = False
+            with self.assertRaises(ctl.Fail): ctl.cmd_fb_agency_business(a, self.p)
+        finally: ctl.read_env, ctl.write_env, ctl.start_container, ctl.time.sleep = old
+        src = open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read(); self.assertIn('"fb-agency-business": cmd_fb_agency_business', src); self.assertIn("FB_AGENCY_BUSINESS_ID", src)
 
     def test_90_review_moderation_commands(self):
         a = self.A(); a.email = "Client@Acme.com"; calls = []
