@@ -836,6 +836,21 @@ def cmd_make_admin(a, out=print):
     out("✅ %s: %s" % (email, "انسحبت صلاحية /admin." if a.off else "صار مدير: افتح https://<موقعك>/admin"))
 
 
+SET_PHONE_SQL = ("WITH u AS (UPDATE web.users SET phone = :'ph' WHERE lower(email) = :'em' AND status = 'active' AND phone IS DISTINCT FROM :'ph' RETURNING user_id, email), "
+                 "r AS (UPDATE web.wa_prefs SET enabled = false, verified_at = NULL, updated_at = now() WHERE user_id IN (SELECT user_id FROM u)) "
+                 "SELECT email FROM u UNION ALL SELECT email FROM web.users WHERE lower(email) = :'em' AND status = 'active' AND phone = :'ph' LIMIT 1;")
+
+
+def cmd_set_phone(a, out=print):
+    """يسجّل/يغيّر رقم واتساب لمستخدم موقع موجود (للحسابات القديمة أو اللي دخلت بدعوة وما عندها رقم). رمز التحقق يروح لهذا الرقم فقط. تغيير الرقم يلغي تفعيل تقارير واتساب والتوثيق القديم."""
+    email = (a.email or "").strip().lower(); ph = re.sub(r"\s", "", str(a.phone or ""))
+    if not re.fullmatch(r"[^@\s'\";]+@[^@\s'\";]+\.[^@\s'\";]{2,20}", email): raise Fail("FAIL: bad email")
+    if not re.fullmatch(r"07[3-9][0-9]{8}", ph): raise Fail("FAIL: اكتب رقم عراقي بصيغة 07XXXXXXXXX (أرقام إنجليزية)")
+    rc, o, e = psql(SET_PHONE_SQL, {"ph": ph, "em": email}, check=False)
+    if rc or email not in o.lower(): raise Fail("FAIL: ما لقيت مستخدم فعّال بهذا الإيميل (%s)" % (e or o).strip()[-120:])
+    out("✅ %s: رقم واتساب = %s****%s. هسه يكدر يفتح «🔔 تقارير واتساب» ويطلب رمز التحقق." % (email, ph[:4], ph[-3:]))
+
+
 SELF_CHECK_FUNCS = ("web.action_create", "web.action_confirm", "web.campaign_status_create", "web.my_campaigns", "web.admin_overview", "web.launch_state", "web.read_request", "web.signup_create", "web.chat_list")
 SELF_CHECK_PAGES = ("/login", "/signup", "/privacy", "/terms", "/data-deletion", "/campaigns", "/admin")
 
@@ -943,6 +958,7 @@ def main(argv=None):
     ex = s.add_parser("extend"); ex.add_argument("--email", required=True); ex.add_argument("--days", type=int, default=30); ex.add_argument("--plan", default="standard"); ex.add_argument("--launch", action="store_true"); ex.add_argument("--no-launch", dest="no_launch", action="store_true")
     s.add_parser("self-check"); oe = s.add_parser("objectives-enable"); oe.add_argument("--platform"); oe.add_argument("--objective"); oe.add_argument("--off", action="store_true"); fbb = s.add_parser("fb-agency-business"); fbb.add_argument("--id"); fbb.add_argument("--clear", action="store_true"); hv = s.add_parser("fb-help-video"); hv.add_argument("--url"); hv.add_argument("--clear", action="store_true")
     ma = s.add_parser("make-admin"); ma.add_argument("--email", required=True); ma.add_argument("--off", action="store_true")
+    sp = s.add_parser("set-phone"); sp.add_argument("--email", required=True); sp.add_argument("--phone", required=True)
     s.add_parser("reviews"); s.add_parser("users"); ra = s.add_parser("review-approve"); ra.add_argument("--email", required=True); rh = s.add_parser("review-hide"); rh.add_argument("--email", required=True)
     ta = s.add_parser("testimonial-add"); ta.add_argument("--name", required=True); ta.add_argument("--text", required=True); ta.add_argument("--stars", type=int, default=None); ta.add_argument("--real", action="store_true")
     s.add_parser("testimonial-list"); th = s.add_parser("testimonial-hide"); th.add_argument("--id", required=True)
@@ -954,7 +970,7 @@ def main(argv=None):
     ct = s.add_parser("create-tenant"); ct.add_argument("--slug", required=True); ct.add_argument("--name", required=True); ct.add_argument("--currency", default="IQD"); ct.add_argument("--days", type=int, default=30)
     ct.add_argument("--tz", default="Asia/Baghdad"); ct.add_argument("--plan", default="standard")
     i = s.add_parser("invite"); i.add_argument("--slug", required=True); i.add_argument("--email", required=True); i.add_argument("--hours", type=int, default=72)
-    a = p.parse_args(argv); {"install-waha": cmd_install_waha, "waha-status": cmd_waha_status, "install-wa": cmd_install_wa, "wa-test": cmd_wa_test, "wa-status": cmd_wa_status, "install": cmd_install, "objectives-enable": cmd_objectives_enable, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "reviews": cmd_reviews, "self-check": cmd_self_check, "fb-agency-business": cmd_fb_agency_business, "fb-help-video": cmd_fb_help_video, "make-admin": cmd_make_admin, "users": cmd_users, "install-fb-agency": cmd_install_fb_agency, "fb-agency-email": cmd_fb_agency_email, "fb-agency-probe": cmd_fb_agency_probe, "fb-agency-status": cmd_fb_agency_status, "fb-shares": cmd_fb_shares, "fb-approve": cmd_fb_approve, "fb-reject": cmd_fb_reject, "fb-auto": cmd_fb_auto, "testimonial-add": cmd_testimonial_add, "testimonial-list": cmd_testimonial_list, "testimonial-hide": cmd_testimonial_hide, "review-approve": cmd_review_approve, "review-hide": cmd_review_hide, "set-countries": cmd_set_countries}[a.cmd](a)
+    a = p.parse_args(argv); {"install-waha": cmd_install_waha, "waha-status": cmd_waha_status, "install-wa": cmd_install_wa, "wa-test": cmd_wa_test, "wa-status": cmd_wa_status, "install": cmd_install, "objectives-enable": cmd_objectives_enable, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "reviews": cmd_reviews, "self-check": cmd_self_check, "fb-agency-business": cmd_fb_agency_business, "fb-help-video": cmd_fb_help_video, "set-phone": cmd_set_phone, "make-admin": cmd_make_admin, "users": cmd_users, "install-fb-agency": cmd_install_fb_agency, "fb-agency-email": cmd_fb_agency_email, "fb-agency-probe": cmd_fb_agency_probe, "fb-agency-status": cmd_fb_agency_status, "fb-shares": cmd_fb_shares, "fb-approve": cmd_fb_approve, "fb-reject": cmd_fb_reject, "fb-auto": cmd_fb_auto, "testimonial-add": cmd_testimonial_add, "testimonial-list": cmd_testimonial_list, "testimonial-hide": cmd_testimonial_hide, "review-approve": cmd_review_approve, "review-hide": cmd_review_hide, "set-countries": cmd_set_countries}[a.cmd](a)
 
 
 if __name__ == "__main__":

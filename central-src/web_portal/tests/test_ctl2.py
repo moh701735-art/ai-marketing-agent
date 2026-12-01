@@ -333,6 +333,27 @@ class TS(unittest.TestCase):
         shutil.rmtree(os.path.join(self.d, "actions")); self.out.clear()
         with self.assertRaises(Exception): ctl.cmd_wa_test(b, self.p)                                        # الملف ناقص: فشل صريح (مو نجاح مزيف)
 
+    def test_11_set_phone_validates_resets_wa_and_reports_masked(self):
+        a = self.A(); a.email = "Owner@Acme.com"; a.phone = "07701234567"; calls = []
+        def ps(sql, v=None, check=True): calls.append((sql, dict(v or {}))); return 0, "owner@acme.com\n", ""
+        old = ctl.psql; ctl.psql = ps
+        try:
+            ctl.cmd_set_phone(a, self.p); sql, v = calls[-1]; self.assertEqual(v, {"ph": "07701234567", "em": "owner@acme.com"})
+            self.assertIn("UPDATE web.users SET phone", sql); self.assertIn("UPDATE web.wa_prefs SET enabled = false, verified_at = NULL", sql); self.assertIs(sql, ctl.SET_PHONE_SQL); self.assertIn("status = 'active'", sql)
+            t = "\n".join(self.out); self.assertIn("0770****567", t); self.assertNotIn("07701234567", t)
+            a.phone = "0770 123 4567"; ctl.cmd_set_phone(a, self.p); self.assertEqual(calls[-1][1]["ph"], "07701234567")        # المسافات تنشال
+            for bad in ("0201234567", "٠٧٧٠١٢٣٤٥٦٧", "770123456", "0770123456789", ""):
+                a.phone = bad
+                with self.assertRaises(ctl.Fail): ctl.cmd_set_phone(a, self.p)
+            a.phone = "07701234567"
+            for bad in ("nope", "a'b@x.co", ""):
+                a.email = bad
+                with self.assertRaises(ctl.Fail): ctl.cmd_set_phone(a, self.p)
+            a.email = "x@y.co"; ctl.psql = lambda sql, v=None, check=True: (0, "", "")
+            with self.assertRaises(ctl.Fail): ctl.cmd_set_phone(a, self.p)                                                      # مستخدم غير موجود: فشل صريح
+        finally: ctl.psql = old
+        src = open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read(); self.assertIn('"set-phone": cmd_set_phone', src)
+
     def test_03_parser_has_install_snap_and_extend(self):
         src = open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read(); self.assertIn('"install-snap": cmd_install_snap', src); self.assertIn('"extend": cmd_extend', src); self.assertIn('"install-meta": cmd_install_meta', src)
 

@@ -790,6 +790,22 @@ class T84(B.WebDB):
             self.raises("SELECT * FROM web.chat_messages", "permission denied")
         finally: self.sql("UPDATE web.users SET is_admin = false, status = 'active' WHERE user_id IN ('%s','%s')" % (self.ua, self.ub)); self.sql("DELETE FROM web.chat_messages")
 
+    def test_108_set_phone_sql_for_real_resets_wa_only_when_number_changes(self):
+        import importlib.util as _iu
+        sp = _iu.spec_from_file_location("ctl_sp", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "deploy", "web_portal_ctl.py")); c = _iu.module_from_spec(sp); sp.loader.exec_module(c)
+        em = lambda u: self.sql("SELECT lower(email) FROM web.users WHERE user_id = '%s'" % u)
+        run = lambda u, ph: self.run_sql(c.SET_PHONE_SQL, {"ph": ph, "em": em(u)})
+        self.sql("DELETE FROM web.wa_codes; DELETE FROM web.wa_prefs; UPDATE web.users SET phone = NULL")
+        try:
+            self.assertEqual(run(self.ua, "07701234567"), em(self.ua)); self.assertEqual(self.sql("SELECT phone FROM web.users WHERE user_id = '%s'" % self.ua), "07701234567")
+            self.assertEqual(self.sql("SELECT phone IS NULL FROM web.users WHERE user_id = '%s'" % self.ub), "t")                                      # غيره ما تأثر
+            self.sql("INSERT INTO web.wa_prefs (user_id, enabled, verified_at, send_hour) VALUES ('%s', true, now(), 10)" % self.ua)
+            self.assertEqual(run(self.ua, "07701234567"), em(self.ua)); self.assertEqual(self.sql("SELECT enabled || '|' || (verified_at IS NOT NULL) FROM web.wa_prefs WHERE user_id = '%s'" % self.ua), "true|true")   # نفس الرقم: ما ينلغي التوثيق
+            self.assertEqual(run(self.ua, "07709999999"), em(self.ua)); self.assertEqual(self.sql("SELECT enabled || '|' || (verified_at IS NOT NULL) || '|' || send_hour FROM web.wa_prefs WHERE user_id = '%s'" % self.ua), "false|false|10")   # رقم جديد: ينلغي التفعيل والتوثيق
+            self.sql("UPDATE web.users SET status = 'disabled' WHERE user_id = '%s'" % self.ub); self.assertEqual(run(self.ub, "07701111111"), "")           # مستخدم معطّل: ما يتغير
+            self.assertEqual(self.sql("SELECT phone IS NULL FROM web.users WHERE user_id = '%s'" % self.ub), "t")
+        finally: self.sql("UPDATE web.users SET status = 'active', phone = NULL WHERE user_id IN ('%s','%s')" % (self.ua, self.ub)); self.sql("DELETE FROM web.wa_codes; DELETE FROM web.wa_prefs")
+
     def test_107_whatsapp_otp_flow_limits_isolation_and_daily_query_for_real(self):
         h = lambda code, u=None: __import__("hashlib").sha256(("wa:%s:%s" % (u or self.ua, code)).encode()).hexdigest()
         req = lambda u, code: self.sql("SELECT web.wa_request_code('%s'::uuid, '%s', '%s')" % (u, code, h(code, u)), "web_rt")
