@@ -734,6 +734,9 @@ class T(unittest.TestCase):
         self.assertEqual(b.count("<i></i>"), 3)                                                                                                       # ثلاث خطوط
         m = b.split('id="menu"')[1]; self.assertEqual(m.count('class="mrow"'), 3); self.assertLess(m.index("فيسبوك"), m.index("تيك توك")); self.assertLess(m.index("تيك توك"), m.index("سناب شات"))   # ثلاث حقول: فيسبوك، تيك توك، سناب شات
         self.assertEqual([(c[1], c[2]) for c in self.st.read_calls if c[1] == "menubal"][0], ("menubal", "all"))
+        self.assertIn("تعبئة رصيد", m); self.assertIn("قيد التحديث · سيتم إضافته قريباً", m); self.assertIn('aria-disabled="true"', m)                       # v53d: زر تعبئة الرصيد معطّل حالياً
+        tu = m.split('class="topup"')[1].split("</div>")[0]; self.assertNotIn("<a ", tu); self.assertNotIn("<button", tu); self.assertNotIn("<form", tu); self.assertNotIn("href", tu)   # لا رابط ولا إرسال خلفه
+        b3x = self.cl.req("GET", "/account/tiktok/7593807340588253185")[1]; self.assertIn("تعبئة رصيد", b3x)                                                  # بكل الصفحات الداخلة
         s, b3, _ = self.cl.req("GET", "/account/tiktok/7593807340588253185"); self.assertEqual(s, 200); self.assertIn('class="burger"', b3); self.assertIn("/#menu", b3); self.assertNotIn("menu.js", b3)
         s, js, h = self.cl.req("GET", "/static/menu.js"); self.assertEqual(s, 200); self.assertIn("textContent", js); self.assertNotIn("innerHTML", js)
         self.assertIn("script-src 'self'", self.cl.req("GET", "/")[2]["content-security-policy"])
