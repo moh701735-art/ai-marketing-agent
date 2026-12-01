@@ -50,6 +50,9 @@ class LpStore(FakeStore):
         self.last_list = (status, source)
         return {"counts": {"new": 2, "confirmed": 1}, "sources": {"tiktok": 2, "direct": 1}, "rows": [{"order_id": OID, "title": "فستان <i>x</i>", "slug": "dress-abc123", "name": "علي <b>", "phone": "07701234567", "gov": "بغداد", "district": "الكرادة", "notes": "<script>1</script>", "qty": 2, "price": 25000, "src": "tiktok", "campaign": "c1", "status": "new", "created_at": "2026-12-01T10:00:00+00:00"}]}
     def order_set_status(self, uid, order, status): self.status_set.append((order, status)); return True
+    def order_new_count(self, uid): self.badge_calls = getattr(self, "badge_calls", 0) + 1; return getattr(self, "new_n", 0)
+    def order_export(self, uid, status="", source=""):
+        self.last_export = (status, source); return getattr(self, "export_rows", None) or self.order_list(uid, status, source)["rows"]
 
 
 class T(unittest.TestCase):
@@ -144,6 +147,47 @@ class T(unittest.TestCase):
         self.cl.req("GET", "/orders?status=evil&source=<x>"); self.assertEqual(self.st.last_list, ("", ""))
         self.cl.req("POST", "/orders/status", {"csrf": t, "order_id": OID, "status": "confirmed"}); self.cl.req("POST", "/orders/status", {"csrf": t, "order_id": OID, "status": "weird"}); self.cl.req("POST", "/orders/status", {"csrf": t, "order_id": "no", "status": "new"})
         self.assertEqual(self.st.status_set, [(OID, "confirmed")])
+
+    def test_06b_orders_badge_counts_exactly_and_hides_at_zero(self):
+        for n, want in ((0, None), (1, "1"), (5, "5"), (100, "100"), (2048, "2048")):
+            self.st.new_n = n; s, b, _ = self.cl.req("GET", "/pages"); self.assertEqual(s, 200)
+            m = re.findall(r'<span class="nb"[^>]*>(\d+)</span>', b)
+            if want is None: self.assertEqual(m, [], n)
+            else: self.assertEqual(m, [want, want], n)                       # على زر القائمة وعلى رابط «الطلبات»
+        self.st.new_n = 3; self.assertIn('aria-label="3 طلب جديد"', self.cl.req("GET", "/orders")[1])
+        self.st.fail_badge = True
+        orig = self.st.order_new_count
+        def boom(uid): raise RuntimeError("db")
+        self.st.order_new_count = boom; s, b, _ = self.cl.req("GET", "/pages"); self.assertEqual(s, 200); self.assertNotIn('class="nb"', b)   # فشل العدّاد ما يكسر الصفحة
+
+    def test_06c_orders_page_select_copy_and_csv(self):
+        self.st.export_rows = None
+        s, b, _ = self.cl.req("GET", "/orders"); self.assertEqual(s, 200)
+        for need in ('id="o-all"', 'id="o-copy"', 'class="o-sel"', 'data-tsv="', "/static/ord.js", "/orders.csv", "تنزيل Excel", "تحديد الكل"): self.assertIn(need, b)
+        self.assertNotIn("<script>1</script>", b); self.assertNotIn("علي <b>", b)
+        self.assertIn("/orders.csv?status=new&amp;source=tiktok", self.cl.req("GET", "/orders?status=new&source=tiktok")[1])
+        s, b, h = self.cl.req("GET", "/static/ord.js"); self.assertEqual(s, 200); self.assertIn("javascript", h["content-type"]); self.assertIn("clipboard", b); self.assertIn("o-all", b)
+        self.assertEqual(self.cl.req("GET", "/orders", None)[0], 200)
+        s, raw, h = self.raw("GET", "/orders.csv?status=new&source=tiktok")
+        self.assertEqual(s, 200); self.assertTrue(h["content-type"].startswith("text/csv")); self.assertIn("attachment", h["content-disposition"]); self.assertIn(".csv", h["content-disposition"]); self.assertEqual(self.st.last_export, ("new", "tiktok"))
+        self.assertTrue(raw.startswith(b"\xef\xbb\xbf")); t = raw.decode("utf-8-sig"); self.assertIn("المحافظة", t.splitlines()[0]); import csv, io; r2 = list(csv.reader(io.StringIO(t))); self.assertEqual(r2[1][3], '="07701234567"'); self.assertEqual((r2[1][8], r2[1][0]), ("50000", "2026-12-01 13:00")); self.assertEqual(len(r2[0]), len(r2[1]))   # بغداد UTC+3
+        self.raw("GET", "/orders.csv?status=evil&source=<x>"); self.assertEqual(self.st.last_export, ("", ""))
+        self.assertEqual(self.raw("GET", "/orders.csv")[0], 200)
+        s, _, h = Client(self.port).req("GET", "/orders.csv"); self.assertIn(s, (302, 303)); self.assertIn("login", h["location"])        # بدون تسجيل دخول
+
+    def test_06d_export_cells_are_formula_safe_and_single_line(self):
+        from web_portal.service import lp_pages
+        evil = {"order_id": OID, "title": "=HYPERLINK(\"http://x\")", "name": "+cmd|' /C calc'!A0", "phone": "07701234567", "gov": "بغداد", "district": "-1+1", "notes": "سطر1\nسطر2\tتاب\r", "qty": 2, "price": 1000, "src": "tiktok", "campaign": "@SUM(1)", "status": "new", "created_at": "2026-12-01T22:30:00+00:00"}
+        c = lp_pages.order_cells(evil)
+        for cell in c: self.assertNotRegex(cell, r"^[=+\-@]"); self.assertNotIn("\n", cell); self.assertNotIn("\t", cell); self.assertNotIn("\r", cell)
+        self.assertEqual(c[0], "2026-12-02 01:30"); self.assertEqual(c[3], "'07701234567"); self.assertEqual(c[7:9], ["2", "2000"])
+        t = lp_pages.orders_csv([evil]).lstrip("\ufeff")
+        import csv, io
+        rows = list(csv.reader(io.StringIO(t))); self.assertEqual(len(rows), 2); self.assertEqual(rows[1][3], '="07701234567"'); self.assertEqual(len(rows[1]), len(lp_pages.ORD_COLS))
+        for cell in rows[1]:
+            if not cell.startswith('="'): self.assertNotRegex(cell, r"^[=+\-@]")
+        self.assertEqual(lp_pages.orders_csv([]).lstrip("\ufeff").count("\n"), 1)
+        self.assertEqual(lp_pages.bgd("bad"), "bad"); self.assertEqual(lp_pages.bgd(None), "")
 
     def test_07_admin_review_pages(self):
         self.st.pg[PID] = {"page_id": PID, "slug": "dress-abc123", "status": "pending", "owner": "u-other", "content": {"title": "<i>x</i>", "business": "م", "desc": "d", "price": 5, "govs": ["بغداد"], "bullets": [], "tpl": 1, "cta": "c", "delivery": "", "phone": "", "ask_district": True, "ask_notes": True}, "images": [], "reject_reason": None, "live": False}

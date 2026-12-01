@@ -82,6 +82,38 @@ def lp_edit_page(csrf, pg=None, note="", form=None, auto=False):
     return page("صفحة هبوط", body)
 
 
+ORD_COLS = ("التاريخ", "المنتج", "الاسم", "الهاتف", "المحافظة", "القضاء", "ملاحظات", "الكمية", "الإجمالي (د.ع)", "المصدر", "الحملة", "الحالة")
+
+
+def bgd(ts):
+    """وقت الطلب بتوقيت بغداد (UTC+3) بصيغة YYYY-MM-DD HH:MM."""
+    import datetime
+    try: d = datetime.datetime.fromisoformat(str(ts).replace("Z", "+00:00")); return (d.astimezone(datetime.timezone(datetime.timedelta(hours=3)))).strftime("%Y-%m-%d %H:%M")
+    except (ValueError, TypeError): return str(ts or "")[:16].replace("T", " ")
+
+
+def _safe(v):
+    """نص من الزبون ← خلية آمنة بإكسل: نشيل التاب/الأسطر، ونمنع بداية =,+,-,@ (حقن صيغ)."""
+    t = " ".join(str(v if v is not None else "").replace("\t", " ").replace("\r", " ").replace("\n", " ").split())
+    return ("'" + t) if t[:1] in ("=", "+", "-", "@") else t
+
+
+def order_cells(r, csv=False):
+    ph = str(r.get("phone") or ""); ph = (ph if not csv else '="%s"' % ph) if ph.isdigit() else _safe(ph)      # الرقم نص (الصفر الأول ما يضيع بإكسل)؛ مقيّد بالقاعدة 07xxxxxxxxx
+    if not csv and ph.isdigit(): ph = "'" + ph
+    total = int(r.get("price") or 0) * int(r.get("qty") or 1)
+    return [bgd(r.get("created_at")), _safe(r.get("title")), _safe(r.get("name")), ph, _safe(r.get("gov")), _safe(r.get("district")), _safe(r.get("notes")), str(int(r.get("qty") or 1)), str(total),
+            _safe(SRC_AR.get(r.get("src"), r.get("src"))), _safe(r.get("campaign")), ORD_STAT.get(r.get("status"), _safe(r.get("status")))]
+
+
+def orders_csv(rows):
+    """ملف CSV يفتح بإكسل بالعربي (UTF-8 مع BOM) + الصفر الأول للهاتف محفوظ + بدون حقن صيغ."""
+    import csv, io
+    buf = io.StringIO(); w = csv.writer(buf, lineterminator="\r\n"); w.writerow(ORD_COLS)
+    for r in rows or []: w.writerow(order_cells(r, csv=True))
+    return "\ufeff" + buf.getvalue()
+
+
 def orders_page(csrf, data, f_status="", f_source="", note=""):
     d = data or {}; counts = d.get("counts") or {}; srcs = d.get("sources") or {}
     chips = "".join("<a class=\"b%s\" href=\"/orders?status=%s\">%s (%s)</a> " % ("" if f_status == k else " g", k, esc(v), esc(counts.get(k, 0))) for k, v in ORD_STAT.items())
@@ -91,10 +123,14 @@ def orders_page(csrf, data, f_status="", f_source="", note=""):
         ph = str(r.get("phone") or ""); wa = ("https://wa.me/964" + ph[1:]) if ph.startswith("07") else ""
         total = (int(r.get("price") or 0)) * int(r.get("qty") or 1)
         opts = "".join("<option value=\"%s\"%s>%s</option>" % (k, " selected" if r.get("status") == k else "", esc(v)) for k, v in ORD_STAT.items())
-        rows.append("<tr><td>%s</td><td>%s<br><span class=\"m\">%s</span></td><td>%s<br><a href=\"%s\" dir=\"ltr\">%s</a></td><td>%s<br>%s</td><td>%s</td><td>%s × %s<br><b>%s</b></td><td>%s</td><td><form method=\"post\" action=\"/orders/status\" class=\"inl\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><input type=\"hidden\" name=\"order_id\" value=\"%s\"><select name=\"status\">%s</select><button class=\"g\">حفظ</button></form></td></tr>"
-                    % (esc(str(r.get("created_at") or "")[:16].replace("T", " ")), esc(r.get("title")), esc(r.get("campaign") or ""), esc(r.get("name")), esc(wa), esc(ph), esc(r.get("gov")), esc(r.get("district")), esc(r.get("notes")),
+        rows.append("<tr data-tsv=\"%s\"><td><input type=\"checkbox\" class=\"o-sel\" aria-label=\"تحديد\"></td><td>%s</td><td>%s<br><span class=\"m\">%s</span></td><td>%s<br><a href=\"%s\" dir=\"ltr\">%s</a></td><td>%s<br>%s</td><td>%s</td><td>%s × %s<br><b>%s</b></td><td>%s</td><td><form method=\"post\" action=\"/orders/status\" class=\"inl\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><input type=\"hidden\" name=\"order_id\" value=\"%s\"><select name=\"status\">%s</select><button class=\"g\">حفظ</button></form></td></tr>"
+                    % (esc("\t".join(order_cells(r))), esc(bgd(r.get("created_at"))), esc(r.get("title")), esc(r.get("campaign") or ""), esc(r.get("name")), esc(wa), esc(ph), esc(r.get("gov")), esc(r.get("district")), esc(r.get("notes")),
                        esc(r.get("qty")), esc(r.get("price")), esc("{:,}".format(total)) + " د.ع", esc(SRC_AR.get(r.get("src"), r.get("src"))), esc(csrf), esc(r.get("order_id")), opts))
-    table = ("<div style=\"overflow-x:auto\"><table><thead><tr><th>الوقت</th><th>المنتج</th><th>الزبون</th><th>العنوان</th><th>ملاحظات</th><th>الكمية</th><th>المصدر</th><th>الحالة</th></tr></thead><tbody>%s</tbody></table></div>" % "".join(rows)) if rows else "<p class=\"m\">ما في طلبات بعد.</p>"
+    qs = "&amp;".join(p for p in (("status=" + esc(f_status)) if f_status else "", ("source=" + esc(f_source)) if f_source else "") if p)
+    tools = ("<p class=\"tb\"><label style=\"display:inline-block\"><input type=\"checkbox\" id=\"o-all\"> تحديد الكل</label> <button type=\"button\" id=\"o-copy\" class=\"g\">📋 نسخ <span id=\"o-n\"></span></button> "
+             "<a class=\"b g\" href=\"/orders.csv%s\">⬇️ تنزيل Excel</a> <span class=\"m\" id=\"o-msg\"></span></p><p class=\"m\">النسخ يلصق بإكسل أو Google Sheets كأعمدة (بدون تحديد = كل الطلبات الظاهرة). تنزيل Excel يشمل لحد 5000 طلب بنفس الفلتر.</p>" % (("?" + qs) if qs else "")) if rows else ""
+    table = ("%s<div style=\"overflow-x:auto\"><table id=\"o-tbl\" data-head=\"%s\"><thead><tr><th></th><th>الوقت</th><th>المنتج</th><th>الزبون</th><th>العنوان</th><th>ملاحظات</th><th>الكمية</th><th>المصدر</th><th>الحالة</th></tr></thead><tbody>%s</tbody></table></div><script src=\"/static/ord.js\" defer></script>"
+             % (tools, esc("\t".join(ORD_COLS)), "".join(rows))) if rows else "<p class=\"m\">ما في طلبات بعد.</p>"
     body = ("<div class=\"c\"><h1>📦 الطلبات</h1>%s<p>%s<a class=\"b%s\" href=\"/orders\">الكل</a></p><p class=\"m\">حسب المصدر:</p><p>%s</p></div><div class=\"c\">%s</div><p><a href=\"/pages\">‹ صفحات الهبوط</a> · <a href=\"/\">اللوحة</a></p>"
             % (_note(note), chips, "" if (f_status or f_source) else " g", schips or "<span class=\"m\">لا يوجد</span>", table))
     return page("الطلبات", body)

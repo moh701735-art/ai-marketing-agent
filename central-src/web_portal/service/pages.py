@@ -122,7 +122,7 @@ select option{color:#111}textarea:focus,select:focus{border-color:var(--pink);bo
 .support:hover{transform:translateY(-2px) scale(1.04)}.support svg{width:30px;height:30px}
 .w{padding-top:56px}
 .burger{position:fixed;top:10px;right:10px;z-index:70;width:46px;height:46px;border-radius:14px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;background:#0b1a3acc;border:1px solid rgba(255,255,255,.28);backdrop-filter:blur(8px);text-decoration:none;box-shadow:0 8px 24px -10px #000a;transition:transform .5s cubic-bezier(.2,.7,.2,1)}
-.burger:hover{transform:scale(1.06)}.burger i{display:block;width:20px;height:2px;border-radius:2px;background:#fff}.burger i:nth-child(2){width:14px;align-self:flex-end;margin-right:13px}
+.nb{display:inline-block;min-width:18px;padding:1px 6px;margin-inline-start:4px;border-radius:99px;background:#e11d48;color:#fff;font:700 11px/16px system-ui,sans-serif;text-align:center}.burger .nb{position:absolute;top:-6px;left:-6px;margin:0;box-shadow:0 0 0 2px #0b1220}.burger:hover{transform:scale(1.06)}.burger i{display:block;width:20px;height:2px;border-radius:2px;background:#fff}.burger i:nth-child(2){width:14px;align-self:flex-end;margin-right:13px}
 .menu{display:none;position:fixed;inset:0;z-index:90}.menu:target{display:block}
 .menu .back{position:absolute;inset:0;background:#02061ccc;backdrop-filter:blur(4px)}
 .menu .sheet{position:absolute;top:0;right:0;bottom:0;width:min(400px,100vw);overflow:auto;padding:16px 16px 40px;background:linear-gradient(160deg,#0b1f6bf2,#241a6bf5);border-left:1px solid rgba(255,255,255,.2);animation:swap .5s cubic-bezier(.2,.7,.2,1) both}
@@ -276,7 +276,10 @@ def menu_html():
     kv = [("الاسم", w.get("name") or "-"), ("البريد", w.get("email") or "-"), ("الحالة", STAT.get(st, st) if st else "-")]
     tb = trial_banner(w.get("trial_ends_at")) or quota_banner(w); tl = re.search(r"<b>(.*?)</b>", tb)
     if tl: kv.append(("التجربة المجانية", re.sub(r"<[^>]+>", "", tl.group(1))))
-    acct = "<h3>تنقّل</h3><p><a class=\"b\" href=\"/\">اللوحة</a> <a class=\"b\" href=\"/campaigns\">حملاتي</a> <a class=\"b\" href=\"/launch\">ابدأ حملة</a> <a class=\"b\" href=\"/whatsapp\">🔔 تقارير واتساب</a> <a class=\"b\" href=\"/pages\">📄 صفحات الهبوط</a> <a class=\"b\" href=\"/orders\">📦 الطلبات</a></p><h3>حسابي</h3><dl class=\"kv\">%s</dl>" % "".join("<dt>%s</dt><dd%s>%s</dd>" % (esc(k), " dir=\"ltr\"" if k == "البريد" else "", esc(v)) for k, v in kv)
+    try: n_ord = max(0, int(w.get("new_orders") or 0))
+    except (TypeError, ValueError): n_ord = 0
+    nb = ("<span class=\"nb\" aria-label=\"%d طلب جديد\">%d</span>" % (n_ord, n_ord)) if n_ord else ""
+    acct = "<h3>تنقّل</h3><p><a class=\"b\" href=\"/\">اللوحة</a> <a class=\"b\" href=\"/campaigns\">حملاتي</a> <a class=\"b\" href=\"/launch\">ابدأ حملة</a> <a class=\"b\" href=\"/whatsapp\">🔔 تقارير واتساب</a> <a class=\"b\" href=\"/pages\">📄 صفحات الهبوط</a> <a class=\"b\" href=\"/orders\">📦 الطلبات%s</a></p><h3>حسابي</h3><dl class=\"kv\">%s</dl>" % (nb, "".join("<dt>%s</dt><dd%s>%s</dd>" % (esc(k), " dir=\"ltr\"" if k == "البريد" else "", esc(v)) for k, v in kv))
     if bal is None:
         balh = "<h3>الأرصدة</h3><p class=\"m\">الأرصدة تظهر باللوحة الرئيسية. <a href=\"/#menu\">افتحها</a></p>"
     else:
@@ -290,7 +293,7 @@ def menu_html():
     contact = ("<h3>تواصل معنا مباشرة</h3><a class=\"wa\" href=\"https://wa.me/%s\" target=\"_blank\" rel=\"noopener noreferrer\">%s<span>واتساب: %s</span></a><a class=\"tel\" href=\"tel:%s\">%s</a>" % (SUPPORT_WA, SUPPORT_ICON, CONTACT_PHONE, CONTACT_PHONE, CONTACT_PHONE))
     out = ("<form method=\"post\" action=\"/logout\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><button class=\"g\">تسجيل الخروج</button></form>" % esc(csrf)) if csrf else ""
     js = "<script src=\"/static/menu.js\" defer></script>" if (bal and bal.get("read_id")) else ""
-    return ("<a class=\"burger\" href=\"#menu\" aria-label=\"القائمة\"><i></i><i></i><i></i></a><div class=\"menu\" id=\"menu\"><a class=\"back\" href=\"#\" aria-label=\"إغلاق\"></a><div class=\"sheet\"><div class=\"hd\"><b>القائمة</b><a href=\"#\" aria-label=\"إغلاق\">×</a></div>%s%s%s%s%s</div></div>%s" % (acct, balh, about, contact, out, js))
+    return ("<a class=\"burger\" href=\"#menu\" aria-label=\"القائمة\"><i></i><i></i><i></i>%s</a><div class=\"menu\" id=\"menu\"><a class=\"back\" href=\"#\" aria-label=\"إغلاق\"></a><div class=\"sheet\"><div class=\"hd\"><b>القائمة</b><a href=\"#\" aria-label=\"إغلاق\">×</a></div>%s%s%s%s%s</div></div>%s" % (nb, acct, balh, about, contact, out, js))
 
 
 

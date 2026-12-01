@@ -306,6 +306,21 @@ LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, web AS $$
       ORDER BY o.created_at DESC LIMIT least(greatest(coalesce(p_limit, 100), 1), 200)) q))
   WHERE EXISTS (SELECT 1 FROM web.users u WHERE u.user_id = p_user AND u.status = 'active') $$;
 
+-- عدّاد الشعار على أيقونة «الطلبات»: عدد الطلبات الجديدة (status = new) لصاحبها
+CREATE OR REPLACE FUNCTION web.order_new_count(p_user uuid) RETURNS int
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, web AS $$
+  SELECT count(*)::int FROM web.orders o JOIN web.users u ON u.user_id = o.user_id AND u.status = 'active' WHERE o.user_id = p_user AND o.status = 'new' $$;
+
+-- تصدير الطلبات (نسخ/تنزيل): نفس فلتر الصفحة، حتى 5000 طلب، لصاحبها فقط
+CREATE OR REPLACE FUNCTION web.order_export(p_user uuid, p_status text, p_source text) RETURNS jsonb
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, web AS $$
+  SELECT coalesce(jsonb_agg(r ORDER BY r->>'created_at' DESC), '[]'::jsonb) FROM (
+    SELECT jsonb_build_object('created_at', o.created_at, 'title', l.content->>'title', 'name', o.customer_name, 'phone', o.phone, 'gov', o.governorate, 'district', coalesce(o.district, ''),
+      'notes', coalesce(o.notes, ''), 'qty', o.qty, 'price', (l.content->>'price')::bigint, 'src', coalesce(nullif(o.source->>'utm_source', ''), 'direct'), 'campaign', coalesce(o.source->>'utm_campaign', ''), 'status', o.status) AS r
+    FROM web.orders o JOIN web.landing_pages l ON l.page_id = o.page_id JOIN web.users u ON u.user_id = o.user_id AND u.status = 'active'
+    WHERE o.user_id = p_user AND (nullif(p_status, '') IS NULL OR o.status = p_status) AND (nullif(p_source, '') IS NULL OR coalesce(nullif(o.source->>'utm_source', ''), 'direct') = p_source)
+    ORDER BY o.created_at DESC LIMIT 5000) q $$;
+
 CREATE OR REPLACE FUNCTION web.order_set_status(p_user uuid, p_order uuid, p_status text) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, web AS $$
 BEGIN
@@ -316,7 +331,7 @@ END $$;
 
 DO $$ DECLARE f text; BEGIN
   FOR f IN SELECT p.oid::regprocedure::text FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND p.proname IN
-    ('lp_govs','lp_auto','lp_live_status','lp_clean','lp_save','lp_get','lp_list','lp_image_put','lp_image_del','lp_image_get','lp_submit','lp_disable','lp_admin_list','lp_admin_get','lp_admin_image_get','lp_admin_decide','order_create_public','order_list','order_set_status') LOOP
+    ('lp_govs','lp_auto','lp_live_status','lp_clean','lp_save','lp_get','lp_list','lp_image_put','lp_image_del','lp_image_get','lp_submit','lp_disable','lp_admin_list','lp_admin_get','lp_admin_image_get','lp_admin_decide','order_create_public','order_list','order_set_status','order_new_count','order_export') LOOP
     EXECUTE format('ALTER FUNCTION %s OWNER TO app_owner', f);
     EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC', f);
   END LOOP;
@@ -324,4 +339,4 @@ END $$;
 RESET ROLE;
 GRANT EXECUTE ON FUNCTION web.lp_auto(), web.lp_save(uuid, uuid, text, jsonb), web.lp_get(uuid, uuid), web.lp_list(uuid), web.lp_image_put(uuid, uuid, int, text, bytea), web.lp_image_del(uuid, uuid, int),
   web.lp_image_get(uuid, uuid, int), web.lp_submit(uuid, uuid), web.lp_disable(uuid, uuid, boolean), web.lp_admin_list(uuid), web.lp_admin_get(uuid, uuid), web.lp_admin_image_get(uuid, uuid, int),
-  web.lp_admin_decide(uuid, uuid, text, text), web.order_create_public(text, text, text, text, text, text, int, jsonb, text, text), web.order_list(uuid, text, text, int), web.order_set_status(uuid, uuid, text) TO web_rt;
+  web.lp_admin_decide(uuid, uuid, text, text), web.order_create_public(text, text, text, text, text, text, int, jsonb, text, text), web.order_list(uuid, text, text, int), web.order_set_status(uuid, uuid, text), web.order_new_count(uuid), web.order_export(uuid, text, text) TO web_rt;

@@ -900,6 +900,32 @@ class T84(B.WebDB):
             self.file("106_web_landing.sql"); self.assertEqual(self.sql("SELECT auto_publish FROM web.lp_config"), "f")                                                                       # إعادة تطبيق الهجرة (install) ما تصفّر وضع المالك
         finally: self.sql("DELETE FROM web.orders; DELETE FROM web.landing_images; DELETE FROM web.landing_pages; UPDATE web.users SET is_admin = false; UPDATE web.lp_config SET auto_publish = true")
 
+    def test_111_orders_badge_count_and_export_for_real_isolation_filters_limits(self):
+        J = json.dumps({"title": "فستان", "price": 25000, "business": "متجر", "govs": ["بغداد"]}, ensure_ascii=False).replace("'", "''"); img = "decode('ffd8ff' || repeat('00', 200), 'hex')"
+        self.sql("DELETE FROM web.orders; DELETE FROM web.landing_images; DELETE FROM web.landing_pages; UPDATE web.lp_config SET auto_publish = true")
+        try:
+            pid = json.loads(self.sql("SELECT web.lp_save('%s'::uuid, NULL, 'x', '%s'::jsonb)" % (self.ua, J), "web_rt"))["page_id"]; slug = self.sql("SELECT slug FROM web.landing_pages WHERE page_id = '%s'" % pid)
+            self.sql("SELECT web.lp_image_put('%s'::uuid, '%s'::uuid, 1, 'image/jpeg', %s)" % (self.ua, pid, img), "web_rt"); self.sql("SELECT web.lp_submit('%s'::uuid, '%s'::uuid)" % (self.ua, pid), "web_rt")
+            self.sql("UPDATE web.landing_pages SET status = 'published', published_at = now() WHERE page_id = '%s'" % pid)
+            cnt = lambda u: self.sql("SELECT web.order_new_count('%s'::uuid)" % u, "web_rt"); exp = lambda u, st="", so="": json.loads(self.sql("SELECT web.order_export('%s'::uuid, '%s', '%s')" % (u, st, so), "web_rt"))
+            self.assertEqual((cnt(self.ua), cnt(self.ub)), ("0", "0")); self.assertEqual(exp(self.ua), [])
+            for i, (ph, src) in enumerate((("07701111111", '{"utm_source":"tiktok","utm_campaign":"c1"}'), ("07702222222", '{"utm_source":"facebook"}'), ("07703333333", '{}'))):
+                self.sql("SELECT web.order_create_public('%s', 'عميل %d', '%s', 'بغداد', 'الكرادة', 'ملاحظة\nسطرين', 2, '%s'::jsonb, 'ip%d', NULL)" % (slug, i, ph, src, i), "web_rt")
+            self.assertEqual((cnt(self.ua), cnt(self.ub)), ("3", "0"))                                                                                  # العدّاد لصاحب الصفحة فقط
+            rows = exp(self.ua); self.assertEqual(len(rows), 3); r = [x for x in rows if x["phone"] == "07701111111"][0]
+            self.assertEqual((r["title"], r["name"], r["gov"], r["district"], r["qty"], r["price"], r["src"], r["campaign"], r["status"]), ("فستان", "عميل 0", "بغداد", "الكرادة", 2, 25000, "tiktok", "c1", "new")); self.assertTrue(r["created_at"])
+            self.assertEqual({x["src"] for x in rows}, {"tiktok", "facebook", "direct"}); self.assertEqual([x["phone"] for x in exp(self.ua, "", "facebook")], ["07702222222"]); self.assertEqual(len(exp(self.ua, "new", "")), 3)
+            self.assertEqual(exp(self.ub), []); self.assertEqual(exp(self.ua, "delivered", ""), [])
+            self.sql("UPDATE web.orders SET status = 'confirmed' WHERE phone = '07701111111'"); self.assertEqual(cnt(self.ua), "2"); self.assertEqual(len(exp(self.ua, "confirmed", "")), 1)   # يطلع من العدّاد بعد التأكيد
+            self.sql("UPDATE web.users SET status = 'disabled' WHERE user_id = '%s'" % self.ua)
+            try: self.assertEqual((cnt(self.ua), exp(self.ua)), ("0", []))                                                                                 # حساب موقوف ما يشوف شي
+            finally: self.sql("UPDATE web.users SET status = 'active' WHERE user_id = '%s'" % self.ua)
+            self.sql("INSERT INTO web.orders (page_id, tenant_id, user_id, customer_name, phone, governorate, status) SELECT o.page_id, o.tenant_id, o.user_id, 'طلب ' || g, '07705' || lpad(g::text, 6, '0'), 'بغداد', 'new' FROM (SELECT * FROM web.orders LIMIT 1) o, generate_series(1, 5005) g")
+            self.assertEqual(len(exp(self.ua)), 5000)                                                                                                       # سقف التصدير
+            r = self.psql("SELECT web.order_new_count('%s'::uuid)" % self.ua, "web_rt"); self.assertEqual(r.returncode, 0)
+            self.file("106_web_landing.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc WHERE proname IN ('order_new_count','order_export')"), "2")        # إعادة تطبيق الهجرة آمنة
+        finally: self.sql("DELETE FROM web.orders; DELETE FROM web.landing_images; DELETE FROM web.landing_pages; UPDATE web.lp_config SET auto_publish = true")
+
     def test_107_whatsapp_otp_flow_limits_isolation_and_daily_query_for_real(self):
         h = lambda code, u=None: __import__("hashlib").sha256(("wa:%s:%s" % (u or self.ua, code)).encode()).hexdigest()
         req = lambda u, code: self.sql("SELECT web.wa_request_code('%s'::uuid, '%s', '%s')" % (u, code, h(code, u)), "web_rt")

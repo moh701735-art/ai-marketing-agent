@@ -40,6 +40,8 @@ try: FB_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "stat
 except OSError: FB_JS = ""
 try: ACCT_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "acct.js"), encoding="utf-8").read()
 except OSError: ACCT_JS = ""
+try: ORD_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "ord.js"), encoding="utf-8").read()
+except OSError: ORD_JS = ""
 try: LP_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "lp.js"), encoding="utf-8").read()
 except OSError: LP_JS = ""
 try: CHAT_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "chat.js"), encoding="utf-8").read()
@@ -70,12 +72,13 @@ def make_handler(store, cookie_secure=True, cfg=None):
             except Exception: pass
             return {k: v.value for k, v in c.items()}
 
-        def send(self, code, body="", ctype="text/html; charset=utf-8", cookies=(), location=None):
+        def send(self, code, body="", ctype="text/html; charset=utf-8", cookies=(), location=None, extra=None):
             data = body.encode("utf-8") if isinstance(body, str) else body
             self.send_response(code)
             for k, v in HEADERS.items(): self.send_header(k, v)
             self.send_header("Content-Type", ctype); self.send_header("Content-Length", str(len(data)))
             if location: self.send_header("Location", location)
+            for k, v in (extra or {}).items(): self.send_header(k, v)
             for ck in cookies: self.send_header("Set-Cookie", ck)
             self.end_headers(); self.wfile.write(data)
 
@@ -99,6 +102,9 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if not sec.valid_token(sid): return None
             try: w = store.session_get(sec.token_hash(sid))
             except Exception: return None
+            if w and str(cfg.get("pages_enabled") or "") == "1":      # شعار «الطلبات» بالقائمة: عدد الطلبات الجديدة (يتعطل بهدوء لو فشلت القراءة)
+                try: w = {**w, "new_orders": int(store.order_new_count(w["user_id"]) or 0)}
+                except Exception: pass
             if w: pages.CTX.who = w            # قائمة الموقع (ثلاث خطوط) تظهر لكل صفحة بعد الدخول
             return w
 
@@ -223,6 +229,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 except Exception: ok = False
                 return self.send(200 if ok else 503, "ok" if ok else "db", "text/plain")
             if path == "/static/chat.js": return self.send(200 if CHAT_JS else 404, CHAT_JS, "application/javascript; charset=utf-8")
+            if path == "/static/ord.js": return self.send(200 if ORD_JS else 404, ORD_JS, "application/javascript; charset=utf-8")
             if path == "/static/lp.js": return self.send(200 if LP_JS else 404, LP_JS, "application/javascript; charset=utf-8")
             if path == "/static/menu.js": return self.send(200 if MENU_JS else 404, MENU_JS, "application/javascript; charset=utf-8")
             if path == "/static/fb.js": return self.send(200 if FB_JS else 404, FB_JS, "application/javascript; charset=utf-8")
@@ -262,7 +269,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path.startswith("/account/") or path.startswith("/action/"): return self.web_pages(path)
             if path == "/campaigns": return self.campaigns_view()
             if path == "/whatsapp": return self.wa_view()
-            if path in ("/pages", "/pages/new", "/orders") or path.startswith("/pages/"): return self.lp_get(path)
+            if path in ("/pages", "/pages/new", "/orders", "/orders.csv") or path.startswith("/pages/"): return self.lp_get(path)
             if path == "/admin/pages" or path.startswith("/admin/pages/"): return self.lp_admin_get(path)
             if path == "/topup" or path.startswith("/topup/"): return self.topup_view(path)
             if path == "/launch": return self.launch_hub()
@@ -760,9 +767,13 @@ def make_handler(store, cookie_secure=True, cfg=None):
             try:
                 if path == "/pages": return self.send(200, lp_pages.lp_list_page(csrf, store.lp_list(uid), cfg.get("pages_public_url") or "", m, self.lp_auto()), cookies=ck)
                 if path == "/pages/new": return self.send(200, lp_pages.lp_edit_page(csrf, None, m, None, self.lp_auto()), cookies=ck)
-                if path == "/orders":
+                if path in ("/orders", "/orders.csv"):
                     st, sr = (q.get("status") or [""])[0], (q.get("source") or [""])[0]
                     st = st if st in lp_pages.ORD_STAT else ""; sr = sr if re.fullmatch(r"[a-z0-9_]{1,30}", sr) else ""
+                    if path == "/orders.csv":
+                        import datetime
+                        data = lp_pages.orders_csv(store.order_export(uid, st, sr)).encode("utf-8")
+                        return self.send(200, data, "text/csv; charset=utf-8", extra={"Content-Disposition": "attachment; filename=\"orders-%s.csv\"" % datetime.date.today().strftime("%Y%m%d")})
                     return self.send(200, lp_pages.orders_page(csrf, store.order_list(uid, st, sr, 100), st, sr, m), cookies=ck)
                 if len(parts) >= 2 and parts[0] == "pages" and LP_ID_RE.fullmatch(parts[1]):
                     pg = store.lp_get(uid, parts[1])

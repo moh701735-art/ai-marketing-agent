@@ -22,6 +22,7 @@ R.store_page("dress-abc123", {"title": "فستان صيفي أنيق", "desc": "
              "bullets": ["قماش قطني", "خياطة متينة", "دفع عند الاستلام"], "govs": ["بغداد", "البصرة"], "ask_district": True, "ask_notes": True}, [{"idx": 1, "mime": "image/png", "b64": base64.b64encode(IMG).decode()}])
 relay = R.ThreadingHTTPServer(("127.0.0.1", 0), R.H); relay.daemon_threads = True; threading.Thread(target=relay.serve_forever, daemon=True).start()
 st = tl.LpStore(); uid = st.add_user("Client@Acme.com", sec.hash_password("correct-horse-9"))
+st.new_n = 7
 st.listing = [{"page_id": pid, "slug": "dress-abc123", "status": "published", "title": "فستان صيفي أنيق", "live": True, "new_orders": 1, "orders": 3, "reject_reason": None}]
 st.pg[pid] = {"page_id": pid, "slug": "dress-abc123", "status": "draft", "owner": uid, "content": {"title": "فستان صيفي أنيق", "business": "متجر ندى", "desc": "قماش ممتاز", "price": 25000, "old_price": 35000, "govs": ["بغداد", "البصرة"], "bullets": ["قماش قطني"], "tpl": 1, "cta": "اطلب الآن", "delivery": "", "phone": "", "ask_district": True, "ask_notes": True}, "images": [], "reject_reason": None, "live": False}
 portal = ThreadingHTTPServer(("127.0.0.1", 0), app.make_handler(st, cookie_secure=False, cfg=tl.CFG)); portal.daemon_threads = True; threading.Thread(target=portal.serve_forever, daemon=True).start()

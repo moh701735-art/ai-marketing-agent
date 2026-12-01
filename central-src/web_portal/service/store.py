@@ -87,6 +87,8 @@ class Store:
     def order_create_public(self, slug, name, phone, gov, district, notes, qty, source, ip_hash, ref):
         return self._js(self._one("SELECT web.order_create_public(%s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s)", (slug, name, phone, gov, district or None, notes or None, int(qty), json.dumps(source or {}, ensure_ascii=False), ip_hash, ref)))
     def order_list(self, uid, status="", source="", limit=100): return self._js(self._one("SELECT web.order_list(%s::uuid, %s, %s, %s)", (uid, status or None, source or None, int(limit)))) or {"counts": {}, "sources": {}, "rows": []}
+    def order_new_count(self, uid): return int(self._one("SELECT web.order_new_count(%s::uuid)", (uid,)) or 0)      # شعار أيقونة الطلبات
+    def order_export(self, uid, status="", source=""): return self._js(self._one("SELECT web.order_export(%s::uuid, %s, %s)", (uid, status or None, source or None))) or []
     def order_set_status(self, uid, order, status): return bool(self._one("SELECT web.order_set_status(%s::uuid, %s::uuid, %s)", (uid, order, status)))
     def objective_usage(self, uid): return self._js(self._one("SELECT web.objective_usage(%s::uuid)", (uid,)))      # None = مو مدير
     def my_campaigns(self, uid): return self._js(self._one("SELECT web.my_campaigns(%s::uuid)", (uid,))) or []

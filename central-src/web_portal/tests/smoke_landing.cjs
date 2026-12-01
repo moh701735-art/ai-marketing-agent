@@ -1,7 +1,7 @@
 // يُشغَّل من smoke_landing.py: node smoke_landing.cjs <portal> <relay> <outdir> <page-id> <png>
 const { chromium } = require('playwright'); const [portal, relay, out, pid, png] = process.argv.slice(2); const errs = []; const steps = [];
 (async () => {
-  const b = await chromium.launch(); const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 }); const pg = await ctx.newPage();
+  const b = await chromium.launch(); const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, permissions: ['clipboard-read', 'clipboard-write'] }); const pg = await ctx.newPage();
   pg.on('console', m => { if (m.type() === 'error') errs.push(m.text()); }); pg.on('pageerror', e => errs.push(String(e)));
   const ok = (name, cond) => steps.push([name, !!cond]);
   // ---- بوابة العميل
@@ -13,6 +13,17 @@ const { chromium } = require('playwright'); const [portal, relay, out, pid, png]
   ok('real image upload via canvas+fetch then reload shows thumbnail', (await pg.locator('#lp-up img').count()) === 1 && await pg.evaluate(() => { const i = document.querySelector('#lp-up img'); return i && i.naturalWidth > 100; }));
   await pg.screenshot({ path: `${out}/pages_edit.png`, fullPage: true });
   await pg.goto(portal + '/pages/' + pid + '/preview'); ok('preview renders with image + banner', (await pg.content()).includes('معاينة فقط') && await pg.evaluate(() => { const i = document.querySelector('.g img'); return i && i.naturalWidth > 100; })); await pg.screenshot({ path: `${out}/pages_preview.png` });
+  // ---- شعار عدد الطلبات + تحديد/نسخ/تنزيل
+  await pg.goto(portal + '/orders'); ok('orders badge shows exact count on burger + link', (await pg.locator('.burger .nb').innerText()) === '7' && (await pg.locator('.menu .nb').innerText()) === '7');
+  ok('badge is visible and round (not clipped)', await pg.evaluate(() => { const r = document.querySelector('.burger .nb').getBoundingClientRect(); return r.width >= 12 && r.height >= 12 && r.left >= -12 && r.top >= -12; })); await pg.screenshot({ path: `${out}/orders_badge.png` });
+  ok('orders table has select-all + copy + excel', (await pg.locator('#o-all').count()) === 1 && (await pg.locator('#o-copy').count()) === 1 && (await pg.locator('a[href^="/orders.csv"]').count()) === 1 && (await pg.locator('.o-sel').count()) === 1);
+  await pg.click('#o-copy'); await pg.waitForTimeout(300); let clip = await pg.evaluate(() => navigator.clipboard.readText()); let ln = clip.split('\n');
+  ok('copy with no selection = header + all rows, tab separated', ln.length === 2 && ln[0].split('\t').length === 12 && ln[1].split('\t').length === 12 && ln[1].includes('07701234567') && (await pg.locator('#o-msg').innerText()).includes('1'));
+  await pg.check('#o-all'); ok('select-all ticks every row + counter', (await pg.locator('.o-sel:checked').count()) === 1 && (await pg.locator('#o-n').innerText()).includes('1 محدد'));
+  await pg.uncheck('#o-all'); ok('uncheck all resets counter', (await pg.locator('.o-sel:checked').count()) === 0 && (await pg.locator('#o-n').innerText()).includes('الكل'));
+  const csv = await pg.evaluate(async () => { const r = await fetch('/orders.csv'); return { s: r.status, ct: r.headers.get('content-type'), cd: r.headers.get('content-disposition'), b: Array.from(new Uint8Array(await r.clone().arrayBuffer()).slice(0, 3)), t: await r.text() }; });
+  ok('csv download = attachment with BOM + header', csv.s === 200 && csv.ct.startsWith('text/csv') && csv.cd.includes('attachment') && csv.b.join() === '239,187,191' && csv.t.includes('المحافظة'));
+  await pg.screenshot({ path: `${out}/orders_page.png`, fullPage: true });
   // ---- الصفحة العامة (الخدمة المنفصلة)
   await pg.goto(relay + '/dress-abc123?utm_source=tiktok&utm_campaign=dress&ttclid=T1'); await pg.waitForLoadState('load');
   ok('public page loads with image (CSP img-src self)', await pg.evaluate(() => { const i = document.querySelector('.g img'); return i && i.complete && i.naturalWidth > 100; }));
