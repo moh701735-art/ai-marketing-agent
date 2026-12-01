@@ -9,7 +9,8 @@ ENV_PATH = os.environ.get("WEB_PAGES_ENV", "/opt/central/web_portal/pages.env")
 UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 SLUG_RE = re.compile(r"[a-z0-9][a-z0-9-]{3,38}[a-z0-9]")
 SRC_AR = {"tiktok": "تيك توك", "facebook": "فيسبوك", "instagram": "إنستغرام", "snapchat": "سناب شات", "direct": "مباشر"}
-MAX_TRIES = 10
+MAX_TRIES = 10            # بعدها نخفّف المحاولة (ما نوقف نهائياً): مرة كل RETRY_MIN دقائق
+RETRY_MIN = 5
 
 
 def load(path=None):
@@ -50,9 +51,9 @@ def call(method, slug, body=None, path=None, urlopen=None):
 
 PUB_CLAIM_SQL = ("SELECT jsonb_build_object('page_id', l.page_id, 'slug', l.slug, 'upd', l.updated_at, 'content', l.content, "
                  "'images', coalesce((SELECT jsonb_agg(jsonb_build_object('idx', i.idx, 'mime', i.mime, 'b64', encode(i.data, 'base64')) ORDER BY i.idx) FROM web.landing_images i WHERE i.page_id = l.page_id), '[]'::jsonb))::text "
-                 "FROM web.landing_pages l WHERE l.status = 'approved' AND l.deleted_at IS NULL AND l.publish_tries < %d ORDER BY l.updated_at LIMIT 1;" % MAX_TRIES)
-PUB_DONE_SQL = "UPDATE web.landing_pages SET status = 'published', published_at = now(), publish_tries = 0 WHERE page_id = :'pid'::uuid AND status = 'approved' AND updated_at = :'upd'::timestamptz;"
-PUB_FAIL_SQL = "UPDATE web.landing_pages SET publish_tries = publish_tries + 1 WHERE page_id = :'pid'::uuid AND status = 'approved';"
+                 "FROM web.landing_pages l WHERE l.status = 'approved' AND l.deleted_at IS NULL AND (l.publish_tries < %d OR l.publish_try_at IS NULL OR l.publish_try_at < now() - interval '%d minutes') ORDER BY coalesce(l.publish_try_at, 'epoch'::timestamptz), l.updated_at LIMIT 1;" % (MAX_TRIES, RETRY_MIN))
+PUB_DONE_SQL = "UPDATE web.landing_pages SET status = 'published', published_at = now(), publish_tries = 0, publish_try_at = NULL, publish_error = NULL WHERE page_id = :'pid'::uuid AND status = 'approved' AND updated_at = :'upd'::timestamptz;"
+PUB_FAIL_SQL = "UPDATE web.landing_pages SET publish_tries = publish_tries + 1, publish_try_at = now(), publish_error = left(:'err', 200) WHERE page_id = :'pid'::uuid AND status = 'approved';"
 UNPUB_CLAIM_SQL = "SELECT coalesce(jsonb_agg(jsonb_build_object('page_id', page_id, 'slug', slug)), '[]'::jsonb)::text FROM (SELECT page_id, slug FROM web.landing_pages WHERE published_at IS NOT NULL AND status IN ('disabled', 'rejected') ORDER BY updated_at LIMIT 5) q;"
 UNPUB_DONE_SQL = "UPDATE web.landing_pages SET published_at = NULL WHERE page_id = :'pid'::uuid AND status IN ('disabled', 'rejected');"
 ORD_SWEEP_SQL = "UPDATE web.orders SET notified_at = now() WHERE notified_at IS NULL AND created_at <= now() - interval '2 days';"
@@ -70,9 +71,14 @@ def order_text(n, title, src):
     return "📦 %s على صفحة «%s»%s. افتح «الطلبات» من القائمة لتأكيدها والتواصل مع الزبون." % ("طلب جديد" if n == 1 else "%d طلبات جديدة" % n, str(title or "")[:60], (" · المصدر: " + srcs) if srcs else "")
 
 
+_WARNED = []
+
+
 def process(deps, out=print, request=None):
     """دورة وحدة. يرجّع True لو سوّى شي."""
-    if not configured(): return False
+    if not configured():
+        if not _WARNED: _WARNED.append(1); out("pages: PAGES_SECRET/PAGES_RELAY_URL غير مضبوطين بـ%s — النشر معطّل (شغّل install-pages)" % ENV_PATH)
+        return False
     request = request or call; secret = load().get("PAGES_SECRET", ""); busy = False
     S = lambda v, n=160: _scrub(v, n, secret)
     try: rows = json.loads(deps.psql(UNPUB_CLAIM_SQL) or "[]")
@@ -94,13 +100,14 @@ def process(deps, out=print, request=None):
         pid, slug = str(j.get("page_id") or ""), str(j.get("slug") or "")
         if not UUID_RE.fullmatch(pid) or not SLUG_RE.fullmatch(slug): break
         imgs = [{"idx": i.get("idx"), "mime": i.get("mime"), "b64": re.sub(r"\s", "", str(i.get("b64") or ""))} for i in (j.get("images") or [])]
+        why = ""
         try: st, _ = request("PUT", slug, {"content": j.get("content"), "images": imgs})
-        except Exception as e: st = 0; out("pages publish failed %s: %s" % (slug, S(e)))
+        except Exception as e: st = 0; why = S(e, 120); out("pages publish failed %s: %s" % (slug, why))
         try:
             if st == 200: deps.psql(PUB_DONE_SQL, {"pid": pid, "upd": str(j.get("upd") or "")}); busy = True
             else:
-                if st: out("pages publish %s http %s" % (slug, st))
-                deps.psql(PUB_FAIL_SQL, {"pid": pid})
+                if st: out("pages publish %s http %s" % (slug, st)); why = "http %s" % st + (" (توقيع/سر غير متطابق مع الخدمة العامة؟)" if st in (401, 403) else "")
+                deps.psql(PUB_FAIL_SQL, {"pid": pid, "err": why or "unknown"})
         except Exception as e: out("pages mark failed %s: %s" % (slug, S(e)))
         if st != 200: break
     try: deps.psql(ORD_SWEEP_SQL); rows = json.loads(deps.psql(ORD_CLAIM_SQL) or "[]")

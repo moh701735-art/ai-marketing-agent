@@ -900,6 +900,27 @@ class T84(B.WebDB):
             self.file("106_web_landing.sql"); self.assertEqual(self.sql("SELECT auto_publish FROM web.lp_config"), "f")                                                                       # إعادة تطبيق الهجرة (install) ما تصفّر وضع المالك
         finally: self.sql("DELETE FROM web.orders; DELETE FROM web.landing_images; DELETE FROM web.landing_pages; UPDATE web.users SET is_admin = false; UPDATE web.lp_config SET auto_publish = true")
 
+    def test_110b_publish_failure_columns_flag_and_retry_window_for_real(self):
+        J = json.dumps({"title": "فستان", "price": 25000, "business": "متجر", "govs": ["بغداد"]}, ensure_ascii=False).replace("'", "''"); img = "decode('ffd8ff' || repeat('00', 200), 'hex')"
+        self.sql("DELETE FROM web.orders; DELETE FROM web.landing_images; DELETE FROM web.landing_pages; UPDATE web.lp_config SET auto_publish = true")
+        try:
+            pid = json.loads(self.sql("SELECT web.lp_save('%s'::uuid, NULL, 'x', '%s'::jsonb)" % (self.ua, J), "web_rt"))["page_id"]
+            self.sql("SELECT web.lp_image_put('%s'::uuid, '%s'::uuid, 1, 'image/jpeg', %s)" % (self.ua, pid, img), "web_rt"); self.sql("SELECT web.lp_submit('%s'::uuid, '%s'::uuid)" % (self.ua, pid), "web_rt")
+            lst = lambda: json.loads(self.sql("SELECT web.lp_list('%s'::uuid)" % self.ua, "web_rt"))[0]
+            self.assertEqual((lst()["status"], lst()["publish_failing"]), ("approved", False))
+            self.sql("UPDATE web.landing_pages SET publish_tries = 11, publish_try_at = now(), publish_error = 'http 401' WHERE page_id = '%s'" % pid); self.assertTrue(lst()["publish_failing"])
+            self.assertEqual(self.sql("SELECT count(*) FROM web.landing_pages l WHERE l.status = 'approved' AND (l.publish_tries < 10 OR l.publish_try_at IS NULL OR l.publish_try_at < now() - interval '5 minutes')"), "0")   # داخل نافذة التهدئة
+            self.sql("UPDATE web.landing_pages SET publish_try_at = now() - interval '6 minutes' WHERE page_id = '%s'" % pid)
+            self.assertEqual(self.sql("SELECT count(*) FROM web.landing_pages l WHERE l.status = 'approved' AND (l.publish_tries < 10 OR l.publish_try_at IS NULL OR l.publish_try_at < now() - interval '5 minutes')"), "1")       # بعد 5 دقائق تنعاد
+            import importlib.util as _iu; _sp = _iu.spec_from_file_location("pp110b", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "actions", "pages_pub.py")); PP = _iu.module_from_spec(_sp); _sp.loader.exec_module(PP)
+            self.assertEqual(json.loads(self.sql(PP.PUB_CLAIM_SQL))["page_id"], pid)                                                                # استعلام العامل الحقيقي يلتقطها بعد 5 دقائق
+            self.sql("UPDATE web.landing_pages SET publish_try_at = now()"); self.assertEqual(self.sql(PP.PUB_CLAIM_SQL), "")                       # وداخل نافذة التهدئة لا
+            self.sql(PP.PUB_FAIL_SQL.replace(":'pid'", "'%s'" % pid).replace(":'err'", "'http 403'")); self.assertEqual(self.sql("SELECT publish_error FROM web.landing_pages WHERE page_id = '%s'" % pid), "http 403")
+            self.assertEqual(self.sql("WITH u AS (UPDATE web.landing_pages SET publish_tries = 0, publish_try_at = NULL, publish_error = NULL WHERE status = 'approved' AND deleted_at IS NULL RETURNING 1) SELECT count(*) FROM u"), "1"); self.assertFalse(lst()["publish_failing"])
+            r = self.psql("UPDATE web.landing_pages SET publish_error = repeat('x', 201)", "postgres"); self.assertNotEqual(r.returncode, 0)
+            self.file("106_web_landing.sql")
+        finally: self.sql("DELETE FROM web.orders; DELETE FROM web.landing_images; DELETE FROM web.landing_pages; UPDATE web.lp_config SET auto_publish = true")
+
     def test_111_orders_badge_count_and_export_for_real_isolation_filters_limits(self):
         J = json.dumps({"title": "فستان", "price": 25000, "business": "متجر", "govs": ["بغداد"]}, ensure_ascii=False).replace("'", "''"); img = "decode('ffd8ff' || repeat('00', 200), 'hex')"
         self.sql("DELETE FROM web.orders; DELETE FROM web.landing_images; DELETE FROM web.landing_pages; UPDATE web.lp_config SET auto_publish = true")

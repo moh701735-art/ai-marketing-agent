@@ -383,6 +383,19 @@ class TS(unittest.TestCase):
         d = self.A(); d.off = True; d.relay_url = ""; ctl.cmd_install_pages(d, self.p); we = open(ctl.ENV).read(); self.assertNotIn("PAGES_ENABLED", we); self.assertNotIn("PAGES_ORDER_KEY", we)
         src = open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read(); self.assertIn('"install-pages": cmd_install_pages', src); self.assertIn('"pages-status": cmd_pages_status', src)
 
+    def test_12b_pages_retry_resets_stuck_pages_and_status_lists_them(self):
+        ctl.ROOT = self.d; open(ctl.ENV, "w").write("WEB_DB_DSN=postgresql://x\n"); calls = []
+        def ps(sql, v=None, check=True): calls.append(sql); return 0, "3\n", ""
+        old = ctl.psql; ctl.psql = ps
+        try: ctl.cmd_pages_retry(self.A(), self.p)
+        finally: ctl.psql = old
+        self.assertIn("publish_tries = 0", calls[0]); self.assertIn("status = 'approved'", calls[0]); self.assertIn("3 صفحة", "\n".join(self.out))
+        ctl.psql = lambda sql, v=None, check=True: (1, "", "relation does not exist")
+        try:
+            with self.assertRaises(ctl.Fail): ctl.cmd_pages_retry(self.A(), self.p)
+        finally: ctl.psql = old
+        src = open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read(); self.assertIn('"pages-retry": cmd_pages_retry', src); self.assertIn('s.add_parser("pages-retry")', src)
+
     def test_13_install_pages_tolerant_input_diagnostics_and_visible_mode(self):
         ctl.ROOT = self.d; open(ctl.ENV, "w").write("WEB_DB_DSN=postgresql://x\n"); sec = "8b7a6256744652a61d941afba425a3df"; a = self.A(); a.relay_url = ""; a.off = False; a.visible = False
         for raw, frag in (("", "فاضي"), ("   \n", "فاضي"), ("short1", "الطول 6"), ("x" * 101, "الطول 101"), ("abcdef1234567890abcdef12-", "رموز غير مسموحة"), ("صصصصصصصصصصصصصصصصصصصصصصصصصصص", "رموز غير مسموحة")):

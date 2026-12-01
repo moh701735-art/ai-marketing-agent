@@ -28,6 +28,7 @@ def lp_list_page(csrf, items, base="", note="", auto=False):
         st, cls = LP_STAT.get(it.get("status"), (it.get("status"), "m")); pid = esc(it.get("page_id"))
         url = ("%s/%s" % (base.rstrip("/"), it.get("slug"))) if base and it.get("live") else ""
         link = ("<p class=\"m\"><a href=\"%s\" dir=\"ltr\" target=\"_blank\" rel=\"noopener noreferrer\">%s</a></p>" % (esc(url), esc(url))) if url else ""
+        if it.get("status") == "approved" and it.get("publish_failing"): st, cls = "تعذّر النشر مؤقتاً — نعيد المحاولة تلقائياً", "e"
         rej = ("<p class=\"e\">سبب الرفض: %s</p>" % esc(it.get("reject_reason"))) if it.get("status") == "rejected" and it.get("reject_reason") else ""
         stop = ("<form method=\"post\" action=\"/pages/%s/disable\" class=\"inl\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><button class=\"g\">إيقاف</button></form>" % (pid, esc(csrf))) if it.get("status") in ("published", "approved", "pending") else ""
         sub = ("<form method=\"post\" action=\"/pages/%s/submit\" class=\"inl\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><button>%s</button></form>" % (pid, esc(csrf), pub)) if it.get("status") in ("draft", "rejected", "disabled") else ""

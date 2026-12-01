@@ -42,6 +42,15 @@ class T(unittest.TestCase):
         def boom(m, s, b=None): raise RuntimeError("relay unreachable: URLError")
         self.assertFalse(P.process(d3, self.log, request=boom)); self.assertTrue(any(c[0] == P.PUB_FAIL_SQL for c in d3.calls)); self.assertIn("relay unreachable", "\n".join(self.out))
 
+    def test_02b_failures_record_reason_never_stop_forever_and_warn_once_when_unconfigured(self):
+        d = Deps(**{"SELECT jsonb_build_object('page_id'": [self.claim(), ""]}); P.process(d, self.log, request=lambda m, s, b=None: (401, "x"))
+        f = [c for c in d.calls if c[0] == P.PUB_FAIL_SQL][0]; self.assertIn("http 401", f[1]["err"]); self.assertIn("سر", f[1]["err"]); self.assertNotIn(SECRET, f[1]["err"])
+        d2 = Deps(**{"SELECT jsonb_build_object('page_id'": [self.claim(), ""]}); P.process(d2, self.log, request=lambda m, s, b=None: (_ for _ in ()).throw(RuntimeError("relay unreachable: URLError")))
+        self.assertIn("relay unreachable", [c for c in d2.calls if c[0] == P.PUB_FAIL_SQL][0][1]["err"])
+        self.assertIn("publish_try_at < now() - interval '5 minutes'", P.PUB_CLAIM_SQL); self.assertIn("publish_tries < 10", P.PUB_CLAIM_SQL)             # بعد 10 فشلات: مرة كل 5 دقائق، مو توقف نهائي
+        self.assertIn("publish_error = NULL", P.PUB_DONE_SQL); self.assertIn("publish_error = left(:'err', 200)", P.PUB_FAIL_SQL)
+        os.remove(self.env); P._WARNED.clear(); self.out.clear(); P.process(Deps(), self.log); P.process(Deps(), self.log); self.assertEqual(len([m for m in self.out if "غير مضبوطين" in m]), 1)
+
     def test_03_unpublish_delete_and_404_counts_as_done(self):
         sent = []
         def req(m, slug, body=None): sent.append((m, slug)); return (404 if slug == "gone-abc123" else 200), ""

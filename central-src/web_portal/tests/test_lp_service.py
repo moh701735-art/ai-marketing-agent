@@ -148,6 +148,11 @@ class T(unittest.TestCase):
         self.cl.req("POST", "/orders/status", {"csrf": t, "order_id": OID, "status": "confirmed"}); self.cl.req("POST", "/orders/status", {"csrf": t, "order_id": OID, "status": "weird"}); self.cl.req("POST", "/orders/status", {"csrf": t, "order_id": "no", "status": "new"})
         self.assertEqual(self.st.status_set, [(OID, "confirmed")])
 
+    def test_06a_stuck_publish_shows_temporary_failure_not_forever_spinner(self):
+        self.st.listing = [{"page_id": PID, "slug": "dress-abc123", "status": "approved", "title": "ف", "live": False, "new_orders": 0, "orders": 0, "reject_reason": None, "publish_failing": False}]
+        b = self.cl.req("GET", "/pages")[1]; self.assertIn("جاري النشر", b); self.assertNotIn("تعذّر النشر", b)
+        self.st.listing[0]["publish_failing"] = True; b = self.cl.req("GET", "/pages")[1]; self.assertIn("تعذّر النشر مؤقتاً", b); self.assertNotIn("جاري النشر…</span>", b)
+
     def test_06b_orders_badge_counts_exactly_and_hides_at_zero(self):
         for n, want in ((0, None), (1, "1"), (5, "5"), (100, "100"), (2048, "2048")):
             self.st.new_n = n; s, b, _ = self.cl.req("GET", "/pages"); self.assertEqual(s, 200)

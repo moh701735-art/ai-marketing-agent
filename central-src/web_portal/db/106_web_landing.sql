@@ -16,6 +16,8 @@ CREATE TABLE IF NOT EXISTS web.landing_pages (
   deleted_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now());
+ALTER TABLE web.landing_pages ADD COLUMN IF NOT EXISTS publish_try_at timestamptz;
+ALTER TABLE web.landing_pages ADD COLUMN IF NOT EXISTS publish_error text CHECK (publish_error IS NULL OR char_length(publish_error) <= 200);
 CREATE UNIQUE INDEX IF NOT EXISTS web_landing_slug_uq ON web.landing_pages (slug);
 CREATE INDEX IF NOT EXISTS web_landing_user_idx ON web.landing_pages (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS web_landing_status_idx ON web.landing_pages (status, updated_at);
@@ -148,7 +150,8 @@ CREATE OR REPLACE FUNCTION web.lp_list(p_user uuid) RETURNS jsonb
 LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, web AS $$
   SELECT coalesce(jsonb_agg(jsonb_build_object('page_id', l.page_id, 'slug', l.slug, 'status', l.status, 'title', l.content->>'title', 'live', l.published_at IS NOT NULL,
     'new_orders', (SELECT count(*) FROM web.orders o WHERE o.page_id = l.page_id AND o.status = 'new'),
-    'orders', (SELECT count(*) FROM web.orders o WHERE o.page_id = l.page_id), 'reject_reason', l.reject_reason, 'created_at', l.created_at) ORDER BY l.created_at DESC), '[]'::jsonb)
+    'orders', (SELECT count(*) FROM web.orders o WHERE o.page_id = l.page_id), 'reject_reason', l.reject_reason, 'created_at', l.created_at,
+    'publish_failing', (l.status = 'approved' AND l.publish_tries > 0)) ORDER BY l.created_at DESC), '[]'::jsonb)
   FROM web.landing_pages l JOIN web.users u ON u.user_id = l.user_id AND u.status = 'active'
   WHERE l.user_id = p_user AND l.deleted_at IS NULL $$;
 
