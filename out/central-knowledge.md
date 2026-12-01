@@ -629,3 +629,6 @@ Ingress intercepts the legacy callback `wz:ac:act_<digits>` (Meta account) and r
 
 ## v54c (2026-12-01) — WAHA مجاني على الـVPS (Railway منتهي)
 تجربة Railway انتهت (WAHA هناك offline). `ops/web-portal.py install-waha` يشغّل `devlikeapro/waha` بحاوية `central-waha` (127.0.0.1:3000، volume `central-waha-sessions`، 1GB) + Caddy `waha.<دومين>` ويضبط `wa.env`. المالك: سجل DNS A `waha` → 72.60.81.190، ثم `install-waha` (كلمة سر اللوحة مخفية)، افتح الرابط وامسح QR برقم مخصص، `waha-status` = WORKING، `wa-test --phone 07…`. غير مجرّب حياً (أسماء متغيرات WAHA من الذاكرة؛ فشل = نقرأ logs `docker logs central-waha`). ملاحظة: VPS ينتهي 2026-11-30 (تجديد).
+
+## v54f (2026-12-01) — WAHA على السيرفر الثاني (CloudPanel) بدل المركزي
+المالك قرر نقل WAHA لـ72.62.22.119 (srv1183607، Ubuntu 24.04 + CloudPanel/nginx على 80/443/8443، بدون Docker، مدفوع لـ2027-12-07) حتى ما يزيد حمل المركزي (Hostinger فعّل حد المعالج). `out/waha-remote.txt`: يثبّت docker.io ويشغّل `waha` على 127.0.0.1:3000 بمفتاح/كلمة سر مخفيين (ملف /opt/waha/waha.env 600). الوصول: موقع Reverse Proxy بـCloudPanel لـwaha.mohammedai.tech (سجل DNS A يشير للسيرفر الثاني + Let's Encrypt) ← على المركزي: `install-wa --provider waha --base https://waha.mohammedai.tech`. أمر `install-waha` (نفس السيرفر) يبقى خياراً بديلاً. النظام القديم n8n (76.13.142.110) بلا تجديد؛ عملاؤه يسجلون بالموقع.
