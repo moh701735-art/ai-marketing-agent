@@ -424,7 +424,7 @@ def cmd_wa_test(a, out=print, send=None):
     ph = re.sub(r"\D", "", str(a.phone or ""))
     if not re.fullmatch(r"07[3-9][0-9]{8}", ph): raise Fail("FAIL: اكتب رقم عراقي بصيغة 07XXXXXXXXX")
     if send is None:
-        spec = importlib.util.spec_from_file_location("wa_gateway", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "actions", "wa_gateway.py")); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+        spec = importlib.util.spec_from_file_location("wa_gateway", os.path.join(ROOT, "actions", "wa_gateway.py")); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
         m.ENV_PATH = WA_ENV(); send = lambda p, b: m.send_text(p, b, path=WA_ENV())
     try: send(ph, "رسالة تجربة من الموقع ✅ إذا وصلتك فربط الواتساب شغّال.")
     except Exception as e: raise Fail("FAIL: " + str(e)[:200])

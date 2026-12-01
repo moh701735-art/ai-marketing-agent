@@ -325,6 +325,14 @@ class TS(unittest.TestCase):
         self.assertEqual(ctl.update_waha_caddy("x {\n}\n", False, "waha.a.b").count(ctl.WAHA_BEGIN), 1)
         with self.assertRaises(ctl.Fail): ctl.update_waha_caddy(ctl.WAHA_BEGIN + "\nabc", False, "waha.a.b")                      # علامات ناقصة ← ما يعدّل
 
+    def test_10_wa_test_loads_gateway_from_root_not_from_script_location(self):
+        os.makedirs(os.path.join(self.d, "actions")); marker = os.path.join(self.d, "sent.txt")
+        open(os.path.join(self.d, "actions", "wa_gateway.py"), "w").write("def send_text(p, b, path=None):\n    open(%r, 'w').write(p + '|' + str(path))\n" % marker)
+        ctl.ROOT = self.d; b = self.A(); b.phone = "07701234567"; ctl.cmd_wa_test(b, self.p)               # بدون send: لازم يحمّل من ROOT/actions
+        self.assertEqual(open(marker).read(), "07701234567|" + ctl.WA_ENV()); self.assertIn("0770****567", "\n".join(self.out))
+        shutil.rmtree(os.path.join(self.d, "actions")); self.out.clear()
+        with self.assertRaises(Exception): ctl.cmd_wa_test(b, self.p)                                        # الملف ناقص: فشل صريح (مو نجاح مزيف)
+
     def test_03_parser_has_install_snap_and_extend(self):
         src = open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read(); self.assertIn('"install-snap": cmd_install_snap', src); self.assertIn('"extend": cmd_extend', src); self.assertIn('"install-meta": cmd_install_meta', src)
 
