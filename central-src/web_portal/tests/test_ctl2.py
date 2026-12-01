@@ -3,6 +3,10 @@ H = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.join(H, "..")
 spec = importlib.util.spec_from_file_location("ctl2", os.path.join(ROOT, "deploy", "web_portal_ctl.py")); ctl = importlib.util.module_from_spec(spec); spec.loader.exec_module(ctl)
 
 
+def _kvf(path):
+    return dict(l.split("=", 1) for l in open(path).read().splitlines() if "=" in l)
+
+
 class T(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.mkdtemp(); ctl.ROOT = self.d; os.makedirs(self.d + "/db")
@@ -262,8 +266,71 @@ class TS(unittest.TestCase):
         t = "\n".join(self.out); self.assertIn("موجود (WAHA)", t); self.assertNotIn(key, t)
         self.assertEqual(ctl.build_parser().parse_args(["install-wa"]).provider if hasattr(ctl, "build_parser") else "waha", "waha")
 
+    def test_09_install_waha_container_caddy_secrets_idempotent_and_status(self):
+        ctl.ROOT = self.d; open(ctl.ENV, "w").write("WEB_DB_DSN=postgresql://x\n"); pw = "dashPassw0rd-123"
+        cf = os.path.join(self.d, "Caddyfile"); open(cf, "w").write("example.com {\n\trespond 404\n}\n"); old_cf = ctl.CF; ctl.CF = cf
+        cmds = []; fail_validate = [False]
+        def run(cmd, input=None, check=True, timeout=300):
+            cmds.append(list(cmd)); j = " ".join(cmd)
+            if cmd[:2] == ["docker", "inspect"] and "Networks" in j: return 0, "net1 \n", ""
+            if cmd[:2] == ["docker", "inspect"]: return 0, "running\n", ""
+            if "caddy" in cmd and "validate" in cmd and fail_validate[0]: return 1, "", "bad caddyfile"
+            return 0, "", ""
+        old = (ctl.run, ctl.socket.gethostbyname); ctl.run = run; ctl.socket.gethostbyname = lambda h: "1.2.3.4"
+        try:
+            a = self.A(); a.host = ""; a.engine = "WEBJS"; a.rotate = False; a.remove = False
+            for bad in ("short", "has space pass 12345", "", "x" * 101):
+                with self.assertRaises(ctl.Fail): ctl.cmd_install_waha(a, self.p, hidden=lambda m, b=bad: b)
+            self.assertFalse(os.path.exists(ctl.WAHA_ENV())); self.assertFalse(os.path.exists(ctl.WA_ENV()))               # الغلط ما يكتب شي
+            bad_host = self.A(); bad_host.host = "evil host"; bad_host.engine = "WEBJS"; bad_host.rotate = False; bad_host.remove = False
+            with self.assertRaises(ctl.Fail): ctl.cmd_install_waha(bad_host, self.p, hidden=lambda m: pw)
+            bad_eng = self.A(); bad_eng.host = ""; bad_eng.engine = "X"; bad_eng.rotate = False; bad_eng.remove = False
+            with self.assertRaises(ctl.Fail): ctl.cmd_install_waha(bad_eng, self.p, hidden=lambda m: pw)
+            ctl.cmd_install_waha(a, self.p, hidden=lambda m: pw)
+            we, wa = _kvf(ctl.WAHA_ENV()), _kvf(ctl.WA_ENV()); key = we["WAHA_API_KEY"]
+            self.assertEqual(len(key), 48); self.assertEqual(wa["WAHA_API_KEY"], key); self.assertEqual(wa["WA_PROVIDER"], "waha"); self.assertEqual(wa["WAHA_BASE"], "http://127.0.0.1:3000"); self.assertEqual(wa["WAHA_SESSION"], "default")
+            self.assertEqual(we["WAHA_DASHBOARD_PASSWORD"], pw); self.assertEqual(we["WHATSAPP_START_SESSION"], "default")
+            for f in (ctl.WAHA_ENV(), ctl.WA_ENV()): self.assertEqual(oct(os.stat(f).st_mode & 0o777), "0o600")
+            self.assertIn("WA_ENABLED=1", open(ctl.ENV).read()); self.assertNotIn(key, open(ctl.ENV).read())
+            txt = "\n".join(self.out); self.assertNotIn(key, txt); self.assertNotIn(pw, txt); self.assertIn("waha.mohammedai.tech", txt)
+            self.assertNotIn(key, " ".join(" ".join(c) for c in cmds)); self.assertNotIn(pw, " ".join(" ".join(c) for c in cmds))         # الأسرار ما تظهر بسطر أمر
+            runc = [c for c in cmds if c[:3] == ["docker", "run", "-d"]][0]
+            self.assertIn("127.0.0.1:3000:3000", runc); self.assertIn("unless-stopped", runc); self.assertIn("--env-file", runc); self.assertIn("central-waha-sessions:/app/.sessions", runc); self.assertEqual(runc[runc.index("--network") + 1], "net1"); self.assertEqual(runc[-1], "devlikeapro/waha")
+            self.assertIn(["docker", "pull", "devlikeapro/waha"], cmds)
+            c1 = open(cf).read(); self.assertIn(ctl.WAHA_BEGIN, c1); self.assertIn("waha.mohammedai.tech {", c1); self.assertIn("reverse_proxy waha:3000", c1); self.assertIn("example.com {", c1)
+            self.assertTrue(any(c[:3] == ["docker", "exec", ctl.CADDY] and "reload" in c for c in cmds)); self.assertTrue(any(c[:3] == ["docker", "exec", ctl.CADDY] and "validate" in c for c in cmds))
+            self.assertTrue(any(c == ("restart", "web-actions.service") for c in self.calls))
+            # إعادة التشغيل: يبقي نفس المفتاح بدون سؤال، وبلوك Caddy ما يتكرر
+            def no_ask(m): raise AssertionError("must not ask again")
+            ctl.cmd_install_waha(a, self.p, hidden=no_ask); self.assertEqual(_kvf(ctl.WAHA_ENV())["WAHA_API_KEY"], key); self.assertEqual(open(cf).read().count(ctl.WAHA_BEGIN), 1)
+            r = self.A(); r.host = ""; r.engine = "WEBJS"; r.rotate = True; r.remove = False; ctl.cmd_install_waha(r, self.p, hidden=lambda m: pw)           # --rotate = مفتاح جديد
+            self.assertNotEqual(_kvf(ctl.WAHA_ENV())["WAHA_API_KEY"], key); self.assertEqual(_kvf(ctl.WA_ENV())["WAHA_API_KEY"], _kvf(ctl.WAHA_ENV())["WAHA_API_KEY"])
+            # فشل validate ← الـCaddyfile يرجع كما كان وما ينكتب wa.env جديد
+            open(cf, "w").write("example.com {\n\trespond 404\n}\n"); before = open(ctl.WA_ENV()).read(); fail_validate[0] = True
+            with self.assertRaises(ctl.Fail): ctl.cmd_install_waha(a, self.p, hidden=lambda m: pw)
+            self.assertEqual(open(cf).read(), "example.com {\n\trespond 404\n}\n"); fail_validate[0] = False
+            # حالة الجلسة
+            wa = _kvf(ctl.WA_ENV()); self.out.clear()
+            ctl.cmd_waha_status(self.A(), self.p, fetch=lambda url, k: (self.assertEqual(url, "http://127.0.0.1:3000/api/sessions?all=true"), self.assertEqual(k, wa["WAHA_API_KEY"]), [{"name": "default", "status": "SCAN_QR_CODE"}])[2])
+            t = "\n".join(self.out); self.assertIn("SCAN_QR_CODE", t); self.assertIn("امسح QR", t); self.assertNotIn(wa["WAHA_API_KEY"], t)
+            self.out.clear(); ctl.cmd_waha_status(self.A(), self.p, fetch=lambda u, k: [{"name": "default", "status": "WORKING"}]); self.assertIn("WORKING ✅", "\n".join(self.out))
+            def boom(u, k): raise OSError("conn refused " + k)
+            with self.assertRaises(ctl.Fail) as e: ctl.cmd_waha_status(self.A(), self.p, fetch=boom)
+            self.assertNotIn(wa["WAHA_API_KEY"], str(e.exception))
+            # حذف
+            cmds.clear(); rm = self.A(); rm.remove = True; ctl.cmd_install_waha(rm, self.p); self.assertNotIn(ctl.WAHA_BEGIN, open(cf).read()); self.assertTrue(any(c[:4] == ["docker", "rm", "-f", "central-waha"] for c in cmds))
+            self.assertTrue(os.path.exists(ctl.WA_ENV()))
+        finally: ctl.run, ctl.socket.gethostbyname = old; ctl.CF = old_cf
+        src = open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read(); self.assertIn('"install-waha": cmd_install_waha', src); self.assertIn('"waha-status": cmd_waha_status', src)
+        self.assertEqual(ctl.update_waha_caddy("x {\n}\n", False, "waha.a.b").count(ctl.WAHA_BEGIN), 1)
+        with self.assertRaises(ctl.Fail): ctl.update_waha_caddy(ctl.WAHA_BEGIN + "\nabc", False, "waha.a.b")                      # علامات ناقصة ← ما يعدّل
+
     def test_03_parser_has_install_snap_and_extend(self):
         src = open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read(); self.assertIn('"install-snap": cmd_install_snap', src); self.assertIn('"extend": cmd_extend', src); self.assertIn('"install-meta": cmd_install_meta', src)
+
+
+def _kvf(path):
+    return dict(l.split("=", 1) for l in open(path).read().splitlines() if "=" in l)
 
 
 FBTOK = "EAAMNH09" + "x" * 40
