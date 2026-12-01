@@ -24,6 +24,10 @@ const { chromium } = require('playwright'); const [portal, relay, out, pid, png]
   const csv = await pg.evaluate(async () => { const r = await fetch('/orders.csv'); return { s: r.status, ct: r.headers.get('content-type'), cd: r.headers.get('content-disposition'), b: Array.from(new Uint8Array(await r.clone().arrayBuffer()).slice(0, 3)), t: await r.text() }; });
   ok('csv download = attachment with BOM + header', csv.s === 200 && csv.ct.startsWith('text/csv') && csv.cd.includes('attachment') && csv.b.join() === '239,187,191' && csv.t.includes('المحافظة'));
   await pg.screenshot({ path: `${out}/orders_page.png`, fullPage: true });
+  // ---- صفحة الباقات
+  await pg.goto(portal + '/plans'); ok('plans page shows 3 cards with monthly prices', (await pg.locator('.plan').count()) === 3 && (await pg.content()).includes('15$') && (await pg.content()).includes('25$'));
+  ok('plans: subscribe buttons open whatsapp with plan text', (await pg.locator('.plan a.b[href^="https://wa.me/9647811317191?text="]').count()) === 3 && (await pg.locator('.plan a.b').first().getAttribute('href')).includes('%D8%A7%D9%84%D8%A8%D8%A7%D9%82%D8%A9'));
+  ok('plans: no horizontal scroll at phone width', await pg.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)); await pg.screenshot({ path: `${out}/plans.png`, fullPage: true });
   // ---- الصفحة العامة (الخدمة المنفصلة)
   await pg.goto(relay + '/dress-abc123?utm_source=tiktok&utm_campaign=dress&ttclid=T1'); await pg.waitForLoadState('load');
   ok('public page loads with image (CSP img-src self)', await pg.evaluate(() => { const i = document.querySelector('.g img'); return i && i.complete && i.naturalWidth > 100; }));

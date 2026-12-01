@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """صفحات HTML عربية (RTL) بسيطة. كل نص متغيّر يمر عبر esc()."""
-import html, re
+import html, re, urllib.parse
 from . import objectives
 
 esc = lambda v: html.escape(str(v if v is not None else ""), quote=True)
@@ -214,6 +214,26 @@ def plan_of():
 
 
 PLAN_AR = {"p1": "الباقة 1", "p2": "الباقة 2", "p3": "الباقة 3"}
+PLANS = (("p1", "الباقة 1", 15, (("تيك توك", True), ("فيسبوك", True), ("إنستغرام", False), ("سناب شات", True), ("الموظف الذكي", False), ("تقارير وتنبيهات واتساب", False), ("صفحات هبوط", False))),
+         ("p2", "الباقة 2", 20, (("تيك توك", True), ("فيسبوك", True), ("إنستغرام", True), ("سناب شات", False), ("الموظف الذكي", True), ("تقارير وتنبيهات واتساب", True), ("3 صفحات هبوط", True))),
+         ("p3", "الباقة 3", 25, (("تيك توك", True), ("فيسبوك", True), ("إنستغرام", True), ("سناب شات", True), ("الموظف الذكي", True), ("تقارير وتنبيهات واتساب", True), ("15 صفحة هبوط", True))))      # الأسعار شهرية ثابتة (دولار). المزايا مطابقة لهجرة 107
+
+
+def plan_wa_url(n, price, email):
+    """رابط واتساب الاشتراك: رقم الدعم + نص جاهز فيه الباقة والإيميل (مرمّز بالكامل)."""
+    t = "السلام عليكم، أريد الاشتراك بالباقة %d (%d$ شهرياً). إيميل حسابي: %s" % (n, price, str(email or "")[:120])
+    return "https://wa.me/%s?text=%s" % (SUPPORT_WA, urllib.parse.quote(t, safe=""))
+
+
+def plans_page(tier="", email=""):
+    """«الباقات»: 3 بطاقات (سعر شهري ثابت + المزايا) وزر «اشترك هنا» يفتح الواتساب مباشرة برسالة جاهزة. الباقة الحالية مميّزة."""
+    cards = []
+    for i, (key, name, price, feats) in enumerate(PLANS, 1):
+        cur = (tier == key)
+        lis = "".join("<li class=\"%s\">%s %s</li>" % ("pk" if ok else "pn", "✅" if ok else "❌", esc(t)) for t, ok in feats)
+        btn = ("<span class=\"chip ok\">باقتك الحالية</span> <a class=\"b g\" href=\"%s\" target=\"_blank\" rel=\"noopener noreferrer\">تجديد الاشتراك</a>" if cur else "<a class=\"b\" href=\"%s\" target=\"_blank\" rel=\"noopener noreferrer\">اشترك هنا</a>") % esc(plan_wa_url(i, price, email))
+        cards.append("<div class=\"c plan%s\"><h2>%s</h2><p class=\"pp\"><b>%d$</b> / شهر</p><ul class=\"pl\" style=\"list-style:none;padding:0;margin:.4rem 0\">%s</ul><p>%s</p></div>" % (" cur" if cur else "", esc(name), price, lis, btn))
+    return page("الباقات", "<div class=\"c\"><h1>💎 الباقات</h1><p class=\"m\">اختر الباقة المناسبة لشغلك. اضغط «اشترك هنا» ونراسلك على الواتساب مباشرة ونفعّل اشتراكك. حارس الصرف (الإيقاف التلقائي) موجود بكل الباقات.</p></div>%s<p><a href=\"/\">‹ رجوع</a></p>" % "".join(cards))
 CTX = __import__("threading").local()     # سياق الطلب الحالي (يضبطه app.py لكل طلب): who/csrf/bal. فاضي = ما في قائمة (صفحات الدخول/التسجيل)
 CONTACT_PHONE = "07811317191"
 
@@ -246,7 +266,7 @@ def topup_page(plat=None):
 
 
 def wa_locked_page():
-    return page("تقارير واتساب", "<div class=\"c\"><h1>🔔 تقارير واتساب</h1><p>تقارير واتساب وتنبيهات الإيقاف متوفرة بالباقة 2 والباقة 3.</p><p><a class=\"b\" href=\"https://wa.me/%s\" target=\"_blank\" rel=\"noopener noreferrer\">تواصل للترقية</a> <a href=\"/\">‹ رجوع</a></p></div>" % SUPPORT_WA)
+    return page("تقارير واتساب", "<div class=\"c\"><h1>🔔 تقارير واتساب</h1><p>تقارير واتساب وتنبيهات الإيقاف متوفرة بالباقة 2 والباقة 3.</p><p><a class=\"b\" href=\"/plans\">💎 شوف الباقات</a> <a href=\"/\">‹ رجوع</a></p></div>")
 
 
 def wa_page(csrf, st, active=True, note="", ok=""):
@@ -291,7 +311,7 @@ def menu_html():
     try: n_ord = max(0, int(w.get("new_orders") or 0))
     except (TypeError, ValueError): n_ord = 0
     nb = ("<span class=\"nb\" aria-label=\"%d طلب جديد\">%d</span>" % (n_ord, n_ord)) if n_ord else ""
-    acct = "<h3>تنقّل</h3><p><a class=\"b\" href=\"/\">اللوحة</a> <a class=\"b\" href=\"/campaigns\">حملاتي</a> <a class=\"b\" href=\"/launch\">ابدأ حملة</a> <a class=\"b\" href=\"/whatsapp\">🔔 تقارير واتساب</a> <a class=\"b\" href=\"/pages\">📄 صفحات الهبوط</a> <a class=\"b\" href=\"/orders\">📦 الطلبات%s</a></p><h3>حسابي</h3><dl class=\"kv\">%s</dl>" % (nb, "".join("<dt>%s</dt><dd%s>%s</dd>" % (esc(k), " dir=\"ltr\"" if k == "البريد" else "", esc(v)) for k, v in kv))
+    acct = "<h3>تنقّل</h3><p><a class=\"b\" href=\"/\">اللوحة</a> <a class=\"b\" href=\"/campaigns\">حملاتي</a> <a class=\"b\" href=\"/launch\">ابدأ حملة</a> <a class=\"b\" href=\"/whatsapp\">🔔 تقارير واتساب</a> <a class=\"b\" href=\"/plans\">💎 الباقات</a> <a class=\"b\" href=\"/pages\">📄 صفحات الهبوط</a> <a class=\"b\" href=\"/orders\">📦 الطلبات%s</a></p><h3>حسابي</h3><dl class=\"kv\">%s</dl>" % (nb, "".join("<dt>%s</dt><dd%s>%s</dd>" % (esc(k), " dir=\"ltr\"" if k == "البريد" else "", esc(v)) for k, v in kv))
     if bal is None:
         balh = "<h3>الأرصدة</h3><p class=\"m\">الأرصدة تظهر باللوحة الرئيسية. <a href=\"/#menu\">افتحها</a></p>"
     else:
@@ -958,7 +978,7 @@ def launch_platforms_page(accounts):
     for p in objectives.PLATFORMS:
         n = len(by[p]); logo = LOGO.get({"meta": "meta", "snapchat": "snapchat", "tiktok": "tiktok"}[p], "")
         if p == "snapchat" and plan_of().get("snapchat") is False:
-            cards.append("<a class=\"row\" href=\"https://wa.me/%s\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"opacity:.65\">%s<div class=\"nm\"><b>%s</b><small>🔒 غير مشمول بباقتك</small></div><span class=\"go\">ترقية ‹</span></a>" % (SUPPORT_WA, logo, esc(objectives.PLAT_AR[p])))
+            cards.append("<a class=\"row\" href=\"/plans\" style=\"opacity:.65\">%s<div class=\"nm\"><b>%s</b><small>🔒 غير مشمول بباقتك</small></div><span class=\"go\">ترقية ‹</span></a>" % (logo, esc(objectives.PLAT_AR[p])))
         elif n: cards.append("<a class=\"row\" href=\"/launch?p=%s\">%s<div class=\"nm\"><b>%s</b><small>%d %s</small></div><span class=\"go\">اختر ‹</span></a>" % (_PQ[p], logo, esc(objectives.PLAT_AR[p]), n, "حساب" if n == 1 else "حسابات"))
         else: cards.append("<a class=\"row\" href=\"%s\" style=\"opacity:.7\">%s<div class=\"nm\"><b>%s</b><small>ما عندك حساب مربوط</small></div><span class=\"go\">اربط حسابك ‹</span></a>" % (_LAUNCH_LINK[p], logo, esc(objectives.PLAT_AR[p])))
     return page("ابدأ حملة", "<div class=\"c\">%s<h1>على أي منصة تريد تعلن؟</h1>%s<p><a href=\"/\">‹ رجوع</a></p></div>" % (launch_steps(1), "".join(cards)))

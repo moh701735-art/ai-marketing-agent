@@ -272,6 +272,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path.startswith("/account/") or path.startswith("/action/"): return self.web_pages(path)
             if path == "/campaigns": return self.campaigns_view()
             if path == "/whatsapp": return self.wa_view()
+            if path == "/plans": return self.plans_view()
             if path in ("/pages", "/pages/new", "/orders", "/orders.csv") or path.startswith("/pages/"): return self.lp_get(path)
             if path == "/admin/pages" or path.startswith("/admin/pages/"): return self.lp_admin_get(path)
             if path == "/topup" or path.startswith("/topup/"): return self.topup_view(path)
@@ -328,8 +329,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
 
         # ---- رفع حملات تيك توك من الموقع (هجرة 84) ----
         ACT_ERR = {"launch_disabled": (403, "الرفع من الموقع غير مفعّل لحسابك."), "chat_disabled": (403, "المحادثة غير مفعّلة لحسابك (أو انتهت تجربتك)."), "account_invalid": (400, "الحساب أو عملته تغيّرت. ارجع للوحة وحاول من جديد."),
-                   "plan_platform": (403, "هذي المنصة مو ضمن باقتك الحالية. للترقية تواصل مع الدعم واتساب 07811317191."),
-                   "plan_instagram": (403, "الإنستغرام مو ضمن باقتك الحالية (فيسبوك فقط). للترقية تواصل مع الدعم واتساب 07811317191."),
+                   "plan_platform": (403, "هذي المنصة مو ضمن باقتك الحالية. للترقية افتح «الباقات» من القائمة."),
+                   "plan_instagram": (403, "الإنستغرام مو ضمن باقتك الحالية (فيسبوك فقط). للترقية افتح «الباقات» من القائمة."),
                    "trial_limit": (403, "وصلت الحد الأقصى: حسابك المجاني يسمح بحملة واحدة وانرفعت. للمزيد اشترك أو تواصل مع الدعم واتساب 07811317191."),
                    "rate_limited": (429, "طلبات كثيرة بالساعة. انتظر شوي وحاول."), "action_in_progress": (409, "عندك رفعة قيد التنفيذ. انتظر تخلص وبعدين ارفع ثانية."),
                    "daily_cap": (403, "وصلت الحد اليومي للرفع من الموقع. كمّل من بوت تليجرام أو انتظر."), "action_invalid": (400, "انتهت صلاحية المراجعة أو انستعملت. ارجع وراجع الحملة من جديد."),
@@ -702,6 +703,12 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 return self.send(200, pages.launch_accounts_page(plat, accts), cookies=ck)
             return self.send(200, pages.launch_platforms_page(accts), cookies=ck)
 
+        def plans_view(self):
+            who = self.session()
+            if not who: return self.send(302, "", location="/login")
+            csrf, ck = self.csrf_cookie(); pages.CTX.who = who; pages.CTX.csrf = csrf
+            return self.send(200, pages.plans_page((who.get("plan") or {}).get("tier") or "", who.get("email") or ""), cookies=ck)
+
         def topup_view(self, path):
             """تعبئة الرصيد (واجهة معطّلة «قيد التحديث» لحد ما تنربط بوابة الدفع): ما في أي كتابة ولا قراءة من القاعدة ولا بيانات بطاقة."""
             who = self.session()
@@ -712,7 +719,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             return self.send(200, pages.topup_page(plat), cookies=ck)
 
         WA_MSG = {"ok": ("", "تم."), "sent": ("", "جاري إرسال الرمز لواتساب. اكتبه هنا أول ما يوصل."), "bad": ("الرمز غلط أو انتهت صلاحيته. أعد إرسال رمز جديد.", ""), "rate": ("طلبات كثيرة. انتظر دقيقة وحاول.", ""),
-                  "nv": ("وثّق رقمك أول.", ""), "plan": ("تقارير واتساب متوفرة بالباقة 2 و3.", ""), "err": ("تعذّر حالياً. حاول بعد قليل.", ""), "off": ("", "انوقف التقرير اليومي."), "on": ("", "انفعّل التقرير اليومي.")}
+                  "nv": ("وثّق رقمك أول.", ""), "plan": ("تقارير واتساب متوفرة بالباقة 2 و3. للترقية افتح «الباقات» من القائمة.", ""), "err": ("تعذّر حالياً. حاول بعد قليل.", ""), "off": ("", "انوقف التقرير اليومي."), "on": ("", "انفعّل التقرير اليومي.")}
 
         def wa_view(self):
             """«تقارير واتساب»: صفحة العميل (موافقة + تحقق + تفعيل/وقت). قيد التحديث إذا البوابة مو مفعّلة (WA_ENABLED)."""
