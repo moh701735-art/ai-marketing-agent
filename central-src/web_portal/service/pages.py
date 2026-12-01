@@ -129,7 +129,8 @@ select option{color:#111}textarea:focus,select:focus{border-color:var(--pink);bo
 .menu .hd{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}.menu .hd a{color:#fff;font-size:1.6rem;text-decoration:none;line-height:1}
 .menu h3{margin:18px 0 8px;font-size:1rem;color:var(--pink2)}.menu .kv{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:.92rem}.menu .kv dt{color:var(--mut)}.menu .kv dd{margin:0;overflow-wrap:anywhere}
 .menu .mrow{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:9px 11px;margin:6px 0;border-radius:12px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12)}.menu .pl{display:flex;align-items:center;gap:10px}.menu .pl svg{width:26px;height:26px;flex:none}.menu .mrow small{display:block;color:var(--mut);direction:ltr;text-align:right}.menu .bv{font-weight:700;white-space:normal;max-width:62%;text-align:left;font-size:.9rem}
-.menu .topup{display:flex;flex-direction:column;align-items:center;gap:4px;margin:10px 0;padding:12px;border-radius:14px;border:1px dashed rgba(255,255,255,.35);background:rgba(255,255,255,.06);opacity:.75;cursor:not-allowed;text-align:center}.menu .topup .soon-tag{font-size:.78rem;color:#ffe9a8;background:#ffc93322;border:1px solid #ffc93366;border-radius:99px;padding:2px 10px}
+.menu .topup{display:flex;flex-direction:column;align-items:center;gap:4px;margin:10px 0;padding:12px;border-radius:14px;border:1px dashed rgba(255,255,255,.35);background:rgba(255,255,255,.06);color:inherit;text-decoration:none;text-align:center}.menu .topup:hover{background:rgba(255,255,255,.12)}
+.soon-tag{display:inline-block;font-size:.78rem;color:#ffe9a8;background:#ffc93322;border:1px solid #ffc93366;border-radius:99px;padding:2px 10px}.dis{opacity:.5;cursor:not-allowed}.menu .topup .soon-tag{font-size:.78rem;color:#ffe9a8;background:#ffc93322;border:1px solid #ffc93366;border-radius:99px;padding:2px 10px}
 .menu a.wa{display:flex;align-items:center;justify-content:center;gap:10px;margin:8px 0;padding:13px;border-radius:14px;background:#25D366;color:#042;font-weight:700;text-decoration:none}.menu a.wa svg{width:26px;height:26px}.menu a.tel{display:block;text-align:center;margin:4px 0;font-weight:700;direction:ltr}
 .b.fb{background:linear-gradient(90deg,#1877F2,#0b5bd3);color:#fff}.b.snap{background:#FFFC00;color:#111;box-shadow:0 10px 26px -10px #FFFC00aa}
 .hp{position:absolute;opacity:0;pointer-events:none;width:1px;height:1px;overflow:hidden}
@@ -217,6 +218,26 @@ def fmt_money(v, cur):
     return ("{:,.0f} {}" if cur == "IQD" else "{:,.2f} {}").format(v, cur).strip()
 
 
+TOPUP_PLATS = (("tiktok", "تيك توك", "tiktok"), ("meta", "فيسبوك", "meta"), ("snapchat", "سناب شات", "snapchat"))
+
+
+def topup_page(plat=None):
+    """تعبئة الرصيد: الخطوة 1 اختيار المنصة (تيك توك/فيسبوك/سناب شات)، الخطوة 2 «إضافة بطاقة» + «تعبئة». واجهة فقط ومعطّلة بالكامل (قيد التحديث) لحد ما تنربط بوابة الدفع:
+    بدون أي حقل بطاقة ولا إرسال ولا رابط دفع، فما يوصل ولا ينحفظ أي بيانات. كل شي مكتوب عليه «قيد التحديث»."""
+    soon = "<span class=\"soon-tag\">قيد التحديث · سيتم إضافته قريباً</span>"
+    if plat is None:
+        cards = "".join("<a class=\"row\" href=\"/topup/%s\">%s<div class=\"nm\"><b>%s</b><small>تعبئة رصيد الحساب الإعلاني</small></div>%s<span class=\"go\">اختر ‹</span></a>" % (k, LOGO[lg], esc(nm), soon) for k, nm, lg in TOPUP_PLATS)
+        return page("تعبئة رصيد", "<div class=\"c\"><h1>💳 تعبئة رصيد</h1><p class=\"m\">اختر المنصة اللي تريد تعبّي رصيد حسابها الإعلاني. %s</p>%s<p><a href=\"/\">‹ رجوع</a></p></div>" % (soon, cards))
+    nm, lg = next(((n, g) for k, n, g in TOPUP_PLATS if k == plat), (None, None))
+    if nm is None: return None
+    amounts = "".join("<button type=\"button\" class=\"g dis\" disabled>%d$</button> " % n for n in (10, 25, 50, 100))
+    body = ("<div class=\"c\"><div class=\"who\">%s<h1>تعبئة رصيد %s</h1></div><p class=\"m\">%s هذي الصفحة تتفعّل أول ما نربط بوابة الدفع، وما تحفظ ولا تستلم أي بيانات هسه.</p></div>"
+            "<div class=\"c dis\"><h2>١. إضافة بطاقة</h2><p class=\"m\">راح تضيف بطاقتك من صفحة الدفع الآمنة للبوابة (ما نحفظ بيانات البطاقة عندنا).</p><button type=\"button\" class=\"g\" disabled>➕ إضافة بطاقة</button> %s</div>"
+            "<div class=\"c dis\"><h2>٢. تعبئة الرصيد</h2><p class=\"m\">اختر المبلغ وبعدها اضغط تعبئة.</p><div class=\"btns\">%s</div><button type=\"button\" disabled>💳 تعبئة</button> %s</div>"
+            "<p><a href=\"/topup\">‹ رجوع للمنصات</a> · <a href=\"/\">اللوحة</a></p>") % (LOGO[lg], esc(nm), soon, soon, amounts, soon)
+    return page("تعبئة رصيد " + nm, body)
+
+
 def menu_html():
     """زر الثلاث خطوط (أعلى اليمين) + لوحة جانبية: تفاصيل الحساب، الأرصدة، من نحن، التواصل المباشر. CSS فقط (:target) فتشتغل بلا JS."""
     w = getattr(CTX, "who", None)
@@ -234,7 +255,7 @@ def menu_html():
         rows = "".join("<div class=\"mrow\"><div class=\"pl\">%s<b>%s</b></div><span class=\"bv\" data-p=\"%s\">%s</span></div>" % (LOGO[lg], esc(nm), k, esc((res or {}).get(k) or "غير متاح") if res is not None else "جاري القراءة…")
                        for k, nm, lg in (("meta", "فيسبوك", "meta"), ("tiktok", "تيك توك", "tiktok"), ("snap", "سناب شات", "snapchat")))
         balh = "<h3>الأرصدة</h3><div class=\"mrows\"%s>%s</div><p class=\"m\">تُقرأ حياً. تيك توك: رصيد الوكالة (Business Center) أو مجموع الحسابات. فيسبوك: «المستحق» = الصرف اللي ينتظر الدفع (مو رصيد مسبق). سناب: الرصيد غير مقروء بعد.</p>" % ((" data-read=\"%s\"" % esc(rid)) if rid else "", rows)
-    balh += ("<div class=\"topup\" role=\"button\" aria-disabled=\"true\"><b>💳 تعبئة رصيد</b><span class=\"soon-tag\">قيد التحديث · سيتم إضافته قريباً</span></div>")      # v53d: زر معطّل حالياً (الدفع داخل الموقع لسا ما انربط)
+    balh += ("<a class=\"topup\" href=\"/topup\"><b>💳 تعبئة رصيد</b><span class=\"soon-tag\">قيد التحديث · سيتم إضافته قريباً</span></a>")      # v53d: يفتح صفحة التعبئة (واجهة معطّلة حالياً؛ الدفع داخل الموقع لسا ما انربط)
     about = ("<h3>من نحن</h3><p class=\"m\">منصة تساعد أصحاب الأعمال يربطون حساباتهم الإعلانية (تيك توك، فيسبوك/إنستغرام، سناب شات) ويرفعون ويتابعون حملاتهم من مكان واحد بمساعدة موظف ذكي، بخطوات واضحة وحدود أمان للصرف. "
              "<a href=\"/privacy\">الخصوصية</a> · <a href=\"/terms\">الشروط</a></p>")
     contact = ("<h3>تواصل معنا مباشرة</h3><a class=\"wa\" href=\"https://wa.me/%s\" target=\"_blank\" rel=\"noopener noreferrer\">%s<span>واتساب: %s</span></a><a class=\"tel\" href=\"tel:%s\">%s</a>" % (SUPPORT_WA, SUPPORT_ICON, CONTACT_PHONE, CONTACT_PHONE, CONTACT_PHONE))

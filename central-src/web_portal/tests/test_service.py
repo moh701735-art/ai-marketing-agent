@@ -734,8 +734,7 @@ class T(unittest.TestCase):
         self.assertEqual(b.count("<i></i>"), 3)                                                                                                       # ثلاث خطوط
         m = b.split('id="menu"')[1]; self.assertEqual(m.count('class="mrow"'), 3); self.assertLess(m.index("فيسبوك"), m.index("تيك توك")); self.assertLess(m.index("تيك توك"), m.index("سناب شات"))   # ثلاث حقول: فيسبوك، تيك توك، سناب شات
         self.assertEqual([(c[1], c[2]) for c in self.st.read_calls if c[1] == "menubal"][0], ("menubal", "all"))
-        self.assertIn("تعبئة رصيد", m); self.assertIn("قيد التحديث · سيتم إضافته قريباً", m); self.assertIn('aria-disabled="true"', m)                       # v53d: زر تعبئة الرصيد معطّل حالياً
-        tu = m.split('class="topup"')[1].split("</div>")[0]; self.assertNotIn("<a ", tu); self.assertNotIn("<button", tu); self.assertNotIn("<form", tu); self.assertNotIn("href", tu)   # لا رابط ولا إرسال خلفه
+        self.assertIn("تعبئة رصيد", m); self.assertIn("قيد التحديث · سيتم إضافته قريباً", m); self.assertIn('href="/topup"', m)                                 # v53d: يفتح صفحة التعبئة (معطّلة)
         b3x = self.cl.req("GET", "/account/tiktok/7593807340588253185")[1]; self.assertIn("تعبئة رصيد", b3x)                                                  # بكل الصفحات الداخلة
         s, b3, _ = self.cl.req("GET", "/account/tiktok/7593807340588253185"); self.assertEqual(s, 200); self.assertIn('class="burger"', b3); self.assertIn("/#menu", b3); self.assertNotIn("menu.js", b3)
         s, js, h = self.cl.req("GET", "/static/menu.js"); self.assertEqual(s, 200); self.assertIn("textContent", js); self.assertNotIn("innerHTML", js)
@@ -840,6 +839,20 @@ class T(unittest.TestCase):
         self.st.admin = {"fb_waiting": [], "totals": {"users": 1}, "users": []}; self.st.usage = [{"unified": "messages", "platform": "tiktok", "total": 5, "done": 4}, {"unified": "legacy", "platform": "meta", "total": 3, "done": 3}]
         s, b, _ = self.cl.req("GET", "/admin"); self.assertEqual(s, 200)
         for frag in ("أهداف الحملات", "استعمال: 5 (نجح 4)", "حملات قديمة بدون هدف موحد مسجّل", "فيسبوك/إنستغرام 3", "مخفي (قيد الاختبار)", "WEB_CONVERSIONS · CONVERT · BUTTON", "objectives-enable"): self.assertIn(frag, b, frag)
+
+    def test_11x_topup_pages_platforms_then_disabled_card_and_amount_no_inputs_login_required(self):
+        self.assertEqual(self.cl.req("GET", "/topup")[0], 302); self.assertEqual(self.cl.req("GET", "/topup/tiktok")[0], 302)                        # بلا دخول
+        self.login(); s, b, _ = self.cl.req("GET", "/topup"); self.assertEqual(s, 200)
+        for frag in ("تعبئة رصيد", "تيك توك", "فيسبوك", "سناب شات", 'href="/topup/tiktok"', 'href="/topup/meta"', 'href="/topup/snapchat"', "قيد التحديث · سيتم إضافته قريباً"): self.assertIn(frag, b, frag)
+        self.assertLess(b.index("تيك توك"), b.index("فيسبوك")); self.assertLess(b.index("فيسبوك"), b.index("سناب شات"))
+        for plat, nm in (("tiktok", "تيك توك"), ("meta", "فيسبوك"), ("snapchat", "سناب شات")):
+            s, b, _ = self.cl.req("GET", "/topup/" + plat); self.assertEqual(s, 200, plat); self.assertIn("تعبئة رصيد " + nm, b)
+            for frag in ("إضافة بطاقة", "تعبئة الرصيد", "10$", "100$", "قيد التحديث"): self.assertIn(frag, b, frag)
+            body = b.split('<div class="w">')[1].split('class="burger"')[0]
+            self.assertNotIn("<form", body); self.assertNotIn("<input", body); self.assertNotIn("<textarea", body); self.assertNotIn("<select", body)      # ما في أي حقل بطاقة أو إرسال
+            self.assertEqual(body.count("<button"), body.count("disabled>")); self.assertNotIn("name=\"card", body); self.assertNotIn("action=", body)    # كل الأزرار معطّلة
+        for bad in ("/topup/snap", "/topup/x", "/topup/tiktok/x", "/topup/..", "/topup/TIKTOK"): self.assertEqual(self.cl.req("GET", bad)[0], 404, bad)
+        self.assertEqual(self.cl.req("POST", "/topup", {"csrf": self.cl.csrf("/"), "amount": "10"})[0], 404)                                          # ما في معالج دفع
 
     def test_11w_admin_send_reminder_button_templates_custom_csrf_admin_only_and_flash(self):
         self.login(); self.st.admin = {"fb_waiting": [], "totals": {"users": 1}, "users": [{"email": "mus@x.com", "name": "مصطفى <b>x</b>", "status": "active"}, {"email": "off@x.com", "name": "معطّل", "status": "disabled"}]}

@@ -243,6 +243,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 return self.link_routes(path)
             if path.startswith("/account/") or path.startswith("/action/"): return self.web_pages(path)
             if path == "/campaigns": return self.campaigns_view()
+            if path == "/topup" or path.startswith("/topup/"): return self.topup_view(path)
             if path == "/launch": return self.launch_hub()
             if path == "/admin": return self.admin_view()
             if path == "/":
@@ -658,6 +659,15 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 if len(acc) == 1: return self.send(302, "", location=pages._LAUNCH_PATH[plat] % acc[0]["external_id"])
                 return self.send(200, pages.launch_accounts_page(plat, accts), cookies=ck)
             return self.send(200, pages.launch_platforms_page(accts), cookies=ck)
+
+        def topup_view(self, path):
+            """تعبئة الرصيد (واجهة معطّلة «قيد التحديث» لحد ما تنربط بوابة الدفع): ما في أي كتابة ولا قراءة من القاعدة ولا بيانات بطاقة."""
+            who = self.session()
+            if not who: return self.send(302, "", location="/login")
+            plat = path[len("/topup/"):] if path.startswith("/topup/") else None
+            if plat is not None and plat not in ("tiktok", "meta", "snapchat"): return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
+            csrf, ck = self.csrf_cookie(); pages.CTX.who = who; pages.CTX.csrf = csrf
+            return self.send(200, pages.topup_page(plat), cookies=ck)
 
         def campaigns_view(self):
             who = self.session()
