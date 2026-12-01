@@ -518,7 +518,7 @@ def process_share(deps, cfg, out=print, call=graph_get, now=time.time):
 
 
 def main():
-    cfg = load_cfg(os.environ); deps = Live(); last_sweep = 0
+    cfg = load_cfg(os.environ); deps = Live(); last_sweep = 0; warm = time.monotonic()
     print("web-linker started", flush=True)
     while True:
         try:
@@ -527,7 +527,8 @@ def main():
             if not busy: busy = process_share(deps, cfg, out=lambda m: print(m, flush=True))
         except Exception as e:
             print("loop error: %s" % type(e).__name__, flush=True); busy = False
-        if not busy: time.sleep(1)      # كان 3 ثواني: كل ثانية نتفقد الطلبات (العميل ينتظر)
+        if busy: warm = time.monotonic()
+        if not busy: time.sleep(1 if time.monotonic() - warm < 60 else 4)      # سريع (1ث) لدقيقة بعد أي نشاط، وبعدها كل 4ث لتخفيف حمل المعالج (كل فحص = docker exec)
 
 
 if __name__ == "__main__":
