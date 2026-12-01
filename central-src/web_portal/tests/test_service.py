@@ -117,6 +117,12 @@ class FakeStore:
     def latest_report(self, uid): self._chk(); return getattr(self, "report", None)
     def review_overview(self, uid): self._chk(); return getattr(self, "review", None)
     def assistant_notes(self, uid): self._chk(); return getattr(self, "notes", None)
+    def admin_subs(self, uid): self._chk(); return getattr(self, "subs", None)
+    def admin_cmd(self, uid, email, kind, arg=""):
+        self._chk()
+        if not getattr(self, "admin", None): raise RuntimeError("forbidden")
+        if getattr(self, "cmd_err", None): raise RuntimeError(self.cmd_err)
+        self.cmds = getattr(self, "cmds", []) + [(email, kind, arg)]; return {"cmd_id": 1, "dup": getattr(self, "cmd_dup", False)}
     def admin_message(self, uid, email, body):
         self._chk()
         if not getattr(self, "admin", None): raise RuntimeError("forbidden")
@@ -892,6 +898,36 @@ class T(unittest.TestCase):
             self.st.wa = {"phone": None, "verified": False, "enabled": False, "hour": 9, "code": None}; self.assertIn("رقم واتساب غير مسجّل", self.cl.req("GET", "/whatsapp")[1])
             self.st.wa = {"phone": "0770****567", "verified": False, "enabled": False, "hour": 9, "code": None}; self.assertNotIn("<b>", self.cl.req("GET", "/whatsapp?m=%3Cb%3E")[1].split('class="e"')[-1][:0] + "")
         finally: APPCFG.pop("wa_enabled", None)
+
+    def test_11x_admin_subscriptions_section_stats_filters_actions_and_csrf(self):
+        import datetime
+        iso = lambda d: (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=d)).isoformat()
+        self.login(); self.st.admin = {"fb_waiting": [], "totals": {"users": 7}, "users": []}
+        U = lambda em, name, tier="", st="active", end=None, free=False, adm=False, ph="07701234567": {"email": em, "name": name, "phone": ph, "status": st, "is_admin": adm, "free": free, "tier": tier, "sub_ends_at": end, "trial_ends_at": None, "last_login_at": iso(-1), "launches": 3, "failed": 1, "pages": 2, "orders": 5}
+        self.st.subs = {"users": [U("a@x.co", "علي <b>x</b>", "p2", end=iso(20)), U("b@x.co", "بسمة", "p1", end=iso(3), ph="07709999999"), U("c@x.co", "جاسم", "p3", end=iso(-5)), U("d@x.co", "داليا", "", "disabled"), U("e@x.co", "ايمان", "", free=True),
+                                  U("f@x.co", "فاضل", ""), U("g@x.co", "المدير", "", adm=True, end=iso(100))],
+                        "cmds": [{"cmd_id": "000000000002", "email": "a@x.co", "kind": "renew", "arg": "2", "status": "done", "message": "تجدد الاشتراك حتى 2027-01-01", "created_at": iso(0)}, {"cmd_id": "000000000001", "email": "d@x.co", "kind": "suspend", "arg": "", "status": "failed", "message": "<i>x</i>", "created_at": iso(-1)}]}
+        s, b, _ = self.cl.req("GET", "/admin"); self.assertEqual(s, 200)
+        for need in ("المشتركين وإدارة الاشتراك", 'action="/admin/sub"', 'name="kind" value="renew"', "تجديد شهر", "تجديد +30 يوم", "ساري (", "ينتهي بعد 3 يوم", "منتهي منذ", "مشترك (بدون تاريخ)", "مجاني", "موقوف", "آخر العمليات", "تجدد الاشتراك حتى 2027-01-01", "الباقة 2", "بدون باقة (كامل)", "/admin?st=expired#subs", "/admin?plan=3#subs", "الباقة 3", "علي &lt;b&gt;x&lt;/b&gt;", "&lt;i&gt;x&lt;/i&gt;", "https://wa.me/9647709999999"): self.assertIn(need, b, need)
+        self.assertNotIn("<b>x</b>", b); self.assertNotIn("<i>x</i>", b); self.assertEqual(b.count('value="resume"'), 1); self.assertEqual(b.count('name="kind" value="suspend"'), 5)      # تفعيل للموقوف فقط، إيقاف لغير المدير والموقوف (a,b,c,e,f)
+        self.assertLess(b.index("بسمة"), b.index("علي &lt;b&gt;x")); self.assertLess(b.index("علي &lt;b&gt;x"), b.index("فاضل"))                                         # الأقرب انتهاءً أول، بدون تاريخ آخر
+        sec = lambda path: self.cl.req("GET", path)[1].split('id="subs"')[1].split("آخر العمليات")[0]
+        t = sec("/admin?plan=1"); self.assertIn("بسمة", t.split("<tbody>")[1]); self.assertNotIn("جاسم", t.split("<tbody>")[1]); self.assertIn("(1 من 7)", t)
+        t = sec("/admin?st=expired").split("<tbody>")[1]; self.assertIn("جاسم", t); self.assertNotIn("بسمة", t); t = sec("/admin?plan=none&st=free").split("<tbody>")[1]; self.assertIn("ايمان", t); self.assertNotIn("فاضل", t)
+        self.assertIn("بسمة", sec("/admin?q=9999").split("<tbody>")[1]); self.assertNotIn("<tbody></tbody>", sec("/admin?q=" + "x" * 500)); self.assertIn("ما في نتائج", sec("/admin?q=zzzzzz"))
+        tok = self.cl.csrf("/admin")
+        s, _, h = self.cl.req("POST", "/admin/sub", {"csrf": tok, "email": "a@x.co", "kind": "renew", "arg": ""}); self.assertEqual((s, h["location"]), (302, "/admin?m=ok#subs")); self.assertEqual(self.st.cmds, [("a@x.co", "renew", "")])
+        self.cl.req("POST", "/admin/sub", {"csrf": tok, "email": "a@x.co", "kind": "set_plan", "arg": "3"}); self.assertEqual(self.st.cmds[-1], ("a@x.co", "set_plan", "3"))
+        self.st.cmd_dup = True; self.assertEqual(self.cl.req("POST", "/admin/sub", {"csrf": tok, "email": "a@x.co", "kind": "renew", "arg": ""})[2]["location"], "/admin?m=dup#subs"); self.st.cmd_dup = False
+        for err, m in (("user_not_found", "nf"), ("cannot_suspend_admin", "adm"), ("rate_limited", "rate"), ("bad_command", "bad"), ("boom", "err")):
+            self.st.cmd_err = err; self.assertEqual(self.cl.req("POST", "/admin/sub", {"csrf": tok, "email": "a@x.co", "kind": "suspend", "arg": ""})[2]["location"], "/admin?m=%s#subs" % m, err)
+        self.st.cmd_err = None; n = len(self.st.cmds)
+        for bad in ({"email": "", "kind": "renew"}, {"email": "a@x.co", "kind": "drop_all"}, {"email": "a@x.co", "kind": ""}): self.assertEqual(self.cl.req("POST", "/admin/sub", {"csrf": tok, **bad})[2]["location"], "/admin?m=bad#subs", bad)
+        self.assertEqual(len(self.st.cmds), n)
+        self.assertIn("انرسل الأمر", self.cl.req("GET", "/admin?m=ok")[1]); self.assertNotIn("انرسل الأمر", self.cl.req("GET", "/admin?m=evil")[1])
+        self.assertEqual(self.cl.req("POST", "/admin/sub", {"csrf": "bad", "email": "a@x.co", "kind": "renew"})[0], 403); self.assertEqual(Client(self.port).req("POST", "/admin/sub", {"email": "a@x.co", "kind": "renew"})[0], 403)
+        self.st.admin = None; s, b, _ = self.cl.req("POST", "/admin/sub", {"csrf": self.cl.csrf("/"), "email": "a@x.co", "kind": "renew"}); self.assertEqual(s, 404)       # غير المدير
+        self.st.admin = {"fb_waiting": [], "totals": {}, "users": []}; self.st.subs = None; s, b, _ = self.cl.req("GET", "/admin"); self.assertEqual(s, 200); self.assertIn("المشتركين وإدارة الاشتراك", b)        # فشل/غياب القراءة ما يكسر اللوحة
 
     def test_11w_admin_send_reminder_button_templates_custom_csrf_admin_only_and_flash(self):
         self.login(); self.st.admin = {"fb_waiting": [], "totals": {"users": 1}, "users": [{"email": "mus@x.com", "name": "مصطفى <b>x</b>", "status": "active"}, {"email": "off@x.com", "name": "معطّل", "status": "disabled"}]}

@@ -1144,6 +1144,60 @@ def process_wa(deps, out=print, send=None):
     return busy
 
 
+# ---- إدارة الاشتراكات من /admin (هجرة 108، v56c): الموقع يكتب أمراً، وهذا العامل ينفّذه (set_subscription + features + حالة المستخدم). الأوامر لا تُنفَّذ مرتين (claim ثم done/failed).
+ADMIN_CMD_SWEEP_SQL = "UPDATE web.admin_cmds SET status = 'failed', message = 'انقطع التنفيذ (أعد المحاولة)', done_at = now() WHERE status = 'processing' AND created_at < now() - interval '10 minutes';"
+ADMIN_CMD_CLAIM_SQL = ("UPDATE web.admin_cmds c SET status = 'processing' WHERE c.cmd_id = (SELECT q.cmd_id FROM web.admin_cmds q WHERE q.status = 'pending' ORDER BY q.cmd_id LIMIT 1 FOR UPDATE SKIP LOCKED) "
+                       "RETURNING (SELECT jsonb_build_object('cmd_id', c.cmd_id, 'kind', c.kind, 'arg', c.arg, 'uid', c.user_id, 'tid', u.tenant_id, 'email', c.email) FROM web.users u WHERE u.user_id = c.user_id)::text;")
+ADMIN_CMD_DONE_SQL = "UPDATE web.admin_cmds SET status = :'st', message = left(:'msg', 200), done_at = now() WHERE cmd_id = :'cid'::bigint;"
+# تجديد 30 يوم من (نهاية الاشتراك الحالية أو الآن، الأبعد) + نفس خطوات ctl extend (يلغي التجربة، يفتح الرفع/المحادثة) + الباقة اختيارياً. يرجّع: التاريخ الجديد|set_subscription|users|features
+ADMIN_RENEW_SQL = ("WITH n AS (SELECT greatest(coalesce(max(sub_ends_at), now()), now()) + interval '30 days' AS e FROM web.users WHERE tenant_id = :'tid'::uuid), "
+                   "s AS (SELECT api_admin.set_subscription(:'tid'::uuid, 'standard', 'active', n.e, 3, '{}'::jsonb) FROM n), "
+                   "u AS (UPDATE web.users SET trial_ends_at = NULL, free = false, sub_ends_at = (SELECT e FROM n) WHERE tenant_id = :'tid'::uuid RETURNING 1), "
+                   "f AS (UPDATE core.tenants SET features = ((coalesce(features, '{}'::jsonb) - 'trial') || jsonb_build_object('web_chat', true, 'web_launch', true)) "
+                   "|| CASE WHEN :'pt' IN ('p1', 'p2', 'p3') THEN jsonb_build_object('plan_tier', :'pt'::text) ELSE '{}'::jsonb END WHERE tenant_id = :'tid'::uuid RETURNING 1) "
+                   "SELECT to_char((SELECT e FROM n) AT TIME ZONE 'Asia/Baghdad', 'YYYY-MM-DD') || '|' || (SELECT count(*) FROM s) || '|' || (SELECT count(*) FROM u) || '|' || (SELECT count(*) FROM f);")
+ADMIN_PLAN_SQL = ("UPDATE core.tenants SET features = CASE WHEN :'pt' = 'none' THEN coalesce(features, '{}'::jsonb) - 'plan_tier' ELSE coalesce(features, '{}'::jsonb) || jsonb_build_object('plan_tier', :'pt'::text) END "
+                  "WHERE tenant_id = :'tid'::uuid RETURNING 1;")
+ADMIN_SUSPEND_SQL = ("WITH u AS (UPDATE web.users SET status = 'disabled' WHERE user_id = :'uid'::uuid AND NOT is_admin AND status <> 'disabled' RETURNING user_id), "
+                     "d AS (DELETE FROM web.sessions WHERE user_id IN (SELECT user_id FROM u) RETURNING 1) SELECT count(*) FROM u;")
+ADMIN_RESUME_SQL = "UPDATE web.users SET status = 'active' WHERE user_id = :'uid'::uuid AND status = 'disabled' RETURNING 1;"
+PLAN_TIER_OF = {"1": "p1", "2": "p2", "3": "p3", "none": "none", "": ""}
+
+
+def process_admin_cmds(deps, out=print):
+    """أمر واحد بكل دورة. يرجّع True لو سوّى شي. الفشل ينكتب برسالة قصيرة للأدمن (بدون أسرار)."""
+    try: deps.psql(ADMIN_CMD_SWEEP_SQL)
+    except Exception as e: out("admin cmd sweep failed: %s" % scrub(e, 120))
+    try: row = deps.psql(ADMIN_CMD_CLAIM_SQL)
+    except Exception as e: out("admin cmd claim failed: %s" % scrub(e, 120)); return False
+    if not row: return False
+    try: j = json.loads(row.splitlines()[0])
+    except Exception: return False
+    cid, kind, arg, uid, tid = str(j.get("cmd_id") or ""), str(j.get("kind") or ""), str(j.get("arg") or ""), str(j.get("uid") or ""), str(j.get("tid") or "")
+    if not cid.isdigit(): return False
+    st, msg = "failed", "أمر غير صالح"
+    try:
+        if not UUID_RE.fullmatch(uid) or not UUID_RE.fullmatch(tid) or arg not in PLAN_TIER_OF: raise ValueError("bad ids")
+        if kind == "renew":
+            r = (deps.psql(ADMIN_RENEW_SQL, {"tid": tid, "pt": PLAN_TIER_OF[arg]}) or "").splitlines()[-1:] or [""]
+            end, s_n, u_n, f_n = (r[0].split("|") + ["", "", "", ""])[:4]
+            if s_n == "1" and u_n.isdigit() and int(u_n) >= 1 and f_n == "1": st, msg = "done", "تجدد الاشتراك حتى %s" % end
+            else: msg = "ما اكتمل التجديد (اشتراك=%s مستخدم=%s ميزات=%s)" % (s_n or "؟", u_n or "؟", f_n or "؟")
+        elif kind == "set_plan":
+            n = (deps.psql(ADMIN_PLAN_SQL, {"tid": tid, "pt": PLAN_TIER_OF[arg]}) or "").strip()
+            st, msg = ("done", "انضبطت الباقة: %s" % ("بدون باقة (كامل)" if arg == "none" else arg)) if n == "1" else ("failed", "ما لقيت العميل")
+        elif kind == "suspend":
+            n = (deps.psql(ADMIN_SUSPEND_SQL, {"uid": uid}) or "").strip()
+            st, msg = ("done", "انوقف الحساب (ما يقدر يدخل ولا يرفع)") if n == "1" else ("failed", "ما انوقف (مدير أو موقوف أصلاً)")
+        elif kind == "resume":
+            n = (deps.psql(ADMIN_RESUME_SQL, {"uid": uid}) or "").strip()
+            st, msg = ("done", "انفعّل الحساب") if n == "1" else ("failed", "الحساب مو موقوف")
+    except Exception as e: out("admin cmd %s %s failed: %s" % (cid, kind, scrub(e, 140))); st, msg = "failed", "فشل التنفيذ: %s" % scrub(e, 80)
+    try: deps.psql(ADMIN_CMD_DONE_SQL, {"st": st, "msg": msg, "cid": cid})
+    except Exception as e: out("admin cmd mark failed %s: %s" % (cid, scrub(e, 120)))
+    return True
+
+
 def _spawn(fn): threading.Thread(target=fn, daemon=True).start()
 
 
@@ -1423,6 +1477,7 @@ def main():
     threading.Thread(target=loop, args=(process_notify, "notify", 30, 5), daemon=True).start()
     threading.Thread(target=loop, args=(process_review, "review", 60, 10), daemon=True).start()      # تقرير الحملات الساعي والاقتراحات (v51)
     threading.Thread(target=loop, args=(pages_pub.process, "pages", 20, 5), daemon=True).start()      # نشر صفحات الهبوط للسيرفر الثاني + إشعار الطلبات (v55)
+    threading.Thread(target=loop, args=(process_admin_cmds, "admin", 10, 1), daemon=True).start()      # أوامر اشتراكات المالك من /admin (v56c)
     threading.Thread(target=loop, args=(process_wa, "wa", 20, 5), daemon=True).start()      # رموز تحقق واتساب + التقرير اليومي (v54)
     threading.Thread(target=loop, args=(process_guard, "guard", 60, 15), daemon=True).start()      # حارس الصرف لحملات فيسبوك من الموقع
     threading.Thread(target=loop, args=(process_backfill, "backfill", 120, 20), daemon=True).start()      # تعبئة اسم/عملة الحسابات الناقصة

@@ -44,13 +44,13 @@ class T(unittest.TestCase):
 
     def test_02b_install_applies_103_last_then_cancels_the_3_day_trial_once_safely(self):
         """v53: هجرة 103 تنطبق بعد 99/92 (تستبدل read_request/signup_create/fb_pages)، وبعدها اشتراك مجاني سنة لحسابات التجربة؛ بدون لمس المشتركين."""
-        for f in ("92_web_interests.sql", "99_web_snap_reads.sql", "103_web_first_launch_limit.sql", "104_web_admin_message.sql", "105_web_wa.sql", "106_web_landing.sql", "107_web_plans.sql"):
+        for f in ("92_web_interests.sql", "99_web_snap_reads.sql", "103_web_first_launch_limit.sql", "104_web_admin_message.sql", "105_web_wa.sql", "106_web_landing.sql", "107_web_plans.sql", "108_web_admin_subs.sql"):
             open(os.path.join(self.d, "db", f), "w").write("-- sql " + f)
         ctl.cmd_install(None, self.p); sql = self.sql
         i92 = max(i for i, x in enumerate(sql) if x == "-- sql 92_web_interests.sql"); i99 = max(i for i, x in enumerate(sql) if x == "-- sql 99_web_snap_reads.sql"); i103 = max(i for i, x in enumerate(sql) if x == "-- sql 103_web_first_launch_limit.sql")
         self.assertGreater(i103, i99); self.assertGreater(i103, i92)
         i104 = max(i for i, x in enumerate(sql) if x == "-- sql 104_web_admin_message.sql"); self.assertGreater(i104, i103)
-        i106 = max(i for i, x in enumerate(sql) if x == "-- sql 106_web_landing.sql"); i107 = max(i for i, x in enumerate(sql) if x == "-- sql 107_web_plans.sql"); self.assertGreater(i107, i106); self.assertGreater(i107, i104)      # 107 آخر هجرة (تستبدل chat_enabled من 86)
+        i106 = max(i for i, x in enumerate(sql) if x == "-- sql 106_web_landing.sql"); i107 = max(i for i, x in enumerate(sql) if x == "-- sql 107_web_plans.sql"); self.assertGreater(i107, i106); self.assertGreater(i107, i104); i108 = max(i for i, x in enumerate(sql) if x == "-- sql 108_web_admin_subs.sql"); self.assertGreater(i108, i107)      # 107 آخر هجرة (تستبدل chat_enabled من 86)
         post = sql[i103 + 1]; self.assertIn("api_admin.set_subscription", post); self.assertIn("interval '365 days'", post); self.assertIn("features->>'trial'", post); self.assertNotIn("UPDATE web.users", post)
         self.assertTrue(any("104 + 105" in o for o in self.out))
 

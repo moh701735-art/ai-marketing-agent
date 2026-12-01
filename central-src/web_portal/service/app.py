@@ -321,6 +321,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/campaign/status": return self.campaign_status(f)
             if path in ("/admin/note", "/admin/note/off"): return self.admin_note(path, f)
             if path == "/admin/message": return self.admin_message(f)
+            if path == "/admin/sub": return self.admin_sub(f)
             if path in ("/whatsapp/code", "/whatsapp/verify", "/whatsapp/save"): return self.wa_post(path, f)
             if path in ("/pages/save", "/orders/status") or (path.startswith("/pages/") and path.count("/") in (3, 4)): return self.lp_post(path, f)
             if path == "/admin/pages/decide": return self.lp_admin_decide(f)
@@ -641,9 +642,11 @@ def make_handler(store, cookie_secure=True, cfg=None):
             except Exception as e: log("obj_usage_error %s" % type(e).__name__); usage = []
             try: rv = store.review_overview(who["user_id"]); notes = store.assistant_notes(who["user_id"]) or []
             except Exception as e: log("admin_review_error %s" % type(e).__name__); rv, notes = None, []
-            csrf, ck = self.csrf_cookie()
-            sent = (urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("sent") or [""])[0]
-            return self.send(200, pages.admin_page(ov, usage=usage, review=rv, notes=notes, csrf=csrf, sent=sent if sent in ("ok", "bad", "err") else "", biz_id=str(cfg.get("fb_agency_business") or ""), obj_enabled=objectives.parse_enabled(cfg.get("obj_enabled")), fb_business_set=bool(re.fullmatch(r"[0-9]{5,25}", str(cfg.get("fb_agency_business") or "")))), cookies=ck)
+            try: subs = store.admin_subs(who["user_id"])
+            except Exception as e: log("admin_subs_error %s" % type(e).__name__); subs = None
+            csrf, ck = self.csrf_cookie(); qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, max_num_fields=8)
+            sent = (qs.get("sent") or [""])[0]; flt = {"q": (qs.get("q") or [""])[0][:60], "plan": (qs.get("plan") or [""])[0][:5], "st": (qs.get("st") or [""])[0][:12]}
+            return self.send(200, pages.admin_page(ov, usage=usage, review=rv, notes=notes, csrf=csrf, subs=subs, flt=flt, subm=(qs.get("m") or [""])[0][:6], sent=sent if sent in ("ok", "bad", "err") else "", biz_id=str(cfg.get("fb_agency_business") or ""), obj_enabled=objectives.parse_enabled(cfg.get("obj_enabled")), fb_business_set=bool(re.fullmatch(r"[0-9]{5,25}", str(cfg.get("fb_agency_business") or "")))), cookies=ck)
 
         def admin_note(self, path, f):
             """«تعليم الموظف»: المدير يضيف/يعطّل ملاحظة (نصيحة بصياغته). الأذونات بالقاعدة (is_admin)، وللمدير فقط."""
@@ -663,6 +666,19 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 if "forbidden" in msg: return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
                 return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
             return self.send(302, "", location="/admin#notes")
+
+        def admin_sub(self, f):
+            """v56c: المالك يجدد/يوقف/يفعّل/يغيّر باقة مستخدم (الأمر ينكتب بالطابور والعامل ينفّذه). الصلاحية بالقاعدة (is_admin)."""
+            who = self.session()
+            if not who: return self.send(302, "", location="/login")
+            email = str(f.get("email", "")).strip()[:120]; kind = str(f.get("kind", "")); arg = str(f.get("arg", "")).strip()[:6]
+            if not email or kind not in ("renew", "suspend", "resume", "set_plan"): return self.send(302, "", location="/admin?m=bad#subs")
+            try: r = store.admin_cmd(who["user_id"], email, kind, arg) or {}; m = "dup" if r.get("dup") else "ok"
+            except Exception as e:
+                msg = str(e); log("admin_sub_error %s" % ("forbidden" if "forbidden" in msg else type(e).__name__))
+                if "forbidden" in msg: return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
+                m = "nf" if "user_not_found" in msg else "adm" if "cannot_suspend_admin" in msg else "rate" if "rate_limited" in msg else "bad" if "bad_command" in msg else "err"
+            return self.send(302, "", location="/admin?m=%s#subs" % m)
 
         def admin_message(self, f):
             """v53c: المالك يرسل تذكير لعميل بمحادثة الموظف الذكي (قالب جاهز أو نص خاص). الصلاحية بالقاعدة (is_admin)."""

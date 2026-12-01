@@ -247,7 +247,8 @@ def cmd_install(a, out=print):
     if os.path.exists(os.path.join(ROOT, "db/105_web_wa.sql")): psql(open(os.path.join(ROOT, "db/105_web_wa.sql"), encoding="utf-8").read())      # تقرير واتساب اليومي (v54)
     if os.path.exists(os.path.join(ROOT, "db/106_web_landing.sql")): psql(open(os.path.join(ROOT, "db/106_web_landing.sql"), encoding="utf-8").read())      # صفحات الهبوط + الطلبات (v55)
     if os.path.exists(os.path.join(ROOT, "db/104_web_admin_message.sql")): psql(open(os.path.join(ROOT, "db/104_web_admin_message.sql"), encoding="utf-8").read())      # رسالة المالك لعميل من /admin (v53c)
-    if os.path.exists(os.path.join(ROOT, "db/107_web_plans.sql")): psql(open(os.path.join(ROOT, "db/107_web_plans.sql"), encoding="utf-8").read())      # الباقات الثلاث (v56) — آخر هجرة (تستبدل chat_enabled)
+    if os.path.exists(os.path.join(ROOT, "db/107_web_plans.sql")): psql(open(os.path.join(ROOT, "db/107_web_plans.sql"), encoding="utf-8").read())      # الباقات الثلاث (v56) (تستبدل chat_enabled)
+    if os.path.exists(os.path.join(ROOT, "db/108_web_admin_subs.sql")): psql(open(os.path.join(ROOT, "db/108_web_admin_subs.sql"), encoding="utf-8").read())      # إدارة الاشتراكات من /admin (v56c) — آخر هجرة (تعتمد على 107)
     env = read_env()
     if not env.get("WEB_DB_DSN"):
         pw = secrets.token_urlsafe(32)
@@ -625,7 +626,7 @@ def cmd_extend(a, out=print):
     m = re.fullmatch(r"([0-9a-f-]{36})\|([a-z0-9_-]{2,40})", row)
     if rc or not m: raise Fail("FAIL: ما لقيت مستخدم بهذا الإيميل (%s)" % (e or o).strip()[-120:])
     tid, slug = m.group(1), m.group(2)
-    sql = ("BEGIN;\nUPDATE web.users SET trial_ends_at = NULL, free = false WHERE tenant_id = :'tid'::uuid;\n"
+    sql = ("BEGIN;\nUPDATE web.users SET trial_ends_at = NULL, free = false, sub_ends_at = now() + (:'days' || ' days')::interval WHERE tenant_id = :'tid'::uuid;\n"
            "SELECT api_admin.set_subscription(:'tid'::uuid, :'plan', 'active', now() + (:'days' || ' days')::interval, 3, '{}'::jsonb);\n"
            "UPDATE core.tenants SET features = (coalesce(features, '{}'::jsonb) - 'trial') || jsonb_build_object('web_chat', true, 'web_launch', :'launch'::boolean) WHERE tenant_id = :'tid'::uuid;\nCOMMIT;\n")
     rc, o, e = psql(sql, {"tid": tid, "plan": a.plan, "days": str(a.days), "launch": "false" if getattr(a, "no_launch", False) else "true"}, check=False)
