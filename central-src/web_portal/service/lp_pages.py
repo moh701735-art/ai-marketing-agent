@@ -3,10 +3,10 @@
 from . import pages
 from .pages import esc, page
 
-LP_STAT = {"draft": ("مسودة", "m"), "pending": ("قيد المراجعة", "m"), "approved": ("معتمدة · جاري النشر", "m"), "published": ("منشورة ✅", "o"), "rejected": ("مرفوضة", "e"), "disabled": ("موقوفة", "m")}
+LP_STAT = {"draft": ("مسودة", "m"), "pending": ("قيد المراجعة", "m"), "approved": ("جاري النشر…", "m"), "published": ("منشورة ✅", "o"), "rejected": ("مرفوضة", "e"), "disabled": ("موقوفة", "m")}
 ORD_STAT = {"new": "جديد", "confirmed": "مؤكد", "delivered": "تم التسليم", "canceled": "ملغي"}
 SRC_AR = {"tiktok": "تيك توك", "facebook": "فيسبوك", "instagram": "إنستغرام", "snapchat": "سناب شات", "direct": "مباشر"}
-MSG = {"saved": ("", "انحفظت الصفحة."), "submitted": ("", "انرسلت للمراجعة. نبلغك بعد الموافقة."), "disabled": ("", "انوقفت الصفحة."), "deleted": ("", "انحذفت الصفحة."),
+MSG = {"saved": ("", "انحفظت الصفحة."), "submitted": ("", "انرسلت للمراجعة. نبلغك بعد الموافقة."), "published": ("", "انحفظت وجاري نشرها خلال ثواني. حدّث الصفحة وتلقى الرابط."), "disabled": ("", "انوقفت الصفحة."), "deleted": ("", "انحذفت الصفحة."),
        "bad": ("تحقق من الحقول: العنوان 2–80 حرف، السعر رقم صحيح، والسعر القديم لازم يكون أكبر من الجديد، واسم المتجر مطلوب.", ""), "limit": ("وصلت الحد الأقصى: 10 صفحات.", ""),
        "noimg": ("أضف صورة وحدة على الأقل قبل الإرسال للمراجعة.", ""), "err": ("صار خطأ مؤقت. حاول بعد قليل.", ""), "nf": ("الصفحة غير موجودة.", ""), "state": ("ما تنفع هذي العملية بحالة الصفحة الحالية.", ""),
        "status": ("", "تحدّثت حالة الطلب.")}
@@ -21,22 +21,23 @@ def _note(m):
 def disabled_page(): return page("صفحات الهبوط", "<div class=\"c\"><h1>📄 صفحات الهبوط</h1><span class=\"soon-tag\">قيد التحديث · سيتم إضافته قريباً</span><p><a href=\"/\">‹ رجوع</a></p></div>")
 
 
-def lp_list_page(csrf, items, base="", note=""):
+def lp_list_page(csrf, items, base="", note="", auto=False):
     rows = []
+    pub = "نشر الصفحة" if auto else "إرسال للمراجعة"
     for it in items or []:
         st, cls = LP_STAT.get(it.get("status"), (it.get("status"), "m")); pid = esc(it.get("page_id"))
         url = ("%s/%s" % (base.rstrip("/"), it.get("slug"))) if base and it.get("live") else ""
         link = ("<p class=\"m\"><a href=\"%s\" dir=\"ltr\" target=\"_blank\" rel=\"noopener noreferrer\">%s</a></p>" % (esc(url), esc(url))) if url else ""
         rej = ("<p class=\"e\">سبب الرفض: %s</p>" % esc(it.get("reject_reason"))) if it.get("status") == "rejected" and it.get("reject_reason") else ""
         stop = ("<form method=\"post\" action=\"/pages/%s/disable\" class=\"inl\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><button class=\"g\">إيقاف</button></form>" % (pid, esc(csrf))) if it.get("status") in ("published", "approved", "pending") else ""
-        sub = ("<form method=\"post\" action=\"/pages/%s/submit\" class=\"inl\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><button>إرسال للمراجعة</button></form>" % (pid, esc(csrf))) if it.get("status") in ("draft", "rejected", "disabled") else ""
+        sub = ("<form method=\"post\" action=\"/pages/%s/submit\" class=\"inl\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><button>%s</button></form>" % (pid, esc(csrf), pub)) if it.get("status") in ("draft", "rejected", "disabled") else ""
         rows.append("<div class=\"c\"><h2>%s</h2><p><span class=\"%s\" style=\"padding:3px 10px;border-radius:10px\">%s</span> · طلبات: <b>%s</b> (جديد: %s)</p>%s%s<p><a class=\"b\" href=\"/pages/%s\">تعديل</a> <a class=\"b g\" href=\"/pages/%s/preview\" target=\"_blank\">معاينة</a> %s%s</p></div>"
                     % (esc(it.get("title") or "-"), cls, esc(st), esc(it.get("orders") or 0), esc(it.get("new_orders") or 0), link, rej, pid, pid, sub, stop))
-    body = "<div class=\"c\"><h1>📄 صفحات الهبوط</h1><p class=\"m\">أنشئ صفحة منتج رسمية بصور ونموذج طلب (الدفع عند الاستلام)، نراجعها وننشرها، والطلبات توصلك بصفحة «الطلبات» مع مصدر كل طلب.</p>%s<p><a class=\"b\" href=\"/pages/new\">+ صفحة جديدة</a> <a class=\"b g\" href=\"/orders\">📦 الطلبات</a> <a href=\"/\">‹ رجوع</a></p></div>" % _note(note)
+    body = "<div class=\"c\"><h1>📄 صفحات الهبوط</h1><p class=\"m\">أنشئ صفحة منتج رسمية بصور ونموذج طلب (الدفع عند الاستلام)، %s والطلبات توصلك بصفحة «الطلبات» مع مصدر كل طلب.</p>%s<p><a class=\"b\" href=\"/pages/new\">+ صفحة جديدة</a> <a class=\"b g\" href=\"/orders\">📦 الطلبات</a> <a href=\"/\">‹ رجوع</a></p></div>" % ("تنتشر مباشرة بعد ما تضغط «نشر الصفحة»،" if auto else "نراجعها وننشرها،", _note(note))
     return page("صفحات الهبوط", body + ("".join(rows) if rows else "<div class=\"c\"><p class=\"m\">ما عندك صفحات بعد. اضغط «صفحة جديدة».</p></div>"))
 
 
-def lp_edit_page(csrf, pg=None, note="", form=None):
+def lp_edit_page(csrf, pg=None, note="", form=None, auto=False):
     from .launch import IQ_PROVINCES
     c = dict((pg or {}).get("content") or {}); c.update(form or {})
     pid = (pg or {}).get("page_id") or ""; g = lambda k, d="": esc(c.get(k, d) if c.get(k) is not None else d)
@@ -75,7 +76,7 @@ def lp_edit_page(csrf, pg=None, note="", form=None):
                 % (esc(pid), esc(csrf), "".join(slots)))
     actions = ""
     if pid:
-        actions = "<div class=\"c\"><p><a class=\"b g\" href=\"/pages/%s/preview\" target=\"_blank\">معاينة</a> %s</p></div>" % (esc(pid), ("<form method=\"post\" action=\"/pages/%s/submit\" class=\"inl\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><button>إرسال للمراجعة</button></form>" % (esc(pid), esc(csrf))) if (pg.get("status") in ("draft", "rejected", "disabled")) else "<span class=\"m\">الحالة: %s</span>" % esc(LP_STAT.get(pg.get("status"), ("", ""))[0]))
+        actions = "<div class=\"c\"><p><a class=\"b g\" href=\"/pages/%s/preview\" target=\"_blank\">معاينة</a> %s</p></div>" % (esc(pid), ("<form method=\"post\" action=\"/pages/%s/submit\" class=\"inl\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><button>%s</button></form>" % (esc(pid), esc(csrf), "نشر الصفحة" if auto else "إرسال للمراجعة")) if (pg.get("status") in ("draft", "rejected", "disabled")) else "<span class=\"m\">الحالة: %s</span>" % esc(LP_STAT.get(pg.get("status"), ("", ""))[0]))
         if pg.get("status") == "rejected" and pg.get("reject_reason"): actions = "<div class=\"c\"><p class=\"e\">سبب الرفض: %s</p></div>" % esc(pg.get("reject_reason")) + actions
     body = "<div class=\"c\"><h1>%s</h1>%s%s</div>%s%s%s<p><a href=\"/pages\">‹ صفحاتي</a></p>" % ("تعديل الصفحة" if pid else "صفحة جديدة", _note(note) if not isinstance(note, tuple) else "", "" if pid else "<p class=\"m\">احفظ المعلومات أول، وبعدها تظهر خانة رفع الصور.</p>", form_html, imgs, actions)
     return page("صفحة هبوط", body)

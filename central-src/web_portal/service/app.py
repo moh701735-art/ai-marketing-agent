@@ -738,6 +738,10 @@ def make_handler(store, cookie_secure=True, cfg=None):
         # ---- صفحات الهبوط + الطلبات (هجرة 106، v55) ----
         def lp_on(self): return str(cfg.get("pages_enabled") or "") == "1"
 
+        def lp_auto(self):
+            try: return bool(store.lp_auto())
+            except Exception as e: log("lp_auto_error %s" % type(e).__name__); return False      # تعذّر القراءة: نعرض نص «مراجعة» (الأحوط)
+
         def lp_who(self):
             who = self.session()
             if not who: self.send(302, "", location="/login"); return None
@@ -754,8 +758,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
             uid = who["user_id"]; q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, max_num_fields=8); m = (q.get("m") or [""])[0]; parts = [p for p in path.split("/") if p]
             csrf, ck = self.csrf_cookie(); pages.CTX.who = who; pages.CTX.csrf = csrf
             try:
-                if path == "/pages": return self.send(200, lp_pages.lp_list_page(csrf, store.lp_list(uid), cfg.get("pages_public_url") or "", m), cookies=ck)
-                if path == "/pages/new": return self.send(200, lp_pages.lp_edit_page(csrf, None, m), cookies=ck)
+                if path == "/pages": return self.send(200, lp_pages.lp_list_page(csrf, store.lp_list(uid), cfg.get("pages_public_url") or "", m, self.lp_auto()), cookies=ck)
+                if path == "/pages/new": return self.send(200, lp_pages.lp_edit_page(csrf, None, m, None, self.lp_auto()), cookies=ck)
                 if path == "/orders":
                     st, sr = (q.get("status") or [""])[0], (q.get("source") or [""])[0]
                     st = st if st in lp_pages.ORD_STAT else ""; sr = sr if re.fullmatch(r"[a-z0-9_]{1,30}", sr) else ""
@@ -763,7 +767,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 if len(parts) >= 2 and parts[0] == "pages" and LP_ID_RE.fullmatch(parts[1]):
                     pg = store.lp_get(uid, parts[1])
                     if not pg: return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
-                    if len(parts) == 2: return self.send(200, lp_pages.lp_edit_page(csrf, pg, m), cookies=ck)
+                    if len(parts) == 2: return self.send(200, lp_pages.lp_edit_page(csrf, pg, m, None, self.lp_auto()), cookies=ck)
                     if len(parts) == 3 and parts[2] == "preview":
                         return self.send(200, self.lp_preview_html(pg, "/pages/%s/img/" % parts[1], "<div style=\"background:#fde68a;color:#111;padding:8px;text-align:center;font-size:.9rem\">معاينة فقط: النموذج لا يرسل طلبات</div>"))
                     if len(parts) == 4 and parts[2] == "img" and parts[3].isdigit():
@@ -796,7 +800,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                         msg = str(e); log("lp_save_error %s" % ("bad" if "bad_content" in msg else "limit" if "limit_reached" in msg else type(e).__name__))
                         if "bad_content" in msg or "invalid input syntax" in msg:
                             pg = store.lp_get(uid, pid) if pid else None
-                            return self.send(400, lp_pages.lp_edit_page(self.csrf_cookie()[0], pg, "bad", {k: v for k, v in f.items() if isinstance(v, str)} | {"bullets": [str(f.get("b%d" % i, "")) for i in range(1, 6)], "govs": f.get("govs") or [], "ask_district": f.get("ask_district") == "1", "ask_notes": f.get("ask_notes") == "1"}))
+                            return self.send(400, lp_pages.lp_edit_page(self.csrf_cookie()[0], pg, "bad", {k: v for k, v in f.items() if isinstance(v, str)} | {"bullets": [str(f.get("b%d" % i, "")) for i in range(1, 6)], "govs": f.get("govs") or [], "ask_district": f.get("ask_district") == "1", "ask_notes": f.get("ask_notes") == "1"}, self.lp_auto()))
                         return back("limit" if "limit_reached" in msg else "nf" if "not_found" in msg else "err", pid or "") if pid else back("limit" if "limit_reached" in msg else "err")
                     return back("saved", r["page_id"])
                 if path == "/orders/status":
@@ -808,7 +812,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                     if act == "submit":
                         try: ok = store.lp_submit(uid, pid)
                         except Exception as e: return back("noimg" if "no_image" in str(e) else "bad" if "bad_content" in str(e) else "err", pid)
-                        return back("submitted" if ok else "state", pid)
+                        return back(("published" if self.lp_auto() else "submitted") if ok else "state", pid)
                     if act == "disable": return back("disabled" if store.lp_disable(uid, pid, False) else "nf", pid)
                 if len(parts) == 4 and parts[0] == "pages" and parts[2:] == ["image", "del"] and LP_ID_RE.fullmatch(parts[1]):
                     idx = str(f.get("idx", ""))

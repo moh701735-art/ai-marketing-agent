@@ -812,7 +812,7 @@ class T84(B.WebDB):
         img = lambda kind="jpeg", extra=200: "decode('%s' || repeat('00', %d), 'hex')" % ({"jpeg": "ffd8ff", "png": "89504e470d0a1a0a", "webp": "52494646" + "00000000" + "57454250", "gif": "47494638"}[kind], extra)
         put = lambda u, page, idx, mime, data: self.sql("SELECT web.lp_image_put('%s'::uuid, '%s'::uuid, %d, '%s', %s)" % (u, page, idx, mime, data), "web_rt")
         order = lambda slug="%s", name="علي", phone="07701234567", gov="بغداد", src="{}", ip="h1", qty=1, ref="NULL": "SELECT web.order_create_public('%s', '%s', '%s', '%s', 'الكرادة', 'ملاحظة', %d, '%s'::jsonb, '%s', %s)" % (slug, name, phone, gov, qty, src, ip, ref)
-        self.sql("DELETE FROM web.orders; DELETE FROM web.landing_images; DELETE FROM web.landing_pages; UPDATE web.users SET is_admin = false")
+        self.sql("DELETE FROM web.orders; DELETE FROM web.landing_images; DELETE FROM web.landing_pages; UPDATE web.users SET is_admin = false; UPDATE web.lp_config SET auto_publish = false")      # هذا الاختبار يغطي مسار «مراجعة الأدمن»
         try:
             for bad in (J(title="a"), J(price="abc"), J(price=0), J(old_price=100), J(tpl=9), J(govs=["لندن"]), J(phone="0201234567"), J(bullets=["x"] * 6), J(desc="x" * 601), J(business="")):
                 self.raises("SELECT web.lp_save('%s'::uuid, NULL, 'x', '%s'::jsonb)" % (self.ua, bad), "bad_content")
@@ -873,7 +873,32 @@ class T84(B.WebDB):
             self.assertEqual(json.loads(self.sql("SELECT web.lp_list('%s'::uuid)" % self.ua, "web_rt"))[0]["status"], "draft")
             first = self.sql("SELECT page_id FROM web.landing_pages ORDER BY created_at LIMIT 1"); self.assertEqual(self.sql("SELECT web.lp_disable('%s'::uuid, '%s'::uuid, true)" % (self.ua, first), "web_rt"), "t"); save(self.ua, None, J())   # الحذف يحرّر مكان
             for t in ("web.landing_pages", "web.landing_images", "web.orders"): r2 = self.psql("SELECT 1 FROM %s" % t, "web_rt"); self.assertNotEqual(r2.returncode, 0); self.assertIn("permission denied", r2.stderr)   # web_rt ما يقرأ الجداول مباشرة
-        finally: self.sql("DELETE FROM web.orders; DELETE FROM web.landing_images; DELETE FROM web.landing_pages; UPDATE web.users SET is_admin = false")
+        finally: self.sql("DELETE FROM web.orders; DELETE FROM web.landing_images; DELETE FROM web.landing_pages; UPDATE web.users SET is_admin = false; UPDATE web.lp_config SET auto_publish = true")
+
+    def test_110_landing_pages_auto_publish_default_no_admin_approval_and_toggle(self):
+        J = lambda **k: json.dumps(dict({"title": "فستان", "price": 25000, "business": "متجر", "govs": ["بغداد"]}, **k), ensure_ascii=False).replace("'", "''")
+        save = lambda page, c: json.loads(self.sql("SELECT web.lp_save('%s'::uuid, %s, 'x', '%s'::jsonb)" % (self.ua, ("'%s'::uuid" % page) if page else "NULL", c), "web_rt"))
+        st = lambda pid: self.sql("SELECT status FROM web.landing_pages WHERE page_id = '%s'" % pid); img = "decode('ffd8ff' || repeat('00', 200), 'hex')"
+        self.sql("DELETE FROM web.orders; DELETE FROM web.landing_images; DELETE FROM web.landing_pages; UPDATE web.lp_config SET auto_publish = true; UPDATE web.users SET is_admin = false")
+        try:
+            self.assertEqual(self.sql("SELECT web.lp_auto()", "web_rt"), "t"); self.assertEqual(self.sql("SELECT count(*) FROM web.lp_config"), "1")
+            r = self.psql("INSERT INTO web.lp_config (id, auto_publish) VALUES (false, false)", "postgres"); self.assertNotEqual(r.returncode, 0)                                                      # صف واحد فقط
+            pid = save(None, J())["page_id"]; self.sql("SELECT web.lp_image_put('%s'::uuid, '%s'::uuid, 1, 'image/jpeg', %s)" % (self.ua, pid, img), "web_rt"); self.assertEqual(st(pid), "draft")
+            self.assertEqual(self.sql("SELECT web.lp_submit('%s'::uuid, '%s'::uuid)" % (self.ua, pid), "web_rt"), "t"); self.assertEqual(st(pid), "approved")                                    # بدون pending: العامل ينشر مباشرة
+            self.assertEqual(self.sql("SELECT web.lp_submit('%s'::uuid, '%s'::uuid)" % (self.ua, pid), "web_rt"), "f")
+            self.sql("UPDATE web.landing_pages SET status = 'published', published_at = now() WHERE page_id = '%s'" % pid)                                                                  # = نشر العامل
+            self.assertEqual(save(pid, J(title="فستان جديد"))["status"], "approved"); self.assertEqual(self.sql("SELECT published_at IS NOT NULL FROM web.landing_pages WHERE page_id = '%s'" % pid), "t")      # تعديل صفحة حيّة ← إعادة نشر مباشرة
+            self.sql("UPDATE web.landing_pages SET status = 'published' WHERE page_id = '%s'" % pid); self.sql("SELECT web.lp_image_put('%s'::uuid, '%s'::uuid, 2, 'image/jpeg', %s)" % (self.ua, pid, img), "web_rt"); self.assertEqual(st(pid), "approved")
+            self.sql("UPDATE web.landing_pages SET status = 'published' WHERE page_id = '%s'" % pid); self.sql("SELECT web.lp_image_del('%s'::uuid, '%s'::uuid, 2)" % (self.ua, pid), "web_rt"); self.assertEqual(st(pid), "approved")
+            self.assertTrue(json.loads(self.sql("SELECT web.order_create_public('%s', 'علي', '07701234567', 'بغداد', NULL, NULL, 1, '{}'::jsonb, 'ip', NULL)" % self.sql("SELECT slug FROM web.landing_pages WHERE page_id = '%s'" % pid), "web_rt"))["ok"])   # الطلبات تُستقبل أثناء إعادة النشر
+            self.assertEqual(self.sql("SELECT web.lp_disable('%s'::uuid, '%s'::uuid, false)" % (self.ua, pid), "web_rt"), "t"); self.assertEqual(st(pid), "disabled")
+            self.assertEqual(self.sql("SELECT web.lp_submit('%s'::uuid, '%s'::uuid)" % (self.ua, pid), "web_rt"), "t"); self.assertEqual(st(pid), "approved")                                     # إعادة التفعيل مباشرة أيضاً
+            d = save(None, J())["page_id"]; save(d, J(title="مسودة معدّلة")); self.assertEqual(st(d), "draft")                                                                              # المسودة تبقى مسودة لين ضغط «نشر»
+            self.sql("UPDATE web.users SET is_admin = true WHERE user_id = '%s'" % self.ub); self.assertEqual(self.sql("SELECT web.lp_admin_decide('%s'::uuid, '%s'::uuid, 'disable', 'مخالفة')" % (self.ub, pid), "web_rt"), "t"); self.assertEqual(st(pid), "disabled")   # زر الطوارئ للأدمن
+            self.sql("UPDATE web.lp_config SET auto_publish = false"); self.assertEqual(self.sql("SELECT web.lp_auto()", "web_rt"), "f"); self.sql("SELECT web.lp_image_put('%s'::uuid, '%s'::uuid, 1, 'image/jpeg', %s)" % (self.ua, d, img), "web_rt")
+            self.assertEqual(self.sql("SELECT web.lp_submit('%s'::uuid, '%s'::uuid)" % (self.ua, d), "web_rt"), "t"); self.assertEqual(st(d), "pending")                                       # رجّعنا المراجعة
+            self.file("106_web_landing.sql"); self.assertEqual(self.sql("SELECT auto_publish FROM web.lp_config"), "f")                                                                       # إعادة تطبيق الهجرة (install) ما تصفّر وضع المالك
+        finally: self.sql("DELETE FROM web.orders; DELETE FROM web.landing_images; DELETE FROM web.landing_pages; UPDATE web.users SET is_admin = false; UPDATE web.lp_config SET auto_publish = true")
 
     def test_107_whatsapp_otp_flow_limits_isolation_and_daily_query_for_real(self):
         h = lambda code, u=None: __import__("hashlib").sha256(("wa:%s:%s" % (u or self.ua, code)).encode()).hexdigest()

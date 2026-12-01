@@ -11,7 +11,8 @@ CFG = {"app_id": "7688235455380193301", "base_url": "https://app.example.test", 
 
 class LpStore(FakeStore):
     def __init__(self):
-        super().__init__(); self.pg = {}; self.imgs = {}; self.admins = set(); self.orders = []; self.order_err = None; self.saved = []; self.decisions = []; self.status_set = []; self.listing = []
+        super().__init__(); self.auto = False; self.pg = {}; self.imgs = {}; self.admins = set(); self.orders = []; self.order_err = None; self.saved = []; self.decisions = []; self.status_set = []; self.listing = []
+    def lp_auto(self): self._chk(); return self.auto
     def lp_save(self, uid, page, hint, content):
         self._chk(); self.saved.append((uid, page, hint, content))
         if len(content["title"]) < 2 or not content["price"].isdigit() or content["phone"] == "x": raise RuntimeError("bad_content")
@@ -85,6 +86,20 @@ class T(unittest.TestCase):
         self.assertEqual(b.count(" checked"), 1 + 1 + 1)                                                                                              # بغداد + قالب 3 + ask_notes
         self.assertEqual(self.cl.req("GET", "/pages/" + OTHER)[0], 404); self.assertEqual(self.cl.req("GET", "/pages/not-a-uuid")[0], 404)
         s, b, _ = self.cl.req("GET", "/static/lp.js"); self.assertEqual(s, 200); self.assertIn("X-CSRF", b)
+
+    def test_02b_auto_publish_wording_vs_review_wording_and_safe_fallback(self):
+        self.st.listing = [{"page_id": PID, "slug": "dress-abc123", "status": "draft", "title": "ف", "live": False, "new_orders": 0, "orders": 0, "reject_reason": None}]
+        self.st.pg[PID] = {"page_id": PID, "slug": "dress-abc123", "status": "draft", "owner": self.uid, "content": {"title": "ف", "business": "م", "price": 5, "govs": ["بغداد"], "bullets": [], "tpl": 1}, "images": [], "reject_reason": None, "live": False}
+        self.st.imgs[PID] = {1: ("image/jpeg", JPEG)}; t = self.csrf()
+        b = self.cl.req("GET", "/pages")[1]; self.assertIn("إرسال للمراجعة", b); self.assertIn("نراجعها وننشرها", b); self.assertNotIn("نشر الصفحة", b)
+        b = self.cl.req("GET", "/pages/" + PID)[1]; self.assertIn("إرسال للمراجعة", b); self.assertEqual(self.cl.req("POST", "/pages/%s/submit" % PID, {"csrf": t})[2]["location"], "/pages/%s?m=submitted" % PID)
+        self.st.auto = True
+        b = self.cl.req("GET", "/pages")[1]; self.assertIn("نشر الصفحة", b); self.assertNotIn("إرسال للمراجعة", b); self.assertIn("تنتشر مباشرة", b)
+        b = self.cl.req("GET", "/pages/" + PID)[1]; self.assertIn("نشر الصفحة", b); self.assertNotIn("إرسال للمراجعة", b)
+        self.assertEqual(self.cl.req("POST", "/pages/%s/submit" % PID, {"csrf": t})[2]["location"], "/pages/%s?m=published" % PID)
+        s, b, _ = self.cl.req("GET", "/pages/%s?m=published" % PID); self.assertIn("جاري نشرها", b)
+        def boom(): raise RuntimeError("db")
+        self.st.lp_auto = boom; b = self.cl.req("GET", "/pages")[1]; self.assertIn("إرسال للمراجعة", b)                                      # تعذّر قراءة الوضع: نص المراجعة (الأحوط)
 
     def test_03_save_maps_form_normalizes_and_validates(self):
         t = self.csrf(); s, b, h = self.cl.req("POST", "/pages/save", {**self.FORM, "csrf": t, "hint": "dress"}); self.assertEqual((s, h["location"]), (302, "/pages/%s?m=saved" % PID))

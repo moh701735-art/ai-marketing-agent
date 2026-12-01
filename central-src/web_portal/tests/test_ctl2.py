@@ -396,6 +396,25 @@ class TS(unittest.TestCase):
         ctl.cmd_install_pages(v, self.p, hidden=never, ask=lambda m: (shown.append(m), sec)[1]); self.assertEqual(len(shown), 1); self.assertNotIn(sec, "\n".join(self.out))
         self.assertTrue(ctl.build_parser().parse_args(["install-pages", "--visible"]).visible if hasattr(ctl, "build_parser") else '"--visible"' in open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read())
 
+    def test_14_pages_review_toggle_reads_and_validates(self):
+        calls = []; state = {"v": "t"}
+        def ps(sql, v=None, check=True):
+            calls.append((sql, dict(v or {})))
+            if sql.startswith("UPDATE"): state["v"] = "f" if v["auto"] == "false" else "t"; return 0, state["v"] + "\n", ""
+            return 0, state["v"] + "\n", ""
+        old = ctl.psql; ctl.psql = ps
+        try:
+            a = self.A(); a.on = False; a.off = False; ctl.cmd_pages_review(a, self.p); self.assertIn("نشر مباشر", self.out[-1]); self.assertFalse(any(c[0].startswith("UPDATE") for c in calls))      # بدون خيار: قراءة فقط
+            a.on = True; ctl.cmd_pages_review(a, self.p); self.assertEqual(calls[-2][1], {"auto": "false"}); self.assertIn("مراجعة الأدمن مفعّلة", self.out[-1])
+            a.on = False; a.off = True; ctl.cmd_pages_review(a, self.p); self.assertEqual(calls[-2][1], {"auto": "true"}); self.assertIn("نشر مباشر", self.out[-1])
+            a.on = True
+            with self.assertRaises(ctl.Fail): ctl.cmd_pages_review(a, self.p)                                                                       # الاثنين معاً مرفوض
+            ctl.psql = lambda sql, v=None, check=True: (1, "", "ERROR: relation web.lp_config does not exist")
+            a.on = False; a.off = False
+            with self.assertRaises(ctl.Fail): ctl.cmd_pages_review(a, self.p)
+        finally: ctl.psql = old
+        self.assertIn('"pages-review": cmd_pages_review', open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read())
+
     def test_03_parser_has_install_snap_and_extend(self):
         src = open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read(); self.assertIn('"install-snap": cmd_install_snap', src); self.assertIn('"extend": cmd_extend', src); self.assertIn('"install-meta": cmd_install_meta', src)
 

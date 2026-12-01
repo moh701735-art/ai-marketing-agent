@@ -49,7 +49,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS web_orders_ref_uq ON web.orders (client_ref) W
 CREATE INDEX IF NOT EXISTS web_orders_user_idx ON web.orders (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS web_orders_page_idx ON web.orders (page_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS web_orders_notify_idx ON web.orders (created_at) WHERE notified_at IS NULL;
-REVOKE ALL ON web.landing_pages, web.landing_images, web.orders FROM PUBLIC;
+CREATE TABLE IF NOT EXISTS web.lp_config (id boolean PRIMARY KEY DEFAULT true CHECK (id), auto_publish boolean NOT NULL DEFAULT true);
+INSERT INTO web.lp_config (id, auto_publish) VALUES (true, true) ON CONFLICT (id) DO NOTHING;                                    -- الافتراضي: نشر مباشر بدون موافقة (قرار المالك)؛ ctl pages-review --on يرجّع المراجعة
+REVOKE ALL ON web.landing_pages, web.landing_images, web.orders, web.lp_config FROM PUBLIC;
 
 -- المحافظات الـ18 (نفس launch.IQ_PROVINCES)
 CREATE OR REPLACE FUNCTION web.lp_govs() RETURNS text[] LANGUAGE sql IMMUTABLE AS $$
@@ -100,6 +102,10 @@ BEGIN
     'ask_district', coalesce(p->>'ask_district', 'true') = 'true', 'ask_notes', coalesce(p->>'ask_notes', 'true') = 'true');
 END $$;
 
+-- وضع النشر: true = مباشر (الحالة المعتمدة approved وعامل المضيف ينشر)، false = مراجعة الأدمن (pending). الحالة اللي تأخذها صفحة «حيّة» عند الإرسال أو التعديل
+CREATE OR REPLACE FUNCTION web.lp_auto() RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, web AS $$ SELECT coalesce((SELECT auto_publish FROM web.lp_config WHERE id), true) $$;
+CREATE OR REPLACE FUNCTION web.lp_live_status() RETURNS text LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, web AS $$ SELECT CASE WHEN web.lp_auto() THEN 'approved' ELSE 'pending' END $$;
+
 -- حفظ صفحة (جديدة أو تعديل). التعديل على صفحة منشورة/معتمدة/معلّقة يرجّعها «pending» (مراجعة جديدة)؛ غيرها draft. حدّ 10 صفحات للمستخدم
 CREATE OR REPLACE FUNCTION web.lp_save(p_user uuid, p_page uuid, p_hint text, p_content jsonb) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, web AS $$
@@ -124,7 +130,7 @@ BEGIN
   ELSE
     SELECT * INTO pg FROM web.landing_pages WHERE page_id = p_page AND user_id = p_user AND deleted_at IS NULL FOR UPDATE;
     IF NOT FOUND THEN RAISE EXCEPTION 'not_found' USING ERRCODE = '22023'; END IF;
-    v_st := CASE WHEN pg.status IN ('published', 'approved', 'pending') THEN 'pending' ELSE 'draft' END;
+    v_st := CASE WHEN pg.status IN ('published', 'approved', 'pending') THEN web.lp_live_status() ELSE 'draft' END;
     UPDATE web.landing_pages SET content = v_c, status = v_st, reject_reason = NULL, updated_at = now() WHERE page_id = p_page RETURNING * INTO pg;
   END IF;
   RETURN jsonb_build_object('page_id', pg.page_id, 'slug', pg.slug, 'status', pg.status);
@@ -162,7 +168,7 @@ BEGIN
   IF NOT FOUND THEN RAISE EXCEPTION 'not_found' USING ERRCODE = '22023'; END IF;
   INSERT INTO web.landing_images (page_id, idx, mime, data) VALUES (p_page, p_idx, p_mime, p_data)
   ON CONFLICT (page_id, idx) DO UPDATE SET mime = EXCLUDED.mime, data = EXCLUDED.data, created_at = now();
-  UPDATE web.landing_pages SET status = CASE WHEN status IN ('published', 'approved', 'pending') THEN 'pending' ELSE 'draft' END, reject_reason = NULL, updated_at = now() WHERE page_id = p_page;
+  UPDATE web.landing_pages SET status = CASE WHEN status IN ('published', 'approved', 'pending') THEN web.lp_live_status() ELSE 'draft' END, reject_reason = NULL, updated_at = now() WHERE page_id = p_page;
   RETURN true;
 END $$;
 
@@ -171,7 +177,7 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, web AS $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM web.landing_pages l JOIN web.users u ON u.user_id = l.user_id AND u.status = 'active' WHERE l.page_id = p_page AND l.user_id = p_user AND l.deleted_at IS NULL) THEN RETURN false; END IF;
   DELETE FROM web.landing_images WHERE page_id = p_page AND idx = p_idx;
-  UPDATE web.landing_pages SET status = CASE WHEN status IN ('published', 'approved', 'pending') THEN 'pending' ELSE 'draft' END, updated_at = now() WHERE page_id = p_page;
+  UPDATE web.landing_pages SET status = CASE WHEN status IN ('published', 'approved', 'pending') THEN web.lp_live_status() ELSE 'draft' END, updated_at = now() WHERE page_id = p_page;
   RETURN true;
 END $$;
 
@@ -191,7 +197,7 @@ BEGIN
   IF pg.status NOT IN ('draft', 'rejected', 'disabled') THEN RETURN false; END IF;
   IF NOT EXISTS (SELECT 1 FROM web.landing_images WHERE page_id = p_page) THEN RAISE EXCEPTION 'no_image' USING ERRCODE = '22023'; END IF;
   PERFORM web.lp_clean(pg.content);
-  UPDATE web.landing_pages SET status = 'pending', reject_reason = NULL, updated_at = now() WHERE page_id = p_page;
+  UPDATE web.landing_pages SET status = web.lp_live_status(), reject_reason = NULL, publish_tries = 0, updated_at = now() WHERE page_id = p_page;
   RETURN true;
 END $$;
 
@@ -310,12 +316,12 @@ END $$;
 
 DO $$ DECLARE f text; BEGIN
   FOR f IN SELECT p.oid::regprocedure::text FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND p.proname IN
-    ('lp_govs','lp_clean','lp_save','lp_get','lp_list','lp_image_put','lp_image_del','lp_image_get','lp_submit','lp_disable','lp_admin_list','lp_admin_get','lp_admin_image_get','lp_admin_decide','order_create_public','order_list','order_set_status') LOOP
+    ('lp_govs','lp_auto','lp_live_status','lp_clean','lp_save','lp_get','lp_list','lp_image_put','lp_image_del','lp_image_get','lp_submit','lp_disable','lp_admin_list','lp_admin_get','lp_admin_image_get','lp_admin_decide','order_create_public','order_list','order_set_status') LOOP
     EXECUTE format('ALTER FUNCTION %s OWNER TO app_owner', f);
     EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC', f);
   END LOOP;
 END $$;
 RESET ROLE;
-GRANT EXECUTE ON FUNCTION web.lp_save(uuid, uuid, text, jsonb), web.lp_get(uuid, uuid), web.lp_list(uuid), web.lp_image_put(uuid, uuid, int, text, bytea), web.lp_image_del(uuid, uuid, int),
+GRANT EXECUTE ON FUNCTION web.lp_auto(), web.lp_save(uuid, uuid, text, jsonb), web.lp_get(uuid, uuid), web.lp_list(uuid), web.lp_image_put(uuid, uuid, int, text, bytea), web.lp_image_del(uuid, uuid, int),
   web.lp_image_get(uuid, uuid, int), web.lp_submit(uuid, uuid), web.lp_disable(uuid, uuid, boolean), web.lp_admin_list(uuid), web.lp_admin_get(uuid, uuid), web.lp_admin_image_get(uuid, uuid, int),
   web.lp_admin_decide(uuid, uuid, text, text), web.order_create_public(text, text, text, text, text, text, int, jsonb, text, text), web.order_list(uuid, text, text, int), web.order_set_status(uuid, uuid, text) TO web_rt;

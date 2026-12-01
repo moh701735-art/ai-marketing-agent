@@ -67,6 +67,7 @@ class Store:
     def wa_verify(self, uid, h): return bool(self._one("SELECT web.wa_verify(%s::uuid, %s)", (uid, h)))
     def wa_set(self, uid, enabled, hour): return bool(self._one("SELECT web.wa_set(%s::uuid, %s, %s)", (uid, bool(enabled), int(hour))))
     # ---- صفحات الهبوط + الطلبات (هجرة 106، v55)
+    def lp_auto(self): return bool(self._one("SELECT web.lp_auto()"))      # true = نشر مباشر بدون موافقة الأدمن
     def lp_save(self, uid, page, hint, content): return self._js(self._one("SELECT web.lp_save(%s::uuid, %s::uuid, %s, %s::jsonb)", (uid, page, hint, json.dumps(content, ensure_ascii=False))))
     def lp_get(self, uid, page): return self._js(self._one("SELECT web.lp_get(%s::uuid, %s::uuid)", (uid, page)))
     def lp_list(self, uid): return self._js(self._one("SELECT web.lp_list(%s::uuid)", (uid,))) or []
