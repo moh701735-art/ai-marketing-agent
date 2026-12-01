@@ -220,7 +220,7 @@ def cmd_install(a, out=print):
         if not os.path.exists(os.path.join(ROOT, f)): raise Fail("FAIL: missing %s (install the package first)" % f)
     try: out("DNS: %s -> %s" % (HOST, socket.gethostbyname(HOST)))
     except Exception: out("⚠️ DNS: %s ما ينحل بعد (سجل A لازم يشير للسيرفر)" % HOST)
-    out("1) الهجرة 81 + 83 + 84 + 85 + 86 + 87 + 88 + 89 + 91 + 92 + 93 + 94 + 95 + 96 + 97 + 98 + 99 + 100 + 101 + 102 + 103 + 104 + 105 ..."); psql(open(os.path.join(ROOT, "db/81_web_portal.sql"), encoding="utf-8").read())
+    out("1) الهجرة 81 + 83 + 84 + 85 + 86 + 87 + 88 + 89 + 91 + 92 + 93 + 94 + 95 + 96 + 97 + 98 + 99 + 100 + 101 + 102 + 103 + 104 + 105 + 106 ..."); psql(open(os.path.join(ROOT, "db/81_web_portal.sql"), encoding="utf-8").read())
     if os.path.exists(os.path.join(ROOT, "db/83_web_links.sql")): psql(open(os.path.join(ROOT, "db/83_web_links.sql"), encoding="utf-8").read())
     if os.path.exists(os.path.join(ROOT, "db/84_web_actions.sql")): psql(open(os.path.join(ROOT, "db/84_web_actions.sql"), encoding="utf-8").read())
     if os.path.exists(os.path.join(ROOT, "db/85_web_chat.sql")): psql(open(os.path.join(ROOT, "db/85_web_chat.sql"), encoding="utf-8").read())
@@ -245,6 +245,7 @@ def cmd_install(a, out=print):
         psql(open(os.path.join(ROOT, "db/103_web_first_launch_limit.sql"), encoding="utf-8").read())
         psql(TRIAL_CANCEL_SQL)      # إلغاء تجربة الـ3 أيام لمرة وحدة (آمن لإعادة التطبيق): لا تاريخ انتهاء، واشتراك العميل المجاني سنة (الحد = حملة واحدة، مو الوقت)
     if os.path.exists(os.path.join(ROOT, "db/105_web_wa.sql")): psql(open(os.path.join(ROOT, "db/105_web_wa.sql"), encoding="utf-8").read())      # تقرير واتساب اليومي (v54)
+    if os.path.exists(os.path.join(ROOT, "db/106_web_landing.sql")): psql(open(os.path.join(ROOT, "db/106_web_landing.sql"), encoding="utf-8").read())      # صفحات الهبوط + الطلبات (v55)
     if os.path.exists(os.path.join(ROOT, "db/104_web_admin_message.sql")): psql(open(os.path.join(ROOT, "db/104_web_admin_message.sql"), encoding="utf-8").read())      # رسالة المالك لعميل من /admin (v53c)
     env = read_env()
     if not env.get("WEB_DB_DSN"):
@@ -836,6 +837,46 @@ def cmd_make_admin(a, out=print):
     out("✅ %s: %s" % (email, "انسحبت صلاحية /admin." if a.off else "صار مدير: افتح https://<موقعك>/admin"))
 
 
+PAGES_ENV = lambda: os.path.join(ROOT, "pages.env")
+PAGES_URL_RE = re.compile(r"https://[a-z0-9][a-z0-9.-]{3,80}")
+
+
+def cmd_install_pages(a, out=print, hidden=getpass.getpass):
+    """يفعّل «صفحات الهبوط» (v55). السر المشترك مع الخدمة العامة (سيرفر الصفحات) يُكتب بسؤال مخفي ← pages.env (600) فقط؛ الحاوية تاخذ مفتاح الطلبات المشتق (مو السر نفسه) والعامل يستعمل السر للنشر."""
+    import hashlib, hmac
+    if getattr(a, "off", False):
+        env = read_env()
+        for k in ("PAGES_ENABLED", "PAGES_PUBLIC_URL", "PAGES_ORDER_KEY"): env.pop(k, None)
+        write_env(env); start_container(); out("✅ انطفت صفحات الهبوط (الصفحات المنشورة تبقى على سيرفرها لين تحذفها). pages.env بقي."); return
+    url = str(getattr(a, "relay_url", "") or "https://pages.twasuliraq.com").strip().rstrip("/")
+    if not PAGES_URL_RE.fullmatch(url): raise Fail("FAIL: عنوان خدمة الصفحات غير صالح (https://pages.<دومين>)")
+    secret = (hidden("PAGES secret (مخفي، نفس اللي كتبته على سيرفر الصفحات، الصقه ثم Enter): ") or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9]{24,100}", secret): raise Fail("FAIL: السر غير صالح (حروف وأرقام فقط، 24 خانة فأكثر). ما انكتب شي.")
+    write_secret_file(PAGES_ENV(), "PAGES_SECRET=%s\nPAGES_RELAY_URL=%s\n" % (secret, url))
+    env = read_env(); env.update({"PAGES_ENABLED": "1", "PAGES_PUBLIC_URL": url, "PAGES_ORDER_KEY": hmac.new(secret.encode(), b"pages-order-v1", hashlib.sha256).hexdigest()}); write_env(env)
+    start_container(); sysctl("restart", "web-actions.service", check=False); time.sleep(2)
+    rc, o, _ = sysctl("is-active", "web-actions.service", check=False)
+    out("✅ صفحات الهبوط مفعّلة (%s). السر بملف 600 (ما انطبع)، والحاوية تاخذ مفتاح الطلبات المشتق فقط. web-actions: %s. الموقع: %s." % (url, o.strip() or "?", "سليم" if healthy() else "❌ مو سليم (شوف docker logs)"))
+    out("الخطوة الجاية: ادخل الموقع ← القائمة ← «📄 صفحات الهبوط» ← صفحة جديدة، وافق عليها من /admin/pages، وبعدها: python3 ops/web-portal.py pages-status")
+
+
+def cmd_pages_status(a, out=print, fetch=None):
+    """قراءة فقط: حالة الإعداد + صفحات حسب الحالة + طلبات + فحص الخدمة العامة (/healthz). ما يطبع أي سر."""
+    import re as _re
+    txt = open(PAGES_ENV(), encoding="utf-8").read() if os.path.exists(PAGES_ENV()) else ""
+    sec = bool(_re.search(r"^PAGES_SECRET=\S{24,}", txt, _re.M)); m = _re.search(r"^PAGES_RELAY_URL=(\S+)", txt, _re.M); url = m.group(1) if m else ""
+    out("السر: %s | PAGES_ENABLED=%s | الخدمة: %s" % ("موجود" if sec else "غير مضبوط (install-pages)", read_env().get("PAGES_ENABLED", "0"), url or "-"))
+    rc, o, e = psql("SELECT coalesce((SELECT string_agg(status || '=' || c, ' ' ORDER BY status) FROM (SELECT status, count(*) c FROM web.landing_pages WHERE deleted_at IS NULL GROUP BY status) t), 'لا صفحات') || ' | طلبات: ' || (SELECT count(*) FROM web.orders) || ' | جديدة: ' || (SELECT count(*) FROM web.orders WHERE status = 'new') || ' | نشر فاشل (10 محاولات): ' || (SELECT count(*) FROM web.landing_pages WHERE status = 'approved' AND publish_tries >= 10);", check=False)
+    out(o.strip() if rc == 0 else "(هجرة 106 غير مطبّقة: شغّل install)")
+    if url:
+        if fetch is None:
+            import urllib.request
+            def fetch(u):
+                with urllib.request.urlopen(u, timeout=8) as r: return r.status
+        try: out("الخدمة العامة: %s" % ("شغّالة ✅" if fetch(url + "/healthz") == 200 else "ما ردت 200 ❌"))
+        except Exception as ex: out("الخدمة العامة: ما كدرت أوصلها (%s) ❌" % type(ex).__name__)
+
+
 SET_PHONE_SQL = ("WITH u AS (UPDATE web.users SET phone = :'ph' WHERE lower(email) = :'em' AND status = 'active' AND phone IS DISTINCT FROM :'ph' RETURNING user_id, email), "
                  "r AS (UPDATE web.wa_prefs SET enabled = false, verified_at = NULL, updated_at = now() WHERE user_id IN (SELECT user_id FROM u)) "
                  "SELECT email FROM u UNION ALL SELECT email FROM web.users WHERE lower(email) = :'em' AND status = 'active' AND phone = :'ph' LIMIT 1;")
@@ -958,6 +999,7 @@ def main(argv=None):
     ex = s.add_parser("extend"); ex.add_argument("--email", required=True); ex.add_argument("--days", type=int, default=30); ex.add_argument("--plan", default="standard"); ex.add_argument("--launch", action="store_true"); ex.add_argument("--no-launch", dest="no_launch", action="store_true")
     s.add_parser("self-check"); oe = s.add_parser("objectives-enable"); oe.add_argument("--platform"); oe.add_argument("--objective"); oe.add_argument("--off", action="store_true"); fbb = s.add_parser("fb-agency-business"); fbb.add_argument("--id"); fbb.add_argument("--clear", action="store_true"); hv = s.add_parser("fb-help-video"); hv.add_argument("--url"); hv.add_argument("--clear", action="store_true")
     ma = s.add_parser("make-admin"); ma.add_argument("--email", required=True); ma.add_argument("--off", action="store_true")
+    ipg = s.add_parser("install-pages"); ipg.add_argument("--relay-url", default=""); ipg.add_argument("--off", action="store_true"); s.add_parser("pages-status")
     sp = s.add_parser("set-phone"); sp.add_argument("--email", required=True); sp.add_argument("--phone", required=True)
     s.add_parser("reviews"); s.add_parser("users"); ra = s.add_parser("review-approve"); ra.add_argument("--email", required=True); rh = s.add_parser("review-hide"); rh.add_argument("--email", required=True)
     ta = s.add_parser("testimonial-add"); ta.add_argument("--name", required=True); ta.add_argument("--text", required=True); ta.add_argument("--stars", type=int, default=None); ta.add_argument("--real", action="store_true")
@@ -970,7 +1012,7 @@ def main(argv=None):
     ct = s.add_parser("create-tenant"); ct.add_argument("--slug", required=True); ct.add_argument("--name", required=True); ct.add_argument("--currency", default="IQD"); ct.add_argument("--days", type=int, default=30)
     ct.add_argument("--tz", default="Asia/Baghdad"); ct.add_argument("--plan", default="standard")
     i = s.add_parser("invite"); i.add_argument("--slug", required=True); i.add_argument("--email", required=True); i.add_argument("--hours", type=int, default=72)
-    a = p.parse_args(argv); {"install-waha": cmd_install_waha, "waha-status": cmd_waha_status, "install-wa": cmd_install_wa, "wa-test": cmd_wa_test, "wa-status": cmd_wa_status, "install": cmd_install, "objectives-enable": cmd_objectives_enable, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "reviews": cmd_reviews, "self-check": cmd_self_check, "fb-agency-business": cmd_fb_agency_business, "fb-help-video": cmd_fb_help_video, "set-phone": cmd_set_phone, "make-admin": cmd_make_admin, "users": cmd_users, "install-fb-agency": cmd_install_fb_agency, "fb-agency-email": cmd_fb_agency_email, "fb-agency-probe": cmd_fb_agency_probe, "fb-agency-status": cmd_fb_agency_status, "fb-shares": cmd_fb_shares, "fb-approve": cmd_fb_approve, "fb-reject": cmd_fb_reject, "fb-auto": cmd_fb_auto, "testimonial-add": cmd_testimonial_add, "testimonial-list": cmd_testimonial_list, "testimonial-hide": cmd_testimonial_hide, "review-approve": cmd_review_approve, "review-hide": cmd_review_hide, "set-countries": cmd_set_countries}[a.cmd](a)
+    a = p.parse_args(argv); {"install-waha": cmd_install_waha, "waha-status": cmd_waha_status, "install-wa": cmd_install_wa, "wa-test": cmd_wa_test, "wa-status": cmd_wa_status, "install": cmd_install, "objectives-enable": cmd_objectives_enable, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "reviews": cmd_reviews, "self-check": cmd_self_check, "fb-agency-business": cmd_fb_agency_business, "fb-help-video": cmd_fb_help_video, "install-pages": cmd_install_pages, "pages-status": cmd_pages_status, "set-phone": cmd_set_phone, "make-admin": cmd_make_admin, "users": cmd_users, "install-fb-agency": cmd_install_fb_agency, "fb-agency-email": cmd_fb_agency_email, "fb-agency-probe": cmd_fb_agency_probe, "fb-agency-status": cmd_fb_agency_status, "fb-shares": cmd_fb_shares, "fb-approve": cmd_fb_approve, "fb-reject": cmd_fb_reject, "fb-auto": cmd_fb_auto, "testimonial-add": cmd_testimonial_add, "testimonial-list": cmd_testimonial_list, "testimonial-hide": cmd_testimonial_hide, "review-approve": cmd_review_approve, "review-hide": cmd_review_hide, "set-countries": cmd_set_countries}[a.cmd](a)
 
 
 if __name__ == "__main__":

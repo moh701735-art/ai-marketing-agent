@@ -66,6 +66,27 @@ class Store:
     def wa_request_code(self, uid, code, h): return self._js(self._one("SELECT web.wa_request_code(%s::uuid, %s, %s)", (uid, code, h)))
     def wa_verify(self, uid, h): return bool(self._one("SELECT web.wa_verify(%s::uuid, %s)", (uid, h)))
     def wa_set(self, uid, enabled, hour): return bool(self._one("SELECT web.wa_set(%s::uuid, %s, %s)", (uid, bool(enabled), int(hour))))
+    # ---- صفحات الهبوط + الطلبات (هجرة 106، v55)
+    def lp_save(self, uid, page, hint, content): return self._js(self._one("SELECT web.lp_save(%s::uuid, %s::uuid, %s, %s::jsonb)", (uid, page, hint, json.dumps(content, ensure_ascii=False))))
+    def lp_get(self, uid, page): return self._js(self._one("SELECT web.lp_get(%s::uuid, %s::uuid)", (uid, page)))
+    def lp_list(self, uid): return self._js(self._one("SELECT web.lp_list(%s::uuid)", (uid,))) or []
+    def lp_image_put(self, uid, page, idx, mime, data): return bool(self._one("SELECT web.lp_image_put(%s::uuid, %s::uuid, %s, %s, %s)", (uid, page, int(idx), mime, data)))
+    def lp_image_del(self, uid, page, idx): return bool(self._one("SELECT web.lp_image_del(%s::uuid, %s::uuid, %s)", (uid, page, int(idx))))
+    def lp_submit(self, uid, page): return bool(self._one("SELECT web.lp_submit(%s::uuid, %s::uuid)", (uid, page)))
+    def lp_disable(self, uid, page, delete=False): return bool(self._one("SELECT web.lp_disable(%s::uuid, %s::uuid, %s)", (uid, page, bool(delete))))
+    def _img(self, sql, args):
+        with psycopg.connect(self.dsn, connect_timeout=5, autocommit=True) as c:
+            r = c.execute(sql, args).fetchone()
+            return (r[0], bytes(r[1])) if r else None
+    def lp_image_get(self, uid, page, idx): return self._img("SELECT mime, data FROM web.lp_image_get(%s::uuid, %s::uuid, %s)", (uid, page, int(idx)))
+    def lp_admin_list(self, uid): return self._js(self._one("SELECT web.lp_admin_list(%s::uuid)", (uid,)))      # يرفع forbidden لغير المدير
+    def lp_admin_get(self, uid, page): return self._js(self._one("SELECT web.lp_admin_get(%s::uuid, %s::uuid)", (uid, page)))
+    def lp_admin_image_get(self, uid, page, idx): return self._img("SELECT mime, data FROM web.lp_admin_image_get(%s::uuid, %s::uuid, %s)", (uid, page, int(idx)))
+    def lp_admin_decide(self, uid, page, action, reason=""): return bool(self._one("SELECT web.lp_admin_decide(%s::uuid, %s::uuid, %s, %s)", (uid, page, action, reason)))
+    def order_create_public(self, slug, name, phone, gov, district, notes, qty, source, ip_hash, ref):
+        return self._js(self._one("SELECT web.order_create_public(%s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s)", (slug, name, phone, gov, district or None, notes or None, int(qty), json.dumps(source or {}, ensure_ascii=False), ip_hash, ref)))
+    def order_list(self, uid, status="", source="", limit=100): return self._js(self._one("SELECT web.order_list(%s::uuid, %s, %s, %s)", (uid, status or None, source or None, int(limit)))) or {"counts": {}, "sources": {}, "rows": []}
+    def order_set_status(self, uid, order, status): return bool(self._one("SELECT web.order_set_status(%s::uuid, %s::uuid, %s)", (uid, order, status)))
     def objective_usage(self, uid): return self._js(self._one("SELECT web.objective_usage(%s::uuid)", (uid,)))      # None = مو مدير
     def my_campaigns(self, uid): return self._js(self._one("SELECT web.my_campaigns(%s::uuid)", (uid,))) or []
     def targeting_options(self, uid): return self._js(self._one("SELECT web.targeting_options(%s::uuid)", (uid,))) or {"countries": ["IQ"], "audiences": []}

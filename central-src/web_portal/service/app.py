@@ -5,9 +5,24 @@ import hashlib, json, os, re, secrets, sys, time, urllib.parse
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import launch, objectives, pages, security as sec
+from . import launch, lp_pages, lp_render, objectives, pages, security as sec
 
 MAX_BODY = 16384
+LP_ID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"; LP_IMG_RE = re.compile("/pages/(" + LP_ID + ")/image"); LP_ID_RE = re.compile(LP_ID)
+MAX_IMG = 1_100_000
+
+
+def lp_tag_url(url, base, platform, name=""):
+    """رابط يشير لصفحة هبوط من صفحاتنا (نفس دومين pages_public_url) ← نضيف مصدر الحملة تلقائياً: utm_source (tiktok/facebook/snapchat) + utm_campaign. روابط غيرها تبقى كما هي.
+    ما نمسّ أي utm_source/utm_campaign موجود أصلاً (اللي يكتبه العميل أو ماكرو المنصة يغلب)."""
+    u, b = str(url or "").strip(), str(base or "").strip().rstrip("/")
+    if not b or not (u == b or u.startswith(b + "/")): return u
+    sp = urllib.parse.urlsplit(u); q = urllib.parse.parse_qsl(sp.query, keep_blank_values=True); have = {k for k, _ in q}
+    src = {"meta": "facebook", "snapchat": "snapchat"}.get(platform, "tiktok")
+    camp = re.sub(r"[^\w\u0600-\u06FF-]+", "-", str(name or "").strip(), flags=re.U).strip("-")[:60]
+    if "utm_source" not in have: q.append(("utm_source", src))
+    if "utm_campaign" not in have and camp: q.append(("utm_campaign", camp))
+    return urllib.parse.urlunsplit((sp.scheme, sp.netloc, sp.path, urllib.parse.urlencode(q, quote_via=urllib.parse.quote), ""))
 EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 BAD_INVITE = {
     "used": ("الرابط انستعمل", "هذا الرابط انستعمل قبل. إذا نسيت كلمة السر اطلب دعوة جديدة."),
@@ -25,10 +40,12 @@ try: FB_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "stat
 except OSError: FB_JS = ""
 try: ACCT_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "acct.js"), encoding="utf-8").read()
 except OSError: ACCT_JS = ""
+try: LP_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "lp.js"), encoding="utf-8").read()
+except OSError: LP_JS = ""
 try: CHAT_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "chat.js"), encoding="utf-8").read()
 except OSError: CHAT_JS = ""      # بدون الملف: المحادثة تشتغل بالنموذج العادي (بدون رد فوري)
 HEADERS = {
-    "Content-Security-Policy": "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; img-src 'self' blob:; connect-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
     "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store", "X-Frame-Options": "DENY",
     "Strict-Transport-Security": "max-age=31536000",
 }
@@ -74,7 +91,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if n < 0 or n > MAX_BODY: return None
             raw = self.rfile.read(n).decode("utf-8", "replace")
             q = urllib.parse.parse_qs(raw, keep_blank_values=True, max_num_fields=450)
-            d = {k: v[0] for k, v in q.items()}; d["countries"] = q.get("countries", []); d["interest_pick"] = q.get("interest_pick", []); d["provinces"] = q.get("provinces", []); d["regions"] = q.get("regions", []); d["interests"] = q.get("interests", [])      # الدول والاهتمامات والمحافظات المختارة متعددة القيم
+            d = {k: v[0] for k, v in q.items()}; d["countries"] = q.get("countries", []); d["interest_pick"] = q.get("interest_pick", []); d["provinces"] = q.get("provinces", []); d["govs"] = q.get("govs", []); d["regions"] = q.get("regions", []); d["interests"] = q.get("interests", [])      # الدول والاهتمامات والمحافظات المختارة متعددة القيم
             return d
 
         def session(self):
@@ -206,6 +223,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 except Exception: ok = False
                 return self.send(200 if ok else 503, "ok" if ok else "db", "text/plain")
             if path == "/static/chat.js": return self.send(200 if CHAT_JS else 404, CHAT_JS, "application/javascript; charset=utf-8")
+            if path == "/static/lp.js": return self.send(200 if LP_JS else 404, LP_JS, "application/javascript; charset=utf-8")
             if path == "/static/menu.js": return self.send(200 if MENU_JS else 404, MENU_JS, "application/javascript; charset=utf-8")
             if path == "/static/fb.js": return self.send(200 if FB_JS else 404, FB_JS, "application/javascript; charset=utf-8")
             if path == "/static/acct.js": return self.send(200 if ACCT_JS else 404, ACCT_JS, "application/javascript; charset=utf-8")
@@ -244,6 +262,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path.startswith("/account/") or path.startswith("/action/"): return self.web_pages(path)
             if path == "/campaigns": return self.campaigns_view()
             if path == "/whatsapp": return self.wa_view()
+            if path in ("/pages", "/pages/new", "/orders") or path.startswith("/pages/"): return self.lp_get(path)
+            if path == "/admin/pages" or path.startswith("/admin/pages/"): return self.lp_admin_get(path)
             if path == "/topup" or path.startswith("/topup/"): return self.topup_view(path)
             if path == "/launch": return self.launch_hub()
             if path == "/admin": return self.admin_view()
@@ -266,6 +286,9 @@ def make_handler(store, cookie_secure=True, cfg=None):
         # ---- POST ----
         def do_POST(self):
             pages.CTX.__dict__.clear(); path = urllib.parse.urlsplit(self.path).path
+            if path == "/internal/order": return self.internal_order()
+            mimg = LP_IMG_RE.fullmatch(path)
+            if mimg: return self.lp_image_upload(mimg.group(1))
             f = self.form()
             if f is None: return self.send(413, "too large", "text/plain")
             if not sec.csrf_ok(self.cookies().get("csrf"), f.get("csrf")):
@@ -288,6 +311,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path in ("/admin/note", "/admin/note/off"): return self.admin_note(path, f)
             if path == "/admin/message": return self.admin_message(f)
             if path in ("/whatsapp/code", "/whatsapp/verify", "/whatsapp/save"): return self.wa_post(path, f)
+            if path in ("/pages/save", "/orders/status") or (path.startswith("/pages/") and path.count("/") in (3, 4)): return self.lp_post(path, f)
+            if path == "/admin/pages/decide": return self.lp_admin_decide(f)
             if path.startswith("/invite/"): return self.invite(path[len("/invite/"):], f)
             return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
 
@@ -541,6 +566,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             who = self.session()
             if not who: return self.send(302, "", location="/login")
             uid = who["user_id"]; acct_id = str(f.get("account", "")); meta = f.get("platform") == "meta"; snap = f.get("platform") == "snapchat"
+            if f.get("url") and cfg.get("pages_public_url"): f["url"] = lp_tag_url(f.get("url"), cfg.get("pages_public_url"), f.get("platform"), f.get("name"))      # صفحة هبوط من صفحاتنا: نوسم مصدر الحملة
             if not re.fullmatch(launch.UUID_RE.pattern if snap else r"act_[0-9]{5,25}" if meta else r"[0-9]{5,25}", acct_id): return self.send(404, pages.message_page("غير موجود", "هذا الحساب مو من حساباتك."))
             try:
                 acct = self.tiktok_account(who, acct_id, "snapchat" if snap else "meta" if meta else "tiktok")
@@ -709,6 +735,161 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 res = "rate" if "rate_limited" in msg else "nv" if "not_verified" in msg else "err"
             return self.send(302, "", location="/whatsapp?m=" + res)
 
+        # ---- صفحات الهبوط + الطلبات (هجرة 106، v55) ----
+        def lp_on(self): return str(cfg.get("pages_enabled") or "") == "1"
+
+        def lp_who(self):
+            who = self.session()
+            if not who: self.send(302, "", location="/login"); return None
+            if not self.lp_on(): self.send(200, lp_pages.disabled_page()); return None
+            return who
+
+        def lp_preview_html(self, pg, img_base, banner):
+            if not pg.get("images"): return pages.message_page("المعاينة", "أضف صورة وحدة على الأقل لتظهر المعاينة.")
+            return lp_render.render_page(pg["slug"], {"content": pg["content"], "images": pg["images"], "v": 0}, {}, "", host="", img_base=img_base, action="#", banner=banner)
+
+        def lp_get(self, path):
+            who = self.lp_who()
+            if not who: return
+            uid = who["user_id"]; q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, max_num_fields=8); m = (q.get("m") or [""])[0]; parts = [p for p in path.split("/") if p]
+            csrf, ck = self.csrf_cookie(); pages.CTX.who = who; pages.CTX.csrf = csrf
+            try:
+                if path == "/pages": return self.send(200, lp_pages.lp_list_page(csrf, store.lp_list(uid), cfg.get("pages_public_url") or "", m), cookies=ck)
+                if path == "/pages/new": return self.send(200, lp_pages.lp_edit_page(csrf, None, m), cookies=ck)
+                if path == "/orders":
+                    st, sr = (q.get("status") or [""])[0], (q.get("source") or [""])[0]
+                    st = st if st in lp_pages.ORD_STAT else ""; sr = sr if re.fullmatch(r"[a-z0-9_]{1,30}", sr) else ""
+                    return self.send(200, lp_pages.orders_page(csrf, store.order_list(uid, st, sr, 100), st, sr, m), cookies=ck)
+                if len(parts) >= 2 and parts[0] == "pages" and LP_ID_RE.fullmatch(parts[1]):
+                    pg = store.lp_get(uid, parts[1])
+                    if not pg: return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
+                    if len(parts) == 2: return self.send(200, lp_pages.lp_edit_page(csrf, pg, m), cookies=ck)
+                    if len(parts) == 3 and parts[2] == "preview":
+                        return self.send(200, self.lp_preview_html(pg, "/pages/%s/img/" % parts[1], "<div style=\"background:#fde68a;color:#111;padding:8px;text-align:center;font-size:.9rem\">معاينة فقط: النموذج لا يرسل طلبات</div>"))
+                    if len(parts) == 4 and parts[2] == "img" and parts[3].isdigit():
+                        im = store.lp_image_get(uid, parts[1], parts[3])
+                        if not im: return self.send(404, "", "text/plain")
+                        return self.send(200, im[1], im[0])
+            except Exception as e: log("lp_get_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
+            return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
+
+        @staticmethod
+        def lp_content(f):
+            digits = lambda v: re.sub(r"[^0-9]", "", str(v or "").translate(launch.AR_DIGITS))
+            ph = str(f.get("phone", "")).strip()
+            c = {"title": str(f.get("title", "")), "business": str(f.get("business", "")), "desc": str(f.get("desc", "")), "delivery": str(f.get("delivery", "")), "cta": str(f.get("cta", "")),
+                 "price": digits(f.get("price")), "old_price": digits(f.get("old_price")), "tpl": str(f.get("tpl", "1")), "phone": (launch.wa_local(ph) or "x") if ph else "",
+                 "bullets": [str(f.get("b%d" % i, "")) for i in range(1, 6) if str(f.get("b%d" % i, "")).strip()], "govs": [str(g) for g in (f.get("govs") or [])],
+                 "ask_district": "true" if f.get("ask_district") == "1" else "false", "ask_notes": "true" if f.get("ask_notes") == "1" else "false"}
+            return c
+
+        def lp_post(self, path, f):
+            who = self.lp_who()
+            if not who: return
+            uid = who["user_id"]; parts = [p for p in path.split("/") if p]
+            def back(m, pid=""): return self.send(302, "", location=("/pages/%s?m=%s" % (pid, m)) if pid else "/pages?m=" + m)
+            try:
+                if path == "/pages/save":
+                    pid = str(f.get("page_id", "")); pid = pid if LP_ID_RE.fullmatch(pid) else None
+                    try: r = store.lp_save(uid, pid, str(f.get("hint", ""))[:20], self.lp_content(f))
+                    except Exception as e:
+                        msg = str(e); log("lp_save_error %s" % ("bad" if "bad_content" in msg else "limit" if "limit_reached" in msg else type(e).__name__))
+                        if "bad_content" in msg or "invalid input syntax" in msg:
+                            pg = store.lp_get(uid, pid) if pid else None
+                            return self.send(400, lp_pages.lp_edit_page(self.csrf_cookie()[0], pg, "bad", {k: v for k, v in f.items() if isinstance(v, str)} | {"bullets": [str(f.get("b%d" % i, "")) for i in range(1, 6)], "govs": f.get("govs") or [], "ask_district": f.get("ask_district") == "1", "ask_notes": f.get("ask_notes") == "1"}))
+                        return back("limit" if "limit_reached" in msg else "nf" if "not_found" in msg else "err", pid or "") if pid else back("limit" if "limit_reached" in msg else "err")
+                    return back("saved", r["page_id"])
+                if path == "/orders/status":
+                    oid, stt = str(f.get("order_id", "")), str(f.get("status", ""))
+                    if LP_ID_RE.fullmatch(oid) and stt in lp_pages.ORD_STAT: store.order_set_status(uid, oid, stt)
+                    return self.send(302, "", location="/orders?m=status")
+                if len(parts) == 3 and parts[0] == "pages" and LP_ID_RE.fullmatch(parts[1]):
+                    pid, act = parts[1], parts[2]
+                    if act == "submit":
+                        try: ok = store.lp_submit(uid, pid)
+                        except Exception as e: return back("noimg" if "no_image" in str(e) else "bad" if "bad_content" in str(e) else "err", pid)
+                        return back("submitted" if ok else "state", pid)
+                    if act == "disable": return back("disabled" if store.lp_disable(uid, pid, False) else "nf", pid)
+                if len(parts) == 4 and parts[0] == "pages" and parts[2:] == ["image", "del"] and LP_ID_RE.fullmatch(parts[1]):
+                    idx = str(f.get("idx", ""))
+                    if idx in ("1", "2", "3", "4"): store.lp_image_del(uid, parts[1], idx)
+                    return back("saved", parts[1])
+            except Exception as e: log("lp_post_error %s" % type(e).__name__); return back("err")
+            return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
+
+        def lp_image_upload(self, pid):
+            js = lambda code, d: self.send(code, json.dumps(d, ensure_ascii=False), "application/json; charset=utf-8")
+            who = self.session()
+            if not who: return js(401, {"error": "login"})
+            if not self.lp_on(): return js(404, {"error": "off"})
+            if not sec.csrf_ok(self.cookies().get("csrf"), self.headers.get("X-CSRF")): return js(403, {"error": "csrf"})
+            try: n = int(self.headers.get("Content-Length") or 0)
+            except ValueError: n = 0
+            mime = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            idx = (urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, max_num_fields=4).get("idx") or [""])[0]
+            if n <= 0 or n > MAX_IMG: return js(413, {"error": "size"})
+            if mime not in ("image/jpeg", "image/png", "image/webp") or idx not in ("1", "2", "3", "4"): return js(415, {"error": "type"})
+            data = self.rfile.read(n)
+            try: store.lp_image_put(who["user_id"], pid, int(idx), mime, data)
+            except Exception as e:
+                msg = str(e); log("lp_image_error %s" % ("bad" if "bad_image" in msg else "nf" if "not_found" in msg else type(e).__name__))
+                return js(400 if "bad_image" in msg else 404 if "not_found" in msg else 500, {"error": "bad_image" if "bad_image" in msg else "failed"})
+            return js(200, {"ok": True})
+
+        def lp_admin_get(self, path):
+            who = self.session()
+            if not who: return self.send(302, "", location="/login")
+            parts = [p for p in path.split("/") if p]; csrf, ck = self.csrf_cookie(); pages.CTX.who = who; pages.CTX.csrf = csrf
+            m = (urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, max_num_fields=4).get("m") or [""])[0]
+            nf = lambda: self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
+            try:
+                if path == "/admin/pages":
+                    items = store.lp_admin_list(who["user_id"]); return self.send(200, lp_pages.admin_pages_page(items, csrf), cookies=ck)
+                if len(parts) >= 3 and LP_ID_RE.fullmatch(parts[2]):
+                    pg = store.lp_admin_get(who["user_id"], parts[2])
+                    if not pg: return nf()
+                    if len(parts) == 3: return self.send(200, lp_pages.admin_page_view(pg, csrf, cfg.get("pages_public_url") or "", m), cookies=ck)
+                    if len(parts) == 4 and parts[3] == "preview": return self.send(200, self.lp_preview_html(pg, "/admin/pages/%s/img/" % parts[2], "<div style=\"background:#fde68a;color:#111;padding:8px;text-align:center\">معاينة الأدمن: النموذج لا يرسل</div>"))
+                    if len(parts) == 5 and parts[3] == "img" and parts[4].isdigit():
+                        im = store.lp_admin_image_get(who["user_id"], parts[2], parts[4])
+                        return self.send(200, im[1], im[0]) if im else self.send(404, "", "text/plain")
+            except Exception as e:
+                if "forbidden" in str(e): return nf()               # غير المدير: نفس رد الصفحة غير الموجودة
+                log("lp_admin_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
+            return nf()
+
+        def lp_admin_decide(self, f):
+            who = self.session()
+            if not who: return self.send(302, "", location="/login")
+            pid, act = str(f.get("page_id", "")), str(f.get("action", ""))
+            if not LP_ID_RE.fullmatch(pid) or act not in ("approve", "reject", "disable"): return self.send(400, pages.message_page("طلب غير صالح", "تحقق من البيانات."))
+            try: ok = store.lp_admin_decide(who["user_id"], pid, act, str(f.get("reason", ""))[:200])
+            except Exception as e:
+                msg = str(e)
+                if "forbidden" in msg: return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
+                log("lp_decide_error %s" % ("reason" if "bad_reason" in msg else type(e).__name__)); return self.send(302, "", location="/admin/pages/%s?m=%s" % (pid, "bad" if "bad_reason" in msg else "err"))
+            return self.send(302, "", location="/admin/pages" if ok else "/admin/pages/%s?m=state" % pid)
+
+        def internal_order(self):
+            js = lambda code, d: self.send(code, json.dumps(d), "application/json")
+            key = str(cfg.get("pages_order_key") or "")
+            if not key or not self.lp_on(): return js(503, {"error": "off"})
+            try: n = int(self.headers.get("Content-Length") or 0)
+            except ValueError: n = 0
+            if n <= 0 or n > 8192: return js(413, {"error": "size"})
+            raw = self.rfile.read(n)
+            if not sec.hmac_ok(key, self.headers.get("X-Ts"), raw, self.headers.get("X-Sig")): log("order_sig_bad"); return js(401, {"error": "sig"})
+            try:
+                d = json.loads(raw.decode("utf-8")); q = d.get("qty")
+                if not isinstance(d, dict) or not isinstance(q, int) or isinstance(q, bool): return js(400, {"error": "bad_order"})
+                r = store.order_create_public(str(d.get("slug", "")), str(d.get("name", "")), str(d.get("phone", "")), str(d.get("gov", "")), str(d.get("district", "")), str(d.get("notes", "")), q,
+                                              d.get("source") if isinstance(d.get("source"), dict) else {}, str(d.get("ip_hash", ""))[:64], str(d.get("ref_id", "")) or None)
+            except (ValueError, UnicodeDecodeError): return js(400, {"error": "bad_order"})
+            except Exception as e:
+                msg = str(e); tag = "page_not_live" if "page_not_live" in msg else "rate_limited" if "rate_limited" in msg else "bad_order" if "bad_order" in msg else ""
+                log("order_error %s" % (tag or type(e).__name__)); return js({"page_not_live": 404, "rate_limited": 429, "bad_order": 400}.get(tag, 500), {"error": tag or "failed"})
+            return js(200, {"ok": True, "dup": bool((r or {}).get("dup"))})
+
         def campaigns_view(self):
             who = self.session()
             if not who: return self.send(302, "", location="/login")
@@ -783,7 +964,7 @@ def main():
     from .store import Store
     port = int(os.environ.get("WEB_PORT", "8090"))
     cfg = {"app_id": os.environ.get("TIKTOK_APP_ID", ""), "base_url": os.environ.get("WEB_BASE_URL", ""), "redirect_uri": os.environ.get("TIKTOK_REDIRECT", ""),
-           "obj_enabled": os.environ.get("OBJ_ENABLED", ""), "wa_enabled": os.environ.get("WA_ENABLED", ""), "snap_client_id": os.environ.get("SNAP_CLIENT_ID", ""), "snap_redirect": os.environ.get("SNAP_REDIRECT", ""), "meta_app_id": os.environ.get("META_APP_ID", ""), "meta_redirect": os.environ.get("META_REDIRECT", ""), "fb_share": os.environ.get("FB_SHARE", "") == "1", "fb_agency_label": os.environ.get("FB_AGENCY_LABEL", ""), "fb_agency_profile": os.environ.get("FB_AGENCY_PROFILE", ""), "fb_agency_email": os.environ.get("FB_AGENCY_EMAIL", ""), "fb_help_video": os.environ.get("FB_HELP_VIDEO", ""), "fb_agency_business": os.environ.get("FB_AGENCY_BUSINESS_ID", "")}
+           "obj_enabled": os.environ.get("OBJ_ENABLED", ""), "wa_enabled": os.environ.get("WA_ENABLED", ""), "pages_enabled": os.environ.get("PAGES_ENABLED", ""), "pages_public_url": os.environ.get("PAGES_PUBLIC_URL", ""), "pages_order_key": os.environ.get("PAGES_ORDER_KEY", ""), "snap_client_id": os.environ.get("SNAP_CLIENT_ID", ""), "snap_redirect": os.environ.get("SNAP_REDIRECT", ""), "meta_app_id": os.environ.get("META_APP_ID", ""), "meta_redirect": os.environ.get("META_REDIRECT", ""), "fb_share": os.environ.get("FB_SHARE", "") == "1", "fb_agency_label": os.environ.get("FB_AGENCY_LABEL", ""), "fb_agency_profile": os.environ.get("FB_AGENCY_PROFILE", ""), "fb_agency_email": os.environ.get("FB_AGENCY_EMAIL", ""), "fb_help_video": os.environ.get("FB_HELP_VIDEO", ""), "fb_agency_business": os.environ.get("FB_AGENCY_BUSINESS_ID", "")}
     srv = ThreadingHTTPServer(("0.0.0.0", port), make_handler(Store(dsn), os.environ.get("WEB_COOKIE_SECURE", "1") != "0", cfg))
     srv.daemon_threads = True
     srv.serve_forever()

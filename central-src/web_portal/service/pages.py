@@ -276,7 +276,7 @@ def menu_html():
     kv = [("الاسم", w.get("name") or "-"), ("البريد", w.get("email") or "-"), ("الحالة", STAT.get(st, st) if st else "-")]
     tb = trial_banner(w.get("trial_ends_at")) or quota_banner(w); tl = re.search(r"<b>(.*?)</b>", tb)
     if tl: kv.append(("التجربة المجانية", re.sub(r"<[^>]+>", "", tl.group(1))))
-    acct = "<h3>تنقّل</h3><p><a class=\"b\" href=\"/\">اللوحة</a> <a class=\"b\" href=\"/campaigns\">حملاتي</a> <a class=\"b\" href=\"/launch\">ابدأ حملة</a> <a class=\"b\" href=\"/whatsapp\">🔔 تقارير واتساب</a></p><h3>حسابي</h3><dl class=\"kv\">%s</dl>" % "".join("<dt>%s</dt><dd%s>%s</dd>" % (esc(k), " dir=\"ltr\"" if k == "البريد" else "", esc(v)) for k, v in kv)
+    acct = "<h3>تنقّل</h3><p><a class=\"b\" href=\"/\">اللوحة</a> <a class=\"b\" href=\"/campaigns\">حملاتي</a> <a class=\"b\" href=\"/launch\">ابدأ حملة</a> <a class=\"b\" href=\"/whatsapp\">🔔 تقارير واتساب</a> <a class=\"b\" href=\"/pages\">📄 صفحات الهبوط</a> <a class=\"b\" href=\"/orders\">📦 الطلبات</a></p><h3>حسابي</h3><dl class=\"kv\">%s</dl>" % "".join("<dt>%s</dt><dd%s>%s</dd>" % (esc(k), " dir=\"ltr\"" if k == "البريد" else "", esc(v)) for k, v in kv)
     if bal is None:
         balh = "<h3>الأرصدة</h3><p class=\"m\">الأرصدة تظهر باللوحة الرئيسية. <a href=\"/#menu\">افتحها</a></p>"
     else:
@@ -648,7 +648,7 @@ def account_page(csrf, who, acct, enabled, recent, note="", v=None, opts=None, c
                 "<label>الدول (إذا ما اخترت شي: العراق)</label>%s"
                 "<label>الاستهداف التفصيلي (اهتمامات تيك توك)</label>%s"
                 "<!--PG-->"
-                "<div class=\"fld only f-url\"><label>رابط الوجهة (للزيارات)</label><input name=\"url\" inputmode=\"url\" dir=\"ltr\" value=\"%s\" placeholder=\"https://...\"></div>"
+                "<div class=\"fld only f-url\"><label>رابط الوجهة (للزيارات)</label><input name=\"url\" inputmode=\"url\" dir=\"ltr\" value=\"%s\" placeholder=\"https://...\"><div class=\"cap\">عندك صفحة هبوط من «صفحات الهبوط»؟ حط رابطها هنا ونضيف مصدر الحملة تلقائياً لتعرف من وين جت الطلبات.</div></div>"
                 "<p class=\"cap\">الميزانية إجمالية للحملة كلها (مو يومية). حد الموقع 300$ للرفعة. اللغة: العربية. راح تشوف بطاقة مراجعة قبل أي صرف.</p>"
                 "<button>مراجعة الحملة</button></form></div>" % (msg("e", note), radios, esc(csrf), esc(acct.get("external_id")), seg, g("codes"), g("budget"), curseg, g("days", "1"), g("name"), g("whatsapp"), ages("age_min"), ages("age_max"), gseg, cseg, asel, g("url")))
     form = form.replace("<!--PG-->", "<div class=\"fld only f-pg\"><label>صفحة الهبوط (من صفحات هذا الحساب)</label>%s</div>" % pages_field(pgs, acct_id or acct.get("external_id"), v.get("page_name")))
@@ -697,7 +697,7 @@ def meta_account_page(csrf, who, acct, enabled, recent, note="", v=None, chat=No
                 "<div class=\"two\"><div><label>الميزانية الإجمالية (أرقام فقط)</label><input name=\"budget\" inputmode=\"decimal\" required dir=\"ltr\" value=\"%s\" placeholder=\"10\"></div><div><label>العملة</label>%s</div></div>"
                 "<div class=\"two\"><div><label>عدد الأيام (1 إلى 30)</label><input name=\"days\" inputmode=\"numeric\" required dir=\"ltr\" value=\"%s\" placeholder=\"1\"></div><div><label>اسم الحملة (اختياري)</label><input name=\"name\" maxlength=\"120\" value=\"%s\"></div></div>"
                 "<div class=\"fld only f-wa\"><label>رقم واتساب (للرسائل)</label><input name=\"whatsapp\" inputmode=\"tel\" dir=\"ltr\" value=\"%s\" placeholder=\"0770XXXXXXX\"></div>%s"
-                "<div class=\"fld only f-url\"><label>رابط الموقع (للزيارات)</label><input name=\"url\" inputmode=\"url\" dir=\"ltr\" value=\"%s\" placeholder=\"https://...\"></div>"
+                "<div class=\"fld only f-url\"><label>رابط الموقع (للزيارات)</label><input name=\"url\" inputmode=\"url\" dir=\"ltr\" value=\"%s\" placeholder=\"https://...\"><div class=\"cap\">عندك صفحة هبوط من «صفحات الهبوط»؟ حط رابطها هنا ونضيف مصدر الحملة تلقائياً لتعرف من وين جت الطلبات.</div></div>"
                 "<div class=\"fld only f-nw\"><div class=\"two\"><div><label>العمر من</label>%s</div><div><label>إلى</label>%s</div></div><label>الجنس</label>%s</div>%s%s"
                 "<p class=\"cap\">الميزانية إجمالية للحملة كلها (مو يومية). حد الموقع 300$ للرفعة. الدولة: العراق. العمر والجنس يطبّقون على الزيارات والوعي والتفاعل (مو رسائل واتساب). 🛡️ بعد التأكيد تنفعّل الحملة مباشرة وتصرف، وحارس الصرف يراقبها كل 5 دقايق: تنبيه عند سعر رسالة 0.30$ ثم 0.40$، وإيقاف تلقائي عند 0.50$ أو صرف 0.50$ بدون نتائج، ويوصلك إشعار هنا (وتقدر تتابعها من Ads Manager). راح تشوف بطاقة مراجعة قبل أي صرف.</p>"
                 "<button>مراجعة الحملة</button></form></div>" % (msg("e", note), radios, esc(csrf), esc(acct.get("external_id")), seg, psel, g("post"), g("budget"), curseg, g("days", "1"), g("name"), g("whatsapp"), prov, g("url"), ages("age_min"), ages("age_max"), gseg, plh, ibox))
@@ -872,7 +872,7 @@ def admin_page(ov, now=None, fb_business_set=True, usage=None, obj_enabled=froze
         fw.append("<li><b>%s</b> · <span dir=\"ltr\">%s</span> · حساب <span dir=\"ltr\">%s</span> · %s</li>" % (esc(w.get("name") or w.get("email")), esc(w.get("email")), esc(w.get("account")), ("<a href=\"https://wa.me/%s\" dir=\"ltr\">%s</a>" % (esc(wa), esc(ph))) if wa else esc(ph or "بدون رقم")))
     fwb = ("<div class=\"c seg-fbw\"><h2>🔗 طلبات فيسبوك بانتظار مشاركة العميل (%d)</h2><p class=\"m\">عملاء أرسلوا رقم حسابهم والحساب لسا ما ظهر عندنا. ميتا ما تطلب قبول منك: العميل لازم يكمل المشاركة (إعدادات الأعمال ← المستخدمون ← الشركاء ← إضافة ← رقم الشريك، بصلاحية تحكم كامل). أول ما يظهر ينربط لحاله؛ إذا طالت كلّمه بواتساب.</p><ul>%s</ul></div>" % (len(fw), "".join(fw))) if fw else ""
     nobid = "" if fb_business_set else "<div class=\"c\"><p class=\"e\"><b>⚠️ رقم الشريك لربط فيسبوك غير مضبوط:</b> العملاء لن يقدروا يكملون ربط فيسبوك. شغّل بالسيرفر: <code dir=\"ltr\">cd /opt/central &amp;&amp; python3 ops/web-portal.py fb-agency-business --id رقم_إدارة_الأعمال</code> (الرقم الحقيقي من إعدادات الأعمال ← معلومات الأعمال).</p></div>"
-    head = nobid + fwb + "%s<div class=\"two\">%s%s</div>%s" % (cnt, box("تسجيلات آخر 7 أيام", t.get("signups_7d")), box("رفعات ناجحة آخر 7 أيام", t.get("launches_7d")), box("رفعات فاشلة آخر 7 أيام", t.get("failed_7d")))
+    head = "<div class=\"c\"><a class=\"b\" href=\"/admin/pages\">📄 مراجعة صفحات الهبوط</a></div>" + nobid + fwb + "%s<div class=\"two\">%s%s</div>%s" % (cnt, box("تسجيلات آخر 7 أيام", t.get("signups_7d")), box("رفعات ناجحة آخر 7 أيام", t.get("launches_7d")), box("رفعات فاشلة آخر 7 أيام", t.get("failed_7d")))
     secs = (tbl(seg["act"], "🟢 نشطين", "دخلوا الموقع خلال آخر %d أيام (يستعملونه شبه يومياً)." % ACTIVE_DAYS, "act") + tbl(seg["dor"], "🟡 خاملين", "آخر دخول قبل %d إلى %d يوم (يفتحونه مرة بالأسبوع تقريباً): كلمهم قبل ما يبرد." % (ACTIVE_DAYS + 1, DORMANT_DAYS), "dor")
             + tbl(seg["ina"], "🔴 غير نشطين", "أكثر من %d يوم بدون دخول، أو ما دخلوا أبداً." % DORMANT_DAYS, "ina"))
     return page("لوحة المالك", "<div class=\"c\"><h1>لوحة المالك</h1><p class=\"m\">للقراءة فقط. التصنيف حسب آخر تسجيل دخول (مو حسب كل فتحة صفحة). الأرقام للتواصل والمتابعة، ما تظهر لأي عميل ثاني. <a href=\"/\">‹ رجوع</a></p></div>" + head + admin_message_form(users, csrf, sent, biz_id) + secs + objectives_admin(usage, obj_enabled) + employee_admin(review, notes, csrf))
@@ -997,7 +997,7 @@ def chat_bubble(m, csrf):
     c = pay.get("confirm")
     if c and re.fullmatch(r"[0-9a-f-]{36}", str(c.get("action_id"))) and re.fullmatch(r"[0-9a-f]{32}", str(c.get("token"))):
         extra += "<form method=\"post\" action=\"/launch/confirm\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><input type=\"hidden\" name=\"action_id\" value=\"%s\"><input type=\"hidden\" name=\"token\" value=\"%s\"><button>تأكيد وارفع</button></form>" % (esc(csrf), esc(c["action_id"]), esc(c["token"]))
-    kind = pay.get("kind") if pay.get("kind") in ("alert", "stop", "report") else ""      # رسائل تلقائية من الحارس/التقرير: شكل مميّز
+    kind = pay.get("kind") if pay.get("kind") in ("alert", "stop", "report", "order") else ""      # رسائل تلقائية من الحارس/التقرير: شكل مميّز
     return "<div class=\"bub a%s\" data-id=\"%s\">%s%s</div>" % ((" al" if kind in ("alert", "stop") else " rp" if kind else ""), int(m.get("msg_id") or 0), body, extra)
 
 

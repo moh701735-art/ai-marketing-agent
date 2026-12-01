@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """أدوات أمان صغيرة بدون مكتبات خارجية: scrypt لكلمات السر، رموز عشوائية، sha256 للجلسات/الدعوات، CSRF بالمقارنة الثابتة."""
-import base64, hashlib, hmac, os, re, secrets
+import base64, hashlib, hmac, os, re, secrets, time
 
 SCRYPT_LOG_N, SCRYPT_R, SCRYPT_P = 15, 8, 1
 MIN_PWD, MAX_PWD = 6, 64
@@ -108,3 +108,11 @@ def fmt_invite(code: str) -> str:
 def ip_hash(ip) -> str:
     """هاش IP للحدود ضد السبام (ما نخزّن الـIP نفسه)."""
     return hashlib.sha256(("ip:" + str(ip or "")).encode()).hexdigest()
+
+
+def hmac_ok(key_hex, ts, body, sig, now=None, skew=300):
+    """توقيع الخدمة العامة للطلبات: HMAC-SHA256(key, ts + "." + body)، مهلة ±5 دقايق (نفس pages_relay.sign)."""
+    try: t = int(ts)
+    except (TypeError, ValueError): return False
+    if abs((now if now is not None else time.time()) - t) > skew or not key_hex: return False
+    return hmac.compare_digest(hmac.new(key_hex.encode(), str(t).encode() + b"." + (body or b""), hashlib.sha256).hexdigest(), str(sig or ""))

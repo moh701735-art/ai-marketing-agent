@@ -354,6 +354,35 @@ class TS(unittest.TestCase):
         finally: ctl.psql = old
         src = open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read(); self.assertIn('"set-phone": cmd_set_phone', src)
 
+    def test_12_install_pages_writes_secret_600_derives_order_key_and_pages_status_is_read_only(self):
+        import hashlib, hmac
+        ctl.ROOT = self.d; open(ctl.ENV, "w").write("WEB_DB_DSN=postgresql://x\n"); sec = "PagesSecretValue1234567890ab"; a = self.A(); a.relay_url = ""; a.off = False
+        for bad in ("short", "has space secret 1234567890123", "", "x" * 101, "bad-dash-secret-1234567890123"):
+            with self.assertRaises(ctl.Fail): ctl.cmd_install_pages(a, self.p, hidden=lambda m, b=bad: b)
+        self.assertFalse(os.path.exists(ctl.PAGES_ENV()))
+        for u in ("http://pages.x.com", "https://a b", "https://x", "ftp://x.com"):
+            b = self.A(); b.relay_url = u; b.off = False
+            with self.assertRaises(ctl.Fail): ctl.cmd_install_pages(b, self.p, hidden=lambda m: sec)
+        ctl.cmd_install_pages(a, self.p, hidden=lambda m: sec)
+        self.assertEqual(open(ctl.PAGES_ENV()).read(), "PAGES_SECRET=%s\nPAGES_RELAY_URL=https://pages.twasuliraq.com\n" % sec); self.assertEqual(oct(os.stat(ctl.PAGES_ENV()).st_mode & 0o777), "0o600")
+        we = open(ctl.ENV).read(); ok = hmac.new(sec.encode(), b"pages-order-v1", hashlib.sha256).hexdigest(); pk = hmac.new(sec.encode(), b"pages-publish-v1", hashlib.sha256).hexdigest()
+        self.assertIn("PAGES_ENABLED=1", we); self.assertIn("PAGES_PUBLIC_URL=https://pages.twasuliraq.com", we); self.assertIn("PAGES_ORDER_KEY=" + ok, we); self.assertNotIn(sec, we); self.assertNotIn(pk, we)      # الحاوية: مفتاح الطلبات فقط
+        self.assertNotIn(sec, "\n".join(self.out)); self.assertNotIn(ok, "\n".join(self.out)); self.assertIn("start", self.calls); self.assertTrue(any(c[:2] == ("restart", "web-actions.service") for c in self.calls if isinstance(c, tuple)))
+        spec = __import__("importlib.util").util.spec_from_file_location("relay_k", os.path.join(ROOT, "pages_relay", "relay.py")); R = __import__("importlib.util").util.module_from_spec(spec); spec.loader.exec_module(R); R.cfg["secret"] = sec; self.assertEqual(R.keys(), (pk, ok))   # نفس الاشتقاق عند الخدمة العامة
+        c = self.A(); c.relay_url = "https://pages.example.org/"; c.off = False; ctl.cmd_install_pages(c, self.p, hidden=lambda m: sec); self.assertIn("PAGES_RELAY_URL=https://pages.example.org\n", open(ctl.PAGES_ENV()).read())
+        calls = []
+        def ps(sql, v=None, check=True): calls.append(sql); return 0, "draft=1 published=2 | طلبات: 5 | جديدة: 2 | نشر فاشل (10 محاولات): 0\n", ""
+        old = ctl.psql; ctl.psql = ps; self.out.clear()
+        try: ctl.cmd_pages_status(self.A(), self.p, fetch=lambda u: (self.assertEqual(u, "https://pages.example.org/healthz"), 200)[1])
+        finally: ctl.psql = old
+        t = "\n".join(self.out); self.assertIn("السر: موجود", t); self.assertIn("PAGES_ENABLED=1", t); self.assertIn("published=2", t); self.assertIn("شغّالة", t); self.assertNotIn(sec, t); self.assertTrue(calls[0].startswith("SELECT")); self.assertNotIn("UPDATE", calls[0])
+        self.out.clear(); ctl.psql = ps
+        try: ctl.cmd_pages_status(self.A(), self.p, fetch=lambda u: (_ for _ in ()).throw(OSError("x")))
+        finally: ctl.psql = old
+        self.assertIn("ما كدرت أوصلها", "\n".join(self.out))
+        d = self.A(); d.off = True; d.relay_url = ""; ctl.cmd_install_pages(d, self.p); we = open(ctl.ENV).read(); self.assertNotIn("PAGES_ENABLED", we); self.assertNotIn("PAGES_ORDER_KEY", we)
+        src = open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read(); self.assertIn('"install-pages": cmd_install_pages', src); self.assertIn('"pages-status": cmd_pages_status', src)
+
     def test_03_parser_has_install_snap_and_extend(self):
         src = open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read(); self.assertIn('"install-snap": cmd_install_snap', src); self.assertIn('"extend": cmd_extend', src); self.assertIn('"install-meta": cmd_install_meta', src)
 
