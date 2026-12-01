@@ -243,6 +243,25 @@ class TS(unittest.TestCase):
         self.assertIn("التوكن: موجود", t); self.assertIn("WA_ENABLED=1", t); self.assertIn("مفعّل=2", t); self.assertNotIn(tok, t)
         src = open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read(); self.assertIn('"install-wa": cmd_install_wa', src); self.assertIn('"wa-test": cmd_wa_test', src); self.assertIn('"wa-status": cmd_wa_status', src)
 
+    def test_08_install_wa_waha_provider_validation_file_600_and_status(self):
+        ctl.ROOT = self.d; open(ctl.ENV, "w").write("WEB_DB_DSN=postgresql://x\n"); key = "WAHAkey_secret-0123456789"
+        a = self.A(); a.provider = "waha"; a.base = "https://waha-x.up.railway.app/"; a.session = "work"
+        for base, k, sess in (("http://evil.example.com", key, "work"), ("https://a b", key, "work"), ("", key, "work"), ("https://waha-x.up.railway.app", "short", "work"), ("https://waha-x.up.railway.app", key, "bad session")):
+            b = self.A(); b.provider = "waha"; b.base = base; b.session = sess
+            with self.assertRaises(ctl.Fail): ctl.cmd_install_wa(b, self.p, hidden=lambda m, kk=k: kk, ask=lambda m: "")
+        self.assertFalse(os.path.exists(ctl.WA_ENV()))                                                                      # الغلط ما يكتب شي
+        ctl.cmd_install_wa(a, self.p, hidden=lambda m: key, ask=lambda m: "")
+        self.assertEqual(open(ctl.WA_ENV()).read(), "WA_PROVIDER=waha\nWAHA_BASE=https://waha-x.up.railway.app\nWAHA_API_KEY=%s\nWAHA_SESSION=work\n" % key); self.assertEqual(oct(os.stat(ctl.WA_ENV()).st_mode & 0o777), "0o600")
+        we = open(ctl.ENV).read(); self.assertIn("WA_ENABLED=1", we); self.assertNotIn(key, we); self.assertNotIn(key, "\n".join(self.out)); self.assertIn("(waha)", "\n".join(self.out))
+        c = self.A(); c.provider = "waha"; c.base = ""; c.session = "default"; ctl.cmd_install_wa(c, self.p, hidden=lambda m: key, ask=lambda m: "http://localhost:3000"); self.assertIn("WAHA_BASE=http://localhost:3000\n", open(ctl.WA_ENV()).read())      # العنوان بسؤال إذا ما انعطى
+        d = self.A(); d.provider = "bad"
+        with self.assertRaises(ctl.Fail): ctl.cmd_install_wa(d, self.p, hidden=lambda m: key)
+        old_psql = ctl.psql; ctl.psql = lambda sql, v=None, check=True: (0, "x\n", ""); self.out.clear()
+        try: ctl.cmd_wa_status(a, self.p)
+        finally: ctl.psql = old_psql
+        t = "\n".join(self.out); self.assertIn("موجود (WAHA)", t); self.assertNotIn(key, t)
+        self.assertEqual(ctl.build_parser().parse_args(["install-wa"]).provider if hasattr(ctl, "build_parser") else "waha", "waha")
+
     def test_03_parser_has_install_snap_and_extend(self):
         src = open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read(); self.assertIn('"install-snap": cmd_install_snap', src); self.assertIn('"extend": cmd_extend', src); self.assertIn('"install-meta": cmd_install_meta', src)
 

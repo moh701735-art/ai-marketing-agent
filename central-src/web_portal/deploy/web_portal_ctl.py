@@ -395,16 +395,27 @@ def cmd_install_snap(a, out=print, hidden=getpass.getpass, ask=input):
 WA_ENV = lambda: os.path.join(ROOT, "wa.env")
 
 
-def cmd_install_wa(a, out=print, hidden=getpass.getpass):
-    """يفعّل «تقارير واتساب» (v54): توكن Whapi (مخفي) ← wa.env (600) على السيرفر فقط؛ WA_ENABLED=1 بـweb.env؛ يعيد تشغيل الموقع والعامل. التوكن ما ينطبع ولا ينرسل لأي جهة غير Whapi."""
-    tok = (hidden("Whapi Channel Token (مخفي، الصقه ثم Enter): ") or "").strip()
-    if not re.fullmatch(r"[A-Za-z0-9_.~-]{16,200}", tok): raise Fail("FAIL: التوكن غير صالح (حروف وأرقام فقط، 16 خانة فأكثر). ما انكتب شي.")
-    write_secret_file(WA_ENV(), "WHAPI_TOKEN=%s\n" % tok)
+def cmd_install_wa(a, out=print, hidden=getpass.getpass, ask=input):
+    """يفعّل «تقارير واتساب» (v54). المزوّد: waha (مجاني، افتراضي) أو whapi (مدفوع). المفتاح/التوكن (مخفي) ← wa.env (600) على السيرفر فقط؛ WA_ENABLED=1 بـweb.env؛ يعيد تشغيل الموقع والعامل. السر ما ينطبع."""
+    prov = (getattr(a, "provider", None) or "whapi").lower()
+    if prov not in ("waha", "whapi"): raise Fail("FAIL: المزوّد waha أو whapi.")
+    if prov == "waha":
+        base = str(getattr(a, "base", "") or ask("WAHA Base URL (مثل https://xxxx.up.railway.app): ")).strip().rstrip("/")
+        if not re.fullmatch(r"https://[a-z0-9.-]+(:[0-9]{2,5})?|http://(127\.0\.0\.1|localhost|[a-z0-9-]+)(:[0-9]{2,5})?", base): raise Fail("FAIL: عنوان WAHA غير صالح (https://… أو http://localhost:3000). ما انكتب شي.")
+        sess = str(getattr(a, "session", "") or "default").strip()
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", sess): raise Fail("FAIL: اسم الجلسة غير صالح.")
+        key = (hidden("WAHA API Key (مخفي، الصقه ثم Enter): ") or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9_.~-]{16,200}", key): raise Fail("FAIL: المفتاح غير صالح (حروف وأرقام فقط، 16 خانة فأكثر). ما انكتب شي.")
+        write_secret_file(WA_ENV(), "WA_PROVIDER=waha\nWAHA_BASE=%s\nWAHA_API_KEY=%s\nWAHA_SESSION=%s\n" % (base, key, sess))
+    else:
+        key = (hidden("Whapi Channel Token (مخفي، الصقه ثم Enter): ") or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9_.~-]{16,200}", key): raise Fail("FAIL: التوكن غير صالح (حروف وأرقام فقط، 16 خانة فأكثر). ما انكتب شي.")
+        write_secret_file(WA_ENV(), "WHAPI_TOKEN=%s\n" % key)
     env = read_env(); env["WA_ENABLED"] = "1"; write_env(env)
     start_container(); sysctl("restart", "web-actions.service", check=False); time.sleep(2)
     rc, o, _ = sysctl("is-active", "web-actions.service", check=False)
-    out("✅ واتساب: التوكن بملف 600 (ما انطبع). web-actions: %s. الموقع: %s." % (o.strip() or "?", "سليم" if healthy() else "❌ مو سليم (شوف docker logs)"))
-    out("جرّب الإرسال: python3 ops/web-portal.py wa-test --phone 07XXXXXXXXX  (رقمك أنت أول، والرقم المربوط بـWhapi لازم يكون شغّال).")
+    out("✅ واتساب (%s): الإعدادات بملف 600 (ما انطبع أي سر). web-actions: %s. الموقع: %s." % (prov, o.strip() or "?", "سليم" if healthy() else "❌ مو سليم (شوف docker logs)"))
+    out("جرّب الإرسال: python3 ops/web-portal.py wa-test --phone 07XXXXXXXXX  (رقمك أنت أول؛ والجلسة لازم تكون Connected).")
 
 
 def cmd_wa_test(a, out=print, send=None):
@@ -421,8 +432,9 @@ def cmd_wa_test(a, out=print, send=None):
 
 
 def cmd_wa_status(a, out=print):
-    ok = os.path.exists(WA_ENV()) and bool(re.search(r"^WHAPI_TOKEN=\S{16,}", open(WA_ENV(), encoding="utf-8").read(), re.M))
-    out("التوكن: %s | WA_ENABLED=%s" % ("موجود" if ok else "غير مضبوط (install-wa)", read_env().get("WA_ENABLED", "0")))
+    txt = open(WA_ENV(), encoding="utf-8").read() if os.path.exists(WA_ENV()) else ""
+    waha = bool(re.search(r"^WAHA_API_KEY=\S{16,}", txt, re.M) and re.search(r"^WAHA_BASE=\S+", txt, re.M)); whapi = bool(re.search(r"^WHAPI_TOKEN=\S{16,}", txt, re.M))
+    out("التوكن: %s | WA_ENABLED=%s" % ((("موجود (WAHA)" if waha else "موجود (Whapi)") if (waha or whapi) else "غير مضبوط (install-wa)"), read_env().get("WA_ENABLED", "0")))
     rc, o, e = psql("SELECT 'مفعّل=' || count(*) FILTER (WHERE enabled) || ' | موثّق=' || count(*) FILTER (WHERE verified_at IS NOT NULL) || ' | أُرسل اليوم=' || count(*) FILTER (WHERE last_sent_on = (now() AT TIME ZONE 'Asia/Baghdad')::date) FROM web.wa_prefs;", check=False)
     out((o.strip() if rc == 0 else "(هجرة 105 غير مطبّقة: شغّل install)"))
 
@@ -833,7 +845,7 @@ def main(argv=None):
     s.add_parser("install"); s.add_parser("status"); s.add_parser("down")
     s.add_parser("install-linker"); s.add_parser("linker-status"); s.add_parser("linker-down"); s.add_parser("install-bridge"); s.add_parser("bridge-down"); s.add_parser("install-actions"); s.add_parser("actions-status"); s.add_parser("actions-down")
     sc = s.add_parser("set-countries"); sc.add_argument("--slug", required=True); sc.add_argument("--all", action="store_true"); sc.add_argument("--list")
-    s.add_parser("install-wa"); s.add_parser("wa-status"); wt = s.add_parser("wa-test"); wt.add_argument("--phone", required=True)
+    iw = s.add_parser("install-wa"); iw.add_argument("--provider", choices=("waha", "whapi"), default="waha"); iw.add_argument("--base", default=""); iw.add_argument("--session", default="default"); s.add_parser("wa-status"); wt = s.add_parser("wa-test"); wt.add_argument("--phone", required=True)
     isn = s.add_parser("install-snap"); isn.add_argument("--client-id", default="")
     imt = s.add_parser("install-meta"); imt.add_argument("--app-id", default="")
     ex = s.add_parser("extend"); ex.add_argument("--email", required=True); ex.add_argument("--days", type=int, default=30); ex.add_argument("--plan", default="standard"); ex.add_argument("--launch", action="store_true"); ex.add_argument("--no-launch", dest="no_launch", action="store_true")

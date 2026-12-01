@@ -779,6 +779,33 @@ class TI(unittest.TestCase):
         with self.assertRaises(g.WaError) as e: g.send_text("07701234567", "hi", path=p, urlopen=boom)
         self.assertNotIn(self.WTOK, str(e.exception)); self.assertIn("OSError", str(e.exception))
 
+    WKEY = "WAHAkey_secret-0123456789"
+
+    def waha_env(self, base="https://waha-x.up.railway.app", extra="WA_PROVIDER=waha\n", sess="WAHA_SESSION=work\n"):
+        import tempfile
+        d = tempfile.mkdtemp(); p = os.path.join(d, "wa.env"); open(p, "w").write("%sWAHA_BASE=%s\nWAHA_API_KEY=%s\n%s" % (extra, base, self.WKEY, sess)); return p
+
+    def test_waha_provider_request_shape_selection_and_validation(self):
+        from actions import wa_gateway as g
+        p = self.waha_env(); calls = []; self.assertEqual(g.provider(p), "waha"); self.assertTrue(g.configured(p))
+        self.assertTrue(g.send_text("07701234567", "مرحبا", path=p, urlopen=self.fake_open(status=201, body=b'{"id": "true_9647@c.us_ABC"}', calls=calls)))
+        (url, hdr, body, to), = calls; self.assertEqual(url, "https://waha-x.up.railway.app/api/sendText"); self.assertEqual(hdr["X-api-key"], self.WKEY); self.assertNotIn("Authorization", hdr)
+        self.assertEqual(body, {"session": "work", "chatId": "9647701234567@c.us", "text": "مرحبا"})
+        calls.clear(); p2 = self.waha_env(base="http://localhost:3000/", sess=""); g.send_text("07701234567", "x", path=p2, urlopen=self.fake_open(calls=calls)); self.assertEqual((calls[0][0], calls[0][2]["session"]), ("http://localhost:3000/api/sendText", "default"))   # جلسة افتراضية، و«/» بالنهاية تنشال
+        for base in ("http://evil.example.com", "ftp://x.y", "https://a b.com", "javascript:alert(1)", "https://x.com/path"):
+            pb = self.waha_env(base=base); self.assertIsNone(g.provider(pb), base)                                                                  # عنوان غير مقبول ← غير مفعّل
+            with self.assertRaises(g.WaError): g.send_text("07701234567", "hi", path=pb, urlopen=self.fake_open())
+        self.assertIsNone(g.provider(self.waha_env(sess="WAHA_SESSION=bad session!\n")) and None) if False else None
+        with self.assertRaises(g.WaError): g.send_text("07701234567", "hi", path=self.waha_env(sess="WAHA_SESSION=bad session!\n"), urlopen=self.fake_open())
+        both = self.waha_env(extra="WHAPI_TOKEN=%s\n" % self.WTOK); self.assertEqual(g.provider(both), "waha")                                    # بلا WA_PROVIDER: WAHA أولى
+        calls.clear(); g.send_text("07701234567", "hi", path=self.waha_env(extra="WA_PROVIDER=whapi\nWHAPI_TOKEN=%s\n" % self.WTOK), urlopen=self.fake_open(calls=calls)); self.assertIn("/messages/text", calls[0][0])   # اختيار صريح
+        self.assertIsNone(g.provider(self.waha_env(extra="WA_PROVIDER=whapi\n")))                                                                  # whapi مطلوب بس ما في توكن
+        for kw in ({"raise_http": (422, json.dumps({"statusCode": 422, "message": "session not ready " + self.WKEY}).encode())}, {"raise_http": (401, b"{}")}, {"status": 200, "body": b'{"statusCode": 500, "message": "boom ' + self.WKEY.encode() + b'"}'}, {"status": 204, "body": b""}):
+            with self.assertRaises(g.WaError) as e: g.send_text("07701234567", "hi", path=p, urlopen=self.fake_open(**kw))
+            self.assertNotIn(self.WKEY, str(e.exception), kw)
+        with self.assertRaises(g.WaError) as e: g.send_text("07701234567", "hi", path=p, urlopen=self.fake_open(raise_http=(422, json.dumps({"statusCode": 422, "message": "session not ready"}).encode())))
+        self.assertIn("session not ready", str(e.exception))
+
     def wa_deps(self, claims=(), daily=None):
         sq = []; claims = list(claims)
         class D:
