@@ -590,17 +590,17 @@ def cmd_actions_down(a, out=print):
     sysctl("disable", "--now", "web-actions.service", check=False); out("انوقف عامل الرفع (الإجراءات المؤكدة تبقى بالانتظار وتنتهي صلاحيتها).")
 
 
-PLAN_NAMES = {"1": "p1", "2": "p2", "3": "p3"}
-PLAN_DESC = {"p1": "الباقة 1: تيك توك + فيسبوك (بدون إنستغرام) + سناب، بدون الموظف الذكي والواتساب، 0 صفحات هبوط",
-             "p2": "الباقة 2: تيك توك + فيسبوك + إنستغرام، موظف ذكي + واتساب، 3 صفحات هبوط (بدون سناب)",
-             "p3": "الباقة 3: كل المنصات (تيك توك، فيسبوك، إنستغرام، سناب) + موظف ذكي + واتساب، 15 صفحة هبوط"}
+PLAN_NAMES = {"1": "p1", "2": "p2", "3": "p3", "starter": "p1", "power": "p2", "titan": "p3"}
+PLAN_DESC = {"p1": "🟡 Starter: تيك توك + فيسبوك (بدون إنستغرام) + سناب، بدون الموظف الذكي والواتساب، 0 صفحات هبوط",
+             "p2": "🔵 Power: تيك توك + فيسبوك + إنستغرام، موظف ذكي + واتساب، 3 صفحات هبوط (بدون سناب)",
+             "p3": "🟣 Titan: كل المنصات (تيك توك، فيسبوك، إنستغرام، سناب) + موظف ذكي + واتساب، 15 صفحة هبوط"}
 
 
 def cmd_set_plan(a, out=print):
     """يضبط باقة عميل: --tier 1|2|3|none، و--days N (اختياري) يمدّد الاشتراك ويحوّله من تجربة لمشترك (نفس extend). none = يرجع كامل بلا حدود (الوضع القديم)."""
     email = (a.email or "").strip().lower(); tier = str(a.tier or "").strip().lower()
     if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email): raise Fail("FAIL: bad email")
-    if tier not in PLAN_NAMES and tier != "none": raise Fail("FAIL: --tier لازم 1 أو 2 أو 3 أو none")
+    if tier not in PLAN_NAMES and tier != "none": raise Fail("FAIL: --tier لازم starter أو power أو titan (أو 1 أو 2 أو 3) أو none")
     days = int(getattr(a, "days", 0) or 0)
     if not 0 <= days <= 366: raise Fail("FAIL: days must be 0..366")
     rc, o, e = psql("SELECT tenant_id FROM web.users WHERE lower(email) = :'em';", {"em": email}, check=False)

@@ -409,8 +409,9 @@ class TS(unittest.TestCase):
             A = lambda **k: type("A", (), dict({"email": "c@x.co", "tier": "2", "days": 0}, **k))()
             for bad in (dict(email="bad"), dict(tier="9"), dict(tier=""), dict(days=-1), dict(days=400)):
                 with self.assertRaises(ctl.Fail): ctl.cmd_set_plan(A(**bad), self.p)
-            ctl.cmd_set_plan(A(), self.p); upd = [c for c in calls if "RETURNING 1" in c[0]][-1]; self.assertIn("plan_tier", upd[0]); self.assertEqual(upd[1]["pt"], "p2"); self.assertIn("الباقة 2", "\n".join(self.out)); self.assertFalse(any("set_subscription" in c[0] for c in calls))
+            ctl.cmd_set_plan(A(), self.p); upd = [c for c in calls if "RETURNING 1" in c[0]][-1]; self.assertIn("plan_tier", upd[0]); self.assertEqual(upd[1]["pt"], "p2"); self.assertIn("Power", "\n".join(self.out)); self.assertFalse(any("set_subscription" in c[0] for c in calls))
             calls.clear(); ctl.cmd_set_plan(A(tier="3", days=30), self.p); self.assertTrue(any("set_subscription" in c[0] for c in calls)); self.assertEqual([c for c in calls if "RETURNING 1" in c[0]][-1][1]["pt"], "p3"); self.assertTrue(any("sub_ends_at = now()" in c[0] for c in calls))      # نسخة العرض لنهاية الاشتراك (لوحة المالك)      # مع أيام: يمدّد ويحوّله لمشترك
+            for nm, pt in (("power", "p2"), ("TITAN", "p3"), ("Starter", "p1")): calls.clear(); ctl.cmd_set_plan(A(tier=nm), self.p); self.assertEqual([c for c in calls if "RETURNING 1" in c[0]][-1][1]["pt"], pt)      # الأسماء مقبولة (حروف كبيرة/صغيرة)
             calls.clear(); ctl.cmd_set_plan(A(tier="none"), self.p); u = [c for c in calls if "RETURNING 1" in c[0]][-1]; self.assertIn("- 'plan_tier'", u[0]); self.assertNotIn("pt", u[1])
             ctl.psql = lambda sql, v=None, check=True: (0, "", "") if sql.startswith("SELECT tenant_id FROM") else (1, "", "boom")
             with self.assertRaises(ctl.Fail): ctl.cmd_set_plan(A(), self.p)

@@ -70,7 +70,9 @@ class T(unittest.TestCase):
 
     def raw(self, method, path, body=None, headers=None):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10); h = dict(headers or {}); h["Cookie"] = "; ".join("%s=%s" % kv for kv in self.cl.jar.items())
-        c.request(method, path, body, h); r = c.getresponse(); b = r.read(); return r.status, b, dict((k.lower(), v) for k, v in r.getheaders())
+        try: c.request(method, path, body, h)
+        except (BrokenPipeError, ConnectionResetError): pass      # الخادم يرد 413 ويقطع قبل ما نخلص إرسال جسم كبير (سباق توقيت)؛ الرد يبقى مقروء
+        r = c.getresponse(); b = r.read(); return r.status, b, dict((k.lower(), v) for k, v in r.getheaders())
 
     def test_01_disabled_without_flag_and_login_required(self):
         self.srv.shutdown(); self.srv.server_close(); self.start({k: v for k, v in CFG.items() if k != "pages_enabled"})
@@ -151,17 +153,17 @@ class T(unittest.TestCase):
 
     def test_13_plans_locks_in_ui_menu_pages_whatsapp_launch_and_unknown_means_open(self):
         P1 = {"tier": "p1", "pages": 0, "snapchat": True, "instagram": False, "chat": False, "wa": False}; P2 = {"tier": "p2", "pages": 3, "snapchat": False, "instagram": True, "chat": True, "wa": True}
-        self.st.plan = P1; s, b, _ = self.cl.req("GET", "/pages"); self.assertEqual(s, 200); self.assertIn("الباقة 1", b); self.assertIn("مو ضمن باقتك", b); self.assertNotIn("+ صفحة جديدة", b)
-        s, _, h = self.cl.req("GET", "/pages/new"); self.assertEqual((s, h["location"]), (302, "/pages?m=plan")); self.assertIn("متوفرة بباقة 2 و3", self.cl.req("GET", "/pages?m=plan")[1])
+        self.st.plan = P1; s, b, _ = self.cl.req("GET", "/pages"); self.assertEqual(s, 200); self.assertIn("🟡 Starter", b); self.assertIn("مو ضمن باقتك", b); self.assertNotIn("+ صفحة جديدة", b)
+        s, _, h = self.cl.req("GET", "/pages/new"); self.assertEqual((s, h["location"]), (302, "/pages?m=plan")); self.assertIn("متوفرة بباقة Power وTitan", self.cl.req("GET", "/pages?m=plan")[1])
         t = self.csrf("/pages"); self.st.lp_save = lambda *a: (_ for _ in ()).throw(RuntimeError("plan_pages"))
         s, _, h = self.cl.req("POST", "/pages/save", {**self.FORM, "csrf": t}); self.assertEqual((s, h["location"]), (302, "/pages?m=plan"))
-        s, b, _ = self.cl.req("GET", "/whatsapp"); self.assertEqual(s, 200); self.assertIn("الباقة 2 والباقة 3", b); self.assertNotIn("/whatsapp/code", b)
-        self.st.plan = P2; s, b, _ = self.cl.req("GET", "/pages"); self.assertIn("الباقة 2", b); self.assertIn("+ صفحة جديدة", b); self.assertNotIn("مو ضمن باقتك", b)
+        s, b, _ = self.cl.req("GET", "/whatsapp"); self.assertEqual(s, 200); self.assertIn("باقة Power وباقة Titan", b); self.assertNotIn("/whatsapp/code", b)
+        self.st.plan = P2; s, b, _ = self.cl.req("GET", "/pages"); self.assertIn("🔵 Power", b); self.assertIn("+ صفحة جديدة", b); self.assertNotIn("مو ضمن باقتك", b)
         self.st.extra_accts = [{"platform": "snapchat", "external_id": "5a1b2c3d-1111-4222-8333-444455556666", "name": "SnapAcc", "currency": "USD", "enabled": True}, {"platform": "tiktok", "external_id": "7593807340588253185", "name": "TT", "currency": "IQD", "enabled": True}]
         s, b, _ = self.cl.req("GET", "/launch"); self.assertEqual(s, 200); self.assertIn("غير مشمول بباقتك", b); self.assertNotIn("/launch?p=snapchat", b); self.assertIn("/launch?p=tiktok", b)
         s, b, _ = self.cl.req("GET", "/launch?p=snapchat"); self.assertEqual(s, 200); self.assertIn("على أي منصة تريد تعلن؟", b)                              # ما يفتح حسابات سناب
-        self.st.plan = {"tier": "p3", "pages": 15, "snapchat": True, "instagram": True, "chat": True, "wa": True}; s, b, _ = self.cl.req("GET", "/launch"); self.assertNotIn("غير مشمول بباقتك", b); self.assertIn("الباقة 3", b)
-        self.st.plan = {}; s, b, _ = self.cl.req("GET", "/launch"); self.assertNotIn("غير مشمول بباقتك", b); self.assertNotIn("الباقة 1", b)                    # مجهول/بدون باقة = بدون قفل
+        self.st.plan = {"tier": "p3", "pages": 15, "snapchat": True, "instagram": True, "chat": True, "wa": True}; s, b, _ = self.cl.req("GET", "/launch"); self.assertNotIn("غير مشمول بباقتك", b); self.assertIn("🟣 Titan", b)
+        self.st.plan = {}; s, b, _ = self.cl.req("GET", "/launch"); self.assertNotIn("غير مشمول بباقتك", b); self.assertNotIn("Starter", b.split("<body")[1].split("class=\"menu\"")[0])                    # مجهول/بدون باقة = بدون قفل
         self.st.plan_info = lambda uid: (_ for _ in ()).throw(RuntimeError("db")); self.assertEqual(self.cl.req("GET", "/pages")[0], 200)                    # فشل القراءة ما يكسر الموقع
 
     def test_13b_plan_errors_are_mapped_and_instagram_hidden_for_plan1(self):
@@ -176,11 +178,11 @@ class T(unittest.TestCase):
         import urllib.parse as up
         s, _, h = Client(self.port).req("GET", "/plans"); self.assertIn(s, (302, 303)); self.assertIn("login", h["location"])                                # بدون دخول
         self.st.plan = {}; s, b, _ = self.cl.req("GET", "/plans"); self.assertEqual(s, 200)
-        for need in ("15$", "20$", "25$", "الباقة 1", "الباقة 2", "الباقة 3", "اشترك هنا", "حارس الصرف", "💎 الباقات"): self.assertIn(need, b)
+        for need in ("15$", "20$", "25$", "🟡 Starter", "🔵 Power", "🟣 Titan", "اشترك هنا", "حارس الصرف", "💎 الباقات"): self.assertIn(need, b)
         self.assertNotIn("باقتك الحالية", b); self.assertEqual(b.count(">اشترك هنا</a>"), 3)
-        links = [x for x in re.findall(r'href="(https://wa\.me/9647811317191\?text=[^"]+)"', b) if "%D8%A7%D9%84%D8%A8%D8%A7%D9%82%D8%A9" in x]; self.assertEqual(len(links), 3)      # (زر الدعم العائم له رابط ثاني)
+        links = [x for x in re.findall(r'href="(https://wa\.me/9647811317191\?text=[^"]+)"', b) if "أريد الاشتراك" in up.unquote(x)]; self.assertEqual(len(links), 3)      # (زر الدعم العائم له رابط ثاني)
         for i, (lk, price) in enumerate(zip(links, (15, 20, 25)), 1):
-            txt = up.unquote(up.urlparse(lk.replace("&amp;", "&")).query.split("=", 1)[1]); self.assertIn("الباقة %d (%d$ شهرياً)" % (i, price), txt); self.assertIn("client@acme.com", txt)
+            txt = up.unquote(up.urlparse(lk.replace("&amp;", "&")).query.split("=", 1)[1]); self.assertIn("بباقة %s (%d$ شهرياً)" % (("Starter", "Power", "Titan")[i - 1], price), txt); self.assertIn("client@acme.com", txt)
         self.assertIn("%40", links[0]); self.assertNotIn("client@acme.com", links[0])                                                                         # الإيميل مرمّز
         self.st.plan = {"tier": "p2", "pages": 3, "snapchat": False, "instagram": True, "chat": True, "wa": True}; b = self.cl.req("GET", "/plans")[1]
         self.assertEqual(b.count("باقتك الحالية"), 1); self.assertEqual(b.count(">اشترك هنا</a>"), 2); self.assertEqual(b.count("تجديد الاشتراك"), 1); self.assertIn("plan cur", b)

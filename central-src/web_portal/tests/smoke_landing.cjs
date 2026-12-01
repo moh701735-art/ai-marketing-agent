@@ -26,7 +26,7 @@ const { chromium } = require('playwright'); const [portal, relay, out, pid, png]
   await pg.screenshot({ path: `${out}/orders_page.png`, fullPage: true });
   // ---- صفحة الباقات
   await pg.goto(portal + '/plans'); ok('plans page shows 3 cards with monthly prices', (await pg.locator('.plan').count()) === 3 && (await pg.content()).includes('15$') && (await pg.content()).includes('25$'));
-  ok('plans: subscribe buttons open whatsapp with plan text', (await pg.locator('.plan a.b[href^="https://wa.me/9647811317191?text="]').count()) === 3 && (await pg.locator('.plan a.b').first().getAttribute('href')).includes('%D8%A7%D9%84%D8%A8%D8%A7%D9%82%D8%A9'));
+  ok('plans: subscribe buttons open whatsapp with plan text', (await pg.locator('.plan a.b[href^="https://wa.me/9647811317191?text="]').count()) === 3 && decodeURIComponent(await pg.locator('.plan a.b').first().getAttribute('href')).includes('أريد الاشتراك بباقة Starter'));
   ok('plans: no horizontal scroll at phone width', await pg.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)); await pg.screenshot({ path: `${out}/plans.png`, fullPage: true });
   // ---- الصفحة العامة (الخدمة المنفصلة)
   await pg.goto(relay + '/dress-abc123?utm_source=tiktok&utm_campaign=dress&ttclid=T1'); await pg.waitForLoadState('load');
