@@ -396,6 +396,28 @@ class TS(unittest.TestCase):
         finally: ctl.psql = old
         src = open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read(); self.assertIn('"pages-retry": cmd_pages_retry', src); self.assertIn('s.add_parser("pages-retry")', src)
 
+    def test_12c_set_plan_validates_sets_tier_extends_and_none_removes(self):
+        calls = []
+        def ps(sql, v=None, check=True):
+            calls.append((sql, dict(v or {})))
+            if sql.startswith("SELECT tenant_id FROM web.users"): return 0, "11111111-2222-3333-4444-555555555555\n", ""
+            if "RETURNING 1" in sql: return 0, "1\n", ""
+            if sql.startswith("SELECT tenant_id || "): return 0, "11111111-2222-3333-4444-555555555555|acme\n", ""
+            return 0, "", ""
+        old = ctl.psql; ctl.psql = ps
+        try:
+            A = lambda **k: type("A", (), dict({"email": "c@x.co", "tier": "2", "days": 0}, **k))()
+            for bad in (dict(email="bad"), dict(tier="9"), dict(tier=""), dict(days=-1), dict(days=400)):
+                with self.assertRaises(ctl.Fail): ctl.cmd_set_plan(A(**bad), self.p)
+            ctl.cmd_set_plan(A(), self.p); upd = [c for c in calls if "RETURNING 1" in c[0]][-1]; self.assertIn("plan_tier", upd[0]); self.assertEqual(upd[1]["pt"], "p2"); self.assertIn("الباقة 2", "\n".join(self.out)); self.assertFalse(any("set_subscription" in c[0] for c in calls))
+            calls.clear(); ctl.cmd_set_plan(A(tier="3", days=30), self.p); self.assertTrue(any("set_subscription" in c[0] for c in calls)); self.assertEqual([c for c in calls if "RETURNING 1" in c[0]][-1][1]["pt"], "p3")      # مع أيام: يمدّد ويحوّله لمشترك
+            calls.clear(); ctl.cmd_set_plan(A(tier="none"), self.p); u = [c for c in calls if "RETURNING 1" in c[0]][-1]; self.assertIn("- 'plan_tier'", u[0]); self.assertNotIn("pt", u[1])
+            ctl.psql = lambda sql, v=None, check=True: (0, "", "") if sql.startswith("SELECT tenant_id FROM") else (1, "", "boom")
+            with self.assertRaises(ctl.Fail): ctl.cmd_set_plan(A(), self.p)
+        finally: ctl.psql = old
+        with open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8") as fh: src = fh.read()
+        self.assertIn('"set-plan": cmd_set_plan', src); self.assertIn('s.add_parser("set-plan")', src)
+
     def test_13_install_pages_tolerant_input_diagnostics_and_visible_mode(self):
         ctl.ROOT = self.d; open(ctl.ENV, "w").write("WEB_DB_DSN=postgresql://x\n"); sec = "8b7a6256744652a61d941afba425a3df"; a = self.A(); a.relay_url = ""; a.off = False; a.visible = False
         for raw, frag in (("", "فاضي"), ("   \n", "فاضي"), ("short1", "الطول 6"), ("x" * 101, "الطول 101"), ("abcdef1234567890abcdef12-", "رموز غير مسموحة"), ("صصصصصصصصصصصصصصصصصصصصصصصصصصص", "رموز غير مسموحة")):

@@ -207,6 +207,13 @@ def launch_off_note():
     return "<p class=\"m\">الرفع من الموقع متوقف لحسابك حالياً.</p>"
 
 
+def plan_of():
+    """باقة المستخدم الحالي من سياق الطلب ({} = بدون باقة/غير معروفة ← بدون قفل بالواجهة؛ الحدود الحقيقية بالقاعدة)."""
+    w = getattr(CTX, "who", None); p = (w or {}).get("plan") if isinstance(w, dict) else None
+    return p if isinstance(p, dict) else {}
+
+
+PLAN_AR = {"p1": "الباقة 1", "p2": "الباقة 2", "p3": "الباقة 3"}
 CTX = __import__("threading").local()     # سياق الطلب الحالي (يضبطه app.py لكل طلب): who/csrf/bal. فاضي = ما في قائمة (صفحات الدخول/التسجيل)
 CONTACT_PHONE = "07811317191"
 
@@ -238,11 +245,15 @@ def topup_page(plat=None):
     return page("تعبئة رصيد " + nm, body)
 
 
+def wa_locked_page():
+    return page("تقارير واتساب", "<div class=\"c\"><h1>🔔 تقارير واتساب</h1><p>تقارير واتساب وتنبيهات الإيقاف متوفرة بالباقة 2 والباقة 3.</p><p><a class=\"b\" href=\"https://wa.me/%s\" target=\"_blank\" rel=\"noopener noreferrer\">تواصل للترقية</a> <a href=\"/\">‹ رجوع</a></p></div>" % SUPPORT_WA)
+
+
 def wa_page(csrf, st, active=True, note="", ok=""):
     """«تقارير واتساب»: العميل يوافق + يتحقق من رقمه برمز يوصله واتساب، وبعدها يوصله ملخص حملاته يومياً بالساعة اللي يختارها (بغداد). active=False = البوابة مو مفعّلة (قيد التحديث)."""
     soon = "<span class=\"soon-tag\">قيد التحديث · سيتم إضافته قريباً</span>"
     msg = ("<p class=\"e\">%s</p>" % esc(note) if note else "") + ("<p class=\"o\">%s</p>" % esc(ok) if ok else "")
-    head = "<h1>🔔 تقارير واتساب</h1><p class=\"m\">ملخص يومي من الموظف الذكي على واتساب: كم حملة ناجحة وكم ضعيفة والصرف، بدون ما تفتح الموقع.</p>"
+    head = "<h1>🔔 تقارير واتساب</h1><p class=\"m\">ملخص يومي من الموظف الذكي على واتساب (كم حملة ناجحة وكم ضعيفة والصرف) + تنبيه فوري لما توقف حملتك أو يرتفع سعر النتيجة، بدون ما تفتح الموقع.</p>"
     if not active: return page("تقارير واتساب", "<div class=\"c\">%s%s<p><a href=\"/\">‹ رجوع</a></p></div>" % (head, soon))
     if not isinstance(st, dict) or not st.get("phone"):
         return page("تقارير واتساب", "<div class=\"c\">%s%s<p class=\"e\">رقم واتساب غير مسجّل بحسابك. كلّم الدعم لإضافته.</p><p><a href=\"/\">‹ رجوع</a></p></div>" % (head, msg))
@@ -276,6 +287,7 @@ def menu_html():
     kv = [("الاسم", w.get("name") or "-"), ("البريد", w.get("email") or "-"), ("الحالة", STAT.get(st, st) if st else "-")]
     tb = trial_banner(w.get("trial_ends_at")) or quota_banner(w); tl = re.search(r"<b>(.*?)</b>", tb)
     if tl: kv.append(("التجربة المجانية", re.sub(r"<[^>]+>", "", tl.group(1))))
+    if plan_of().get("tier") in PLAN_AR: kv.append(("الباقة", PLAN_AR[plan_of()["tier"]]))
     try: n_ord = max(0, int(w.get("new_orders") or 0))
     except (TypeError, ValueError): n_ord = 0
     nb = ("<span class=\"nb\" aria-label=\"%d طلب جديد\">%d</span>" % (n_ord, n_ord)) if n_ord else ""
@@ -682,13 +694,14 @@ def meta_account_page(csrf, who, acct, enabled, recent, note="", v=None, chat=No
         psel = (("<label>الصفحة (المنشور لازم يكون منها)</label><select name=\"page_id\" required>%s</select>" % "".join("<option value=\"%s\" data-ig=\"%d\"%s>%s</option>" % (esc(p["id"]), 1 if p.get("ig") is True else 0, " selected" if str(v.get("page_id", "")) == str(p["id"]) or len(pgs) == 1 else "", esc(p.get("name") or p["id"])) for p in pgs))
                 if pgs else "<div class=\"warn\">ما في صفحة فيسبوك مربوطة بحسابك. اربط صفحة من «ربط فيسبوك بالمشاركة» (اكتب رقم الصفحة) قبل ما ترفع.</div>")
         cur_pg = next((p for p in pgs if str(p["id"]) == str(v.get("page_id", ""))), pgs[0] if pgs else {})
-        any_ig = any(p.get("ig") is True for p in pgs); ig0 = cur_pg.get("ig") is True
+        no_ig_plan = plan_of().get("instagram") is False      # باقة 1: فيسبوك فقط (الحارس الحقيقي بالقاعدة 107)
+        any_ig = any(p.get("ig") is True for p in pgs) and not no_ig_plan; ig0 = cur_pg.get("ig") is True and not no_ig_plan
         plsel = v.get("placement") if v.get("placement") in ("fb", "ig", "both") else ("both" if ig0 else "fb")
         if plsel != "fb" and not ig0 and not any_ig: plsel = "fb"
         plh = ("<label>أماكن العرض (وين يطلع الإعلان)</label><div class=\"seg\" id=\"plseg\">%s</div><div class=\"cap\" id=\"plcap\">%s</div>" % (
             "".join("<input type=\"radio\" name=\"placement\" id=\"pl-%s\" value=\"%s\"%s><label for=\"pl-%s\">%s</label>" % (k, k, " checked" if k == plsel else "", k, l)
                     for k, l in (("fb", "فيسبوك فقط"), ("ig", "إنستغرام فقط"), ("both", "الاثنين (فيسبوك + إنستغرام)")) if k == "fb" or any_ig),
-            "الإنستغرام يظهر فقط إذا الصفحة المختارة مربوط بيها حساب إنستغرام." if any_ig else "ما في حساب إنستغرام مربوط بصفحاتك: الإعلان يطلع على فيسبوك فقط."))
+            "الإنستغرام يظهر فقط إذا الصفحة المختارة مربوط بيها حساب إنستغرام." if any_ig else "الإنستغرام غير مشمول بباقتك: الإعلان يطلع على فيسبوك فقط." if no_ig_plan else "ما في حساب إنستغرام مربوط بصفحاتك: الإعلان يطلع على فيسبوك فقط."))
         ibox = ("<label>الاستهداف التفصيلي (اهتمامات فيسبوك)</label><div id=\"itg\"><div class=\"srch\"><input id=\"iq\" data-plat=\"meta\" type=\"search\" maxlength=\"40\" placeholder=\"اكتب اسم المنتج اللي تروّج له: كوزمتيك، تبييض، عطور، ملابس…\" autocomplete=\"off\"><button type=\"button\" id=\"ib\" class=\"g\">ابحث</button></div>"
                 "<div class=\"cap\" id=\"imsg\">اكتب اسم منتجك ويطلع لك اهتمامات فيسبوك القريبة منه مع حجم الجمهور. اضغط على اللي تريده (حتى 50)؛ بدون اختيار = استهداف عام.</div>"
                 "<div id=\"ires\" class=\"chips\"></div><div class=\"cap\" id=\"icnt\"></div><div id=\"isel\" class=\"chips sel\"></div></div>")
@@ -944,7 +957,9 @@ def launch_platforms_page(accounts):
     by = launch_accounts_by_platform(accounts); cards = []
     for p in objectives.PLATFORMS:
         n = len(by[p]); logo = LOGO.get({"meta": "meta", "snapchat": "snapchat", "tiktok": "tiktok"}[p], "")
-        if n: cards.append("<a class=\"row\" href=\"/launch?p=%s\">%s<div class=\"nm\"><b>%s</b><small>%d %s</small></div><span class=\"go\">اختر ‹</span></a>" % (_PQ[p], logo, esc(objectives.PLAT_AR[p]), n, "حساب" if n == 1 else "حسابات"))
+        if p == "snapchat" and plan_of().get("snapchat") is False:
+            cards.append("<a class=\"row\" href=\"https://wa.me/%s\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"opacity:.65\">%s<div class=\"nm\"><b>%s</b><small>🔒 غير مشمول بباقتك</small></div><span class=\"go\">ترقية ‹</span></a>" % (SUPPORT_WA, logo, esc(objectives.PLAT_AR[p])))
+        elif n: cards.append("<a class=\"row\" href=\"/launch?p=%s\">%s<div class=\"nm\"><b>%s</b><small>%d %s</small></div><span class=\"go\">اختر ‹</span></a>" % (_PQ[p], logo, esc(objectives.PLAT_AR[p]), n, "حساب" if n == 1 else "حسابات"))
         else: cards.append("<a class=\"row\" href=\"%s\" style=\"opacity:.7\">%s<div class=\"nm\"><b>%s</b><small>ما عندك حساب مربوط</small></div><span class=\"go\">اربط حسابك ‹</span></a>" % (_LAUNCH_LINK[p], logo, esc(objectives.PLAT_AR[p])))
     return page("ابدأ حملة", "<div class=\"c\">%s<h1>على أي منصة تريد تعلن؟</h1>%s<p><a href=\"/\">‹ رجوع</a></p></div>" % (launch_steps(1), "".join(cards)))
 

@@ -806,13 +806,14 @@ class TI(unittest.TestCase):
         with self.assertRaises(g.WaError) as e: g.send_text("07701234567", "hi", path=p, urlopen=self.fake_open(raise_http=(422, json.dumps({"statusCode": 422, "message": "session not ready"}).encode())))
         self.assertIn("session not ready", str(e.exception))
 
-    def wa_deps(self, claims=(), daily=None):
+    def wa_deps(self, claims=(), daily=None, alerts=None):
         sq = []; claims = list(claims)
         class D:
             def psql(s, sql, v=None):
                 sq.append((sql, dict(v or {})))
                 if sql == wa.WA_CODE_CLAIM_SQL: return claims.pop(0) if claims else ""
                 if sql == wa.WA_DAILY_SQL: return json.dumps(daily or [])
+                if sql == wa.WA_ALERT_CLAIM_SQL: return json.dumps(alerts or [])
                 return ""
         return D(), sq
 
@@ -833,6 +834,23 @@ class TI(unittest.TestCase):
         d, sq = self.wa_deps(claims=[row]); old = g.ENV_PATH; g.ENV_PATH = "/nonexistent/wa.env"
         try: self.assertFalse(wa.process_wa(d, lambda m: None, send=lambda *a: sent.append(a))); self.assertEqual(sq, [])      # بدون توكن: ما يلمس القاعدة ولا يرسل
         finally: g.ENV_PATH = old
+
+    def test_process_wa_alerts_send_stop_and_warning_mark_success_count_failures_and_only_plan_users(self):
+        from actions import wa_gateway as g
+        u1, u2, u3 = ("%08x-2222-4333-8444-555555555555" % i for i in (1, 2, 3)); sent = []
+        al = [{"mid": 11, "uid": u1, "phone": "07701234567", "kind": "stop", "body": "⏸ توقفت حملتك «عبايه» تلقائياً.\nالسبب: صرف 0.50$ بدون نتائج."}, {"mid": 12, "uid": u2, "phone": "07701234568", "kind": "alert", "body": "⚠️ حملتك «ب»: سعر الرسالة 0.31$"},
+              {"mid": "x", "uid": u3, "phone": "07701234569", "kind": "stop", "body": "bad mid"}, {"mid": 14, "uid": "bad", "phone": "07701234569", "kind": "stop", "body": "bad uid"}, {"mid": 15, "uid": u3, "phone": "07701234569", "kind": "alert", "body": "   "}]
+        d, sq = self.wa_deps(alerts=al); old = g.ENV_PATH; g.ENV_PATH = self.wa_env()
+        try:
+            def send(ph, b):
+                if ph == "07701234568": raise RuntimeError("blocked")
+                sent.append((ph, b))
+            self.assertTrue(wa.process_wa(d, lambda m: None, send=send))
+        finally: g.ENV_PATH = old
+        self.assertEqual([x[0] for x in sent], ["07701234567"]); self.assertIn("عبايه", sent[0][1]); self.assertIn("«تقارير واتساب»", sent[0][1]); self.assertNotIn("http", sent[0][1]); self.assertLessEqual(len(wa.wa_alert_text("stop", "x" * 5000)), 1000)
+        self.assertEqual([v["mid"] for q, v in sq if q == wa.WA_ALERT_DONE_SQL], ["11"]); self.assertEqual([v["mid"] for q, v in sq if q == wa.WA_ALERT_FAIL_SQL], ["12"])          # نجاح ← علامة، فشل ← عدّاد محاولات فقط
+        for need in ("web.plan_allows(u.user_id, 'wa')", "m.wa_sent_at IS NULL", "m.wa_tries < 3", "interval '2 hours'", "p.enabled AND p.verified_at IS NOT NULL", "IN ('stop', 'alert')"): self.assertIn(need, wa.WA_ALERT_CLAIM_SQL)
+        self.assertIn("web.plan_allows(u.user_id, 'wa')", wa.WA_DAILY_SQL)                                                                                                       # التقرير اليومي أيضاً باقة 2/3 فقط
 
     def test_process_wa_daily_sends_once_marks_after_success_only_and_skips_empty(self):
         from actions import wa_gateway as g

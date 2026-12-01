@@ -50,6 +50,7 @@ class LpStore(FakeStore):
         self.last_list = (status, source)
         return {"counts": {"new": 2, "confirmed": 1}, "sources": {"tiktok": 2, "direct": 1}, "rows": [{"order_id": OID, "title": "فستان <i>x</i>", "slug": "dress-abc123", "name": "علي <b>", "phone": "07701234567", "gov": "بغداد", "district": "الكرادة", "notes": "<script>1</script>", "qty": 2, "price": 25000, "src": "tiktok", "campaign": "c1", "status": "new", "created_at": "2026-12-01T10:00:00+00:00"}]}
     def order_set_status(self, uid, order, status): self.status_set.append((order, status)); return True
+    def plan_info(self, uid): return getattr(self, "plan", {})
     def order_new_count(self, uid): self.badge_calls = getattr(self, "badge_calls", 0) + 1; return getattr(self, "new_n", 0)
     def order_export(self, uid, status="", source=""):
         self.last_export = (status, source); return getattr(self, "export_rows", None) or self.order_list(uid, status, source)["rows"]
@@ -147,6 +148,29 @@ class T(unittest.TestCase):
         self.cl.req("GET", "/orders?status=evil&source=<x>"); self.assertEqual(self.st.last_list, ("", ""))
         self.cl.req("POST", "/orders/status", {"csrf": t, "order_id": OID, "status": "confirmed"}); self.cl.req("POST", "/orders/status", {"csrf": t, "order_id": OID, "status": "weird"}); self.cl.req("POST", "/orders/status", {"csrf": t, "order_id": "no", "status": "new"})
         self.assertEqual(self.st.status_set, [(OID, "confirmed")])
+
+    def test_13_plans_locks_in_ui_menu_pages_whatsapp_launch_and_unknown_means_open(self):
+        P1 = {"tier": "p1", "pages": 0, "snapchat": True, "instagram": False, "chat": False, "wa": False}; P2 = {"tier": "p2", "pages": 3, "snapchat": False, "instagram": True, "chat": True, "wa": True}
+        self.st.plan = P1; s, b, _ = self.cl.req("GET", "/pages"); self.assertEqual(s, 200); self.assertIn("الباقة 1", b); self.assertIn("مو ضمن باقتك", b); self.assertNotIn("+ صفحة جديدة", b)
+        s, _, h = self.cl.req("GET", "/pages/new"); self.assertEqual((s, h["location"]), (302, "/pages?m=plan")); self.assertIn("متوفرة بباقة 2 و3", self.cl.req("GET", "/pages?m=plan")[1])
+        t = self.csrf("/pages"); self.st.lp_save = lambda *a: (_ for _ in ()).throw(RuntimeError("plan_pages"))
+        s, _, h = self.cl.req("POST", "/pages/save", {**self.FORM, "csrf": t}); self.assertEqual((s, h["location"]), (302, "/pages?m=plan"))
+        s, b, _ = self.cl.req("GET", "/whatsapp"); self.assertEqual(s, 200); self.assertIn("الباقة 2 والباقة 3", b); self.assertNotIn("/whatsapp/code", b)
+        self.st.plan = P2; s, b, _ = self.cl.req("GET", "/pages"); self.assertIn("الباقة 2", b); self.assertIn("+ صفحة جديدة", b); self.assertNotIn("مو ضمن باقتك", b)
+        self.st.extra_accts = [{"platform": "snapchat", "external_id": "5a1b2c3d-1111-4222-8333-444455556666", "name": "SnapAcc", "currency": "USD", "enabled": True}, {"platform": "tiktok", "external_id": "7593807340588253185", "name": "TT", "currency": "IQD", "enabled": True}]
+        s, b, _ = self.cl.req("GET", "/launch"); self.assertEqual(s, 200); self.assertIn("غير مشمول بباقتك", b); self.assertNotIn("/launch?p=snapchat", b); self.assertIn("/launch?p=tiktok", b)
+        s, b, _ = self.cl.req("GET", "/launch?p=snapchat"); self.assertEqual(s, 200); self.assertIn("على أي منصة تريد تعلن؟", b)                              # ما يفتح حسابات سناب
+        self.st.plan = {"tier": "p3", "pages": 15, "snapchat": True, "instagram": True, "chat": True, "wa": True}; s, b, _ = self.cl.req("GET", "/launch"); self.assertNotIn("غير مشمول بباقتك", b); self.assertIn("الباقة 3", b)
+        self.st.plan = {}; s, b, _ = self.cl.req("GET", "/launch"); self.assertNotIn("غير مشمول بباقتك", b); self.assertNotIn("الباقة 1", b)                    # مجهول/بدون باقة = بدون قفل
+        self.st.plan_info = lambda uid: (_ for _ in ()).throw(RuntimeError("db")); self.assertEqual(self.cl.req("GET", "/pages")[0], 200)                    # فشل القراءة ما يكسر الموقع
+
+    def test_13b_plan_errors_are_mapped_and_instagram_hidden_for_plan1(self):
+        with open(app.__file__, encoding="utf-8") as fh: src = fh.read()
+        for k in ('"plan_platform"', '"plan_instagram"', "07811317191"): self.assertIn(k, src)
+        self.st.extra_accts = [{"platform": "meta", "external_id": "act_1419858500253406", "name": "FB", "currency": "USD", "enabled": True}]; self.st.pages_list = [{"id": "109876543210", "name": "ص", "ig": True}]; self.st.launch_on = True
+        self.st.plan = {"tier": "p2", "pages": 3, "snapchat": False, "instagram": True, "chat": True, "wa": True}; b = self.cl.req("GET", "/account/meta/act_1419858500253406")[1]; self.assertIn('id="pl-both"', b); self.assertIn('id="pl-ig"', b)
+        self.st.plan = {"tier": "p1", "pages": 0, "snapchat": True, "instagram": False, "chat": False, "wa": False}; b = self.cl.req("GET", "/account/meta/act_1419858500253406")[1]
+        self.assertNotIn('id="pl-both"', b); self.assertNotIn('id="pl-ig"', b); self.assertIn('id="pl-fb"', b); self.assertIn("غير مشمول بباقتك", b)
 
     def test_06a_stuck_publish_shows_temporary_failure_not_forever_spinner(self):
         self.st.listing = [{"page_id": PID, "slug": "dress-abc123", "status": "approved", "title": "ف", "live": False, "new_orders": 0, "orders": 0, "reject_reason": None, "publish_failing": False}]

@@ -105,6 +105,9 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if w and str(cfg.get("pages_enabled") or "") == "1":      # شعار «الطلبات» بالقائمة: عدد الطلبات الجديدة (يتعطل بهدوء لو فشلت القراءة)
                 try: w = {**w, "new_orders": int(store.order_new_count(w["user_id"]) or 0)}
                 except Exception: pass
+            if w:                                  # v56: باقة المستخدم (الحدود تنفذ بالقاعدة؛ هذا للعرض/القفل فقط). فشل القراءة = بدون قفل بالواجهة (الحارس بالقاعدة يبقى)
+                try: w = {**w, "plan": store.plan_info(w["user_id"]) or {}}
+                except Exception: pass
             if w: pages.CTX.who = w            # قائمة الموقع (ثلاث خطوط) تظهر لكل صفحة بعد الدخول
             return w
 
@@ -325,6 +328,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
 
         # ---- رفع حملات تيك توك من الموقع (هجرة 84) ----
         ACT_ERR = {"launch_disabled": (403, "الرفع من الموقع غير مفعّل لحسابك."), "chat_disabled": (403, "المحادثة غير مفعّلة لحسابك (أو انتهت تجربتك)."), "account_invalid": (400, "الحساب أو عملته تغيّرت. ارجع للوحة وحاول من جديد."),
+                   "plan_platform": (403, "هذي المنصة مو ضمن باقتك الحالية. للترقية تواصل مع الدعم واتساب 07811317191."),
+                   "plan_instagram": (403, "الإنستغرام مو ضمن باقتك الحالية (فيسبوك فقط). للترقية تواصل مع الدعم واتساب 07811317191."),
                    "trial_limit": (403, "وصلت الحد الأقصى: حسابك المجاني يسمح بحملة واحدة وانرفعت. للمزيد اشترك أو تواصل مع الدعم واتساب 07811317191."),
                    "rate_limited": (429, "طلبات كثيرة بالساعة. انتظر شوي وحاول."), "action_in_progress": (409, "عندك رفعة قيد التنفيذ. انتظر تخلص وبعدين ارفع ثانية."),
                    "daily_cap": (403, "وصلت الحد اليومي للرفع من الموقع. كمّل من بوت تليجرام أو انتظر."), "action_invalid": (400, "انتهت صلاحية المراجعة أو انستعملت. ارجع وراجع الحملة من جديد."),
@@ -608,6 +613,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 oc, ou, oerr = objectives.resolve(plat, f.get("objective"), objectives.parse_enabled(cfg.get("obj_enabled")))
                 if oerr: log("objective_unsupported plat=%s obj=%s" % (plat, re.sub(r"[^a-z_]", "", str(f.get("objective")).lower())[:20]))
                 elif oc: f = {**f, "objective": oc["key"]}               # مفتاح المنصة الداخلي اللي يقبله بناة الخطط
+            if meta and (who.get("plan") or {}).get("instagram") is False: f = {**f, "placement": "fb"}      # باقة 1: فيسبوك فقط (قفل الحارس بالقاعدة)
             if oerr: plan, err = None, oerr
             else: plan, err = launch.build_snap_plan(f, acct_in, opts) if snap else launch.build_meta_plan(f, acct_in, opts) if meta else launch.build_plan(f, acct_in, opts)
             if plan and ou: objectives.apply_to_plan(plan, plat, ou)
@@ -688,6 +694,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             accts = [a for a in (dash.get("accounts") or []) if isinstance(a, dict)]
             csrf, ck = self.csrf_cookie(); pages.CTX.who = who; pages.CTX.csrf = csrf
             plat = (urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, max_num_fields=4).get("p") or [""])[0]
+            if plat == "snapchat" and (who.get("plan") or {}).get("snapchat") is False: plat = ""      # باقة 2: سناب غير مشمول (القفل الحقيقي بالقاعدة)
             if plat in objectives.PLATFORMS:
                 acc = pages.launch_accounts_by_platform(accts)[plat]
                 if not acc: return self.send(302, "", location={"tiktok": "/link/tiktok", "meta": "/link/facebook", "snapchat": "/link/snapchat"}[plat])
@@ -705,13 +712,14 @@ def make_handler(store, cookie_secure=True, cfg=None):
             return self.send(200, pages.topup_page(plat), cookies=ck)
 
         WA_MSG = {"ok": ("", "تم."), "sent": ("", "جاري إرسال الرمز لواتساب. اكتبه هنا أول ما يوصل."), "bad": ("الرمز غلط أو انتهت صلاحيته. أعد إرسال رمز جديد.", ""), "rate": ("طلبات كثيرة. انتظر دقيقة وحاول.", ""),
-                  "nv": ("وثّق رقمك أول.", ""), "err": ("تعذّر حالياً. حاول بعد قليل.", ""), "off": ("", "انوقف التقرير اليومي."), "on": ("", "انفعّل التقرير اليومي.")}
+                  "nv": ("وثّق رقمك أول.", ""), "plan": ("تقارير واتساب متوفرة بالباقة 2 و3.", ""), "err": ("تعذّر حالياً. حاول بعد قليل.", ""), "off": ("", "انوقف التقرير اليومي."), "on": ("", "انفعّل التقرير اليومي.")}
 
         def wa_view(self):
             """«تقارير واتساب»: صفحة العميل (موافقة + تحقق + تفعيل/وقت). قيد التحديث إذا البوابة مو مفعّلة (WA_ENABLED)."""
             who = self.session()
             if not who: return self.send(302, "", location="/login")
             active = str(cfg.get("wa_enabled") or "") == "1"
+            if (who.get("plan") or {}).get("wa") is False: pages.CTX.who = who; return self.send(200, pages.wa_locked_page())      # باقة 1
             q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("m") or [""]; note, ok = self.WA_MSG.get(q[0], ("", ""))
             st = None
             if active:
@@ -738,8 +746,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
                     else:
                         on = str(f.get("enabled", "")) == "1"; store.wa_set(uid, on, int(hour)); res = "on" if on else "off"
             except Exception as e:
-                msg = str(e); log("wa_post_error %s" % ("rate" if "rate_limited" in msg else "nv" if "not_verified" in msg else type(e).__name__))
-                res = "rate" if "rate_limited" in msg else "nv" if "not_verified" in msg else "err"
+                msg = str(e); log("wa_post_error %s" % ("rate" if "rate_limited" in msg else "nv" if "not_verified" in msg else "plan" if "plan_wa" in msg else type(e).__name__))
+                res = "rate" if "rate_limited" in msg else "nv" if "not_verified" in msg else "plan" if "plan_wa" in msg else "err"
             return self.send(302, "", location="/whatsapp?m=" + res)
 
         # ---- صفحات الهبوط + الطلبات (هجرة 106، v55) ----
@@ -765,7 +773,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
             uid = who["user_id"]; q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, max_num_fields=8); m = (q.get("m") or [""])[0]; parts = [p for p in path.split("/") if p]
             csrf, ck = self.csrf_cookie(); pages.CTX.who = who; pages.CTX.csrf = csrf
             try:
-                if path == "/pages": return self.send(200, lp_pages.lp_list_page(csrf, store.lp_list(uid), cfg.get("pages_public_url") or "", m, self.lp_auto()), cookies=ck)
+                if path == "/pages": return self.send(200, lp_pages.lp_list_page(csrf, store.lp_list(uid), cfg.get("pages_public_url") or "", m, self.lp_auto(), (who.get("plan") or {}).get("pages") == 0), cookies=ck)
+                if path == "/pages/new" and (who.get("plan") or {}).get("pages") == 0: return self.send(302, "", location="/pages?m=plan")
                 if path == "/pages/new": return self.send(200, lp_pages.lp_edit_page(csrf, None, m, None, self.lp_auto()), cookies=ck)
                 if path in ("/orders", "/orders.csv"):
                     st, sr = (q.get("status") or [""])[0], (q.get("source") or [""])[0]
@@ -808,11 +817,12 @@ def make_handler(store, cookie_secure=True, cfg=None):
                     pid = str(f.get("page_id", "")); pid = pid if LP_ID_RE.fullmatch(pid) else None
                     try: r = store.lp_save(uid, pid, str(f.get("hint", ""))[:20], self.lp_content(f))
                     except Exception as e:
-                        msg = str(e); log("lp_save_error %s" % ("bad" if "bad_content" in msg else "limit" if "limit_reached" in msg else type(e).__name__))
+                        msg = str(e); log("lp_save_error %s" % ("bad" if "bad_content" in msg else "plan" if "plan_pages" in msg else "limit" if "limit_reached" in msg else type(e).__name__))
                         if "bad_content" in msg or "invalid input syntax" in msg:
                             pg = store.lp_get(uid, pid) if pid else None
                             return self.send(400, lp_pages.lp_edit_page(self.csrf_cookie()[0], pg, "bad", {k: v for k, v in f.items() if isinstance(v, str)} | {"bullets": [str(f.get("b%d" % i, "")) for i in range(1, 6)], "govs": f.get("govs") or [], "ask_district": f.get("ask_district") == "1", "ask_notes": f.get("ask_notes") == "1"}, self.lp_auto()))
-                        return back("limit" if "limit_reached" in msg else "nf" if "not_found" in msg else "err", pid or "") if pid else back("limit" if "limit_reached" in msg else "err")
+                        lm = "plan" if "plan_pages" in msg else "limit" if "limit_reached" in msg else ""
+                        return back(lm or ("nf" if "not_found" in msg else "err"), pid or "") if pid else back(lm or "err")
                     return back("saved", r["page_id"])
                 if path == "/orders/status":
                     oid, stt = str(f.get("order_id", "")), str(f.get("status", ""))

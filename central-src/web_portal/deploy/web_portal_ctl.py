@@ -247,6 +247,7 @@ def cmd_install(a, out=print):
     if os.path.exists(os.path.join(ROOT, "db/105_web_wa.sql")): psql(open(os.path.join(ROOT, "db/105_web_wa.sql"), encoding="utf-8").read())      # تقرير واتساب اليومي (v54)
     if os.path.exists(os.path.join(ROOT, "db/106_web_landing.sql")): psql(open(os.path.join(ROOT, "db/106_web_landing.sql"), encoding="utf-8").read())      # صفحات الهبوط + الطلبات (v55)
     if os.path.exists(os.path.join(ROOT, "db/104_web_admin_message.sql")): psql(open(os.path.join(ROOT, "db/104_web_admin_message.sql"), encoding="utf-8").read())      # رسالة المالك لعميل من /admin (v53c)
+    if os.path.exists(os.path.join(ROOT, "db/107_web_plans.sql")): psql(open(os.path.join(ROOT, "db/107_web_plans.sql"), encoding="utf-8").read())      # الباقات الثلاث (v56) — آخر هجرة (تستبدل chat_enabled)
     env = read_env()
     if not env.get("WEB_DB_DSN"):
         pw = secrets.token_urlsafe(32)
@@ -586,6 +587,32 @@ def cmd_actions_status(a, out=print):
 
 def cmd_actions_down(a, out=print):
     sysctl("disable", "--now", "web-actions.service", check=False); out("انوقف عامل الرفع (الإجراءات المؤكدة تبقى بالانتظار وتنتهي صلاحيتها).")
+
+
+PLAN_NAMES = {"1": "p1", "2": "p2", "3": "p3"}
+PLAN_DESC = {"p1": "الباقة 1: تيك توك + فيسبوك (بدون إنستغرام) + سناب، بدون الموظف الذكي والواتساب، 0 صفحات هبوط",
+             "p2": "الباقة 2: تيك توك + فيسبوك + إنستغرام، موظف ذكي + واتساب، 3 صفحات هبوط (بدون سناب)",
+             "p3": "الباقة 3: كل المنصات (تيك توك، فيسبوك، إنستغرام، سناب) + موظف ذكي + واتساب، 15 صفحة هبوط"}
+
+
+def cmd_set_plan(a, out=print):
+    """يضبط باقة عميل: --tier 1|2|3|none، و--days N (اختياري) يمدّد الاشتراك ويحوّله من تجربة لمشترك (نفس extend). none = يرجع كامل بلا حدود (الوضع القديم)."""
+    email = (a.email or "").strip().lower(); tier = str(a.tier or "").strip().lower()
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email): raise Fail("FAIL: bad email")
+    if tier not in PLAN_NAMES and tier != "none": raise Fail("FAIL: --tier لازم 1 أو 2 أو 3 أو none")
+    days = int(getattr(a, "days", 0) or 0)
+    if not 0 <= days <= 366: raise Fail("FAIL: days must be 0..366")
+    rc, o, e = psql("SELECT tenant_id FROM web.users WHERE lower(email) = :'em';", {"em": email}, check=False)
+    tid = (o or "").strip().splitlines()[0] if (o or "").strip() else ""
+    if rc or not re.fullmatch(r"[0-9a-f-]{36}", tid): raise Fail("FAIL: ما لقيت مستخدم بهذا الإيميل (%s)" % (e or o).strip()[-120:])
+    if days:
+        class _A: pass
+        x = _A(); x.email = email; x.days = days; x.plan = "standard"; x.no_launch = False; cmd_extend(x, out)
+    if tier == "none": sql = "UPDATE core.tenants SET features = coalesce(features, '{}'::jsonb) - 'plan_tier' WHERE tenant_id = :'tid'::uuid RETURNING 1;"; v = {"tid": tid}
+    else: sql = "UPDATE core.tenants SET features = coalesce(features, '{}'::jsonb) || jsonb_build_object('plan_tier', :'pt'::text) WHERE tenant_id = :'tid'::uuid RETURNING 1;"; v = {"tid": tid, "pt": PLAN_NAMES[tier]}
+    rc, o, e = psql(sql, v, check=False)
+    if rc or "1" not in (o or ""): raise Fail("FAIL: ما انضبطت الباقة (%s)" % (e or o).strip()[-120:])
+    out("✅ %s: %s" % (email, PLAN_DESC[PLAN_NAMES[tier]] if tier != "none" else "بدون باقة (كامل بلا حدود)"))
 
 
 def cmd_extend(a, out=print):
@@ -1029,7 +1056,7 @@ def main(argv=None):
     ex = s.add_parser("extend"); ex.add_argument("--email", required=True); ex.add_argument("--days", type=int, default=30); ex.add_argument("--plan", default="standard"); ex.add_argument("--launch", action="store_true"); ex.add_argument("--no-launch", dest="no_launch", action="store_true")
     s.add_parser("self-check"); oe = s.add_parser("objectives-enable"); oe.add_argument("--platform"); oe.add_argument("--objective"); oe.add_argument("--off", action="store_true"); fbb = s.add_parser("fb-agency-business"); fbb.add_argument("--id"); fbb.add_argument("--clear", action="store_true"); hv = s.add_parser("fb-help-video"); hv.add_argument("--url"); hv.add_argument("--clear", action="store_true")
     ma = s.add_parser("make-admin"); ma.add_argument("--email", required=True); ma.add_argument("--off", action="store_true")
-    ipg = s.add_parser("install-pages"); ipg.add_argument("--relay-url", default=""); ipg.add_argument("--off", action="store_true"); ipg.add_argument("--visible", action="store_true"); s.add_parser("pages-status"); s.add_parser("pages-retry"); pr = s.add_parser("pages-review"); pr.add_argument("--on", action="store_true"); pr.add_argument("--off", action="store_true")
+    ipg = s.add_parser("install-pages"); ipg.add_argument("--relay-url", default=""); ipg.add_argument("--off", action="store_true"); ipg.add_argument("--visible", action="store_true"); s.add_parser("pages-status"); s.add_parser("pages-retry"); sp = s.add_parser("set-plan"); sp.add_argument("--email", required=True); sp.add_argument("--tier", required=True); sp.add_argument("--days", type=int, default=0); pr = s.add_parser("pages-review"); pr.add_argument("--on", action="store_true"); pr.add_argument("--off", action="store_true")
     sp = s.add_parser("set-phone"); sp.add_argument("--email", required=True); sp.add_argument("--phone", required=True)
     s.add_parser("reviews"); s.add_parser("users"); ra = s.add_parser("review-approve"); ra.add_argument("--email", required=True); rh = s.add_parser("review-hide"); rh.add_argument("--email", required=True)
     ta = s.add_parser("testimonial-add"); ta.add_argument("--name", required=True); ta.add_argument("--text", required=True); ta.add_argument("--stars", type=int, default=None); ta.add_argument("--real", action="store_true")
@@ -1042,7 +1069,7 @@ def main(argv=None):
     ct = s.add_parser("create-tenant"); ct.add_argument("--slug", required=True); ct.add_argument("--name", required=True); ct.add_argument("--currency", default="IQD"); ct.add_argument("--days", type=int, default=30)
     ct.add_argument("--tz", default="Asia/Baghdad"); ct.add_argument("--plan", default="standard")
     i = s.add_parser("invite"); i.add_argument("--slug", required=True); i.add_argument("--email", required=True); i.add_argument("--hours", type=int, default=72)
-    a = p.parse_args(argv); {"install-waha": cmd_install_waha, "waha-status": cmd_waha_status, "install-wa": cmd_install_wa, "wa-test": cmd_wa_test, "wa-status": cmd_wa_status, "install": cmd_install, "objectives-enable": cmd_objectives_enable, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "reviews": cmd_reviews, "self-check": cmd_self_check, "fb-agency-business": cmd_fb_agency_business, "fb-help-video": cmd_fb_help_video, "install-pages": cmd_install_pages, "pages-status": cmd_pages_status, "pages-retry": cmd_pages_retry, "pages-review": cmd_pages_review, "set-phone": cmd_set_phone, "make-admin": cmd_make_admin, "users": cmd_users, "install-fb-agency": cmd_install_fb_agency, "fb-agency-email": cmd_fb_agency_email, "fb-agency-probe": cmd_fb_agency_probe, "fb-agency-status": cmd_fb_agency_status, "fb-shares": cmd_fb_shares, "fb-approve": cmd_fb_approve, "fb-reject": cmd_fb_reject, "fb-auto": cmd_fb_auto, "testimonial-add": cmd_testimonial_add, "testimonial-list": cmd_testimonial_list, "testimonial-hide": cmd_testimonial_hide, "review-approve": cmd_review_approve, "review-hide": cmd_review_hide, "set-countries": cmd_set_countries}[a.cmd](a)
+    a = p.parse_args(argv); {"install-waha": cmd_install_waha, "waha-status": cmd_waha_status, "install-wa": cmd_install_wa, "wa-test": cmd_wa_test, "wa-status": cmd_wa_status, "install": cmd_install, "objectives-enable": cmd_objectives_enable, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "reviews": cmd_reviews, "self-check": cmd_self_check, "fb-agency-business": cmd_fb_agency_business, "fb-help-video": cmd_fb_help_video, "install-pages": cmd_install_pages, "pages-status": cmd_pages_status, "pages-retry": cmd_pages_retry, "set-plan": cmd_set_plan, "pages-review": cmd_pages_review, "set-phone": cmd_set_phone, "make-admin": cmd_make_admin, "users": cmd_users, "install-fb-agency": cmd_install_fb_agency, "fb-agency-email": cmd_fb_agency_email, "fb-agency-probe": cmd_fb_agency_probe, "fb-agency-status": cmd_fb_agency_status, "fb-shares": cmd_fb_shares, "fb-approve": cmd_fb_approve, "fb-reject": cmd_fb_reject, "fb-auto": cmd_fb_auto, "testimonial-add": cmd_testimonial_add, "testimonial-list": cmd_testimonial_list, "testimonial-hide": cmd_testimonial_hide, "review-approve": cmd_review_approve, "review-hide": cmd_review_hide, "set-countries": cmd_set_countries}[a.cmd](a)
 
 
 if __name__ == "__main__":

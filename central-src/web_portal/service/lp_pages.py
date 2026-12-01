@@ -7,7 +7,7 @@ LP_STAT = {"draft": ("مسودة", "m"), "pending": ("قيد المراجعة", 
 ORD_STAT = {"new": "جديد", "confirmed": "مؤكد", "delivered": "تم التسليم", "canceled": "ملغي"}
 SRC_AR = {"tiktok": "تيك توك", "facebook": "فيسبوك", "instagram": "إنستغرام", "snapchat": "سناب شات", "direct": "مباشر"}
 MSG = {"saved": ("", "انحفظت الصفحة."), "submitted": ("", "انرسلت للمراجعة. نبلغك بعد الموافقة."), "published": ("", "انحفظت وجاري نشرها خلال ثواني. حدّث الصفحة وتلقى الرابط."), "disabled": ("", "انوقفت الصفحة."), "deleted": ("", "انحذفت الصفحة."),
-       "bad": ("تحقق من الحقول: العنوان 2–80 حرف، السعر رقم صحيح، والسعر القديم لازم يكون أكبر من الجديد، واسم المتجر مطلوب.", ""), "limit": ("وصلت الحد الأقصى: 10 صفحات.", ""),
+       "bad": ("تحقق من الحقول: العنوان 2–80 حرف، السعر رقم صحيح، والسعر القديم لازم يكون أكبر من الجديد، واسم المتجر مطلوب.", ""), "limit": ("وصلت الحد الأقصى لعدد الصفحات بباقتك. للترقية تواصل مع الدعم واتساب 07811317191.", ""), "plan": ("صفحات الهبوط مو ضمن باقتك الحالية (متوفرة بباقة 2 و3). للترقية تواصل مع الدعم واتساب 07811317191.", ""),
        "noimg": ("أضف صورة وحدة على الأقل قبل الإرسال للمراجعة.", ""), "err": ("صار خطأ مؤقت. حاول بعد قليل.", ""), "nf": ("الصفحة غير موجودة.", ""), "state": ("ما تنفع هذي العملية بحالة الصفحة الحالية.", ""),
        "status": ("", "تحدّثت حالة الطلب.")}
 PRICE_FIELDS = (("price", "السعر (دينار)"), ("old_price", "السعر قبل الخصم (اختياري)"))
@@ -21,7 +21,10 @@ def _note(m):
 def disabled_page(): return page("صفحات الهبوط", "<div class=\"c\"><h1>📄 صفحات الهبوط</h1><span class=\"soon-tag\">قيد التحديث · سيتم إضافته قريباً</span><p><a href=\"/\">‹ رجوع</a></p></div>")
 
 
-def lp_list_page(csrf, items, base="", note="", auto=False):
+LOCK_PAGES = "<span class=\"m\">صفحات الهبوط مو ضمن باقتك (باقة 2 و3). <a href=\"https://wa.me/9647811317191\" target=\"_blank\" rel=\"noopener noreferrer\">تواصل للترقية</a></span>"
+
+
+def lp_list_page(csrf, items, base="", note="", auto=False, locked=False):
     rows = []
     pub = "نشر الصفحة" if auto else "إرسال للمراجعة"
     for it in items or []:
@@ -34,7 +37,7 @@ def lp_list_page(csrf, items, base="", note="", auto=False):
         sub = ("<form method=\"post\" action=\"/pages/%s/submit\" class=\"inl\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><button>%s</button></form>" % (pid, esc(csrf), pub)) if it.get("status") in ("draft", "rejected", "disabled") else ""
         rows.append("<div class=\"c\"><h2>%s</h2><p><span class=\"%s\" style=\"padding:3px 10px;border-radius:10px\">%s</span> · طلبات: <b>%s</b> (جديد: %s)</p>%s%s<p><a class=\"b\" href=\"/pages/%s\">تعديل</a> <a class=\"b g\" href=\"/pages/%s/preview\" target=\"_blank\">معاينة</a> %s%s</p></div>"
                     % (esc(it.get("title") or "-"), cls, esc(st), esc(it.get("orders") or 0), esc(it.get("new_orders") or 0), link, rej, pid, pid, sub, stop))
-    body = "<div class=\"c\"><h1>📄 صفحات الهبوط</h1><p class=\"m\">أنشئ صفحة منتج رسمية بصور ونموذج طلب (الدفع عند الاستلام)، %s والطلبات توصلك بصفحة «الطلبات» مع مصدر كل طلب.</p>%s<p><a class=\"b\" href=\"/pages/new\">+ صفحة جديدة</a> <a class=\"b g\" href=\"/orders\">📦 الطلبات</a> <a href=\"/\">‹ رجوع</a></p></div>" % ("تنتشر مباشرة بعد ما تضغط «نشر الصفحة»،" if auto else "نراجعها وننشرها،", _note(note))
+    body = "<div class=\"c\"><h1>📄 صفحات الهبوط</h1><p class=\"m\">أنشئ صفحة منتج رسمية بصور ونموذج طلب (الدفع عند الاستلام)، %s والطلبات توصلك بصفحة «الطلبات» مع مصدر كل طلب.</p>%s<p>%s <a class=\"b g\" href=\"/orders\">📦 الطلبات</a> <a href=\"/\">‹ رجوع</a></p></div>" % ("تنتشر مباشرة بعد ما تضغط «نشر الصفحة»،" if auto else "نراجعها وننشرها،", _note(note), LOCK_PAGES if locked else "<a class=\"b\" href=\"/pages/new\">+ صفحة جديدة</a>")
     return page("صفحات الهبوط", body + ("".join(rows) if rows else "<div class=\"c\"><p class=\"m\">ما عندك صفحات بعد. اضغط «صفحة جديدة».</p></div>"))
 
 

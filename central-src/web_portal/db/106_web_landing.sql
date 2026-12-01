@@ -117,7 +117,8 @@ BEGIN
   IF NOT FOUND THEN RAISE EXCEPTION 'forbidden' USING ERRCODE = '42501'; END IF;
   v_c := web.lp_clean(p_content);
   IF p_page IS NULL THEN
-    IF (SELECT count(*) FROM web.landing_pages WHERE user_id = p_user AND deleted_at IS NULL) >= 10 THEN RAISE EXCEPTION 'limit_reached' USING ERRCODE = '54000'; END IF;
+    IF web.plan_pages(p_user) <= 0 THEN RAISE EXCEPTION 'plan_pages' USING ERRCODE = '54000'; END IF;      -- v56: الحد حسب الباقة (1: صفر، 2: 3، 3: 15، بدون باقة: 10) من هجرة 107
+    IF (SELECT count(*) FROM web.landing_pages WHERE user_id = p_user AND deleted_at IS NULL) >= web.plan_pages(p_user) THEN RAISE EXCEPTION 'limit_reached' USING ERRCODE = '54000'; END IF;
     v_hint := btrim(left(regexp_replace(lower(coalesce(p_hint, '')), '[^a-z0-9]+', '-', 'g'), 20), '-');
     IF char_length(v_hint) < 2 THEN v_hint := 'shop'; END IF;
     LOOP

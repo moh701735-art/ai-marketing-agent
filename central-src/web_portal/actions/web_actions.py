@@ -1072,9 +1072,16 @@ WA_CODE_SWEEP_SQL = "UPDATE web.wa_codes SET code = NULL, status = CASE WHEN sta
 WA_DAILY_SQL = ("SELECT coalesce(jsonb_agg(x), '[]'::jsonb)::text FROM (SELECT jsonb_build_object('uid', u.user_id, 'phone', u.phone, 'name', coalesce(u.tenant_name, ''), "
                 "'body', (SELECT string_agg(r.body, E'\\n\\n' ORDER BY r.msg_id) FROM (SELECT body, msg_id FROM web.chat_messages WHERE user_id = u.user_id AND role = 'assistant' AND payload->>'kind' = 'report' AND created_at > now() - interval '3 hours' ORDER BY msg_id DESC LIMIT 3) r)) AS x "
                 "FROM web.wa_prefs p JOIN web.users u ON u.user_id = p.user_id AND u.status = 'active' "
-                "WHERE p.enabled AND p.verified_at IS NOT NULL AND coalesce(p.last_sent_on, date '2000-01-01') < (now() AT TIME ZONE 'Asia/Baghdad')::date "
+                "WHERE p.enabled AND p.verified_at IS NOT NULL AND web.plan_allows(u.user_id, 'wa') AND coalesce(p.last_sent_on, date '2000-01-01') < (now() AT TIME ZONE 'Asia/Baghdad')::date "
                 "AND extract(hour FROM now() AT TIME ZONE 'Asia/Baghdad') >= p.send_hour AND extract(hour FROM now() AT TIME ZONE 'Asia/Baghdad') < 23 "
                 "AND EXISTS (SELECT 1 FROM web.chat_messages m WHERE m.user_id = u.user_id AND m.role = 'assistant' AND m.payload->>'kind' = 'report' AND m.created_at > now() - interval '3 hours') LIMIT 20) q;")
+# تنبيهات فورية (v56): رسائل الموظف «إيقاف/تحذير» (kind=stop|alert) تنرسل واتساب لمن فعّل واتساب بباقة 2/3. آخر ساعتين فقط، 3 محاولات كحد أقصى (بدون تكرار بلا نهاية)
+WA_ALERT_CLAIM_SQL = ("SELECT coalesce(jsonb_agg(x), '[]'::jsonb)::text FROM (SELECT jsonb_build_object('mid', m.msg_id, 'uid', u.user_id, 'phone', u.phone, 'body', m.body, 'kind', m.payload->>'kind') AS x "
+                      "FROM web.chat_messages m JOIN web.users u ON u.user_id = m.user_id AND u.status = 'active' JOIN web.wa_prefs p ON p.user_id = u.user_id AND p.enabled AND p.verified_at IS NOT NULL "
+                      "WHERE m.role = 'assistant' AND m.payload->>'kind' IN ('stop', 'alert') AND m.wa_sent_at IS NULL AND m.wa_tries < 3 AND m.created_at > now() - interval '2 hours' "
+                      "AND web.plan_allows(u.user_id, 'wa') ORDER BY m.msg_id LIMIT 10) q;")
+WA_ALERT_DONE_SQL = "UPDATE web.chat_messages SET wa_sent_at = now() WHERE msg_id = :'mid'::bigint AND wa_sent_at IS NULL;"
+WA_ALERT_FAIL_SQL = "UPDATE web.chat_messages SET wa_tries = wa_tries + 1 WHERE msg_id = :'mid'::bigint AND wa_sent_at IS NULL;"
 WA_DAILY_MARK_SQL = "UPDATE web.wa_prefs SET last_sent_on = (now() AT TIME ZONE 'Asia/Baghdad')::date, updated_at = now() WHERE user_id = :'uid'::uuid;"
 
 
@@ -1082,6 +1089,12 @@ def wa_daily_text(name, body):
     """نص الواتساب: عنوان + آخر تقرير للموظف الذكي (مقصوص) + طريقة الإيقاف. بدون روابط."""
     b = re.sub(r"[ \t]+\n", "\n", str(body or "")).strip()[:2600]
     return "📊 تقرير حملاتك من الموظف الذكي%s\n\n%s\n\n— لإيقاف هذي الرسائل: الموقع ← «تقارير واتساب»." % ((" · " + scrub(name, 40)) if name else "", b)
+
+
+def wa_alert_text(kind, body):
+    """تنبيه واتساب فوري: نص رسالة الموظف الذكي نفسها (إيقاف/تحذير) مقصوص، بدون روابط."""
+    b = re.sub(r"[ \t]+\n", "\n", str(body or "")).strip()[:900]
+    return "%s\n\n— الموقع · لإيقاف التنبيهات: «تقارير واتساب»." % b
 
 
 def process_wa(deps, out=print, send=None):
@@ -1114,6 +1127,20 @@ def process_wa(deps, out=print, send=None):
         busy = True
         try: deps.psql(WA_DAILY_MARK_SQL, {"uid": uid})
         except Exception as e: out("wa daily mark failed %s: %s" % (uid[:8], scrub(e, 120)))
+    try: alerts = json.loads(deps.psql(WA_ALERT_CLAIM_SQL) or "[]")
+    except Exception as e: out("wa alert read failed: %s" % scrub(e, 140)); return busy
+    for r in alerts:
+        uid, mid = str(r.get("uid") or ""), str(r.get("mid") or "")
+        if not UUID_RE.fullmatch(uid) or not mid.isdigit() or not str(r.get("body") or "").strip(): continue
+        try: send(r.get("phone"), wa_alert_text(r.get("kind"), r.get("body")))
+        except Exception as e:
+            out("wa alert send failed %s: %s" % (uid[:8], scrub(e, 140)))
+            try: deps.psql(WA_ALERT_FAIL_SQL, {"mid": mid})
+            except Exception: pass
+            continue
+        busy = True
+        try: deps.psql(WA_ALERT_DONE_SQL, {"mid": mid})
+        except Exception as e: out("wa alert mark failed %s: %s" % (mid, scrub(e, 120)))
     return busy
 
 
