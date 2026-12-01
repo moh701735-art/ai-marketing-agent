@@ -1391,15 +1391,15 @@ def main():
             except Exception as e: print("%s loop error: %s" % (name, scrub(e, 200)), flush=True); busy = False
             if busy: warm = time.monotonic()
             time.sleep(hot if busy or time.monotonic() - warm < 60 else idle)
-    threading.Thread(target=loop, args=(process_chat, "chat", 0.8, 0.25), daemon=True).start()      # المحادثة بخيطها: ما تنتظر رفعة طويلة
-    threading.Thread(target=loop, args=(process_signup, "signup", 1.5, 0.3), daemon=True).start()
+    threading.Thread(target=loop, args=(process_chat, "chat", 2.5, 0.25), daemon=True).start()      # المحادثة بخيطها: ما تنتظر رفعة طويلة
+    threading.Thread(target=loop, args=(process_signup, "signup", 6, 0.3), daemon=True).start()
     threading.Thread(target=loop, args=(process_notify, "notify", 30, 5), daemon=True).start()
     threading.Thread(target=loop, args=(process_review, "review", 60, 10), daemon=True).start()      # تقرير الحملات الساعي والاقتراحات (v51)
     threading.Thread(target=loop, args=(process_wa, "wa", 20, 5), daemon=True).start()      # رموز تحقق واتساب + التقرير اليومي (v54)
     threading.Thread(target=loop, args=(process_guard, "guard", 60, 15), daemon=True).start()      # حارس الصرف لحملات فيسبوك من الموقع
     threading.Thread(target=loop, args=(process_backfill, "backfill", 120, 20), daemon=True).start()      # تعبئة اسم/عملة الحسابات الناقصة
-    threading.Thread(target=loop, args=(process_reads, "reads", 0.8, 0.2), daemon=True).start()      # قراءة حملات الحساب لصفحة الموقع (بخيطها حتى ما تنتظر رفعة طويلة)      # تنبيهات الحارس بالموقع (قراءة DB فقط)
-    loop(process_one, "actions")
+    threading.Thread(target=loop, args=(process_reads, "reads", 2.5, 0.2), daemon=True).start()      # قراءة حملات الحساب لصفحة الموقع (بخيطها حتى ما تنتظر رفعة طويلة)      # تنبيهات الحارس بالموقع (قراءة DB فقط)
+    loop(process_one, "actions", 3, 0.5)
 
 
 if __name__ == "__main__":
