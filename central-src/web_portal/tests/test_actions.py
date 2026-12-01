@@ -737,6 +737,92 @@ class TI(unittest.TestCase):
             self.assertEqual(seen, []); self.assertEqual([v for q, v in sq if q == wa.READ_FINISH_SQL][0]["st"], "failed")
         self.assertEqual(wa.ALLOWED_OPS["meta.suggest_interests"], "meta"); self.assertIn("'meta_interests'", wa.READ_CLAIM_SQL); self.assertIn("WHEN 'meta_interests' THEN 'meta'", wa.READ_CLAIM_SQL)
 
+    # ---- v54: واتساب (بوابة Whapi + رموز التحقق + التقرير اليومي)
+    WTOK = "WHAPI_secret_token_0123456789"
+
+    def wa_env(self, extra=""):
+        import tempfile
+        d = tempfile.mkdtemp(); p = os.path.join(d, "wa.env"); open(p, "w").write("WHAPI_TOKEN=%s\n%s" % (self.WTOK, extra)); return p
+
+    def fake_open(self, status=200, body=b'{"sent": true}', raise_http=None, calls=None):
+        import io, urllib.error
+        def uo(req, timeout=20):
+            if calls is not None: calls.append((req.full_url, dict(req.header_items()), json.loads(req.data.decode()), timeout))
+            if raise_http: raise urllib.error.HTTPError(req.full_url, raise_http[0], "x", {}, io.BytesIO(raise_http[1]))
+            class R:
+                def __init__(s): s.status = status
+                def read(s): return body
+                def __enter__(s): return s
+                def __exit__(s, *a): return False
+            return R()
+        return uo
+
+    def test_wa_gateway_phone_format_config_and_request_shape(self):
+        from actions import wa_gateway as g
+        self.assertEqual((g.intl("07811317191"), g.intl("٠٧٧٠١٢٣٤٥٦٧"), g.intl("+9647811317191"), g.intl("12345"), g.intl("07201234567"), g.intl(None)), ("9647811317191", None, None, None, None, None))
+        p = self.wa_env(); self.assertTrue(g.configured(p)); self.assertFalse(g.configured(p + ".none"))
+        calls = []; self.assertTrue(g.send_text("07701234567", "مرحبا", path=p, urlopen=self.fake_open(calls=calls)))
+        (url, hdr, body, to), = calls; self.assertEqual(url, "https://gate.whapi.cloud/messages/text"); self.assertEqual(hdr["Authorization"], "Bearer " + self.WTOK); self.assertEqual(body, {"to": "9647701234567", "body": "مرحبا"}); self.assertEqual(to, 20)
+        for bad in (("07701234567", ""), ("07701234567", "x" * 3501), ("0770", "hi")):
+            with self.assertRaises(g.WaError): g.send_text(bad[0], bad[1], path=p, urlopen=self.fake_open())
+        with self.assertRaises(g.WaError) as e: g.send_text("07701234567", "hi", path=p + ".none", urlopen=self.fake_open()); self.assertIn("install-wa", str(e.exception))
+        p2 = self.wa_env("WHAPI_BASE=http://evil.example\n")
+        with self.assertRaises(g.WaError): g.send_text("07701234567", "hi", path=p2, urlopen=self.fake_open())                  # القاعدة https فقط
+
+    def test_wa_gateway_errors_never_leak_token_and_failures_are_not_success(self):
+        from actions import wa_gateway as g
+        p = self.wa_env()
+        for kw in ({"raise_http": (401, json.dumps({"error": {"message": "bad token " + self.WTOK}}).encode())}, {"raise_http": (500, b"<html>")}, {"status": 200, "body": b'{"error": {"message": "no ' + self.WTOK.encode() + b'"}}'}, {"status": 200, "body": b'{"sent": false}'}, {"status": 202, "body": b"{}"}):
+            with self.assertRaises(g.WaError) as e: g.send_text("07701234567", "hi", path=p, urlopen=self.fake_open(**kw))
+            self.assertNotIn(self.WTOK, str(e.exception), kw)
+        def boom(req, timeout=20): raise OSError("net down " + self.WTOK)
+        with self.assertRaises(g.WaError) as e: g.send_text("07701234567", "hi", path=p, urlopen=boom)
+        self.assertNotIn(self.WTOK, str(e.exception)); self.assertIn("OSError", str(e.exception))
+
+    def wa_deps(self, claims=(), daily=None):
+        sq = []; claims = list(claims)
+        class D:
+            def psql(s, sql, v=None):
+                sq.append((sql, dict(v or {})))
+                if sql == wa.WA_CODE_CLAIM_SQL: return claims.pop(0) if claims else ""
+                if sql == wa.WA_DAILY_SQL: return json.dumps(daily or [])
+                return ""
+        return D(), sq
+
+    def test_process_wa_sends_otp_marks_sent_clears_and_failure_marks_failed(self):
+        from actions import wa_gateway as g
+        uid = "11111111-2222-4333-8444-555555555555"; row = json.dumps({"uid": uid, "phone": "07701234567", "code": "123456"}); sent = []
+        d, sq = self.wa_deps(claims=[row]); old = g.ENV_PATH; g.ENV_PATH = self.wa_env()
+        try:
+            self.assertTrue(wa.process_wa(d, lambda m: None, send=lambda ph, b: sent.append((ph, b))))
+            (ph, b), = sent; self.assertEqual(ph, "07701234567"); self.assertIn("123456", b); self.assertIn("10 دقايق", b)
+            done = [v for q, v in sq if q == wa.WA_CODE_DONE_SQL]; self.assertEqual(done, [{"st": "sent", "uid": uid}]); self.assertIn("code = NULL", wa.WA_CODE_DONE_SQL)
+            self.assertIn("code = NULL", wa.WA_CODE_SWEEP_SQL)
+            d, sq = self.wa_deps(claims=[row]); log = []
+            def bad(ph, b): raise RuntimeError("gateway said no " + self.WTOK)
+            wa.process_wa(d, log.append, send=bad); self.assertEqual([v["st"] for q, v in sq if q == wa.WA_CODE_DONE_SQL], ["failed"]); self.assertTrue(log); self.assertTrue(all("secret_token" not in m for m in log))
+            d, sq = self.wa_deps(claims=[json.dumps({"uid": "bad", "phone": "07701234567", "code": "123456"})]); wa.process_wa(d, lambda m: None, send=lambda *a: sent.append(a)); self.assertEqual(len(sent), 1)   # معرّف تالف ← ما يرسل
+        finally: g.ENV_PATH = old
+        d, sq = self.wa_deps(claims=[row]); old = g.ENV_PATH; g.ENV_PATH = "/nonexistent/wa.env"
+        try: self.assertFalse(wa.process_wa(d, lambda m: None, send=lambda *a: sent.append(a))); self.assertEqual(sq, [])      # بدون توكن: ما يلمس القاعدة ولا يرسل
+        finally: g.ENV_PATH = old
+
+    def test_process_wa_daily_sends_once_marks_after_success_only_and_skips_empty(self):
+        from actions import wa_gateway as g
+        u1, u2, u3 = ("%08x-2222-4333-8444-555555555555" % i for i in (1, 2, 3)); sent = []
+        daily = [{"uid": u1, "phone": "07701234567", "name": "علي <x>", "body": "🟢 حملة أ: ناجحة\n🔴 حملة ب: ضعيفة"}, {"uid": u2, "phone": "07701234568", "name": "", "body": "   "}, {"uid": u3, "phone": "07701234569", "name": "ب", "body": "تقرير"}]
+        d, sq = self.wa_deps(daily=daily); old = g.ENV_PATH; g.ENV_PATH = self.wa_env()
+        try:
+            def send(ph, b):
+                if ph == "07701234569": raise RuntimeError("blocked")
+                sent.append((ph, b))
+            self.assertTrue(wa.process_wa(d, lambda m: None, send=send))
+        finally: g.ENV_PATH = old
+        self.assertEqual([x[0] for x in sent], ["07701234567"]); self.assertIn("حملة أ", sent[0][1]); self.assertIn("علي <x>", sent[0][1]); self.assertIn("«تقارير واتساب»", sent[0][1])
+        self.assertEqual([v["uid"] for q, v in sq if q == wa.WA_DAILY_MARK_SQL], [u1])                      # علامة اليوم للناجح فقط (الفاشل يُعاد، الفاضي ينتخطى)
+        t = wa.wa_daily_text("n", "x" * 5000); self.assertLessEqual(len(t), 2700 + 200); self.assertNotIn("http", t)
+        s = wa.WA_DAILY_SQL; self.assertIn("p.enabled AND p.verified_at IS NOT NULL", s); self.assertIn("Asia/Baghdad", s); self.assertIn("p.send_hour", s); self.assertIn("< 23", s); self.assertIn("interval '3 hours'", s)
+
     def test_smart_hybrid_registers_both_campaigns_or_says_so(self):
         calls = []
         class D:

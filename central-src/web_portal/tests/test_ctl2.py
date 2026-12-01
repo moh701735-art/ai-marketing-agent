@@ -219,6 +219,30 @@ class TS(unittest.TestCase):
         self.assertIn("META_APP_SECRET=0123456789abcdef0123456789abcdef", le); self.assertIn("META_REDIRECT=https://%s/facebook/callback" % ctl.HOST, le); self.assertEqual(oct(os.stat(ctl.LINKER_ENV()).st_mode & 0o777), "0o600")
         we = open(ctl.ENV).read(); self.assertIn("META_APP_ID=1234567890123", we); self.assertNotIn("0123456789abcdef", we); self.assertNotIn("0123456789abcdef", "\n".join(self.out)); self.assertIn("App Review", "\n".join(self.out))
 
+    def test_07_install_wa_writes_token_600_enables_flag_and_never_prints_it_wa_test_and_status(self):
+        ctl.ROOT = self.d; open(ctl.ENV, "w").write("WEB_DB_DSN=postgresql://x\n"); tok = "WHAPIsecret_token-0123456789"
+        a = self.A()
+        for bad in ("short", "has space token 123456789", "", "x" * 201):
+            with self.assertRaises(ctl.Fail): ctl.cmd_install_wa(a, self.p, hidden=lambda m, b=bad: b)
+        self.assertFalse(os.path.exists(ctl.WA_ENV()))                                                                      # الغلط ما يكتب شي
+        ctl.cmd_install_wa(a, self.p, hidden=lambda m: tok)
+        self.assertEqual(open(ctl.WA_ENV()).read(), "WHAPI_TOKEN=%s\n" % tok); self.assertEqual(oct(os.stat(ctl.WA_ENV()).st_mode & 0o777), "0o600")
+        we = open(ctl.ENV).read(); self.assertIn("WA_ENABLED=1", we); self.assertNotIn(tok, we); self.assertNotIn(tok, "\n".join(self.out)); self.assertIn("start", self.calls); self.assertIn("wa-test", "\n".join(self.out))
+        self.assertTrue(any(c == ("restart", "web-actions.service") or (isinstance(c, tuple) and c[:2] == ("restart", "web-actions.service")) for c in self.calls))
+        sent = []; b = self.A(); b.phone = "٠٧٧٠١٢٣٤٥٦٧"
+        with self.assertRaises(ctl.Fail): ctl.cmd_wa_test(b, self.p, send=lambda p, t: sent.append(p))                    # رقم بأرقام عربية ما ينقبل (نفس قاعدة التسجيل)
+        b.phone = "07701234567"; self.out.clear(); ctl.cmd_wa_test(b, self.p, send=lambda p, t: sent.append((p, t))); self.assertEqual(sent[0][0], "07701234567"); self.assertIn("0770****567", "\n".join(self.out)); self.assertNotIn("07701234567", "\n".join(self.out))
+        def boom(p, t): raise RuntimeError("البوابة رفضت (http 401)")
+        with self.assertRaises(ctl.Fail) as e: ctl.cmd_wa_test(b, self.p, send=boom)
+        self.assertIn("401", str(e.exception)); b.phone = "0201234567"
+        with self.assertRaises(ctl.Fail): ctl.cmd_wa_test(b, self.p, send=lambda p, t: None)
+        old_psql = ctl.psql; ctl.psql = lambda sql, v=None, check=True: (0, "مفعّل=2 | موثّق=3 | أُرسل اليوم=1\n", ""); self.out.clear()
+        try: ctl.cmd_wa_status(a, self.p)
+        finally: ctl.psql = old_psql
+        t = "\n".join(self.out)
+        self.assertIn("التوكن: موجود", t); self.assertIn("WA_ENABLED=1", t); self.assertIn("مفعّل=2", t); self.assertNotIn(tok, t)
+        src = open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read(); self.assertIn('"install-wa": cmd_install_wa', src); self.assertIn('"wa-test": cmd_wa_test', src); self.assertIn('"wa-status": cmd_wa_status', src)
+
     def test_03_parser_has_install_snap_and_extend(self):
         src = open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read(); self.assertIn('"install-snap": cmd_install_snap', src); self.assertIn('"extend": cmd_extend', src); self.assertIn('"install-meta": cmd_install_meta', src)
 

@@ -11,7 +11,7 @@ ROOT = os.environ.get("WEB_ACTIONS_ROOT", "/opt/central")
 sys.path.insert(0, os.path.join(ROOT, "web_portal"))
 ALLOWED_OPS = {"tiktok.read_bc_balance": "tiktok", "meta.read_account": "meta", "tiktok.read_advertiser": "tiktok", "tiktok.launch_spark": "tiktok", "tiktok.pause_by_name": "tiktok", "meta.launch_whatsapp": "meta", "llm.assist": "llm", "tiktok.read_campaigns": "tiktok", "tiktok.read_report": "tiktok", "tiktok.read_instant_pages": "tiktok", "tiktok.recommend_interests": "tiktok", "meta.read_insights": "meta", "meta.suggest_interests": "meta", "meta.read_campaigns": "meta", "meta.get_object": "meta", "meta.set_status": "meta", "snapchat.launch_draft": "snapchat", "snapchat.t_regions": "snapchat", "snapchat.t_interests": "snapchat", "snapchat.media_list": "snapchat", "snapchat.set_status": "snapchat", "snapchat.stats": "snapchat", "tiktok.set_campaign_status": "tiktok"}   # العملية → المنصة (قائمة بيضاء بالكود فقط)
 from service import launch, objectives   # noqa: E402  (وحدات نقية بدون شبكة)
-from actions import assistant, review   # noqa: E402
+from actions import assistant, review, wa_gateway   # noqa: E402
 
 PG = os.environ.get("PG_CONTAINER", "central-stg-pg")
 NET = os.environ.get("BROKER_NETWORK", "central-stg_backend")
@@ -1063,6 +1063,60 @@ def ask_assist(deps, uid, tid, mid, text, ctx):
     return "الذكاء الاصطناعي ما جاوب (%s)." % scrub((e or {}).get("class") or "خطأ", 40), False
 
 
+# ---- تقرير واتساب اليومي (هجرة 105، v54): رمز التحقق + الملخص اليومي بموافقة العميل. الإرسال من هنا فقط (الموقع ما يتكلم مع البوابة).
+WA_CODE_CLAIM_SQL = ("SELECT jsonb_build_object('uid', c.user_id, 'phone', u.phone, 'code', c.code)::text FROM web.wa_codes c JOIN web.users u ON u.user_id = c.user_id AND u.status = 'active' "
+                     "WHERE c.status = 'pending' AND c.code IS NOT NULL AND c.expires_at > now() ORDER BY c.updated_at LIMIT 1;")
+WA_CODE_DONE_SQL = "UPDATE web.wa_codes SET status = :'st', code = NULL, updated_at = now() WHERE user_id = :'uid'::uuid;"
+WA_CODE_SWEEP_SQL = "UPDATE web.wa_codes SET code = NULL, status = CASE WHEN status = 'pending' THEN 'failed' ELSE status END WHERE code IS NOT NULL AND expires_at <= now();"
+# المؤهلون: مفعّل + رقم موثّق + ما انرسل له اليوم (بتوقيت بغداد) + وصلت ساعته (حتى 23:00) + عنده تقرير للموظف الذكي خلال آخر 3 ساعات
+WA_DAILY_SQL = ("SELECT coalesce(jsonb_agg(x), '[]'::jsonb)::text FROM (SELECT jsonb_build_object('uid', u.user_id, 'phone', u.phone, 'name', coalesce(u.tenant_name, ''), "
+                "'body', (SELECT string_agg(r.body, E'\\n\\n' ORDER BY r.msg_id) FROM (SELECT body, msg_id FROM web.chat_messages WHERE user_id = u.user_id AND role = 'assistant' AND payload->>'kind' = 'report' AND created_at > now() - interval '3 hours' ORDER BY msg_id DESC LIMIT 3) r)) AS x "
+                "FROM web.wa_prefs p JOIN web.users u ON u.user_id = p.user_id AND u.status = 'active' "
+                "WHERE p.enabled AND p.verified_at IS NOT NULL AND coalesce(p.last_sent_on, date '2000-01-01') < (now() AT TIME ZONE 'Asia/Baghdad')::date "
+                "AND extract(hour FROM now() AT TIME ZONE 'Asia/Baghdad') >= p.send_hour AND extract(hour FROM now() AT TIME ZONE 'Asia/Baghdad') < 23 "
+                "AND EXISTS (SELECT 1 FROM web.chat_messages m WHERE m.user_id = u.user_id AND m.role = 'assistant' AND m.payload->>'kind' = 'report' AND m.created_at > now() - interval '3 hours') LIMIT 20) q;")
+WA_DAILY_MARK_SQL = "UPDATE web.wa_prefs SET last_sent_on = (now() AT TIME ZONE 'Asia/Baghdad')::date, updated_at = now() WHERE user_id = :'uid'::uuid;"
+
+
+def wa_daily_text(name, body):
+    """نص الواتساب: عنوان + آخر تقرير للموظف الذكي (مقصوص) + طريقة الإيقاف. بدون روابط."""
+    b = re.sub(r"[ \t]+\n", "\n", str(body or "")).strip()[:2600]
+    return "📊 تقرير حملاتك من الموظف الذكي%s\n\n%s\n\n— لإيقاف هذي الرسائل: الموقع ← «تقارير واتساب»." % ((" · " + scrub(name, 40)) if name else "", b)
+
+
+def process_wa(deps, out=print, send=None):
+    """أول: رموز التحقق المعلّقة. ثاني: التقرير اليومي. ما في إعادة محاولة تلقائية للتقرير اليومي (علامة اليوم تنكتب بعد النجاح فقط). يرجع True لو أرسل شي."""
+    send = send or wa_gateway.send_text; busy = False
+    if not wa_gateway.configured(): return False
+    tok = wa_gateway.load().get("WHAPI_TOKEN", "")
+    scrub = lambda v, n=300: (globals()["scrub"](v, n).replace(tok, "***") if tok else globals()["scrub"](v, n))      # دفاع إضافي: التوكن ما يطلع بأي سجل
+    try: deps.psql(WA_CODE_SWEEP_SQL)
+    except Exception as e: out("wa sweep failed: %s" % scrub(e, 120))
+    for _ in range(5):
+        try: row = deps.psql(WA_CODE_CLAIM_SQL)
+        except Exception as e: out("wa code claim failed: %s" % scrub(e, 120)); break
+        if not row: break
+        try: j = json.loads(row.splitlines()[0])
+        except Exception: break
+        uid = str(j.get("uid") or "")
+        if not UUID_RE.fullmatch(uid): break
+        try: send(j.get("phone"), "رمز التحقق من الموقع: %s\nصالح 10 دقايق. لا تشاركه مع أحد." % j.get("code")); st = "sent"; busy = True
+        except Exception as e: st = "failed"; out("wa code send failed %s: %s" % (uid[:8], scrub(e, 140)))
+        try: deps.psql(WA_CODE_DONE_SQL, {"st": st, "uid": uid})
+        except Exception as e: out("wa code mark failed: %s" % scrub(e, 120))
+    try: rows = json.loads(deps.psql(WA_DAILY_SQL) or "[]")
+    except Exception as e: out("wa daily read failed: %s" % scrub(e, 140)); return busy
+    for r in rows:
+        uid = str(r.get("uid") or "")
+        if not UUID_RE.fullmatch(uid) or not str(r.get("body") or "").strip(): continue
+        try: send(r.get("phone"), wa_daily_text(r.get("name"), r.get("body")))
+        except Exception as e: out("wa daily send failed %s: %s" % (uid[:8], scrub(e, 140))); continue
+        busy = True
+        try: deps.psql(WA_DAILY_MARK_SQL, {"uid": uid})
+        except Exception as e: out("wa daily mark failed %s: %s" % (uid[:8], scrub(e, 120)))
+    return busy
+
+
 def _spawn(fn): threading.Thread(target=fn, daemon=True).start()
 
 
@@ -1341,6 +1395,7 @@ def main():
     threading.Thread(target=loop, args=(process_signup, "signup", 1.5, 0.3), daemon=True).start()
     threading.Thread(target=loop, args=(process_notify, "notify", 30, 5), daemon=True).start()
     threading.Thread(target=loop, args=(process_review, "review", 60, 10), daemon=True).start()      # تقرير الحملات الساعي والاقتراحات (v51)
+    threading.Thread(target=loop, args=(process_wa, "wa", 20, 5), daemon=True).start()      # رموز تحقق واتساب + التقرير اليومي (v54)
     threading.Thread(target=loop, args=(process_guard, "guard", 60, 15), daemon=True).start()      # حارس الصرف لحملات فيسبوك من الموقع
     threading.Thread(target=loop, args=(process_backfill, "backfill", 120, 20), daemon=True).start()      # تعبئة اسم/عملة الحسابات الناقصة
     threading.Thread(target=loop, args=(process_reads, "reads", 0.8, 0.2), daemon=True).start()      # قراءة حملات الحساب لصفحة الموقع (بخيطها حتى ما تنتظر رفعة طويلة)      # تنبيهات الحارس بالموقع (قراءة DB فقط)

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """بوابة الزبائن (نسخة 1: دخول بدعوة + لوحة قراءة فقط). خادم HTTP صغير بدون مكتبات خارجية عدا psycopg.
 متغيرات البيئة: WEB_DB_DSN (إلزامي)، WEB_PORT (8090)، WEB_COOKIE_SECURE (1). يشتغل خلف Caddy فقط (HTTPS يُنهى هناك)."""
-import json, os, re, secrets, sys, time, urllib.parse
+import hashlib, json, os, re, secrets, sys, time, urllib.parse
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -243,6 +243,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 return self.link_routes(path)
             if path.startswith("/account/") or path.startswith("/action/"): return self.web_pages(path)
             if path == "/campaigns": return self.campaigns_view()
+            if path == "/whatsapp": return self.wa_view()
             if path == "/topup" or path.startswith("/topup/"): return self.topup_view(path)
             if path == "/launch": return self.launch_hub()
             if path == "/admin": return self.admin_view()
@@ -286,6 +287,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/campaign/status": return self.campaign_status(f)
             if path in ("/admin/note", "/admin/note/off"): return self.admin_note(path, f)
             if path == "/admin/message": return self.admin_message(f)
+            if path in ("/whatsapp/code", "/whatsapp/verify", "/whatsapp/save"): return self.wa_post(path, f)
             if path.startswith("/invite/"): return self.invite(path[len("/invite/"):], f)
             return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
 
@@ -669,6 +671,44 @@ def make_handler(store, cookie_secure=True, cfg=None):
             csrf, ck = self.csrf_cookie(); pages.CTX.who = who; pages.CTX.csrf = csrf
             return self.send(200, pages.topup_page(plat), cookies=ck)
 
+        WA_MSG = {"ok": ("", "تم."), "sent": ("", "جاري إرسال الرمز لواتساب. اكتبه هنا أول ما يوصل."), "bad": ("الرمز غلط أو انتهت صلاحيته. أعد إرسال رمز جديد.", ""), "rate": ("طلبات كثيرة. انتظر دقيقة وحاول.", ""),
+                  "nv": ("وثّق رقمك أول.", ""), "err": ("تعذّر حالياً. حاول بعد قليل.", ""), "off": ("", "انوقف التقرير اليومي."), "on": ("", "انفعّل التقرير اليومي.")}
+
+        def wa_view(self):
+            """«تقارير واتساب»: صفحة العميل (موافقة + تحقق + تفعيل/وقت). قيد التحديث إذا البوابة مو مفعّلة (WA_ENABLED)."""
+            who = self.session()
+            if not who: return self.send(302, "", location="/login")
+            active = str(cfg.get("wa_enabled") or "") == "1"
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("m") or [""]; note, ok = self.WA_MSG.get(q[0], ("", ""))
+            st = None
+            if active:
+                try: st = store.wa_state(who["user_id"])
+                except Exception as e: log("wa_state_error %s" % type(e).__name__); note = "تعذّر قراءة حالتك. حاول بعد قليل."
+            csrf, ck = self.csrf_cookie(); pages.CTX.who = who; pages.CTX.csrf = csrf
+            return self.send(200, pages.wa_page(csrf, st, active, note, ok), cookies=ck)
+
+        def wa_post(self, path, f):
+            who = self.session()
+            if not who: return self.send(302, "", location="/login")
+            if str(cfg.get("wa_enabled") or "") != "1": return self.send(302, "", location="/whatsapp")
+            uid = who["user_id"]; res = "err"
+            try:
+                if path == "/whatsapp/code":
+                    code = "%06d" % secrets.randbelow(10 ** 6)
+                    store.wa_request_code(uid, code, hashlib.sha256(("wa:%s:%s" % (uid, code)).encode()).hexdigest()); res = "sent"
+                elif path == "/whatsapp/verify":
+                    code = re.sub(r"\D", "", str(f.get("code", "")).translate(launch.AR_DIGITS))
+                    res = "on" if (re.fullmatch(r"[0-9]{6}", code) and store.wa_verify(uid, hashlib.sha256(("wa:%s:%s" % (uid, code)).encode()).hexdigest())) else "bad"
+                else:
+                    hour = str(f.get("hour", "9")).strip()
+                    if not hour.isdigit() or not 6 <= int(hour) <= 22: res = "err"
+                    else:
+                        on = str(f.get("enabled", "")) == "1"; store.wa_set(uid, on, int(hour)); res = "on" if on else "off"
+            except Exception as e:
+                msg = str(e); log("wa_post_error %s" % ("rate" if "rate_limited" in msg else "nv" if "not_verified" in msg else type(e).__name__))
+                res = "rate" if "rate_limited" in msg else "nv" if "not_verified" in msg else "err"
+            return self.send(302, "", location="/whatsapp?m=" + res)
+
         def campaigns_view(self):
             who = self.session()
             if not who: return self.send(302, "", location="/login")
@@ -743,7 +783,7 @@ def main():
     from .store import Store
     port = int(os.environ.get("WEB_PORT", "8090"))
     cfg = {"app_id": os.environ.get("TIKTOK_APP_ID", ""), "base_url": os.environ.get("WEB_BASE_URL", ""), "redirect_uri": os.environ.get("TIKTOK_REDIRECT", ""),
-           "obj_enabled": os.environ.get("OBJ_ENABLED", ""), "snap_client_id": os.environ.get("SNAP_CLIENT_ID", ""), "snap_redirect": os.environ.get("SNAP_REDIRECT", ""), "meta_app_id": os.environ.get("META_APP_ID", ""), "meta_redirect": os.environ.get("META_REDIRECT", ""), "fb_share": os.environ.get("FB_SHARE", "") == "1", "fb_agency_label": os.environ.get("FB_AGENCY_LABEL", ""), "fb_agency_profile": os.environ.get("FB_AGENCY_PROFILE", ""), "fb_agency_email": os.environ.get("FB_AGENCY_EMAIL", ""), "fb_help_video": os.environ.get("FB_HELP_VIDEO", ""), "fb_agency_business": os.environ.get("FB_AGENCY_BUSINESS_ID", "")}
+           "obj_enabled": os.environ.get("OBJ_ENABLED", ""), "wa_enabled": os.environ.get("WA_ENABLED", ""), "snap_client_id": os.environ.get("SNAP_CLIENT_ID", ""), "snap_redirect": os.environ.get("SNAP_REDIRECT", ""), "meta_app_id": os.environ.get("META_APP_ID", ""), "meta_redirect": os.environ.get("META_REDIRECT", ""), "fb_share": os.environ.get("FB_SHARE", "") == "1", "fb_agency_label": os.environ.get("FB_AGENCY_LABEL", ""), "fb_agency_profile": os.environ.get("FB_AGENCY_PROFILE", ""), "fb_agency_email": os.environ.get("FB_AGENCY_EMAIL", ""), "fb_help_video": os.environ.get("FB_HELP_VIDEO", ""), "fb_agency_business": os.environ.get("FB_AGENCY_BUSINESS_ID", "")}
     srv = ThreadingHTTPServer(("0.0.0.0", port), make_handler(Store(dsn), os.environ.get("WEB_COOKIE_SECURE", "1") != "0", cfg))
     srv.daemon_threads = True
     srv.serve_forever()

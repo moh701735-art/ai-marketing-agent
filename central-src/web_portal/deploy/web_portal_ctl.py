@@ -220,7 +220,7 @@ def cmd_install(a, out=print):
         if not os.path.exists(os.path.join(ROOT, f)): raise Fail("FAIL: missing %s (install the package first)" % f)
     try: out("DNS: %s -> %s" % (HOST, socket.gethostbyname(HOST)))
     except Exception: out("⚠️ DNS: %s ما ينحل بعد (سجل A لازم يشير للسيرفر)" % HOST)
-    out("1) الهجرة 81 + 83 + 84 + 85 + 86 + 87 + 88 + 89 + 91 + 92 + 93 + 94 + 95 + 96 + 97 + 98 + 99 + 100 + 101 + 102 + 103 + 104 ..."); psql(open(os.path.join(ROOT, "db/81_web_portal.sql"), encoding="utf-8").read())
+    out("1) الهجرة 81 + 83 + 84 + 85 + 86 + 87 + 88 + 89 + 91 + 92 + 93 + 94 + 95 + 96 + 97 + 98 + 99 + 100 + 101 + 102 + 103 + 104 + 105 ..."); psql(open(os.path.join(ROOT, "db/81_web_portal.sql"), encoding="utf-8").read())
     if os.path.exists(os.path.join(ROOT, "db/83_web_links.sql")): psql(open(os.path.join(ROOT, "db/83_web_links.sql"), encoding="utf-8").read())
     if os.path.exists(os.path.join(ROOT, "db/84_web_actions.sql")): psql(open(os.path.join(ROOT, "db/84_web_actions.sql"), encoding="utf-8").read())
     if os.path.exists(os.path.join(ROOT, "db/85_web_chat.sql")): psql(open(os.path.join(ROOT, "db/85_web_chat.sql"), encoding="utf-8").read())
@@ -244,6 +244,7 @@ def cmd_install(a, out=print):
     if os.path.exists(os.path.join(ROOT, "db/103_web_first_launch_limit.sql")):      # آخر واحدة دائماً (تستبدل signup_create/fb_pages/read_request): حد الحملة الأولى + بحث اهتمامات فيسبوك (v53)
         psql(open(os.path.join(ROOT, "db/103_web_first_launch_limit.sql"), encoding="utf-8").read())
         psql(TRIAL_CANCEL_SQL)      # إلغاء تجربة الـ3 أيام لمرة وحدة (آمن لإعادة التطبيق): لا تاريخ انتهاء، واشتراك العميل المجاني سنة (الحد = حملة واحدة، مو الوقت)
+    if os.path.exists(os.path.join(ROOT, "db/105_web_wa.sql")): psql(open(os.path.join(ROOT, "db/105_web_wa.sql"), encoding="utf-8").read())      # تقرير واتساب اليومي (v54)
     if os.path.exists(os.path.join(ROOT, "db/104_web_admin_message.sql")): psql(open(os.path.join(ROOT, "db/104_web_admin_message.sql"), encoding="utf-8").read())      # رسالة المالك لعميل من /admin (v53c)
     env = read_env()
     if not env.get("WEB_DB_DSN"):
@@ -389,6 +390,41 @@ def cmd_install_snap(a, out=print, hidden=getpass.getpass, ask=input):
     rc, o, _ = sysctl("is-active", "web-linker.service", check=False)
     out("✅ سناب: Client ID %s، السر بملف 600 (ما انطبع). العامل: %s. الموقع: %s." % (cid, o.strip() or "?", "سليم" if healthy() else "❌ مو سليم (شوف docker logs)"))
     out("لازم تضيف عنوان الرجوع هذا بتطبيق سناب (OAuth Redirect URLs) وإلا سناب يرفض: %s" % redirect)
+
+
+WA_ENV = lambda: os.path.join(ROOT, "wa.env")
+
+
+def cmd_install_wa(a, out=print, hidden=getpass.getpass):
+    """يفعّل «تقارير واتساب» (v54): توكن Whapi (مخفي) ← wa.env (600) على السيرفر فقط؛ WA_ENABLED=1 بـweb.env؛ يعيد تشغيل الموقع والعامل. التوكن ما ينطبع ولا ينرسل لأي جهة غير Whapi."""
+    tok = (hidden("Whapi Channel Token (مخفي، الصقه ثم Enter): ") or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_.~-]{16,200}", tok): raise Fail("FAIL: التوكن غير صالح (حروف وأرقام فقط، 16 خانة فأكثر). ما انكتب شي.")
+    write_secret_file(WA_ENV(), "WHAPI_TOKEN=%s\n" % tok)
+    env = read_env(); env["WA_ENABLED"] = "1"; write_env(env)
+    start_container(); sysctl("restart", "web-actions.service", check=False); time.sleep(2)
+    rc, o, _ = sysctl("is-active", "web-actions.service", check=False)
+    out("✅ واتساب: التوكن بملف 600 (ما انطبع). web-actions: %s. الموقع: %s." % (o.strip() or "?", "سليم" if healthy() else "❌ مو سليم (شوف docker logs)"))
+    out("جرّب الإرسال: python3 ops/web-portal.py wa-test --phone 07XXXXXXXXX  (رقمك أنت أول، والرقم المربوط بـWhapi لازم يكون شغّال).")
+
+
+def cmd_wa_test(a, out=print, send=None):
+    """يرسل رسالة تجربة لرقم محدد عبر Whapi (للتأكد أن الربط يشتغل قبل العملاء)."""
+    import importlib.util
+    ph = re.sub(r"\D", "", str(a.phone or ""))
+    if not re.fullmatch(r"07[3-9][0-9]{8}", ph): raise Fail("FAIL: اكتب رقم عراقي بصيغة 07XXXXXXXXX")
+    if send is None:
+        spec = importlib.util.spec_from_file_location("wa_gateway", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "actions", "wa_gateway.py")); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+        m.ENV_PATH = WA_ENV(); send = lambda p, b: m.send_text(p, b, path=WA_ENV())
+    try: send(ph, "رسالة تجربة من الموقع ✅ إذا وصلتك فربط الواتساب شغّال.")
+    except Exception as e: raise Fail("FAIL: " + str(e)[:200])
+    out("✅ انرسلت رسالة تجربة إلى %s****%s. تأكد وصلت." % (ph[:4], ph[-3:]))
+
+
+def cmd_wa_status(a, out=print):
+    ok = os.path.exists(WA_ENV()) and bool(re.search(r"^WHAPI_TOKEN=\S{16,}", open(WA_ENV(), encoding="utf-8").read(), re.M))
+    out("التوكن: %s | WA_ENABLED=%s" % ("موجود" if ok else "غير مضبوط (install-wa)", read_env().get("WA_ENABLED", "0")))
+    rc, o, e = psql("SELECT 'مفعّل=' || count(*) FILTER (WHERE enabled) || ' | موثّق=' || count(*) FILTER (WHERE verified_at IS NOT NULL) || ' | أُرسل اليوم=' || count(*) FILTER (WHERE last_sent_on = (now() AT TIME ZONE 'Asia/Baghdad')::date) FROM web.wa_prefs;", check=False)
+    out((o.strip() if rc == 0 else "(هجرة 105 غير مطبّقة: شغّل install)"))
 
 
 def cmd_install_meta(a, out=print, hidden=getpass.getpass, ask=input):
@@ -797,6 +833,7 @@ def main(argv=None):
     s.add_parser("install"); s.add_parser("status"); s.add_parser("down")
     s.add_parser("install-linker"); s.add_parser("linker-status"); s.add_parser("linker-down"); s.add_parser("install-bridge"); s.add_parser("bridge-down"); s.add_parser("install-actions"); s.add_parser("actions-status"); s.add_parser("actions-down")
     sc = s.add_parser("set-countries"); sc.add_argument("--slug", required=True); sc.add_argument("--all", action="store_true"); sc.add_argument("--list")
+    s.add_parser("install-wa"); s.add_parser("wa-status"); wt = s.add_parser("wa-test"); wt.add_argument("--phone", required=True)
     isn = s.add_parser("install-snap"); isn.add_argument("--client-id", default="")
     imt = s.add_parser("install-meta"); imt.add_argument("--app-id", default="")
     ex = s.add_parser("extend"); ex.add_argument("--email", required=True); ex.add_argument("--days", type=int, default=30); ex.add_argument("--plan", default="standard"); ex.add_argument("--launch", action="store_true"); ex.add_argument("--no-launch", dest="no_launch", action="store_true")
@@ -813,7 +850,7 @@ def main(argv=None):
     ct = s.add_parser("create-tenant"); ct.add_argument("--slug", required=True); ct.add_argument("--name", required=True); ct.add_argument("--currency", default="IQD"); ct.add_argument("--days", type=int, default=30)
     ct.add_argument("--tz", default="Asia/Baghdad"); ct.add_argument("--plan", default="standard")
     i = s.add_parser("invite"); i.add_argument("--slug", required=True); i.add_argument("--email", required=True); i.add_argument("--hours", type=int, default=72)
-    a = p.parse_args(argv); {"install": cmd_install, "objectives-enable": cmd_objectives_enable, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "reviews": cmd_reviews, "self-check": cmd_self_check, "fb-agency-business": cmd_fb_agency_business, "fb-help-video": cmd_fb_help_video, "make-admin": cmd_make_admin, "users": cmd_users, "install-fb-agency": cmd_install_fb_agency, "fb-agency-email": cmd_fb_agency_email, "fb-agency-probe": cmd_fb_agency_probe, "fb-agency-status": cmd_fb_agency_status, "fb-shares": cmd_fb_shares, "fb-approve": cmd_fb_approve, "fb-reject": cmd_fb_reject, "fb-auto": cmd_fb_auto, "testimonial-add": cmd_testimonial_add, "testimonial-list": cmd_testimonial_list, "testimonial-hide": cmd_testimonial_hide, "review-approve": cmd_review_approve, "review-hide": cmd_review_hide, "set-countries": cmd_set_countries}[a.cmd](a)
+    a = p.parse_args(argv); {"install-wa": cmd_install_wa, "wa-test": cmd_wa_test, "wa-status": cmd_wa_status, "install": cmd_install, "objectives-enable": cmd_objectives_enable, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "reviews": cmd_reviews, "self-check": cmd_self_check, "fb-agency-business": cmd_fb_agency_business, "fb-help-video": cmd_fb_help_video, "make-admin": cmd_make_admin, "users": cmd_users, "install-fb-agency": cmd_install_fb_agency, "fb-agency-email": cmd_fb_agency_email, "fb-agency-probe": cmd_fb_agency_probe, "fb-agency-status": cmd_fb_agency_status, "fb-shares": cmd_fb_shares, "fb-approve": cmd_fb_approve, "fb-reject": cmd_fb_reject, "fb-auto": cmd_fb_auto, "testimonial-add": cmd_testimonial_add, "testimonial-list": cmd_testimonial_list, "testimonial-hide": cmd_testimonial_hide, "review-approve": cmd_review_approve, "review-hide": cmd_review_hide, "set-countries": cmd_set_countries}[a.cmd](a)
 
 
 if __name__ == "__main__":

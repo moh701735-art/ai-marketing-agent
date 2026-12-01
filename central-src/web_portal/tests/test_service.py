@@ -122,6 +122,17 @@ class FakeStore:
         if not getattr(self, "admin", None): raise RuntimeError("forbidden")
         if getattr(self, "msg_err", None): raise RuntimeError(self.msg_err)
         self.msgs_sent = getattr(self, "msgs_sent", []) + [(email, body)]; return {"sent": True}
+    def wa_state(self, uid): self._chk(); return getattr(self, "wa", {"phone": "0770****567", "verified": False, "enabled": False, "hour": 9, "code": None})
+    def wa_request_code(self, uid, code, h):
+        self._chk()
+        if getattr(self, "wa_err", None): raise RuntimeError(self.wa_err)
+        self.wa_reqs = getattr(self, "wa_reqs", []) + [(code, h)]; return {"ok": True}
+    def wa_verify(self, uid, h):
+        self._chk(); self.wa_vers = getattr(self, "wa_vers", []) + [h]; return bool(getattr(self, "wa_ok", False))
+    def wa_set(self, uid, enabled, hour):
+        self._chk()
+        if getattr(self, "wa_err", None): raise RuntimeError(self.wa_err)
+        self.wa_sets = getattr(self, "wa_sets", []) + [(enabled, hour)]; return True
     def assistant_note_add(self, uid, t, b, g):
         self._chk()
         if not getattr(self, "admin", None): raise RuntimeError("forbidden")
@@ -853,6 +864,34 @@ class T(unittest.TestCase):
             self.assertEqual(body.count("<button"), body.count("disabled>")); self.assertNotIn("name=\"card", body); self.assertNotIn("action=", body)    # كل الأزرار معطّلة
         for bad in ("/topup/snap", "/topup/x", "/topup/tiktok/x", "/topup/..", "/topup/TIKTOK"): self.assertEqual(self.cl.req("GET", bad)[0], 404, bad)
         self.assertEqual(self.cl.req("POST", "/topup", {"csrf": self.cl.csrf("/"), "amount": "10"})[0], 404)                                          # ما في معالج دفع
+
+    def test_11y_whatsapp_reports_page_states_consent_otp_hashing_csrf_and_coming_soon(self):
+        self.assertEqual(self.cl.req("GET", "/whatsapp")[0], 302); self.login()
+        s, b, _ = self.cl.req("GET", "/whatsapp"); self.assertEqual(s, 200); self.assertIn("قيد التحديث", b); self.assertNotIn("/whatsapp/code", b)                    # البوابة مو مفعّلة
+        self.assertIn('href="/whatsapp"', self.cl.req("GET", "/")[1])                                                                                                  # رابط بالقائمة
+        s, b, h = self.cl.req("POST", "/whatsapp/code", {"csrf": self.cl.csrf("/")}); self.assertEqual((s, h["location"]), (302, "/whatsapp")); self.assertFalse(hasattr(self.st, "wa_reqs"))      # ما يرسل شي والبوابة مطفية
+        APPCFG["wa_enabled"] = "1"
+        try:
+            b = self.cl.req("GET", "/whatsapp")[1]
+            for frag in ("0770****567", "أوافق وأرسل رمز التحقق", 'action="/whatsapp/code"', "توافق تستلم تقارير"): self.assertIn(frag, b, frag)
+            tok = self.cl.csrf("/whatsapp"); uid = self.st.users["client@acme.com"]["user_id"]
+            s, b, h = self.cl.req("POST", "/whatsapp/code", {"csrf": tok}); self.assertEqual((s, h["location"]), (302, "/whatsapp?m=sent"))
+            (code, hh), = self.st.wa_reqs; import hashlib as _h; self.assertRegex(code, r"^[0-9]{6}$"); self.assertEqual(hh, _h.sha256(("wa:%s:%s" % (uid, code)).encode()).hexdigest())      # بصمة مربوطة بالمستخدم
+            self.st.wa = {"phone": "0770****567", "verified": False, "enabled": False, "hour": 9, "code": "pending"}; b = self.cl.req("GET", "/whatsapp")[1]; self.assertIn("جاري إرسال رمز", b); self.assertIn('http-equiv="refresh"', b)
+            self.st.wa["code"] = "sent"; b = self.cl.req("GET", "/whatsapp")[1]; self.assertIn('action="/whatsapp/verify"', b); self.assertIn('autocomplete="one-time-code"', b); self.assertIn("أعد إرسال الرمز", b)
+            s, b, h = self.cl.req("POST", "/whatsapp/verify", {"csrf": tok, "code": "٣٢١٠٩٨"}); self.assertEqual(h["location"], "/whatsapp?m=bad"); self.assertEqual(self.st.wa_vers[-1], _h.sha256(("wa:%s:321098" % uid).encode()).hexdigest())   # أرقام عربية تتحوّل
+            n = len(self.st.wa_vers); s, b, h = self.cl.req("POST", "/whatsapp/verify", {"csrf": tok, "code": "12ab"}); self.assertEqual(h["location"], "/whatsapp?m=bad"); self.assertEqual(len(self.st.wa_vers), n)   # صيغة غلط ما توصل للقاعدة
+            self.st.wa_ok = True; s, b, h = self.cl.req("POST", "/whatsapp/verify", {"csrf": tok, "code": "111111"}); self.assertEqual(h["location"], "/whatsapp?m=on")
+            self.st.wa = {"phone": "0770****567", "verified": True, "enabled": True, "hour": 11, "code": None}; b = self.cl.req("GET", "/whatsapp?m=on")[1]
+            for frag in ("موثّق", "مفعّل ✅", 'value="11" selected', 'action="/whatsapp/save"', "انفعّل التقرير اليومي", "رسالة وحدة باليوم"): self.assertIn(frag, b, frag)
+            s, b, h = self.cl.req("POST", "/whatsapp/save", {"csrf": tok, "enabled": "0", "hour": "7"}); self.assertEqual((h["location"], self.st.wa_sets[-1]), ("/whatsapp?m=off", (False, 7)))
+            for bad in ("5", "23", "x", ""): n = len(self.st.wa_sets); s, b, h = self.cl.req("POST", "/whatsapp/save", {"csrf": tok, "enabled": "1", "hour": bad}); self.assertEqual(h["location"], "/whatsapp?m=err"); self.assertEqual(len(self.st.wa_sets), n)
+            self.st.wa_err = "rate_limited"; self.assertEqual(self.cl.req("POST", "/whatsapp/code", {"csrf": tok})[2]["location"], "/whatsapp?m=rate")
+            self.st.wa_err = "not_verified"; self.assertEqual(self.cl.req("POST", "/whatsapp/save", {"csrf": tok, "enabled": "1", "hour": "9"})[2]["location"], "/whatsapp?m=nv"); self.st.wa_err = None
+            self.assertEqual(self.cl.req("POST", "/whatsapp/code", {"csrf": "bad"})[0], 403); self.assertEqual(Client(self.port).req("POST", "/whatsapp/code", {})[0], 403)           # CSRF/بلا دخول
+            self.st.wa = {"phone": None, "verified": False, "enabled": False, "hour": 9, "code": None}; self.assertIn("رقم واتساب غير مسجّل", self.cl.req("GET", "/whatsapp")[1])
+            self.st.wa = {"phone": "0770****567", "verified": False, "enabled": False, "hour": 9, "code": None}; self.assertNotIn("<b>", self.cl.req("GET", "/whatsapp?m=%3Cb%3E")[1].split('class="e"')[-1][:0] + "")
+        finally: APPCFG.pop("wa_enabled", None)
 
     def test_11w_admin_send_reminder_button_templates_custom_csrf_admin_only_and_flash(self):
         self.login(); self.st.admin = {"fb_waiting": [], "totals": {"users": 1}, "users": [{"email": "mus@x.com", "name": "مصطفى <b>x</b>", "status": "active"}, {"email": "off@x.com", "name": "معطّل", "status": "disabled"}]}

@@ -44,14 +44,14 @@ class T(unittest.TestCase):
 
     def test_02b_install_applies_103_last_then_cancels_the_3_day_trial_once_safely(self):
         """v53: هجرة 103 تنطبق بعد 99/92 (تستبدل read_request/signup_create/fb_pages)، وبعدها اشتراك مجاني سنة لحسابات التجربة؛ بدون لمس المشتركين."""
-        for f in ("92_web_interests.sql", "99_web_snap_reads.sql", "103_web_first_launch_limit.sql", "104_web_admin_message.sql"):
+        for f in ("92_web_interests.sql", "99_web_snap_reads.sql", "103_web_first_launch_limit.sql", "104_web_admin_message.sql", "105_web_wa.sql"):
             open(os.path.join(self.d, "db", f), "w").write("-- sql " + f)
         ctl.cmd_install(None, self.p); sql = self.sql
         i92 = max(i for i, x in enumerate(sql) if x == "-- sql 92_web_interests.sql"); i99 = max(i for i, x in enumerate(sql) if x == "-- sql 99_web_snap_reads.sql"); i103 = max(i for i, x in enumerate(sql) if x == "-- sql 103_web_first_launch_limit.sql")
         self.assertGreater(i103, i99); self.assertGreater(i103, i92)
         i104 = max(i for i, x in enumerate(sql) if x == "-- sql 104_web_admin_message.sql"); self.assertGreater(i104, i103)
         post = sql[i103 + 1]; self.assertIn("api_admin.set_subscription", post); self.assertIn("interval '365 days'", post); self.assertIn("features->>'trial'", post); self.assertNotIn("UPDATE web.users", post)
-        self.assertTrue(any("103 + 104" in o for o in self.out))
+        self.assertTrue(any("104 + 105" in o for o in self.out))
 
     def test_03_reinstall_reuses_env_password(self):
         ctl.cmd_install(None, self.p); first = open(ctl.ENV).read(); self.sql.clear(); ctl.cmd_install(None, self.p)

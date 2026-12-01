@@ -23,7 +23,7 @@ class T84(B.WebDB):
     @classmethod
     def setUpClass(cls):
         B.WebDB.setUpClass.__func__(cls)
-        cls.sql(STUB2); cls.base2 = cls.sql(B.SNAP); cls.file("83_web_links.sql"); cls.file("84_web_actions.sql"); cls.file("85_web_chat.sql"); cls.file("86_web_signup.sql"); cls.file("87_web_platform_links.sql"); cls.file("88_web_notify.sql"); cls.file("89_web_reviews.sql"); cls.file("90_web_testimonials.sql"); cls.file("91_web_reads.sql"); cls.file("92_web_interests.sql"); cls.file("93_web_fb_shares.sql"); cls.file("94_web_fb_pages.sql"); cls.file("95_web_read_balance.sql"); cls.file("96_web_read_balance_meta.sql"); cls.file("97_web_bc_balance.sql"); cls.file("98_web_menu_balances.sql"); cls.file("99_web_snap_reads.sql"); cls.file("100_web_guard.sql"); cls.file("101_web_objectives.sql"); cls.file("101_web_objectives.sql"); cls.file("102_web_review.sql"); cls.file("102_web_review.sql"); cls.file("103_web_first_launch_limit.sql"); cls.file("103_web_first_launch_limit.sql"); cls.file("104_web_admin_message.sql"); cls.file("104_web_admin_message.sql")
+        cls.sql(STUB2); cls.base2 = cls.sql(B.SNAP); cls.file("83_web_links.sql"); cls.file("84_web_actions.sql"); cls.file("85_web_chat.sql"); cls.file("86_web_signup.sql"); cls.file("87_web_platform_links.sql"); cls.file("88_web_notify.sql"); cls.file("89_web_reviews.sql"); cls.file("90_web_testimonials.sql"); cls.file("91_web_reads.sql"); cls.file("92_web_interests.sql"); cls.file("93_web_fb_shares.sql"); cls.file("94_web_fb_pages.sql"); cls.file("95_web_read_balance.sql"); cls.file("96_web_read_balance_meta.sql"); cls.file("97_web_bc_balance.sql"); cls.file("98_web_menu_balances.sql"); cls.file("99_web_snap_reads.sql"); cls.file("100_web_guard.sql"); cls.file("101_web_objectives.sql"); cls.file("101_web_objectives.sql"); cls.file("102_web_review.sql"); cls.file("102_web_review.sql"); cls.file("103_web_first_launch_limit.sql"); cls.file("103_web_first_launch_limit.sql"); cls.file("104_web_admin_message.sql"); cls.file("104_web_admin_message.sql"); cls.file("105_web_wa.sql"); cls.file("105_web_wa.sql")
         for slug, tag in (("acme", "a1"), ("beta", "b1")):
             h = tag * 32; cls.sql("SELECT web.invite_create('%s','%s@x.co','%s',24)" % (slug, slug, h)); cls.sql("SELECT web.invite_accept('%s','%s')" % (h, B.PWD), "web_rt")
         cls.ua = cls.sql("SELECT user_id FROM web.users WHERE email = 'acme@x.co'"); cls.ub = cls.sql("SELECT user_id FROM web.users WHERE email = 'beta@x.co'")
@@ -790,6 +790,57 @@ class T84(B.WebDB):
             self.raises("SELECT * FROM web.chat_messages", "permission denied")
         finally: self.sql("UPDATE web.users SET is_admin = false, status = 'active' WHERE user_id IN ('%s','%s')" % (self.ua, self.ub)); self.sql("DELETE FROM web.chat_messages")
 
+    def test_107_whatsapp_otp_flow_limits_isolation_and_daily_query_for_real(self):
+        h = lambda code, u=None: __import__("hashlib").sha256(("wa:%s:%s" % (u or self.ua, code)).encode()).hexdigest()
+        req = lambda u, code: self.sql("SELECT web.wa_request_code('%s'::uuid, '%s', '%s')" % (u, code, h(code, u)), "web_rt")
+        ver = lambda u, code: self.sql("SELECT web.wa_verify('%s'::uuid, '%s')" % (u, h(code, u)), "web_rt")
+        st = lambda u: json.loads(self.sql("SELECT web.wa_state('%s'::uuid)" % u, "web_rt"))
+        self.sql("DELETE FROM web.wa_codes; DELETE FROM web.wa_prefs; UPDATE web.users SET phone = NULL")
+        try:
+            self.raises("SELECT web.wa_request_code('%s'::uuid, '123456', '%s')" % (self.ua, "a" * 64), "no_phone")
+            self.sql("UPDATE web.users SET phone = '07701234567' WHERE user_id = '%s'" % self.ua)
+            self.assertEqual(st(self.ua), {"phone": "0770****567", "verified": False, "enabled": False, "hour": 9, "code": None})                    # الرقم مخفي جزئياً
+            for bad in ("12345", "abcdef", "1234567"): self.raises("SELECT web.wa_request_code('%s'::uuid, '%s', '%s')" % (self.ua, bad, "a" * 64), "bad_request")
+            req(self.ua, "123456"); self.assertEqual(st(self.ua)["code"], "pending")
+            self.raises("SELECT web.wa_request_code('%s'::uuid, '654321', '%s')" % (self.ua, "b" * 64), "rate_limited")                                # مرة كل دقيقة
+            self.assertEqual(ver(self.ua, "123456"), "f")                                                                                              # قبل ما العامل يرسل الرمز ما ينفع
+            claim = json.loads(self.run_sql(wa.WA_CODE_CLAIM_SQL)); self.assertEqual((claim["uid"], claim["phone"], claim["code"]), (self.ua, "07701234567", "123456"))
+            self.run_sql(wa.WA_CODE_DONE_SQL, {"st": "sent", "uid": self.ua}); self.assertEqual(self.sql("SELECT coalesce(code, '-') FROM web.wa_codes"), "-"); self.assertEqual(st(self.ua)["code"], "sent")   # نص الرمز انمسح
+            self.assertEqual(self.run_sql(wa.WA_CODE_CLAIM_SQL), "")
+            for i in range(5): self.assertEqual(ver(self.ua, "000000"), "f")
+            self.assertEqual(ver(self.ua, "123456"), "f")                                                                                              # 5 محاولات غلط ← حتى الصح يرفض
+            self.sql("UPDATE web.wa_codes SET updated_at = now() - interval '2 minutes'"); req(self.ua, "222222"); self.run_sql(wa.WA_CODE_DONE_SQL, {"st": "sent", "uid": self.ua})      # رمز جديد يصفّر المحاولات
+            self.assertEqual(ver(self.ub, "222222"), "f")                                                                                              # مستخدم ثاني ما يتحقق برمز غيره
+            self.sql("UPDATE web.wa_codes SET expires_at = now() - interval '1 second'"); self.assertEqual(ver(self.ua, "222222"), "f"); self.assertEqual(st(self.ua)["code"], "expired")
+            self.sql("UPDATE web.wa_codes SET updated_at = now() - interval '2 minutes', expires_at = now() + interval '5 minutes'"); req(self.ua, "333333"); self.run_sql(wa.WA_CODE_DONE_SQL, {"st": "sent", "uid": self.ua})
+            self.assertEqual(ver(self.ua, "333333"), "t"); s = st(self.ua); self.assertEqual((s["verified"], s["enabled"], s["code"]), (True, True, None)); self.assertEqual(self.sql("SELECT count(*) FROM web.wa_codes"), "0")
+            self.assertEqual(ver(self.ua, "333333"), "f")                                                                                              # الرمز ينفع مرة وحدة
+            # التفعيل/الساعة
+            self.raises("SELECT web.wa_set('%s'::uuid, true, 9)" % self.ub, "not_verified")
+            self.assertEqual(self.sql("SELECT web.wa_set('%s'::uuid, false, 10)" % self.ub, "web_rt"), "t"); self.assertEqual(st(self.ub)["enabled"], False)       # التعطيل دائماً مسموح
+            for hr in (5, 23, 0): self.raises("SELECT web.wa_set('%s'::uuid, false, %d)" % (self.ua, hr), "bad_request")
+            self.assertEqual(self.sql("SELECT web.wa_set('%s'::uuid, true, 6)" % self.ua, "web_rt"), "t"); self.assertEqual((st(self.ua)["hour"], st(self.ua)["enabled"]), (6, True))
+            # 5 طلبات باليوم
+            self.sql("UPDATE web.wa_prefs SET verified_at = now(); DELETE FROM web.wa_codes"); req(self.ua, "444444"); self.sql("UPDATE web.wa_codes SET updated_at = now() - interval '2 minutes', requested_today = 5")
+            self.raises("SELECT web.wa_request_code('%s'::uuid, '555555', '%s')" % (self.ua, "c" * 64), "rate_limited")
+            self.raises("SELECT * FROM web.wa_codes", "permission denied"); self.raises("SELECT * FROM web.wa_prefs", "permission denied")
+            # الاستعلام اليومي الحقيقي: التقارير آخر 3 ساعات فقط + ساعة الإرسال بتوقيت بغداد + مرة باليوم
+            self.sql("DELETE FROM web.wa_codes; DELETE FROM web.chat_messages")
+            self.sql("INSERT INTO web.chat_messages (user_id, tenant_id, role, body, payload, created_at) SELECT user_id, tenant_id, 'assistant', 'قديم', '{\"kind\": \"report\"}'::jsonb, now() - interval '5 hours' FROM web.users WHERE user_id = '%s'" % self.ua)
+            self.assertEqual(json.loads(self.run_sql(wa.WA_DAILY_SQL)), [])                                                                            # ما عنده تقرير حديث ← ما يرسل
+            self.sql("INSERT INTO web.chat_messages (user_id, tenant_id, role, body, payload) SELECT user_id, tenant_id, 'assistant', 'تقرير 1', '{\"kind\": \"report\"}'::jsonb FROM web.users WHERE user_id = '%s'" % self.ua)
+            self.sql("INSERT INTO web.chat_messages (user_id, tenant_id, role, body, payload) SELECT user_id, tenant_id, 'assistant', 'تنبيه عادي', '{\"kind\": \"alert\"}'::jsonb FROM web.users WHERE user_id = '%s'" % self.ua)
+            hr = int(self.sql("SELECT extract(hour FROM now() AT TIME ZONE 'Asia/Baghdad')::int")); due = 6 <= hr < 23
+            rows = json.loads(self.run_sql(wa.WA_DAILY_SQL)); self.assertEqual(len(rows), 1 if due else 0)
+            if due:
+                self.assertEqual((rows[0]["uid"], rows[0]["phone"], rows[0]["body"]), (self.ua, "07701234567", "تقرير 1"))                                # تقرير فقط (مو التنبيه ولا القديم)
+                self.run_sql(wa.WA_DAILY_MARK_SQL, {"uid": self.ua}); self.assertEqual(json.loads(self.run_sql(wa.WA_DAILY_SQL)), [])                  # ما ينرسل مرتين باليوم
+                self.sql("UPDATE web.wa_prefs SET last_sent_on = (now() AT TIME ZONE 'Asia/Baghdad')::date - 1"); self.assertEqual(len(json.loads(self.run_sql(wa.WA_DAILY_SQL))), 1)   # باجر يرجع
+            self.sql("UPDATE web.wa_prefs SET last_sent_on = NULL, send_hour = 22"); self.assertEqual(len(json.loads(self.run_sql(wa.WA_DAILY_SQL))), 1 if hr >= 22 and hr < 23 else 0)   # قبل ساعته ما يرسل
+            self.sql("UPDATE web.wa_prefs SET send_hour = 6, enabled = false"); self.assertEqual(json.loads(self.run_sql(wa.WA_DAILY_SQL)), [])         # الموقوف ما ينرسل له
+            self.sql("UPDATE web.wa_prefs SET enabled = true, verified_at = NULL"); self.assertEqual(json.loads(self.run_sql(wa.WA_DAILY_SQL)), [])      # غير موثّق ما ينرسل له
+        finally: self.sql("DELETE FROM web.wa_codes; DELETE FROM web.wa_prefs; DELETE FROM web.chat_messages; UPDATE web.users SET phone = NULL")
+
     def test_105d_admin_overview_marks_free_accounts(self):
         self.sql("UPDATE web.users SET is_admin = true, free = true WHERE user_id = '%s'" % self.ua)
         try:
@@ -799,8 +850,8 @@ class T84(B.WebDB):
 
     def test_22_idempotent_apply_changes_nothing_outside_web_and_down_cleans(self):
         self.assertEqual(self.sql(B.SNAP), self.base2); self.file("84_web_actions.sql"); self.assertEqual(self.sql(B.SNAP), self.base2)
-        self.file("104_web_admin_message_down.sql"); self.file("103_web_first_launch_limit_down.sql"); self.file("102_web_review_down.sql"); self.file("101_web_objectives_down.sql"); self.file("99_web_snap_reads_down.sql"); self.file("98_web_menu_balances_down.sql"); self.file("97_web_bc_balance_down.sql"); self.file("96_web_read_balance_meta_down.sql"); self.file("95_web_read_balance_down.sql"); self.file("94_web_fb_pages_down.sql"); self.file("93_web_fb_shares_down.sql"); self.file("92_web_interests_down.sql"); self.file("91_web_reads_down.sql"); self.file("90_web_testimonials_down.sql"); self.file("89_web_reviews_down.sql"); self.file("88_web_notify_down.sql"); self.file("87_web_platform_links_down.sql"); self.file("86_web_signup_down.sql"); self.file("85_web_chat_down.sql"); self.file("84_web_actions_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND (p.proname LIKE 'action%' OR p.proname LIKE 'chat%')"), "0")
-        self.assertEqual(self.sql(B.SNAP), self.base2); self.file("81_web_portal.sql"); self.file("83_web_links.sql"); self.file("84_web_actions.sql"); self.file("85_web_chat.sql"); self.file("86_web_signup.sql"); self.file("87_web_platform_links.sql"); self.file("88_web_notify.sql"); self.file("89_web_reviews.sql"); self.file("90_web_testimonials.sql"); self.file("91_web_reads.sql"); self.file("92_web_interests.sql"); self.file("93_web_fb_shares.sql"); self.file("94_web_fb_pages.sql"); self.file("95_web_read_balance.sql"); self.file("96_web_read_balance_meta.sql"); self.file("97_web_bc_balance.sql"); self.file("98_web_menu_balances.sql"); self.file("99_web_snap_reads.sql"); self.file("103_web_first_launch_limit.sql"); self.file("104_web_admin_message.sql")
+        self.file("105_web_wa_down.sql"); self.file("104_web_admin_message_down.sql"); self.file("103_web_first_launch_limit_down.sql"); self.file("102_web_review_down.sql"); self.file("101_web_objectives_down.sql"); self.file("99_web_snap_reads_down.sql"); self.file("98_web_menu_balances_down.sql"); self.file("97_web_bc_balance_down.sql"); self.file("96_web_read_balance_meta_down.sql"); self.file("95_web_read_balance_down.sql"); self.file("94_web_fb_pages_down.sql"); self.file("93_web_fb_shares_down.sql"); self.file("92_web_interests_down.sql"); self.file("91_web_reads_down.sql"); self.file("90_web_testimonials_down.sql"); self.file("89_web_reviews_down.sql"); self.file("88_web_notify_down.sql"); self.file("87_web_platform_links_down.sql"); self.file("86_web_signup_down.sql"); self.file("85_web_chat_down.sql"); self.file("84_web_actions_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND (p.proname LIKE 'action%' OR p.proname LIKE 'chat%')"), "0")
+        self.assertEqual(self.sql(B.SNAP), self.base2); self.file("81_web_portal.sql"); self.file("83_web_links.sql"); self.file("84_web_actions.sql"); self.file("85_web_chat.sql"); self.file("86_web_signup.sql"); self.file("87_web_platform_links.sql"); self.file("88_web_notify.sql"); self.file("89_web_reviews.sql"); self.file("90_web_testimonials.sql"); self.file("91_web_reads.sql"); self.file("92_web_interests.sql"); self.file("93_web_fb_shares.sql"); self.file("94_web_fb_pages.sql"); self.file("95_web_read_balance.sql"); self.file("96_web_read_balance_meta.sql"); self.file("97_web_bc_balance.sql"); self.file("98_web_menu_balances.sql"); self.file("99_web_snap_reads.sql"); self.file("103_web_first_launch_limit.sql"); self.file("104_web_admin_message.sql"); self.file("105_web_wa.sql")
 
     def test_101_objective_tag_isolation_draft_only_and_usage_admin_only(self):
         self.enable("acme"); self.enable("beta"); a = self.create(self.ua); b = self.create(self.ub, "2222222")

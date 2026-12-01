@@ -62,6 +62,10 @@ class Store:
     def assistant_note_add(self, uid, title, body, tags): return self._one("SELECT web.assistant_note_add(%s::uuid, %s, %s, %s)", (uid, title, body, tags))
     def assistant_note_set(self, uid, nid, active): return bool(self._one("SELECT web.assistant_note_set(%s::uuid, %s, %s)", (uid, int(nid), bool(active))))
     def admin_message(self, uid, email, body): return self._js(self._one("SELECT web.admin_message(%s::uuid, %s, %s)", (uid, email, body)))      # v53c: رسالة المالك لعميل (مدير فقط)
+    def wa_state(self, uid): return self._js(self._one("SELECT web.wa_state(%s::uuid)", (uid,)))      # v54: تقرير واتساب اليومي
+    def wa_request_code(self, uid, code, h): return self._js(self._one("SELECT web.wa_request_code(%s::uuid, %s, %s)", (uid, code, h)))
+    def wa_verify(self, uid, h): return bool(self._one("SELECT web.wa_verify(%s::uuid, %s)", (uid, h)))
+    def wa_set(self, uid, enabled, hour): return bool(self._one("SELECT web.wa_set(%s::uuid, %s, %s)", (uid, bool(enabled), int(hour))))
     def objective_usage(self, uid): return self._js(self._one("SELECT web.objective_usage(%s::uuid)", (uid,)))      # None = مو مدير
     def my_campaigns(self, uid): return self._js(self._one("SELECT web.my_campaigns(%s::uuid)", (uid,))) or []
     def targeting_options(self, uid): return self._js(self._one("SELECT web.targeting_options(%s::uuid)", (uid,))) or {"countries": ["IQ"], "audiences": []}
