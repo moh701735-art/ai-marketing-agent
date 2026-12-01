@@ -357,7 +357,7 @@ class TS(unittest.TestCase):
     def test_12_install_pages_writes_secret_600_derives_order_key_and_pages_status_is_read_only(self):
         import hashlib, hmac
         ctl.ROOT = self.d; open(ctl.ENV, "w").write("WEB_DB_DSN=postgresql://x\n"); sec = "PagesSecretValue1234567890ab"; a = self.A(); a.relay_url = ""; a.off = False
-        for bad in ("short", "has space secret 1234567890123", "", "x" * 101, "bad-dash-secret-1234567890123"):
+        for bad in ("short", "", "x" * 101, "bad-dash-secret-1234567890123"):
             with self.assertRaises(ctl.Fail): ctl.cmd_install_pages(a, self.p, hidden=lambda m, b=bad: b)
         self.assertFalse(os.path.exists(ctl.PAGES_ENV()))
         for u in ("http://pages.x.com", "https://a b", "https://x", "ftp://x.com"):
@@ -382,6 +382,19 @@ class TS(unittest.TestCase):
         self.assertIn("ما كدرت أوصلها", "\n".join(self.out))
         d = self.A(); d.off = True; d.relay_url = ""; ctl.cmd_install_pages(d, self.p); we = open(ctl.ENV).read(); self.assertNotIn("PAGES_ENABLED", we); self.assertNotIn("PAGES_ORDER_KEY", we)
         src = open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read(); self.assertIn('"install-pages": cmd_install_pages', src); self.assertIn('"pages-status": cmd_pages_status', src)
+
+    def test_13_install_pages_tolerant_input_diagnostics_and_visible_mode(self):
+        ctl.ROOT = self.d; open(ctl.ENV, "w").write("WEB_DB_DSN=postgresql://x\n"); sec = "8b7a6256744652a61d941afba425a3df"; a = self.A(); a.relay_url = ""; a.off = False; a.visible = False
+        for raw, frag in (("", "فاضي"), ("   \n", "فاضي"), ("short1", "الطول 6"), ("x" * 101, "الطول 101"), ("abcdef1234567890abcdef12-", "رموز غير مسموحة"), ("صصصصصصصصصصصصصصصصصصصصصصصصصصص", "رموز غير مسموحة")):
+            with self.assertRaises(ctl.Fail) as e: ctl.cmd_install_pages(a, self.p, hidden=lambda m, r=raw: r)
+            self.assertIn(frag, str(e.exception)); self.assertNotIn(raw.strip() or "zzz", str(e.exception)) if len(raw.strip()) > 8 else None
+        self.assertFalse(os.path.exists(ctl.PAGES_ENV()))
+        for raw in (sec, "PAGES_SECRET=" + sec, "  " + sec + "\r\n", sec[:16] + " " + sec[16:], "PAGES_SECRET=" + sec + "\n"):
+            ctl.cmd_install_pages(a, self.p, hidden=lambda m, r=raw: r); self.assertEqual(open(ctl.PAGES_ENV()).read().splitlines()[0], "PAGES_SECRET=" + sec)
+        shown = []; v = self.A(); v.relay_url = ""; v.off = False; v.visible = True
+        def never(m): raise AssertionError("hidden must not be used in --visible")
+        ctl.cmd_install_pages(v, self.p, hidden=never, ask=lambda m: (shown.append(m), sec)[1]); self.assertEqual(len(shown), 1); self.assertNotIn(sec, "\n".join(self.out))
+        self.assertTrue(ctl.build_parser().parse_args(["install-pages", "--visible"]).visible if hasattr(ctl, "build_parser") else '"--visible"' in open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read())
 
     def test_03_parser_has_install_snap_and_extend(self):
         src = open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read(); self.assertIn('"install-snap": cmd_install_snap', src); self.assertIn('"extend": cmd_extend', src); self.assertIn('"install-meta": cmd_install_meta', src)

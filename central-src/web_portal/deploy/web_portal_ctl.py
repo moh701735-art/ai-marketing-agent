@@ -841,7 +841,7 @@ PAGES_ENV = lambda: os.path.join(ROOT, "pages.env")
 PAGES_URL_RE = re.compile(r"https://[a-z0-9][a-z0-9.-]{3,80}")
 
 
-def cmd_install_pages(a, out=print, hidden=getpass.getpass):
+def cmd_install_pages(a, out=print, hidden=getpass.getpass, ask=input):
     """يفعّل «صفحات الهبوط» (v55). السر المشترك مع الخدمة العامة (سيرفر الصفحات) يُكتب بسؤال مخفي ← pages.env (600) فقط؛ الحاوية تاخذ مفتاح الطلبات المشتق (مو السر نفسه) والعامل يستعمل السر للنشر."""
     import hashlib, hmac
     if getattr(a, "off", False):
@@ -850,8 +850,13 @@ def cmd_install_pages(a, out=print, hidden=getpass.getpass):
         write_env(env); start_container(); out("✅ انطفت صفحات الهبوط (الصفحات المنشورة تبقى على سيرفرها لين تحذفها). pages.env بقي."); return
     url = str(getattr(a, "relay_url", "") or "https://pages.twasuliraq.com").strip().rstrip("/")
     if not PAGES_URL_RE.fullmatch(url): raise Fail("FAIL: عنوان خدمة الصفحات غير صالح (https://pages.<دومين>)")
-    secret = (hidden("PAGES secret (مخفي، نفس اللي كتبته على سيرفر الصفحات، الصقه ثم Enter): ") or "").strip()
-    if not re.fullmatch(r"[A-Za-z0-9]{24,100}", secret): raise Fail("FAIL: السر غير صالح (حروف وأرقام فقط، 24 خانة فأكثر). ما انكتب شي.")
+    prompt = "PAGES secret (نفس اللي على سيرفر الصفحات، الصقه ثم Enter): "
+    raw = (ask(prompt) if getattr(a, "visible", False) else hidden(prompt.replace("(", "(مخفي، ", 1))) or ""
+    secret = re.sub(r"\s+", "", raw)
+    if secret.startswith("PAGES_SECRET="): secret = secret[len("PAGES_SECRET="):]                                                # لو انلصق السطر كامل من pages.env
+    if not re.fullmatch(r"[A-Za-z0-9]{24,100}", secret):
+        why = "الإدخال فاضي (اللصق ما وصل؛ جرّب --visible لتشوف اللي تلصقه)" if not secret else ("الطول %d والمطلوب 24–100" % len(secret) if len(secret) < 24 or len(secret) > 100 else "") + ("، " if (len(secret) < 24 or len(secret) > 100) and re.search(r"[^A-Za-z0-9]", secret) else "") + ("فيه رموز غير مسموحة (حروف إنجليزية وأرقام فقط، تأكد أن لوحة المفاتيح إنجليزي)" if re.search(r"[^A-Za-z0-9]", secret) else "")
+        raise Fail("FAIL: السر غير صالح: %s. ما انكتب شي." % why)
     write_secret_file(PAGES_ENV(), "PAGES_SECRET=%s\nPAGES_RELAY_URL=%s\n" % (secret, url))
     env = read_env(); env.update({"PAGES_ENABLED": "1", "PAGES_PUBLIC_URL": url, "PAGES_ORDER_KEY": hmac.new(secret.encode(), b"pages-order-v1", hashlib.sha256).hexdigest()}); write_env(env)
     start_container(); sysctl("restart", "web-actions.service", check=False); time.sleep(2)
@@ -999,7 +1004,7 @@ def main(argv=None):
     ex = s.add_parser("extend"); ex.add_argument("--email", required=True); ex.add_argument("--days", type=int, default=30); ex.add_argument("--plan", default="standard"); ex.add_argument("--launch", action="store_true"); ex.add_argument("--no-launch", dest="no_launch", action="store_true")
     s.add_parser("self-check"); oe = s.add_parser("objectives-enable"); oe.add_argument("--platform"); oe.add_argument("--objective"); oe.add_argument("--off", action="store_true"); fbb = s.add_parser("fb-agency-business"); fbb.add_argument("--id"); fbb.add_argument("--clear", action="store_true"); hv = s.add_parser("fb-help-video"); hv.add_argument("--url"); hv.add_argument("--clear", action="store_true")
     ma = s.add_parser("make-admin"); ma.add_argument("--email", required=True); ma.add_argument("--off", action="store_true")
-    ipg = s.add_parser("install-pages"); ipg.add_argument("--relay-url", default=""); ipg.add_argument("--off", action="store_true"); s.add_parser("pages-status")
+    ipg = s.add_parser("install-pages"); ipg.add_argument("--relay-url", default=""); ipg.add_argument("--off", action="store_true"); ipg.add_argument("--visible", action="store_true"); s.add_parser("pages-status")
     sp = s.add_parser("set-phone"); sp.add_argument("--email", required=True); sp.add_argument("--phone", required=True)
     s.add_parser("reviews"); s.add_parser("users"); ra = s.add_parser("review-approve"); ra.add_argument("--email", required=True); rh = s.add_parser("review-hide"); rh.add_argument("--email", required=True)
     ta = s.add_parser("testimonial-add"); ta.add_argument("--name", required=True); ta.add_argument("--text", required=True); ta.add_argument("--stars", type=int, default=None); ta.add_argument("--real", action="store_true")
