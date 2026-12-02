@@ -79,6 +79,11 @@ class T(unittest.TestCase):
         st["count"] = "60"; calls.clear()
         with self.assertRaises(ctl.Fail): ctl.cmd_notes_import(a, self.p)                                                                           # يتعدى 60
         self.assertEqual([c for c in calls if "assistant_note_add" in c[0]], [])
+        st["count"] = "3"; a3 = self.A(); a3.admin_email = ""; a3.file = f; a3.yes = False; ctl.cmd_notes_import(a3, self.p)                       # بدون إيميل: الأدمن الوحيد
+        def ps2(sql, v=None, check=True): return (0, "u1\nu2\n", "") if "is_admin" in sql else ps(sql, v, check)
+        ctl.psql = ps2
+        with self.assertRaises(ctl.Fail): ctl.cmd_notes_import(a3, self.p)                                                                        # أكثر من أدمن بلا إيميل: يرفض
+        ctl.psql = ps
         for bad in ("nope", "a'b@x.co"):
             a2 = self.A(); a2.admin_email = bad; a2.file = f; a2.yes = False
             with self.assertRaises(ctl.Fail): ctl.cmd_notes_import(a2, self.p)

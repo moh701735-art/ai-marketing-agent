@@ -84,5 +84,16 @@ class T(unittest.TestCase):
         from actions import review as R
         self.assertEqual(tuple(k for k, _ in R.MEM_KEYS), K.FACT_KEYS)
 
+    def test_owner_phrasebook_only_owner_arabic_no_commands_names_or_english(self):
+        T = lambda f, t: {"chat": 0, "from": f, "date": "1", "text": t}
+        msgs = [T("Me", "طفي حمله بخاخ"), T("Me", "وقف حمله بوب بحساب بنين وداليا"), T("Me", "/campaigns"), T("Me", "stop campaign please"), T("Me", "طفي حمله 07811317191"),
+                T("Me", "شخبار حمله سديم"), T("Me", "شلون حمله زيت"), T("Me", "اريد اعبي رصيد"), T("Me", "عبايه"), T("Me", "ستائر"), T("AdsBot", "طفي حمله من البوت"), T("Me", "وقف حمله ام زهراء")]
+        notes, prods, st = K.owner_phrasebook(msgs, "Me", skip=("بوب", "سديم"))
+        body = " ".join(n["body"] for n in notes)
+        self.assertIn("طفي حمله بخاخ", body); self.assertIn("شلون حمله زيت", body)
+        for bad in ("بنين", "داليا", "سديم", "07811317191", "stop campaign", "/campaigns", "البوت", "زهراء", "بوب"): self.assertNotIn(bad, body)
+        self.assertEqual(sorted(prods), ["ستائر", "عبايه"]); self.assertEqual({n["tags"] for n in notes} >= {"stop", "status", "topup"}, True)
+        for n in notes: self.assertLessEqual(len(n["body"]), K.MAX_BODY); self.assertEqual(K.leaks(n["body"]), [])
+
 
 if __name__ == "__main__": unittest.main()

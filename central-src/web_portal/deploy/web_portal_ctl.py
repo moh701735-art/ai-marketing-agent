@@ -1188,7 +1188,7 @@ def cmd_set_countries(a, out=print):
     out("✅ الدول المسموحة للعميل %s: %s. (بقية العملاء ما انلمسوا؛ الافتراضي لهم العراق فقط)" % (a.slug, ",".join(cs)))
 
 
-NOTE_ADMIN_SQL = "SELECT user_id FROM web.users WHERE lower(email) = :'em' AND is_admin AND status = 'active';"
+NOTE_ADMIN_SQL = "SELECT user_id FROM web.users WHERE (:'em' = '' OR lower(email) = :'em') AND is_admin AND status = 'active' ORDER BY created_at LIMIT 2;"
 NOTE_COUNT_SQL = "SELECT count(*) FROM web.assistant_notes WHERE active;"
 NOTE_ADD_SQL = "SELECT web.assistant_note_add(:'u'::uuid, :'t', :'b', :'g');"
 
@@ -1201,7 +1201,7 @@ def _load_tgk():
 def cmd_notes_import(a, out=print):
     """يدخل مسودات «دليل الموظف» (ملف JSON {"notes":[{title,body,tags}]}) بعد مراجعة المالك. معاينة افتراضياً؛ --yes ينفّذ. يرفض أي نص فيه أثر حساس (أرقام طويلة/روابط/إيميل/كود) أو أطول من الحد."""
     em = str(a.admin_email or "").strip().lower()
-    if not re.fullmatch(r"[^@\s'\";,\\]+@[^@\s'\";,\\]+\.[^@\s'\";,\\]{2,20}", em): raise Fail("FAIL: --admin-email غير صالح")
+    if em and not re.fullmatch(r"[^@\s'\";,\\]+@[^@\s'\";,\\]+\.[^@\s'\";,\\]{2,20}", em): raise Fail("FAIL: --admin-email غير صالح")      # بدونه: الأدمن الوحيد الفعّال
     try: data = json.load(open(a.file, encoding="utf-8"))
     except Exception as e: raise Fail("FAIL: ما قدرت أقرأ الملف: %s" % str(e)[:120])
     k = _load_tgk(); ok, bad = [], []
@@ -1210,8 +1210,10 @@ def cmd_notes_import(a, out=print):
         why = ("عنوان/نص فاضي أو أطول من الحد (80/600)" if not (1 <= len(t) <= 80 and 1 <= len(b) <= 600) else "") or ("أثر حساس: " + ",".join(k.leaks(t + " " + b)) if k.leaks(t + " " + b) else "")
         (bad if why else ok).append((t, b, g, why))
     rc, o, e = psql(NOTE_ADMIN_SQL, {"em": em}, check=False)
-    uid = o.strip().splitlines()[0] if rc == 0 and o.strip() else ""
-    if not uid: raise Fail("FAIL: ما لقيت أدمن فعّال بهذا الإيميل")
+    ids = o.strip().splitlines() if rc == 0 and o.strip() else []
+    if not ids: raise Fail("FAIL: ما لقيت أدمن فعّال" + (" بهذا الإيميل" if em else ""))
+    if not em and len(ids) > 1: raise Fail("FAIL: أكثر من أدمن فعّال: حدّد --admin-email")
+    uid = ids[0]
     rc, o, e = psql(NOTE_COUNT_SQL, check=False); cur = int(o.strip() or 0) if rc == 0 and o.strip().isdigit() else 0
     out("مسودات صالحة: %d · مرفوضة: %d · ملاحظات فعّالة حالياً: %d (الحد 60)" % (len(ok), len(bad), cur))
     for t, b, g, w in bad: out("⛔ %s — %s" % (t[:50] or "-", w))
@@ -1287,7 +1289,7 @@ def main(argv=None):
     ma = s.add_parser("make-admin"); ma.add_argument("--email", required=True); ma.add_argument("--off", action="store_true")
     ipg = s.add_parser("install-pages"); ipg.add_argument("--relay-url", default=""); ipg.add_argument("--off", action="store_true"); ipg.add_argument("--visible", action="store_true"); s.add_parser("pages-status"); s.add_parser("pages-retry"); sp = s.add_parser("set-plan"); sp.add_argument("--email", required=True); sp.add_argument("--tier", required=True); sp.add_argument("--days", type=int, default=0); pr = s.add_parser("pages-review"); pr.add_argument("--on", action="store_true"); pr.add_argument("--off", action="store_true")
     cm = s.add_parser("client-memory"); cm.add_argument("--slug", required=True); cm.add_argument("--note", default=None); cm.add_argument("--facts-file", default=""); cm.add_argument("--show", action="store_true"); cm.add_argument("--clear", action="store_true"); cm.add_argument("--yes", action="store_true")
-    ni = s.add_parser("assistant-notes-import"); ni.add_argument("--admin-email", required=True); ni.add_argument("--file", required=True); ni.add_argument("--yes", action="store_true")
+    ni = s.add_parser("assistant-notes-import"); ni.add_argument("--admin-email", default=""); ni.add_argument("--file", required=True); ni.add_argument("--yes", action="store_true")
     dl = s.add_parser("delete-users"); dl.add_argument("--email", action="append", default=[]); dl.add_argument("--like", action="append", default=[]); dl.add_argument("--yes", action="store_true"); dl.add_argument("--force", action="store_true")
     ao = s.add_parser("account-owner"); ao.add_argument("--id", action="append", default=[]); ao.add_argument("--email", default=""); ao.add_argument("--name", default=""); ao.add_argument("--web-only", dest="web_only", action="store_true"); ao.add_argument("--taken-for", dest="taken_for", default=""); ao.add_argument("--allow-bot", dest="allow_bot", action="store_true"); ao.add_argument("--release", action="store_true"); ao.add_argument("--yes", action="store_true"); ao.add_argument("--force", action="store_true")
     at_ = s.add_parser("attach-user"); at_.add_argument("--email", required=True); at_.add_argument("--slug", required=True); at_.add_argument("--yes", action="store_true"); at_.add_argument("--force", action="store_true")

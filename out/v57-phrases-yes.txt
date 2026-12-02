@@ -1,0 +1,1 @@
+cd /opt/central && python3 ops/web-portal.py assistant-notes-import --file ops/v57-notes.json --yes && python3 ops/web-portal.py client-memory --slug mohm --facts-file ops/v57-facts.json --yes

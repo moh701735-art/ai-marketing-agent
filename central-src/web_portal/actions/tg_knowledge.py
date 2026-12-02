@@ -155,6 +155,49 @@ def client_facts(msgs, bot_names=None):
     return out
 
 
+INTENTS = (  # (مفتاح، عنوان، regex على كلام صاحب الرسالة، «معناه/شنو يسوي الموظف» — ثابت من عندنا، العبارات تُؤخذ من كلام المالك نفسه)
+    ("stop", "عبارات «إيقاف حملة»", r"طفي|اطفي|اقاف|ايقاف|وقف|(?:^|\s)احذف", "العميل يقصد إيقاف حملة. إذا ما ذكر اسمها اسأله عن اسم الحملة. الإيقاف فقط (ما نشغّل ولا نحذف: إذا قال احذف قل له نوقفها)، وتنفيذه يتم من «حملاتي»."),
+    ("status", "عبارات «شلون الحملة / كم صرفت»", r"شخبار|شلون حمل|شكد صارف|كم صرف|صرف حمل|شتغلت لحد", "العميل يسأل عن حال حملة أو صرفها. جاوبه من أرقام «حملاتي»/التقرير فقط، وإذا الحملة جديدة قل إنها تتعلّم وما تنحكم عليها بالساعات الأولى."),
+    ("report", "عبارات «تقرير»", r"تقرير|تقارير", "العميل يريد تقرير الأداء. وجّهه لصفحة «حملاتي» وللتقرير الساعي بالمحادثة، وإذا حدد منصة (مثل تيك توك) خصّص الجواب لها."),
+    ("active", "عبارات «الحملات الشغالة»", r"حملات.*(?:نشط|شغال)|(?:نشط|شغال).*حملات", "العميل يسأل عن حملاته الشغالة حالياً. اعرض الشغالة فقط وقل كم حملة متوقفة."),
+    ("launch", "عبارات «ارفع حملة»", r"ارفع|اريد اروج|اريد حمل|اريد عملاء|نزل|روج|ترويج", "العميل يريد حملة جديدة. ناقصك عادةً: المنصة، الحساب، الهدف، الميزانية (20 الف = دينار، 20 دولار = دولار)، عدد الأيام، المحتوى (كود Spark أو رابط منشور). اسأله عن الناقص فقط، ولا تنشئ شي قبل بطاقة المراجعة وزر التأكيد."),
+    ("topup", "عبارات «تعبئة رصيد»", r"اعبي|تعبئ|شحن", "العميل يريد تعبئة رصيد. تعبئة الرصيد من الموقع غير متاحة حالياً: قل له بصراحة وانصحه يتواصل مع الإدارة، ولا تعده بشي."),
+    ("accounts", "عبارات «كم حساب / الرصيد»", r"كم حساب|شكد اكو رصيد|شكد رصيد", "العميل يسأل عن حساباته المربوطة أو رصيدها. جاوبه من قائمة حساباته المربوطة، والرصيد يشوفه من المنصة نفسها."),
+    ("orders", "عبارات «الطلبات»", r"(?:^|\s)طلبات|دزلي الطلبات", "الكلمة «طلبات» تحتمل: طلبات صفحات الهبوط (صفحة «طلباتي») أو استمارات العملاء المحتملين. اسأله أيهما يقصد قبل ما تجاوب."),
+)
+KW_RX = re.compile(r"^[\u0600-\u06FF ]{2,22}$")
+
+
+def owner_phrasebook(msgs, owner, min_len=4, per_intent=6, skip=()):
+    """«قاموس عبارات»: من رسائل المالك نفسه فقط (عربي طبيعي، بدون أوامر /، بدون إنجليزي/روابط/أرقام) نصنّف حسب النية ونطلع ملاحظات (≤600 حرف) بعباراته الفعلية + معنى ثابت من عندنا.
+    وتطلع كلماته القصيرة (مثل «ستائر»، «عبايه») كمنتجات يستعملها (حقيقة للذاكرة). -> (ملاحظات، منتجات، إحصاءات)"""
+    mine, seen = [], set()
+    for m in msgs:
+        if m["from"] != owner: continue
+        t = m["text"].strip()
+        if t.startswith("/") or len(t) > 90 or "\n" in t or re.search(r"[A-Za-z]", t): continue
+        c, hit = redact(t)
+        if hit or "<" in c or leaks(c) or len(re.findall(r"[\u0600-\u06FF]", c)) < min_len: continue
+        c = re.sub(r"\s+", " ", re.sub(r"\s*بحساب\b.*$", "", c)).strip()                        # أسماء حسابات العملاء ما تدخل
+        if len(c) < 4 or re.search(r"(?:^|\s)ام\s", c) or any(w in c for w in skip): continue    # أسماء أشخاص/حملات معينة: يحددها المالك بـ--skip
+        if c not in seen: seen.add(c); mine.append(c)
+    notes, used = [], set()
+    for key, title, rx, meaning in INTENTS:
+        ex = [t for t in mine if re.search(rx, t) and t not in used]
+        if not ex: continue
+        ex = sorted(ex, key=len)[:per_intent]; used.update(ex)
+        body = "العميل ممكن يكتب مثلاً: " + "، ".join("«%s»" % e for e in ex) + ". " + meaning
+        if len(body) > MAX_BODY: body = _clip(body)
+        if not leaks(body): notes.append({"title": title[:MAX_TITLE], "body": body, "tags": key})
+    STOP = {"اوامر", "محمد", "ستارت", "تقرير", "ترويج", "طلبات", "احذف", "وجه", "فيس", "حمله", "حملة", "الكل", "مبيض", "وبردات", "حيدر", "تسويق", "وترويج", "اومر", "رررر", "يوم", "اوامر", "واحد", "حسن", "باش"}
+    prods = []
+    for t in mine:
+        if t in used or not KW_RX.match(t) or len(t.split()) > 2: continue
+        for w in t.split():
+            if len(w) >= 3 and w not in STOP and w not in prods: prods.append(w)
+    return notes, prods[:12], {"owner_msgs": sum(1 for m in msgs if m["from"] == owner), "kept": len(mine), "notes": len(notes)}
+
+
 def build(path, bot_names=None, min_pairs=2):
     msgs = load_export(path)
     notes, st = draft_notes(split_pairs(msgs, bot_names), min_pairs=min_pairs)
@@ -166,8 +209,18 @@ def main(argv=None):
     import argparse
     p = argparse.ArgumentParser(description="مسودات ملاحظات الموظف الذكي من تصدير تيليجرام (مجهّلة، بلا إدخال)")
     p.add_argument("file"); p.add_argument("--bot", action="append", default=[], help="جزء من اسم البوت (متكرر)"); p.add_argument("--min", type=int, default=2); p.add_argument("--out", default="")
+    p.add_argument("--owner", default="", help="اسم المرسل (صاحبك) لقاموس العبارات: يكتب مسودات من كلامه فقط بالملف --out")
+    p.add_argument("--skip", action="append", default=[], help="كلمة/اسم يُستبعد (أسماء عملاء/حملات) من قاموس العبارات")
     p.add_argument("--facts", default="", help="يكتب حقائق عميل واحد (من رسائله فقط) بهذا الملف لذاكرة العميل")
     a = p.parse_args(argv)
+    if a.owner:
+        nt, pr, st = owner_phrasebook(load_export(a.file), a.owner, skip=a.skip)
+        print("رسائل صاحبك: %(owner_msgs)s · نظيفة بعد الفلتر: %(kept)s · ملاحظات: %(notes)s" % st)
+        for i, n in enumerate(nt, 1): print("\n%d) %s\n   %s" % (i, n["title"], n["body"]))
+        print("\nكلماته (منتجات): " + "، ".join(pr))
+        if a.out:
+            with open(a.out, "w", encoding="utf-8") as f: json.dump({"notes": nt, "products": pr}, f, ensure_ascii=False, indent=1)
+        return 0
     if a.facts:
         fx = client_facts(load_export(a.file), a.bot)
         with open(a.facts, "w", encoding="utf-8") as f: json.dump(fx, f, ensure_ascii=False, indent=1)
