@@ -905,6 +905,52 @@ def cmd_delete_users(a, out=print):
     out("✅ انمسح %d حساب: %s" % (len(gone), "، ".join(gone))); out("العميل (tenant) خلف الحساب ما انمسح.")
 
 
+ACC_LIST_SQL = ("SELECT jsonb_build_object('id', a.external_id, 'name', coalesce(a.name, ''), 'enabled', a.enabled, 'tid', a.tenant_id, 'tenant', t.slug, 'tstatus', t.status::text, "
+                "'webonly', t.slug ~ '^t-[0-9a-f]{6,16}$', "
+                "'users', coalesce((SELECT jsonb_agg(jsonb_build_object('email', u.email, 'status', u.status)) FROM web.users u WHERE u.tenant_id = a.tenant_id), '[]'::jsonb), "
+                "'launches', (SELECT count(*) FROM web.actions w WHERE w.tenant_id = a.tenant_id AND w.status = 'done' AND w.kind IN ('tiktok_launch','meta_launch','snap_launch')))::text "
+                "FROM core.ad_accounts a JOIN core.tenants t ON t.tenant_id = a.tenant_id WHERE a.platform::text = 'tiktok' AND a.unlinked_at IS NULL AND (a.external_id = ANY(string_to_array(:'ids', ',')) OR a.tenant_id IN (SELECT u.tenant_id FROM web.users u WHERE :'em' <> '' AND lower(u.email) = :'em')) ORDER BY a.external_id;")
+ACC_RELEASE_SQL = ("UPDATE core.ad_accounts SET unlinked_at = now(), enabled = false WHERE platform::text = 'tiktok' AND unlinked_at IS NULL "
+                   "AND external_id = ANY(string_to_array(:'ids', ',')) AND tenant_id = ANY(string_to_array(:'tids', ',')::uuid[]) RETURNING external_id;")
+
+
+def cmd_account_owner(a, out=print):
+    """يبيّن مين يملك حسابات تيك توك الإعلانية المربوطة (أي عميل/مستخدمو موقع)؛ مع --release --yes يفكّ ربطها من ذاك العميل (حتى ينربط العميل الجديد بها).
+    الافتراضي قراءة فقط. التحرير يرفض عميل بوت (غير t-xxxx) وعميل موقع عنده مستخدم فعّال إلا مع --force. ما يمس التوكن ولا اتصال المنصة، وحملات العميل القديم الجارية تبقى بالمنصة."""
+    ids = [str(x).strip() for x in (a.id or [])]; em = str(getattr(a, "email", "") or "").strip().lower()
+    if em and not re.fullmatch(r"[^@\s'\";,\\]+@[^@\s'\";,\\]+\.[^@\s'\";,\\]{2,20}", em): raise Fail("FAIL: إيميل غير صالح")
+    if (not ids and not em) or any(not re.fullmatch(r"[0-9]{6,25}", x) for x in ids): raise Fail("FAIL: حدّد --id <رقم المعلن> (أرقام فقط، 6–25 رقم) و/أو --email <إيميل المستخدم القديم>")
+    if len(ids) > 40: raise Fail("FAIL: أكثر من 40 حساب بمرة")
+    rc, o, e = psql(ACC_LIST_SQL, {"ids": ",".join(ids), "em": em}, check=False)
+    if rc: raise Fail("FAIL: " + (e or o).strip()[-200:])
+    rows = []
+    for l in o.splitlines():
+        try: rows.append(json.loads(l))
+        except Exception: pass
+    found = {r["id"] for r in rows}
+    out("الحساب | الاسم | العميل | حالة العميل | مستخدمو الموقع | رفعات من الموقع")
+    for r in rows:
+        us = "، ".join("%s (%s)" % (u.get("email"), u.get("status")) for u in r.get("users") or []) or "لا أحد (عميل بوت/بدون مستخدم موقع)"
+        out("%s | %s | %s | %s | %s | %s" % (r["id"], r.get("name") or "-", r.get("tenant"), r.get("tstatus"), us, r.get("launches")))
+    for x in ids:
+        if x not in found: out("%s | ما لقيته مربوط بأي عميل (متاح للربط)" % x)
+    if not rows: out("ما في شي ينفك."); return
+    if not a.release: out("قراءة فقط. لفك الربط أعد الأمر مع --release (معاينة) ثم --release --yes."); return
+    ok, blocked = [], []
+    for r in rows:
+        active = [u for u in (r.get("users") or []) if u.get("status") == "active"]
+        why = "عميل بوت/عميل رئيسي (مو عميل موقع t-xxxx): محمي" if not r.get("webonly") else ("عنده مستخدم موقع فعّال (%s): أوقفه أول من لوحة الأدمن أو استعمل --force" % active[0].get("email") if active and not a.force else "")
+        (blocked if why else ok).append((r, why))
+    for r, why in blocked: out("⛔ ما ينفك: %s — %s" % (r["id"], why))
+    if not ok: out("ما في شي ينفك."); return
+    out("ينفك ربط %d حساب من عملائهم: %s" % (len(ok), ", ".join(r["id"] for r, _ in ok)))
+    if not a.yes: out("معاينة فقط. للتنفيذ أضف --yes."); return
+    rc, o, e = psql(ACC_RELEASE_SQL, {"ids": ",".join(r["id"] for r, _ in ok), "tids": ",".join(sorted({str(r["tid"]) for r, _ in ok}))}, check=False)
+    if rc: raise Fail("FAIL: " + (e or o).strip()[-200:])
+    done = [l for l in o.splitlines() if l.strip()]
+    out("✅ انفك ربط %d حساب: %s" % (len(done), ", ".join(done))); out("هسه العميل الجديد يضغط «اربط تيك توك من جديد» ويختارهم. الحملات الجارية للعميل القديم تبقى شغالة بالمنصة (الحارس ما يراقبها بعد الفك).")
+
+
 PAGES_ENV = lambda: os.path.join(ROOT, "pages.env")
 PAGES_URL_RE = re.compile(r"https://[a-z0-9][a-z0-9.-]{3,80}")
 
@@ -1099,6 +1145,7 @@ def main(argv=None):
     ma = s.add_parser("make-admin"); ma.add_argument("--email", required=True); ma.add_argument("--off", action="store_true")
     ipg = s.add_parser("install-pages"); ipg.add_argument("--relay-url", default=""); ipg.add_argument("--off", action="store_true"); ipg.add_argument("--visible", action="store_true"); s.add_parser("pages-status"); s.add_parser("pages-retry"); sp = s.add_parser("set-plan"); sp.add_argument("--email", required=True); sp.add_argument("--tier", required=True); sp.add_argument("--days", type=int, default=0); pr = s.add_parser("pages-review"); pr.add_argument("--on", action="store_true"); pr.add_argument("--off", action="store_true")
     dl = s.add_parser("delete-users"); dl.add_argument("--email", action="append", default=[]); dl.add_argument("--like", action="append", default=[]); dl.add_argument("--yes", action="store_true"); dl.add_argument("--force", action="store_true")
+    ao = s.add_parser("account-owner"); ao.add_argument("--id", action="append", default=[]); ao.add_argument("--email", default=""); ao.add_argument("--release", action="store_true"); ao.add_argument("--yes", action="store_true"); ao.add_argument("--force", action="store_true")
     sp = s.add_parser("set-phone"); sp.add_argument("--email", required=True); sp.add_argument("--phone", required=True)
     s.add_parser("reviews"); s.add_parser("users"); ra = s.add_parser("review-approve"); ra.add_argument("--email", required=True); rh = s.add_parser("review-hide"); rh.add_argument("--email", required=True)
     ta = s.add_parser("testimonial-add"); ta.add_argument("--name", required=True); ta.add_argument("--text", required=True); ta.add_argument("--stars", type=int, default=None); ta.add_argument("--real", action="store_true")
@@ -1111,7 +1158,7 @@ def main(argv=None):
     ct = s.add_parser("create-tenant"); ct.add_argument("--slug", required=True); ct.add_argument("--name", required=True); ct.add_argument("--currency", default="IQD"); ct.add_argument("--days", type=int, default=30)
     ct.add_argument("--tz", default="Asia/Baghdad"); ct.add_argument("--plan", default="standard")
     i = s.add_parser("invite"); i.add_argument("--slug", required=True); i.add_argument("--email", required=True); i.add_argument("--hours", type=int, default=72)
-    a = p.parse_args(argv); {"install-waha": cmd_install_waha, "waha-status": cmd_waha_status, "install-wa": cmd_install_wa, "wa-test": cmd_wa_test, "wa-status": cmd_wa_status, "install": cmd_install, "objectives-enable": cmd_objectives_enable, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "reviews": cmd_reviews, "self-check": cmd_self_check, "fb-agency-business": cmd_fb_agency_business, "fb-help-video": cmd_fb_help_video, "install-pages": cmd_install_pages, "pages-status": cmd_pages_status, "pages-retry": cmd_pages_retry, "set-plan": cmd_set_plan, "pages-review": cmd_pages_review, "set-phone": cmd_set_phone, "delete-users": cmd_delete_users, "make-admin": cmd_make_admin, "users": cmd_users, "install-fb-agency": cmd_install_fb_agency, "fb-agency-email": cmd_fb_agency_email, "fb-agency-probe": cmd_fb_agency_probe, "fb-agency-status": cmd_fb_agency_status, "fb-shares": cmd_fb_shares, "fb-approve": cmd_fb_approve, "fb-reject": cmd_fb_reject, "fb-auto": cmd_fb_auto, "testimonial-add": cmd_testimonial_add, "testimonial-list": cmd_testimonial_list, "testimonial-hide": cmd_testimonial_hide, "review-approve": cmd_review_approve, "review-hide": cmd_review_hide, "set-countries": cmd_set_countries}[a.cmd](a)
+    a = p.parse_args(argv); {"install-waha": cmd_install_waha, "waha-status": cmd_waha_status, "install-wa": cmd_install_wa, "wa-test": cmd_wa_test, "wa-status": cmd_wa_status, "install": cmd_install, "objectives-enable": cmd_objectives_enable, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "reviews": cmd_reviews, "self-check": cmd_self_check, "fb-agency-business": cmd_fb_agency_business, "fb-help-video": cmd_fb_help_video, "install-pages": cmd_install_pages, "pages-status": cmd_pages_status, "pages-retry": cmd_pages_retry, "set-plan": cmd_set_plan, "pages-review": cmd_pages_review, "set-phone": cmd_set_phone, "delete-users": cmd_delete_users, "account-owner": cmd_account_owner, "make-admin": cmd_make_admin, "users": cmd_users, "install-fb-agency": cmd_install_fb_agency, "fb-agency-email": cmd_fb_agency_email, "fb-agency-probe": cmd_fb_agency_probe, "fb-agency-status": cmd_fb_agency_status, "fb-shares": cmd_fb_shares, "fb-approve": cmd_fb_approve, "fb-reject": cmd_fb_reject, "fb-auto": cmd_fb_auto, "testimonial-add": cmd_testimonial_add, "testimonial-list": cmd_testimonial_list, "testimonial-hide": cmd_testimonial_hide, "review-approve": cmd_review_approve, "review-hide": cmd_review_hide, "set-countries": cmd_set_countries}[a.cmd](a)
 
 
 if __name__ == "__main__":

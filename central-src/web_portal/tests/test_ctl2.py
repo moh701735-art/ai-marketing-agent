@@ -57,6 +57,30 @@ class T(unittest.TestCase):
         with self.assertRaises(ctl.Fail): ctl.cmd_delete_users(a, self.p)                                                                                           # أكثر من 10 مطابقات
         self.assertIn('"delete-users": cmd_delete_users', open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read())
 
+    def test_94_account_owner_readonly_release_protections_and_validation(self):
+        import json as _j
+        T1, T2 = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+        rows = [{"id": "7001000001", "name": "acc1", "enabled": True, "tid": T1, "tenant": "t-1a2b3c4d5e", "tstatus": "READY", "webonly": True, "users": [{"email": "old@x.co", "status": "disabled"}], "launches": 2},
+                {"id": "7001000002", "name": "acc2", "enabled": True, "tid": T2, "tenant": "mohm", "tstatus": "READY", "webonly": False, "users": [], "launches": 0},
+                {"id": "7001000003", "name": "acc3", "enabled": True, "tid": "cccccccc-cccc-cccc-cccc-cccccccccccc", "tenant": "t-9f8e7d6c5b", "tstatus": "READY", "webonly": True, "users": [{"email": "live@x.co", "status": "active"}], "launches": 0}]
+        calls = []
+        def ps(sql, v=None, check=True):
+            calls.append((sql, dict(v or {})))
+            return (0, "\n".join(_j.dumps(r) for r in rows) + "\n", "") if sql.lstrip().startswith("SELECT") else (0, "7001000001\n", "")
+        ctl.psql = ps
+        a = self.A(); a.id = ["7001000001", "7001000002", "7001000003", "7009999999"]; a.release = False; a.yes = False; a.force = False
+        ctl.cmd_account_owner(a, self.p); self.assertEqual([c for c in calls if c[0].startswith("UPDATE")], []); self.assertTrue(any("old@x.co" in o for o in self.out)); self.assertTrue(any("7009999999" in o and "متاح للربط" in o for o in self.out))
+        a.release = True; ctl.cmd_account_owner(a, self.p); self.assertEqual([c for c in calls if c[0].startswith("UPDATE")], []); self.assertTrue(any("معاينة فقط" in o for o in self.out))                 # --release بدون --yes: معاينة
+        self.assertTrue(any("محمي" in o and "7001000002" in o for o in self.out)); self.assertTrue(any("مستخدم موقع فعّال" in o and "7001000003" in o for o in self.out))
+        a.yes = True; ctl.cmd_account_owner(a, self.p); u = [c for c in calls if c[0].startswith("UPDATE")]; self.assertEqual(len(u), 1); self.assertEqual(u[0][1]["ids"], "7001000001"); self.assertEqual(u[0][1]["tids"], T1)      # فقط عميل الموقع الموقوف
+        self.assertIn("unlinked_at = now()", u[0][0]); self.assertIn("tenant_id = ANY", u[0][0]); self.assertTrue(any("انفك ربط 1 حساب" in o for o in self.out))
+        a.force = True; calls.clear(); ctl.cmd_account_owner(a, self.p); u = [c for c in calls if c[0].startswith("UPDATE")][0][1]; self.assertIn("7001000003", u["ids"]); self.assertNotIn("7001000002", u["ids"])       # --force يشمل عميل الموقع الفعّال، وعميل البوت لا
+        a = self.A(); a.id = []; a.email = "Old@X.co"; a.release = False; a.yes = False; a.force = False; calls.clear(); ctl.cmd_account_owner(a, self.p); self.assertEqual(calls[0][1], {"ids": "", "em": "old@x.co"})      # بحث بإيميل المستخدم القديم
+        for bad in ([], ["abc"], ["12345"], ["7001000001'; drop"], ["7001000001"] * 41):
+            a = self.A(); a.id = bad; a.email = ""; a.release = False; a.yes = False; a.force = False
+            with self.assertRaises(ctl.Fail): ctl.cmd_account_owner(a, self.p)
+        self.assertIn('"account-owner": cmd_account_owner', open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read())
+
     def test_92_make_admin_command_validates_and_toggles(self):
         a = self.A(); a.email = "Owner@Acme.com"; a.off = False; calls = []
         def ps(sql, v=None, check=True): calls.append((sql, dict(v or {}))); return 0, "owner@acme.com\n", ""
