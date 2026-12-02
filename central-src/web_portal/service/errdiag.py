@@ -1,0 +1,62 @@
+# -*- coding: utf-8 -*-
+"""تشخيص فشل رفع الحملة بالعربي للعميل: نوع الخطأ + معناه + شنو يسوي. نقي (بدون I/O).
+المصدر: نص الرد المخزّن بـweb.actions.message/result (من actions/web_actions.interpret). مطابقة بالكلمات المفتاحية بترتيب الأولوية؛ غير المصنّف = «غير مصنّف» (ما نخمّن سبب)."""
+import json, re
+
+try: from . import launch as _L
+except Exception:                                                   # تشغيل الاختبارات من خارج الحزمة
+    _L = None
+COUNTRY_AR = getattr(_L, "COUNTRY_AR", {}) if _L else {}
+
+# (تصنيف، أيقونة، عنوان، المعنى، الحل، رابط الإجراء: edit|plans|link|none، regex على النص الصغير)
+RULES = [
+    ("plan", "💎", "حد الباقة", "هذا الإجراء مو ضمن باقتك الحالية أو وصلت حدها.", "افتح صفحة «الباقات» وقارن، أو تواصل مع الدعم للترقية.", "plans", r"plan_platform|plan_instagram|plan_pages|plan_wa|trial_limit|وصلت الحد"),
+    ("auth", "🔌", "الحساب غير مربوط أو انتهى الربط", "المنصة رفضت الصلاحية: الربط منتهي أو الحساب مو مفعّل لهذا العمل.", "اربط حسابك من جديد من لوحة الحسابات، وبعدها جرّب الرفع.", "link", r"auth_expired|tenant_not_ready|platform_not_enabled|token.*expired|access token|oauth|invalid_token|session has expired|no permission|permission denied|not authorized"),
+    ("country", "🌍", "الدولة غير متاحة", "", "", "edit", r"country_not_available|provinces_not_available|الاستهداف مسموح فقط للدول|الاستهداف مقفل|not.*available.*country"),
+    ("whatsapp", "💬", "مشكلة بواتساب", "رقم الواتساب غير مربوط بحساب الإعلانات أو غير صالح للرسائل.", "تأكد إن الرقم عراقي صحيح (07xxxxxxxxx) ومربوط بالحساب الإعلاني بتيك توك، أو أضفه من إعدادات الرسائل ثم أعد المحاولة.", "edit", r"whatsapp_not_linked|message_event_set|messaging_app|phone_number|رقم واتساب|واتساب.*(غير|ما)"),
+    ("page", "📄", "مشكلة بصفحة فيسبوك أو المنشور", "المنشور مو من الصفحة المختارة، أو رابطه غير مفهوم، أو الصفحة ما تعطي صلاحية قراءته.", "اختر الصفحة الصحيحة، وانسخ رابط المنشور كاملاً (facebook.com/reel/… أو /videos/…) من نفس الصفحة، وتأكد إنها مربوطة بالحساب.", "edit", r"post_not_from_selected_page|page_required|post_link_unrecognized|video.*subcode 33|subcode.{0,6}33|\(#10\)|pages_read_engagement|object does not exist|رابط المنشور"),
+    ("spark", "🎬", "مشكلة بكود Spark أو الفيديو", "كود Spark غير صالح أو منتهي، أو الفيديو غير جاهز/غير مسموح للإعلان.", "ولّد كود Spark جديد من تيك توك (مدة 30 يوم أو أكثر) وتأكد إن المنشور عام ومسموح بالترويج.", "edit", r"spark|authorize_video|auth_code|video_id|read_video|item_id|الفيديو.*(غير|ما)"),
+    ("account", "🏦", "مشكلة بالحساب الإعلاني أو الرصيد", "الحساب الإعلاني مقيّد أو غير مسدّد أو رصيده ما يكفي.", "افتح حسابك الإعلاني بمنصة الإعلانات وراجع الحالة والفوترة (Billing)، وبعدما يرجع نشط أعد المحاولة.", "none", r"account_punish|advertiser_account|1885316|unsettled|disabled.*account|insufficient|not_enough|balance|funding|billing|e3017|ineligible for pixel|pixel.*purchase|رصيد"),
+    ("budget", "💰", "مشكلة بالميزانية أو العملة", "الميزانية خارج الحد المسموح أو لا تناسب المدة أو العملة.", "غيّر الميزانية (أكثر من الحد الأدنى وأقل من السقف) أو المدة. ميزانية يومية على يوم واحد ترفضها فيسبوك: اختر ميزانية إجمالية.", "edit", r"1487793|budget|cap_exceeded|exceeds|minimum|min_budget|usd_total|ميزاني|سقف|عملة"),
+    ("targeting", "🎯", "مشكلة بالاستهداف", "الاهتمامات أو العمر أو اللغة غير مقبولة عند المنصة.", "أزل الاهتمامات اللي ما عادت متوفرة أو اختر استهداف أوسع، وتأكد إن العمر واللغة مدعومين.", "edit", r"interest|no longer available|age_|language|targeting|اهتمام|location_ids"),
+    ("temp", "⏳", "خطأ مؤقت من المنصة", "المنصة مشغولة أو بصيانة. ما انصرف شي من حسابك.", "انتظر دقايق وأعد المحاولة. إذا تكرر أكثر من مرة، ابعث رقم الرفعة للدعم.", "edit", r"system maintenance|maintenance|rate_limit|rate limit|too many|timeout|timed out|temporar|service unavailable|http[ _:]*5\d\d|status[ _:]*5\d\d|retryable.{0,6}true|رد غير مفهوم"),
+]
+OTHER = ("other", "❓", "خطأ غير مصنّف", "المنصة رفضت الطلب وما قدرنا نحدد السبب بالضبط من ردّها.", "جرّب مرة ثانية، وإذا نفس الشي ابعث رقم الرفعة للدعم حتى نراجعها.", "none")
+
+
+def _hay(message, result):
+    try: r = json.dumps(result, ensure_ascii=False, default=str) if result else ""
+    except Exception: r = str(result)
+    return ("%s %s" % (message or "", r)).lower()
+
+
+def _country_text(result):
+    miss = result.get("missing") if isinstance(result, dict) else None
+    names = "، ".join(COUNTRY_AR.get(str(c), str(c)) for c in miss) if isinstance(miss, list) and miss else ""
+    why = ("تيك توك ما يوفّر %s للاستهداف بهذا الحساب الإعلاني (الرد من المنصة نفسها، مو من الموقع)." % names) if names else "الدولة أو المحافظة اللي اخترتها غير متاحة للاستهداف بحسابك عند المنصة."
+    fix = "اختر دولة ثانية من الدول المتاحة لحسابك، أو جرّب حساب إعلاني ثاني. ما انخلقت حملة ولا انصرف شي."
+    if isinstance(result, dict) and isinstance(result.get("countries_available"), (int, str)) and str(result.get("countries_available")).isdigit():
+        why += " المتاح لحسابك %s دولة." % result["countries_available"]
+    return why, fix
+
+
+def diagnose(message, result=None, kind=None):
+    """-> {cat, icon, title, why, fix, action, partial}. partial: انخلق جزء من الحملة قبل الفشل."""
+    result = result if isinstance(result, dict) else {}
+    hay = _hay(message, result)
+    for cat, icon, title, why, fix, action, rx in RULES:
+        if re.search(rx, hay, re.I):
+            if cat == "country": why, fix = _country_text(result)
+            return {"cat": cat, "icon": icon, "title": title, "why": why, "fix": fix, "action": action, "partial": _partial(message, result)}
+    cat, icon, title, why, fix, action = OTHER
+    return {"cat": cat, "icon": icon, "title": title, "why": why, "fix": fix, "action": action, "partial": _partial(message, result)}
+
+
+def _partial(message, result):
+    made = result.get("created_before_failure") if isinstance(result, dict) else None
+    return bool(made) or "انخلق جزء من الحملة" in str(message or "")
+
+
+def one_line(message, result=None, kind=None):
+    d = diagnose(message, result, kind)
+    return "%s %s: %s" % (d["icon"], d["title"], d["fix"])

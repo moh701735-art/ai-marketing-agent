@@ -1,0 +1,54 @@
+# -*- coding: utf-8 -*-
+import os, sys, unittest
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from service import errdiag as E, pages as P
+
+CASES = [  # (رسالة، result، التصنيف المتوقع) — أغلبها أخطاء حقيقية من لقطات المالك/ملف المعرفة
+    ("رفض: country_not_available [invalid_params]", {"countries_available": "36", "missing": ["MA"], "stage": "countries"}, "country"),
+    ("رفض: الاستهداف مسموح فقط للدول: ACTIVATE_NOW, CALL_TO_ACTION", {}, "country"),
+    ("رفض: whatsapp_not_linked [invalid_params]", {}, "whatsapp"),
+    ("رفض: post_not_from_selected_page [invalid_params]", {}, "page"),
+    ("رفض: video subcode 33 (#10) permission pages_read_engagement", {}, "page"),
+    ("رفض: [bad_request] platform_code 40002 Due to system maintenance", {}, "temp"),
+    ("رفض: Invalid parameter (subcode 1885316)", {}, "account"),
+    ("رفض: E3017 AdSquad ineligible for PIXEL_PURCHASE", {}, "account"),
+    ("رفض: ADVERTISER_ACCOUNT_PUNISH", {}, "account"),
+    ("رفض: [auth_expired]", {}, "auth"),
+    ("رفض: tenant_not_ready", {}, "auth"),
+    ("رفض: Ad sets that use daily budget must run 24 hours (subcode 1487793)", {}, "budget"),
+    ("رفض: كل الاهتمامات المحفوظة ما عادت متوفرة عند تيك توك", {}, "targeting"),
+    ("plan_platform", {}, "plan"),
+    ("رفض: شي غريب جداً 500000", {}, "other"),                                   # أرقام عادية ما تنقلب «خطأ مؤقت»
+]
+
+
+class T(unittest.TestCase):
+    def test_01_table(self):
+        for m, r, cat in CASES: self.assertEqual(E.diagnose(m, r)["cat"], cat, m)
+
+    def test_02_country_names_arabic_and_count(self):
+        d = E.diagnose("رفض: country_not_available", {"countries_available": "36", "missing": ["MA", "JO"]})
+        self.assertIn("المغرب", d["why"]); self.assertIn("الأردن", d["why"]); self.assertIn("36", d["why"]); self.assertIn("ما انخلقت حملة", d["fix"])
+
+    def test_03_partial_flag(self):
+        self.assertTrue(E.diagnose("رفض: x — انخلق جزء من الحملة قبل الفشل (…)", {})["partial"])
+        self.assertTrue(E.diagnose("رفض: x", {"created_before_failure": {"campaign_id": "1"}})["partial"]); self.assertFalse(E.diagnose("رفض: x", {})["partial"])
+
+    def test_04_unknown_does_not_guess_and_every_rule_complete(self):
+        d = E.diagnose("???", None); self.assertEqual(d["cat"], "other"); self.assertIn("ما قدرنا نحدد", d["why"])
+        for cat, icon, title, why, fix, action, rx in E.RULES: self.assertTrue(icon and title and (fix or cat == "country") and action in ("edit", "plans", "link", "none"), cat)
+
+    def test_05_failed_action_page_shows_card_details_and_escapes(self):
+        a = {"status": "failed", "kind": "tiktok_launch", "ad_account": "7593807340588253185", "action_id": "12345678-aaaa-bbbb-cccc-1234567890ab", "message": "رفض: country_not_available [invalid_params] <script>x</script>",
+             "result": {"countries_available": "36", "missing": ["MA"], "stage": "countries"}, "card": [["الدول", "المغرب"]]}
+        h = P.action_page(a, "csrf")
+        self.assertIn("الدولة غير متاحة", h); self.assertIn("المغرب", h); self.assertIn("شنو تسوي", h); self.assertIn("/account/tiktok/7593807340588253185", h); self.assertIn("<details>", h)
+        self.assertNotIn("<script>x", h); self.assertIn("&lt;script&gt;", h); self.assertIn("wa.me/", h); self.assertIn("12345678", h)
+
+    def test_06_done_and_status_pages_unchanged(self):
+        ok = P.action_page({"status": "done", "kind": "tiktok_launch", "message": "تيك توك قبل", "result": {"campaign_id": "1883000000000001"}, "card": []}, "csrf")
+        self.assertNotIn("شنو تسوي", ok)
+        st = P.action_page({"status": "failed", "kind": "campaign_status", "message": "رفض: x", "result": {}, "card": []}, "csrf"); self.assertNotIn("شنو تسوي", st)
+
+
+if __name__ == "__main__": unittest.main()

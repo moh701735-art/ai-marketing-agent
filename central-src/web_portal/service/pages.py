@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """صفحات HTML عربية (RTL) بسيطة. كل نص متغيّر يمر عبر esc()."""
 import html, re, urllib.parse
-from . import objectives
+from . import objectives, errdiag
 
 esc = lambda v: html.escape(str(v if v is not None else ""), quote=True)
 CSS = """
@@ -89,6 +89,7 @@ select option{color:#111}textarea:focus,select:focus{border-color:var(--pink);bo
 .card dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:6px 16px}.card dt{color:var(--mut)}.card dd{margin:0;font-weight:600;overflow-wrap:anywhere}
 .warn{background:#ff3d8b1f;border:1px solid #ff3d8b66;color:#ffd3e6;padding:12px 14px;border-radius:12px;margin:12px 0}
 .btns{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.diag{margin:12px 0;border-inline-start:4px solid var(--err,#e0457b)}.diag h2{margin:0 0 8px;font-size:1.1rem}.diag p{margin:6px 0}details{margin:10px 0}summary{cursor:pointer;opacity:.8}
 .fab{position:fixed;left:18px;bottom:22px;z-index:50;width:64px;height:64px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(135deg,var(--pink),#7c3aed);box-shadow:0 16px 36px -8px var(--pink);text-decoration:none;color:#fff;animation:pulse 5s ease-in-out infinite;transition:transform .6s cubic-bezier(.2,.7,.2,1)}
 .about{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-top:10px}.about div{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12);border-radius:14px;padding:12px}.about b{display:block;margin-bottom:4px}.about span{font-size:.85rem;color:var(--mut)}
 .st{color:#ffc933;letter-spacing:2px;white-space:nowrap}.avg{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin:6px 0 12px}.avg b{font-size:2.2rem}
@@ -833,6 +834,19 @@ def action_page(a, csrf="", who=None):
     if a.get("kind") in ("tiktok_launch", "meta_launch", "snap_launch") and st in ("confirmed", "processing", "done") and isinstance(who, dict) and who.get("trial") is True:
         note += ("<p class=\"c trial\"><b>وصلت الحد الأقصى للحساب المجاني (حملة واحدة).</b> لرفع حملات إضافية اشترك أو تواصل مع الدعم عبر واتساب <a href=\"https://wa.me/%s\" target=\"_blank\" rel=\"noopener noreferrer\">%s</a>. حملتك تبقى شغالة ومراقبة.</p>" % (SUPPORT_WA, esc(CONTACT_PHONE)))
     ttl = "إيقاف/تشغيل حملة" if a.get("kind") == "campaign_status" else "رفع الحملة"
+    if st == "failed" and a.get("kind") in ("tiktok_launch", "meta_launch", "snap_launch"):
+        d = errdiag.diagnose(a.get("message"), res, a.get("kind"))
+        plat = {"tiktok_launch": "tiktok", "meta_launch": "meta", "snap_launch": "snapchat"}[a["kind"]]; acct = str(a.get("ad_account") or "")
+        again = {"edit": ("<a href=\"/account/%s/%s\">✏️ عدّل وحاول من جديد</a>" % (plat, esc(acct))) if re.fullmatch(r"[A-Za-z0-9_-]{5,40}", acct) else "", "plans": "<a href=\"/plans\">💎 الباقات</a>", "link": "<a href=\"/\">🔌 لوحة الحسابات</a>"}.get(d["action"], "")
+        aid = str(a.get("action_id") or "")[:8]
+        wa = "https://wa.me/%s?text=%s" % (SUPPORT_WA, urllib.parse.quote("السلام عليكم، فشلت عندي رفعة حملة (%s - رقم الرفعة %s). أريد مساعدة." % (d["title"], aid), safe=""))
+        part = "<p class=\"m\"><b>تنبيه:</b> انخلق جزء من الحملة قبل الفشل (متوقف). افتح «حملاتي» أو منصة الإعلانات وأكملها أو احذفها؛ ما نحذف شي تلقائياً.</p>" if d["partial"] else ""
+        diag = ("<div class=\"c diag\"><h2>%s %s</h2><p><b>معناه:</b> %s</p><p><b>شنو تسوي:</b> %s</p>%s<div class=\"btns\">%s<a href=\"%s\" target=\"_blank\" rel=\"noopener noreferrer\">💬 تواصل مع الدعم</a></div></div>" % (
+            d["icon"], esc(d["title"]), esc(d["why"]), esc(d["fix"]), part, again, wa))
+        tech = "<details><summary>تفاصيل تقنية (للدعم)</summary><p class=\"m\" dir=\"ltr\">%s</p>%s</details>" % (esc(a.get("message") or ""), ("<dl>%s</dl>" % det) if det else "")
+        stline = "<p class=\"e\"><b>%s</b> — %s %s</p>" % (esc(ACT_STAT.get(st, st)), d["icon"], esc(d["title"]))
+        body = ("<div class=\"c card\"><h1>%s</h1>%s%s<dl>%s</dl>%s<p><a href=\"/campaigns\">حملاتي</a> · <a href=\"/\">‹ رجوع للوحة</a></p></div>" % (ttl, stline, diag, rows, tech))
+        return page(ttl, body).replace("<title>", refresh + "<title>", 1)
     body = ("<div class=\"c card\"><h1>%s</h1>%s%s%s<dl>%s</dl>%s<p><a href=\"/campaigns\">حملاتي</a> · <a href=\"/\">‹ رجوع للوحة</a></p></div>" % (ttl, stline, ("<dl>%s</dl>" % det) if det else "", note, rows, ctl))
     return page(ttl, body).replace("<title>", refresh + "<title>", 1)
 
