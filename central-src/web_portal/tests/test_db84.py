@@ -1133,6 +1133,18 @@ class T84(B.WebDB):
         r = self.psql(add(self.ua, "x", "y" * 601), "web_rt"); self.assertNotEqual(r.returncode, 0); r = self.psql("SELECT * FROM web.assistant_notes", "web_rt"); self.assertNotEqual(r.returncode, 0)      # حدود الطول + بدون قراءة مباشرة
         self.sql("UPDATE web.users SET is_admin = false WHERE user_id = '%s'" % self.ua); self.raises("SELECT web.assistant_note_set('%s'::uuid, %s, true)" % (self.ua, nid), "forbidden"); self.sql("DELETE FROM web.assistant_notes")
 
+    def test_114_reapply_install_order_with_meta_interests_row_and_all_reads_checks_identical(self):
+        """خطأ حي (v56e): صف meta_interests موجود ← هجرة 91 القديمة تعيد القيد بقائمة أضيق وتفشل. كل القوائم لازم متطابقة، وإعادة install بالترتيب لازم تنجح."""
+        import glob, re
+        lists = {os.path.basename(f): re.findall(r"reads_kind_check CHECK \(kind IN \(([^)]*)\)\)", open(f, encoding="utf-8").read()) for f in glob.glob(os.path.join(B.DBDIR, "*.sql")) if not f.endswith("_down.sql")}
+        found = {k: v for k, v in lists.items() if v}; self.assertGreaterEqual(len(found), 6); self.assertEqual(len({tuple(v) for v in found.values()}), 1, found)
+        self.sql("DELETE FROM web.reads")
+        try:
+            self.sql("INSERT INTO web.reads (user_id, tenant_id, kind, key) SELECT user_id, tenant_id, 'meta_interests', 'act_1234567' FROM web.users WHERE user_id = '%s'" % self.ua)
+            for f in ("91_web_reads.sql", "92_web_interests.sql", "93_web_fb_shares.sql", "94_web_fb_pages.sql", "95_web_read_balance.sql", "96_web_read_balance_meta.sql", "97_web_bc_balance.sql", "98_web_menu_balances.sql", "100_web_guard.sql", "99_web_snap_reads.sql", "103_web_first_launch_limit.sql"): self.file(f)
+            self.assertEqual(self.sql("SELECT count(*) FROM web.reads WHERE kind = 'meta_interests'"), "1")
+        finally: self.sql("DELETE FROM web.reads")
+
 for _n in [n for n in dir(B.WebDB) if n.startswith("test_")]: setattr(T84, _n, None)
 if __name__ == "__main__": unittest.main()
 

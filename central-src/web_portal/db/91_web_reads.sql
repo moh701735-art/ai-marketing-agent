@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS web.reads (
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now());
 ALTER TABLE web.reads DROP CONSTRAINT IF EXISTS reads_kind_check;
-ALTER TABLE web.reads ADD CONSTRAINT reads_kind_check CHECK (kind IN ('campaigns','interests','pages','balance','bcbalance','menubal','snaptarget','snapmedia'));   -- 'balance' (هجرة 95) هنا أيضاً: install يعيد تطبيق 91 كل مرة، والصفوف الموجودة لازم تبقى مقبولة
+ALTER TABLE web.reads ADD CONSTRAINT reads_kind_check CHECK (kind IN ('campaigns','interests','pages','balance','bcbalance','menubal','snaptarget','snapmedia','meta_interests'));   -- 'balance' (هجرة 95) هنا أيضاً: install يعيد تطبيق 91 كل مرة، والصفوف الموجودة لازم تبقى مقبولة
 CREATE INDEX IF NOT EXISTS web_reads_queue_idx ON web.reads (status, created_at) WHERE status IN ('pending','processing');
 CREATE INDEX IF NOT EXISTS web_reads_user_idx ON web.reads (user_id, kind, key, created_at DESC);
 REVOKE ALL ON web.reads FROM PUBLIC;
