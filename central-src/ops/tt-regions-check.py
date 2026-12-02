@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """فحص قراءة فقط: الدول اللي يرجّعها تيك توك (tiktok.read_regions) لكل هدف حملة على حساب واحد. ما ينشئ ولا يعدّل شي.
-  SA_SLUG=mohm SA_NAME=boostpro13 python3 ops/tt-regions-check.py   (SA_ACCT=<advertiser_id> يتجاوز البحث بالاسم)"""
+  SA_SLUG=mohm SA_NAME=boostpro13 python3 ops/tt-regions-check.py   (SA_ACCT=<advertiser_id> يتجاوز البحث بالاسم)
+  SA_ALL=1 SA_SLUG=mohm python3 ops/tt-regions-check.py   (كل حسابات تيك توك المفعّلة للعميل: أي حساب يدعم المغرب)"""
 import json, os, re, subprocess, sys
 
 OBJS = ["TRAFFIC", "LEAD_GENERATION", "WEB_CONVERSIONS", "VIDEO_VIEWS", "REACH", "ENGAGEMENT"]
@@ -44,6 +45,21 @@ def analyse(per):
         allc = set().union(*[set(v.values()) for v in ok.values()]); L.append("")
         for o, c in ok.items(): L.append("%s: %s" % (o, ",".join(sorted(set(c.values())))[:900]))
         L.append(""); L.append("MA appears in objectives: %s" % (", ".join(o for o, c in ok.items() if "MA" in set(c.values())) or "NONE"))
+    return L
+
+
+MAX_ALL = 60
+
+
+def table(rows):
+    """rows: [(acct_id, name, items|error-str)] -> سطور ASCII: عدد الدول + MA/IQ/SA/AE/EG لكل حساب، وسطر ملخّص."""
+    L = ["%-20s %-26s %-9s %s" % ("account_id", "name", "countries", " ".join(CHECK))]; ma, bad = [], 0
+    for acct, name, it in rows:
+        if not isinstance(it, list): bad += 1; L.append("%-20s %-26s ERROR: %s" % (acct, fold(name)[:26], fold(it)[:80])); continue
+        c = countries(it); codes = set(c.values()); has = "MA" in codes
+        if has: ma.append("%s (%s)" % (acct, fold(name)[:20]))
+        L.append("%-20s %-26s %-9d %s" % (acct, fold(name)[:26], len(c), " ".join("%s=%s" % (k, "Y" if k in codes else "N") for k in CHECK)))
+    L += ["", "accounts checked: %d, errors: %d" % (len(rows), bad), "accounts with MA: %s" % (", ".join(ma) or "NONE")]
     return L
 
 
@@ -94,6 +110,15 @@ def main():
     if not tid: sys.exit("tenant not found")
     ctx = psql("select ctx from api.job_contexts_for_status(ARRAY['TESTING','NEEDS_REVIEW','READY'],100) where tenant_id='%s'" % tid[0])
     if not ctx: sys.exit("no context for this tenant")
+    if os.environ.get("SA_ALL") == "1":
+        rows = [l for l in psql("select external_id || '|' || coalesce(name,'') from api.list_ad_accounts('%s') where platform::text='tiktok' and enabled order by external_id" % ctx[0])][:MAX_ALL]
+        if not rows: sys.exit("no enabled TikTok accounts for this tenant")
+        ids = [r.split("|", 1) for r in rows]
+        res = []
+        for i in range(0, len(ids), 10):
+            res += run_calls(env, ctx[0], [{"label": a_[0], "op": ONLY_OP, "acct": a_[0], "params": {"objective_type": "TRAFFIC"}} for a_ in ids[i:i + 10]])
+        per = probe(res); names = {a_[0]: (a_[1] if len(a_) > 1 else "") for a_ in ids}
+        print("== TikTok regions per account (read-only; nothing created) ==\n" + "\n".join(table([(k, names.get(k, ""), v) for k, v in per.items()]))); return
     if not acct:
         rows = psql("select external_id || '|' || coalesce(name,'') from api.list_ad_accounts('%s') where platform::text='tiktok' and enabled and name ilike '%%%s%%' order by external_id" % (ctx[0], name))
         if not rows: sys.exit("no enabled TikTok account matching '%s' for this tenant (use SA_ACCT=<id>)" % name)
