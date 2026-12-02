@@ -69,11 +69,17 @@ def _num(x): return ("%g" % round(float(x), 2)) if x is not None else "؟"
 
 def line(c):
     v = c["v"]; nm = (c.get("name") or "حملة")[:50]; lab = RES_LABEL.get(c.get("obj"), "نتيجة")
-    if v in ("paused", "nodata"): return "%s «%s» — %s" % (EMOJI[v], nm, VERDICT_AR[v])
+    if v == "paused": return "%s «%s» — %s" % (EMOJI[v], nm, VERDICT_AR[v])
+    if v == "nodata": return "%s «%s» — %s: %s" % (EMOJI[v], nm, VERDICT_AR[v], c.get("why_nodata") or "ما رجع رد من المنصة")
     if v == "stopped": return "%s «%s» — %s: %s" % (EMOJI[v], nm, VERDICT_AR[v], c.get("why") or "")
     s = "%s «%s» — صرف %s$ · %s %s" % (EMOJI[v], nm, _num(c.get("spend_usd")), _num(c.get("results")), lab)
     if c.get("cost") is not None: s += " · سعر ال%s %s$" % (lab, _num(c["cost"]))
-    return s + (" (%s)" % VERDICT_AR[v] if v in ("strong", "weak", "learning") else "")
+    s += (" (%s)" % VERDICT_AR[v] if v in ("strong", "weak", "learning") else "")
+    im, ck = c.get("impressions"), c.get("clicks")
+    if im is not None or ck is not None:
+        s += "\n   📈 ظهور %s · نقرات %s" % (_num(im) if im is not None else "؟", _num(ck) if ck is not None else "؟")
+        if im and ck is not None and im > 0: s += " · CTR %.2f%%" % (100.0 * ck / im)
+    return s
 
 
 def build_report(items, hello=""):

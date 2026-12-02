@@ -502,12 +502,12 @@ def read_campaigns(deps, ctx, acct, currency, now=None):
             cid = str((x.get("dimensions") or {}).get("campaign_id") or ""); m = x.get("metrics") or {}
             if cid: rep[cid] = {k: _num(m.get(k)) for k in ("spend", "impressions", "clicks", "result")}
         metrics_ok = True; break
-    out = []
+    out, gone_ids = [], []
     for c in items:
         cid = str(c.get("campaign_id") or "")
         if not re.fullmatch(r"[0-9]{4,25}", cid): continue
         code, label = tt_status(c.get("operation_status"), c.get("secondary_status"))
-        if code == "gone": continue
+        if code == "gone": gone_ids.append(cid); continue
         m = rep.get(cid) or {}; sp, rs = m.get("spend"), m.get("result")
         out.append({"id": cid, "name": scrub(c.get("campaign_name") or "بدون اسم", 80), "code": code, "label": label, "objective": scrub(c.get("objective_type") or "", 30),
                     "spend": sp, "results": rs, "impressions": m.get("impressions"), "clicks": m.get("clicks"), "cpr": (round(sp / rs, 2) if sp is not None and rs and rs > 0 else None)})
@@ -515,7 +515,7 @@ def read_campaigns(deps, ctx, acct, currency, now=None):
     out.sort(key=lambda x: (rank.get(x["code"], 5), -(x["spend"] or 0)))
     cnt = lambda k: len([x for x in out if x["code"] == k])
     return {"updated": (now or datetime.datetime.now(datetime.timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ"), "currency": str(currency or "")[:3], "total": len(out), "on": cnt("on"), "off": cnt("off") + cnt("done"),
-            "other": len(out) - cnt("on") - cnt("off") - cnt("done"), "metrics": metrics_ok, "truncated": len(out) > 100, "items": out[:100]}
+            "other": len(out) - cnt("on") - cnt("off") - cnt("done"), "metrics": metrics_ok, "truncated": len(out) > 100, "items": out[:100], "gone": gone_ids}
 
 
 def _find_adv(d, depth=0):
@@ -1305,7 +1305,7 @@ def _act_obj(kind, p):
 
 def collect_review_items(deps, tid, acts, now_ts):
     """حملات المستخدم (من إجراءات الرفع الناجحة) مع الصرف والنتائج: تيك توك من قراءة الحساب، فيسبوك/سناب من حالة الحارس المخزّنة (تتحدّث كل 5 دقايق). ما نخترع رقم: غير المقروء = nodata."""
-    items, tt, ctx = [], {}, ""
+    items, tt, tt_gone, ctx = [], {}, {}, ""
     for a in acts:
         kind = a.get("kind"); plat = {"meta_launch": "meta", "snap_launch": "snapchat"}.get(kind, "tiktok"); p = a.get("params") if isinstance(a.get("params"), dict) else {}
         cid = str(a.get("cid") or ""); obj = _act_obj(kind, p); age = max(0.0, (now_ts - float(a.get("created") or now_ts)) / 3600.0)
@@ -1316,11 +1316,16 @@ def collect_review_items(deps, tid, acts, now_ts):
             acct = str(a.get("ad_account") or "")
             if acct not in tt:
                 try:
-                    ctx = ctx or read_ctx(deps, tid); tt[acct] = {x["id"]: x for x in read_campaigns(deps, ctx, acct, a.get("currency")).get("items", [])}
+                    ctx = ctx or read_ctx(deps, tid); r0 = read_campaigns(deps, ctx, acct, a.get("currency")); tt[acct] = {x["id"]: x for x in r0.get("items", [])}; tt_gone[acct] = set(r0.get("gone") or [])
                 except Exception as e: tt[acct] = None; deps.last_review_err = scrub(e, 80)
             m = (tt.get(acct) or {}).get(cid) if tt.get(acct) is not None else None
+            if tt.get(acct) is not None and m is None and cid in tt_gone.get(acct, ()): continue     # انحذفت من تيك توك: ما تنعرض بالتقرير
             if m is not None:
                 sp = review.usd(m.get("spend"), a.get("currency")); rs = m.get("results"); running = TT_RUNNING.get(m.get("code"))
+                base.update({"impressions": m.get("impressions"), "clicks": m.get("clicks"), "ts_label": m.get("label")})
+                if sp is None: base["why_nodata"] = "تيك توك ما رجّع لها صرف بعد (غالباً ما صرفت)"
+            elif tt.get(acct) is not None: base["why_nodata"] = "ما لقيتها بحساب تيك توك (انحذفت أو انتقلت)"
+            else: base["why_nodata"] = "فشلت قراءة الحساب هالمرة"
         else:
             try: sp = float(a["g_spend"]) if a.get("g_spend") is not None else None; rs = float(a["g_results"]) if a.get("g_results") is not None else None
             except Exception: sp = rs = None

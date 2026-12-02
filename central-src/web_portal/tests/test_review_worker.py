@@ -76,6 +76,13 @@ class TReview(unittest.TestCase):
         a = self.acts()[1:2]; a[0].update({"g_stopped": True, "g_why": "سعر الرسالة وصل 0.50$"}); d = FD(a); wa.process_review(d, lambda m: None)
         body = "\n".join(m["body"] for m in d.msgs); self.assertIn("أوقفها الحارس", body); self.assertEqual(d.new_props, [])
 
+    def test_04b_deleted_skipped_missing_has_reason_and_detail_line(self):
+        self.camps = [{"id": "1883000000000001", "code": "on", "spend": 7 * 1555, "results": 10, "impressions": 2000, "clicks": 50}]
+        wa.read_campaigns = lambda d, c, a, cur: {"items": self.camps, "gone": ["1883000000000009"]}
+        a = [self.acts()[0], act(SRC2, "tiktok_launch", TP_PLAN["params"], TT["id"], "IQD", "1883000000000009"), act(SRC3, "tiktok_launch", TP_PLAN["params"], TT["id"], "IQD", "1883000000000008")]
+        d = FD(a); wa.process_review(d, lambda m: None); body = "\n".join(m["body"] for m in d.msgs)
+        self.assertIn("ظهور 2000 · نقرات 50 · CTR 2.50%", body); self.assertIn("ما لقيتها بحساب تيك توك", body); self.assertEqual(body.count("ما قدرت أقرأها"), 1)   # المحذوفة (…09) ما تظهر، المفقودة (…08) تظهر بسببها
+
     def test_05_no_campaigns_no_message_and_still_marked(self):
         d = FD([]); self.assertTrue(wa.process_review(d, lambda m: None)); self.assertEqual(d.msgs, []); self.assertEqual(d.marked, [UID])
 
