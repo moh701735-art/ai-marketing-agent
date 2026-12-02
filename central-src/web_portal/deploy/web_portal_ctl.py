@@ -909,7 +909,7 @@ ACC_LIST_SQL = ("SELECT jsonb_build_object('id', a.external_id, 'name', coalesce
                 "'webonly', t.slug ~ '^t-[0-9a-f]{6,16}$', "
                 "'users', coalesce((SELECT jsonb_agg(jsonb_build_object('email', u.email, 'status', u.status)) FROM web.users u WHERE u.tenant_id = a.tenant_id), '[]'::jsonb), "
                 "'launches', (SELECT count(*) FROM web.actions w WHERE w.tenant_id = a.tenant_id AND w.status = 'done' AND w.kind IN ('tiktok_launch','meta_launch','snap_launch')))::text "
-                "FROM core.ad_accounts a JOIN core.tenants t ON t.tenant_id = a.tenant_id WHERE a.platform::text = 'tiktok' AND a.unlinked_at IS NULL AND (a.external_id = ANY(string_to_array(:'ids', ',')) OR (:'nm' <> '' AND a.name ILIKE '%' || :'nm' || '%') OR a.tenant_id IN (SELECT u.tenant_id FROM web.users u WHERE :'em' <> '' AND lower(u.email) = :'em')) ORDER BY a.external_id;")
+                "FROM core.ad_accounts a JOIN core.tenants t ON t.tenant_id = a.tenant_id WHERE a.platform::text = 'tiktok' AND a.unlinked_at IS NULL AND (a.external_id = ANY(string_to_array(:'ids', ',')) OR (:'nm' <> '' AND a.name ILIKE '%' || :'nm' || '%') OR (:'wo' = '1' AND t.slug ~ '^t-[0-9a-f]{6,16}$') OR a.tenant_id IN (SELECT u.tenant_id FROM web.users u WHERE :'em' <> '' AND lower(u.email) = :'em')) ORDER BY a.external_id;")
 ACC_RELEASE_SQL = ("UPDATE core.ad_accounts SET unlinked_at = now(), enabled = false WHERE platform::text = 'tiktok' AND unlinked_at IS NULL "
                    "AND external_id = ANY(string_to_array(:'ids', ',')) AND tenant_id = ANY(string_to_array(:'tids', ',')::uuid[]) RETURNING external_id;")
 
@@ -921,9 +921,10 @@ def cmd_account_owner(a, out=print):
     if em and not re.fullmatch(r"[^@\s'\";,\\]+@[^@\s'\";,\\]+\.[^@\s'\";,\\]{2,20}", em): raise Fail("FAIL: إيميل غير صالح")
     nm = str(getattr(a, "name", "") or "").strip()
     if nm and (len(nm) < 3 or re.search(r"['\";,\\]", nm)): raise Fail("FAIL: --name لازم ≥3 حروف بلا علامات خاصة")
-    if (not ids and not em and not nm) or any(not re.fullmatch(r"[0-9]{6,25}", x) for x in ids): raise Fail("FAIL: حدّد --id <رقم المعلن> (أرقام فقط، 6–25 رقم) و/أو --email <إيميل المستخدم القديم> و/أو --name <جزء من اسم الحساب>")
+    wo = "1" if getattr(a, "web_only", False) else ""
+    if (not ids and not em and not nm and not wo) or any(not re.fullmatch(r"[0-9]{6,25}", x) for x in ids): raise Fail("FAIL: حدّد --id <رقم المعلن> (أرقام فقط، 6–25 رقم) و/أو --email <إيميل المستخدم القديم> و/أو --name <جزء من اسم الحساب>")
     if len(ids) > 40: raise Fail("FAIL: أكثر من 40 حساب بمرة")
-    rc, o, e = psql(ACC_LIST_SQL, {"ids": ",".join(ids), "em": em, "nm": nm}, check=False)
+    rc, o, e = psql(ACC_LIST_SQL, {"ids": ",".join(ids), "em": em, "nm": nm, "wo": wo}, check=False)
     if rc: raise Fail("FAIL: " + (e or o).strip()[-200:])
     rows = []
     for l in o.splitlines():
@@ -1147,7 +1148,7 @@ def main(argv=None):
     ma = s.add_parser("make-admin"); ma.add_argument("--email", required=True); ma.add_argument("--off", action="store_true")
     ipg = s.add_parser("install-pages"); ipg.add_argument("--relay-url", default=""); ipg.add_argument("--off", action="store_true"); ipg.add_argument("--visible", action="store_true"); s.add_parser("pages-status"); s.add_parser("pages-retry"); sp = s.add_parser("set-plan"); sp.add_argument("--email", required=True); sp.add_argument("--tier", required=True); sp.add_argument("--days", type=int, default=0); pr = s.add_parser("pages-review"); pr.add_argument("--on", action="store_true"); pr.add_argument("--off", action="store_true")
     dl = s.add_parser("delete-users"); dl.add_argument("--email", action="append", default=[]); dl.add_argument("--like", action="append", default=[]); dl.add_argument("--yes", action="store_true"); dl.add_argument("--force", action="store_true")
-    ao = s.add_parser("account-owner"); ao.add_argument("--id", action="append", default=[]); ao.add_argument("--email", default=""); ao.add_argument("--name", default=""); ao.add_argument("--release", action="store_true"); ao.add_argument("--yes", action="store_true"); ao.add_argument("--force", action="store_true")
+    ao = s.add_parser("account-owner"); ao.add_argument("--id", action="append", default=[]); ao.add_argument("--email", default=""); ao.add_argument("--name", default=""); ao.add_argument("--web-only", dest="web_only", action="store_true"); ao.add_argument("--release", action="store_true"); ao.add_argument("--yes", action="store_true"); ao.add_argument("--force", action="store_true")
     sp = s.add_parser("set-phone"); sp.add_argument("--email", required=True); sp.add_argument("--phone", required=True)
     s.add_parser("reviews"); s.add_parser("users"); ra = s.add_parser("review-approve"); ra.add_argument("--email", required=True); rh = s.add_parser("review-hide"); rh.add_argument("--email", required=True)
     ta = s.add_parser("testimonial-add"); ta.add_argument("--name", required=True); ta.add_argument("--text", required=True); ta.add_argument("--stars", type=int, default=None); ta.add_argument("--real", action="store_true")
