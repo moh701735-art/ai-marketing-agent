@@ -49,7 +49,9 @@ class TKick(unittest.TestCase):
         try:
             self.assertFalse(live.kick_readiness(log.append)); self.assertEqual(calls, [])                                     # ما في سكربت
             open(root + "/deploy/run-readiness.sh", "w").write("#!/bin/bash\n"); self.assertTrue(live.kick_readiness(log.append)); self.assertEqual(len(calls), 1); self.assertEqual(calls[0][0][0], ["bash", root + "/deploy/run-readiness.sh"])
-            self.assertFalse(live.kick_readiness(log.append)); self.assertEqual(len(calls), 1); self.assertTrue([m for m in log if "cooldown" in m])           # 3 دقايق انتظار
+            self.assertFalse(live.kick_readiness(log.append)); self.assertEqual(len(calls), 1); self.assertTrue([m for m in log if "deferred" in m]); live._kick_timer.cancel()       # دقيقة انتظار: يتأجّل فحص واحد بدل ما يضيع
+            self.assertFalse(live.kick_readiness(log.append)); self.assertTrue([m for m in log if "deferred already" in m])                                                   # ما يتكرر المؤجّل
+            live._kick_timer = None
             os.utime(root + "/lock", (1, 1)); self.assertTrue(live.kick_readiness(log.append)); self.assertEqual(len(calls), 2)
         finally:
             wl.ROOT = old[0]; sp.Popen = old[2]

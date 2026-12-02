@@ -218,12 +218,22 @@ class Live:
     def psql(self, sql, v=None): return self.at.psql(self.db, sql, v or {}, tx=False)
 
     def kick_readiness(self, out=print):
-        """بعد ربط ناجح: نشغّل فحص الجاهزية فوراً (بالخلفية، مرة كل 3 دقايق كحد أقصى) بدل انتظار الفحص الدوري، حتى يقدر العميل يرفع خلال دقائق. فشلها ما يأثر على الربط."""
+        """بعد ربط ناجح: نشغّل فحص الجاهزية فوراً (بالخلفية، مرة كل دقيقة كحد أقصى) بدل انتظار الفحص الدوري، حتى يقدر العميل يرفع خلال دقائق. فشلها ما يأثر على الربط."""
         import subprocess
         script = os.path.join(ROOT, "deploy", "run-readiness.sh"); lock = os.environ.get("WEB_READINESS_LOCK", "/tmp/web-readiness.kick")
         if not os.path.exists(script): out("readiness kick skipped: no script"); return False
         try:
-            if os.path.exists(lock) and time.time() - os.path.getmtime(lock) < 180: out("readiness kick skipped: cooldown"); return False
+            if os.path.exists(lock) and time.time() - os.path.getmtime(lock) < 60:
+                wait = max(5, int(60 - (time.time() - os.path.getmtime(lock))) + 3)
+                if getattr(self, "_kick_timer", None) is None:      # ربط ثاني خلال فترة الانتظار: نؤجّل فحصاً واحداً بعدها بدل ما ينتظر الفحص الدوري (ساعة)
+                    import threading
+                    def later():
+                        self._kick_timer = None
+                        self.kick_readiness(out)
+                    t = threading.Timer(wait, later); t.daemon = True; self._kick_timer = t; t.start()
+                    out("readiness kick deferred %ds" % wait)
+                else: out("readiness kick skipped: cooldown (deferred already)")
+                return False
             open(lock, "w").write(str(int(time.time())))
             subprocess.Popen(["bash", script], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True); out("readiness kick started"); return True
         except Exception as e: out("readiness kick failed: %s" % type(e).__name__); return False

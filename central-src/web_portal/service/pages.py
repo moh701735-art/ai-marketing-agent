@@ -546,7 +546,7 @@ def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None, links=Non
     hint = ""
     if st and st != "READY":
         hint = "<div class=\"c\"><p class=\"m\" style=\"margin:0\">%s</p></div>" % (
-            "حسابك قيد الإعداد: اربط حسابك الإعلاني (تيك توك أو فيسبوك أو سناب) ويصير جاهزاً للرفع تلقائياً خلال دقائق." if st in ("TESTING", "CONFIGURATION_REQUIRED") else "حسابك يتجهّز؛ حدّث الصفحة بعد شوي.")
+            ("ربطت حساباتك: نفحصها الحين فحص الأمان قبل الرفع (دقيقتين تقريباً). الصفحة تتحدّث لحالها." if accounts else "حسابك قيد الإعداد: اربط حسابك الإعلاني (تيك توك أو فيسبوك أو سناب) ويصير جاهزاً للرفع تلقائياً خلال دقائق.") if st in ("TESTING", "CONFIGURATION_REQUIRED") else "حسابك يتجهّز؛ حدّث الصفحة بعد شوي.")
     hero = "<div class=\"hero\"><h1>أهلاً، <span>%s</span></h1><div>%s</div></div><p><a class=\"b\" href=\"/launch\">🚀 ابدأ حملة</a> <a class=\"b\" href=\"/campaigns\">📋 حملاتي: متابعة وإيقاف وتشغيل</a></p>" % (esc(name), chip)
     hint = onboarding_card(accounts, st, campaigns) + hint
     hint = employee_card(report) + hint
@@ -585,6 +585,8 @@ def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None, links=Non
                                        (("<a class=\"b snap\" href=\"%s\">اربط سناب شات</a>" % esc(links["snapchat"])) if links.get("snapchat") else soon("ربط سناب شات"))))
     body = (nav + hero + (trial_banner(who.get("trial_ends_at")) or quota_banner(who)) + (("<div class=\"c\">%s</div>" % msg("e", note)) if note else "") + hint + (start if not accounts and st == "READY" else lcard) + radios + "<div class=\"tiles\">" + tiles + "</div>" + panels + site_blocks(rev, csrf, True))
     out = page("لوحة التحكم", body + assistant_widget(csrf, chat))
+    if accounts and st in ("TESTING", "CONFIGURATION_REQUIRED") and not (chat and chat.get("pending")):      # ربط وينتظر الفحص التلقائي: تحديث كل 15 ثانية بدل «حدّث الصفحة»
+        out = out.replace("<title>", "<meta http-equiv=\"refresh\" content=\"15\"><title>", 1)
     return out.replace("<title>", "<noscript><meta http-equiv=\"refresh\" content=\"3\"></noscript>" + "<title>", 1) if chat and chat.get("pending") else out
 
 

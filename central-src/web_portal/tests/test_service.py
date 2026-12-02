@@ -273,8 +273,8 @@ class T(unittest.TestCase):
         self.assertEqual(sec.invite_hash("a" * 43), sec.token_hash("a" * 43)); self.assertNotIn(sec.new_invite_code()[0], "ilou")
 
     def test_09f_dashboard_status_and_error_logging(self):
-        self.st.tstatus = "TESTING"; self.login(); s, b, _ = self.cl.req("GET", "/"); self.assertEqual(s, 200); self.assertIn("قيد الإعداد", b); self.assertIn("اربط حسابك الإعلاني", b)
-        self.st.tstatus = "READY"; s, b, _ = self.cl.req("GET", "/"); self.assertIn("جاهز", b); self.assertNotIn("قيد الإعداد", b)
+        self.st.tstatus = "TESTING"; self.login(); s, b, _ = self.cl.req("GET", "/"); self.assertEqual(s, 200); self.assertIn("قيد الإعداد", b); self.assertIn("نفحصها الحين", b); self.assertIn('http-equiv="refresh" content="15"', b)      # حسابات مربوطة + ينتظر الفحص: تحديث تلقائي
+        self.st.tstatus = "READY"; s, b, _ = self.cl.req("GET", "/"); self.assertIn("جاهز", b); self.assertNotIn("قيد الإعداد", b); self.assertNotIn('content="15"', b)
         logs = []; orig = app.log; app.log = logs.append
         try:
             self.st.down = True; s, b, _ = self.cl.req("GET", "/"); self.assertEqual(s, 200)
