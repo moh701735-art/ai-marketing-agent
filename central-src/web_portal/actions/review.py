@@ -70,7 +70,9 @@ def _num(x): return ("%g" % round(float(x), 2)) if x is not None else "؟"
 def line(c):
     v = c["v"]; nm = (c.get("name") or "حملة")[:50]; lab = RES_LABEL.get(c.get("obj"), "نتيجة")
     if v == "paused": return "%s «%s» — %s" % (EMOJI[v], nm, VERDICT_AR[v])
-    if v == "nodata": return "%s «%s» — %s: %s" % (EMOJI[v], nm, VERDICT_AR[v], c.get("why_nodata") or "ما رجع رد من المنصة")
+    if v == "nodata":
+        s = "%s «%s» — %s: %s" % (EMOJI[v], nm, VERDICT_AR[v], c.get("why_nodata") or "ما رجع رد من المنصة")
+        return s + (("\n   🔎 حساب %s · رقم الحملة %s" % (c.get("acct"), c.get("cid"))) if c.get("cid") and c.get("acct") else "")
     if v == "stopped": return "%s «%s» — %s: %s" % (EMOJI[v], nm, VERDICT_AR[v], c.get("why") or "")
     s = "%s «%s» — صرف %s$ · %s %s" % (EMOJI[v], nm, _num(c.get("spend_usd")), _num(c.get("results")), lab)
     if c.get("cost") is not None: s += " · سعر ال%s %s$" % (lab, _num(c["cost"]))

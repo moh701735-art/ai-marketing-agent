@@ -1310,7 +1310,7 @@ def collect_review_items(deps, tid, acts, now_ts):
         kind = a.get("kind"); plat = {"meta_launch": "meta", "snap_launch": "snapchat"}.get(kind, "tiktok"); p = a.get("params") if isinstance(a.get("params"), dict) else {}
         cid = str(a.get("cid") or ""); obj = _act_obj(kind, p); age = max(0.0, (now_ts - float(a.get("created") or now_ts)) / 3600.0)
         if a.get("last_status") == "PAUSED": continue                              # أوقفها العميل من الموقع: ما تظهر بالتقرير
-        base = {"plat": plat, "name": scrub(p.get("campaign_name") or p.get("name") or "حملة", 60), "obj": obj, "age_h": age, "cid": cid, "action": a, "kind": kind}
+        base = {"plat": plat, "name": scrub(p.get("campaign_name") or p.get("name") or "حملة", 60), "obj": obj, "age_h": age, "cid": cid, "action": a, "kind": kind, "acct": str(a.get("ad_account") or "")}
         sp = rs = None; running = None; stopped_by = None
         if plat == "tiktok":
             acct = str(a.get("ad_account") or "")
