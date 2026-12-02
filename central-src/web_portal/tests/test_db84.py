@@ -1176,6 +1176,19 @@ class T84(B.WebDB):
             self.sql("UPDATE web.users SET is_admin = false WHERE user_id = '%s'" % self.ua); self.assertEqual(self.sql("SELECT web.admin_links('%s'::uuid)" % self.ua, "web_rt"), "")       # غير المدير: NULL
         finally: self.sql("UPDATE web.users SET is_admin = false WHERE user_id = '%s'; DELETE FROM core.ad_accounts WHERE tenant_id = '%s' AND external_id IN ('7001','7002','7003','act_9001'); DELETE FROM web.users WHERE email LIKE 'inv-%%@x.co'" % (self.ua, tid))
 
+    def test_117_attach_user_sql_repoints_user_to_existing_tenant_for_real(self):
+        """ATTACH_SHOW_SQL/ATTACH_SQL الحقيقية: ربط مستخدم موقع بعميل موجود (بوت) يغيّر tenant_id/tenant_slug فقط، ويتراجع، والأدمن محمي."""
+        sys.path.insert(0, os.path.join(B.HERE, "..", "deploy")); import web_portal_ctl as ctl
+        eml = self.sql("SELECT lower(email) FROM web.users WHERE user_id = '%s'" % self.ua); old = self.sql("SELECT tenant_id || '|' || coalesce(tenant_slug, '') FROM web.users WHERE user_id = '%s'" % self.ua)
+        otid, oslug = old.split("|", 1)
+        try:
+            info = json.loads(self.run_sql(ctl.ATTACH_SHOW_SQL, {"em": eml, "slug": "beta"})); self.assertTrue(info["to_ok"]); self.assertFalse(info["admin"]); self.assertTrue(info["to_status"])
+            self.assertEqual(json.loads(self.run_sql(ctl.ATTACH_SHOW_SQL, {"em": eml, "slug": "nope"}))["to_ok"], False)
+            self.assertEqual(self.run_sql(ctl.ATTACH_SQL, {"em": eml, "slug": "beta"}), eml); self.assertEqual(self.sql("SELECT tenant_slug FROM web.users WHERE user_id = '%s'" % self.ua), "beta")
+            self.sql("UPDATE web.users SET tenant_id = '%s', tenant_slug = '%s' WHERE user_id = '%s'" % (otid, oslug, self.ua))
+            self.sql("UPDATE web.users SET is_admin = true WHERE user_id = '%s'" % self.ua); self.assertEqual(self.run_sql(ctl.ATTACH_SQL, {"em": eml, "slug": "beta"}), "")       # الأدمن: ما يتغيّر
+        finally: self.sql("UPDATE web.users SET is_admin = false, tenant_id = '%s', tenant_slug = nullif('%s', '') WHERE user_id = '%s'" % (otid, oslug, self.ua))
+
 for _n in [n for n in dir(B.WebDB) if n.startswith("test_")]: setattr(T84, _n, None)
 if __name__ == "__main__": unittest.main()
 

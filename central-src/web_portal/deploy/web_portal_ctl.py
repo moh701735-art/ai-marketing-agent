@@ -978,6 +978,35 @@ def cmd_account_owner(a, out=print):
     out("✅ انفك ربط %d حساب: %s" % (len(done), ", ".join(done))); out("هسه العميل الجديد يضغط «اربط تيك توك من جديد» ويختارهم. الحملات الجارية للعميل القديم تبقى شغالة بالمنصة (الحارس ما يراقبها بعد الفك).")
 
 
+ATTACH_SHOW_SQL = ("SELECT jsonb_build_object('email', u.email, 'admin', u.is_admin, 'status', u.status, 'cur_slug', coalesce(u.tenant_slug, ''), 'launches', (SELECT count(*) FROM web.actions a WHERE a.user_id = u.user_id AND a.status = 'done' AND a.kind IN ('tiktok_launch','meta_launch','snap_launch')), "
+                   "'to_ok', EXISTS (SELECT 1 FROM core.tenants t WHERE t.slug = :'slug'), 'to_status', coalesce((SELECT t.status::text FROM core.tenants t WHERE t.slug = :'slug'), ''), "
+                   "'to_accounts', (SELECT count(*) FROM core.ad_accounts a JOIN core.tenants t ON t.tenant_id = a.tenant_id WHERE t.slug = :'slug' AND a.unlinked_at IS NULL AND a.enabled))::text FROM web.users u WHERE lower(u.email) = :'em';")
+ATTACH_SQL = ("UPDATE web.users u SET tenant_id = t.tenant_id, tenant_slug = t.slug FROM core.tenants t WHERE lower(u.email) = :'em' AND t.slug = :'slug' AND NOT u.is_admin RETURNING u.email;")
+
+
+def cmd_attach_user(a, out=print):
+    """يربط مستخدم موقع موجود بعميل (tenant) موجود أصلاً (مثلاً عميل بوت جاي للموقع): يشوف حساباته وحملاته وحارسه بدون ما ننقل/نفك حسابات. افتراضياً معاينة؛ --yes ينفّذ.
+    يرفض الأدمن، وعميل غير موجود. ما يمسح شي (عميل التجربة القديم يبقى بلا استعمال)."""
+    em = str(a.email or "").strip().lower(); slug = str(a.slug or "").strip()
+    if not re.fullmatch(r"[^@\s'\";,\\]+@[^@\s'\";,\\]+\.[^@\s'\";,\\]{2,20}", em): raise Fail("FAIL: إيميل غير صالح")
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,48}", slug): raise Fail("FAIL: slug غير صالح")
+    rc, o, e = psql(ATTACH_SHOW_SQL, {"em": em, "slug": slug}, check=False)
+    if rc: raise Fail("FAIL: " + (e or o).strip()[-200:])
+    try: r = json.loads((o or "").strip().splitlines()[0])
+    except Exception: raise Fail("FAIL: ما لقيت مستخدم موقع بهذا الإيميل")
+    if r.get("admin"): raise Fail("FAIL: هذا حساب أدمن: محمي")
+    if not r.get("to_ok"): raise Fail("FAIL: ما في عميل باسم " + slug)
+    out("المستخدم: %s | عميله الحالي: %s | رفعات من الموقع: %s" % (r["email"], r.get("cur_slug") or "-", r.get("launches")))
+    out("العميل الجديد: %s | حالته: %s | حساباته المفعّلة: %s" % (slug, r.get("to_status") or "?", r.get("to_accounts")))
+    if r.get("cur_slug") == slug: out("المستخدم مربوط بهذا العميل أصلاً."); return
+    if (r.get("launches") or 0) > 0 and not a.force: raise Fail("FAIL: عنده رفعات من الموقع على عميله الحالي: أضف --force إذا متأكد")
+    if not a.yes: out("معاينة فقط. للتنفيذ أضف --yes (يرجع بتعيين عميله مرة ثانية إذا لزم)."); return
+    rc, o, e = psql(ATTACH_SQL, {"em": em, "slug": slug}, check=False)
+    if rc or em not in (o or "").lower(): raise Fail("FAIL: ما انربط (%s)" % (e or o).strip()[-120:])
+    out("✅ %s صار على عميل %s. يدخل الموقع من جديد (تسجيل خروج ودخول) ويشوف حساباته." % (em, slug))
+    out("إذا الرفع من الموقع غير مفعّل للعميل: python3 ops/web-portal.py enable-web-launch --slug %s" % slug)
+
+
 PAGES_ENV = lambda: os.path.join(ROOT, "pages.env")
 PAGES_URL_RE = re.compile(r"https://[a-z0-9][a-z0-9.-]{3,80}")
 
@@ -1173,6 +1202,7 @@ def main(argv=None):
     ipg = s.add_parser("install-pages"); ipg.add_argument("--relay-url", default=""); ipg.add_argument("--off", action="store_true"); ipg.add_argument("--visible", action="store_true"); s.add_parser("pages-status"); s.add_parser("pages-retry"); sp = s.add_parser("set-plan"); sp.add_argument("--email", required=True); sp.add_argument("--tier", required=True); sp.add_argument("--days", type=int, default=0); pr = s.add_parser("pages-review"); pr.add_argument("--on", action="store_true"); pr.add_argument("--off", action="store_true")
     dl = s.add_parser("delete-users"); dl.add_argument("--email", action="append", default=[]); dl.add_argument("--like", action="append", default=[]); dl.add_argument("--yes", action="store_true"); dl.add_argument("--force", action="store_true")
     ao = s.add_parser("account-owner"); ao.add_argument("--id", action="append", default=[]); ao.add_argument("--email", default=""); ao.add_argument("--name", default=""); ao.add_argument("--web-only", dest="web_only", action="store_true"); ao.add_argument("--taken-for", dest="taken_for", default=""); ao.add_argument("--allow-bot", dest="allow_bot", action="store_true"); ao.add_argument("--release", action="store_true"); ao.add_argument("--yes", action="store_true"); ao.add_argument("--force", action="store_true")
+    at_ = s.add_parser("attach-user"); at_.add_argument("--email", required=True); at_.add_argument("--slug", required=True); at_.add_argument("--yes", action="store_true"); at_.add_argument("--force", action="store_true")
     sp = s.add_parser("set-phone"); sp.add_argument("--email", required=True); sp.add_argument("--phone", required=True)
     s.add_parser("reviews"); s.add_parser("users"); ra = s.add_parser("review-approve"); ra.add_argument("--email", required=True); rh = s.add_parser("review-hide"); rh.add_argument("--email", required=True)
     ta = s.add_parser("testimonial-add"); ta.add_argument("--name", required=True); ta.add_argument("--text", required=True); ta.add_argument("--stars", type=int, default=None); ta.add_argument("--real", action="store_true")
@@ -1185,7 +1215,7 @@ def main(argv=None):
     ct = s.add_parser("create-tenant"); ct.add_argument("--slug", required=True); ct.add_argument("--name", required=True); ct.add_argument("--currency", default="IQD"); ct.add_argument("--days", type=int, default=30)
     ct.add_argument("--tz", default="Asia/Baghdad"); ct.add_argument("--plan", default="standard")
     i = s.add_parser("invite"); i.add_argument("--slug", required=True); i.add_argument("--email", required=True); i.add_argument("--hours", type=int, default=72)
-    a = p.parse_args(argv); {"install-waha": cmd_install_waha, "waha-status": cmd_waha_status, "install-wa": cmd_install_wa, "wa-test": cmd_wa_test, "wa-status": cmd_wa_status, "install": cmd_install, "objectives-enable": cmd_objectives_enable, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "reviews": cmd_reviews, "self-check": cmd_self_check, "fb-agency-business": cmd_fb_agency_business, "fb-help-video": cmd_fb_help_video, "install-pages": cmd_install_pages, "pages-status": cmd_pages_status, "pages-retry": cmd_pages_retry, "set-plan": cmd_set_plan, "pages-review": cmd_pages_review, "set-phone": cmd_set_phone, "delete-users": cmd_delete_users, "account-owner": cmd_account_owner, "make-admin": cmd_make_admin, "users": cmd_users, "install-fb-agency": cmd_install_fb_agency, "fb-agency-email": cmd_fb_agency_email, "fb-agency-probe": cmd_fb_agency_probe, "fb-agency-status": cmd_fb_agency_status, "fb-shares": cmd_fb_shares, "fb-approve": cmd_fb_approve, "fb-reject": cmd_fb_reject, "fb-auto": cmd_fb_auto, "testimonial-add": cmd_testimonial_add, "testimonial-list": cmd_testimonial_list, "testimonial-hide": cmd_testimonial_hide, "review-approve": cmd_review_approve, "review-hide": cmd_review_hide, "set-countries": cmd_set_countries}[a.cmd](a)
+    a = p.parse_args(argv); {"install-waha": cmd_install_waha, "waha-status": cmd_waha_status, "install-wa": cmd_install_wa, "wa-test": cmd_wa_test, "wa-status": cmd_wa_status, "install": cmd_install, "objectives-enable": cmd_objectives_enable, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "reviews": cmd_reviews, "self-check": cmd_self_check, "fb-agency-business": cmd_fb_agency_business, "fb-help-video": cmd_fb_help_video, "install-pages": cmd_install_pages, "pages-status": cmd_pages_status, "pages-retry": cmd_pages_retry, "set-plan": cmd_set_plan, "pages-review": cmd_pages_review, "set-phone": cmd_set_phone, "delete-users": cmd_delete_users, "account-owner": cmd_account_owner, "attach-user": cmd_attach_user, "make-admin": cmd_make_admin, "users": cmd_users, "install-fb-agency": cmd_install_fb_agency, "fb-agency-email": cmd_fb_agency_email, "fb-agency-probe": cmd_fb_agency_probe, "fb-agency-status": cmd_fb_agency_status, "fb-shares": cmd_fb_shares, "fb-approve": cmd_fb_approve, "fb-reject": cmd_fb_reject, "fb-auto": cmd_fb_auto, "testimonial-add": cmd_testimonial_add, "testimonial-list": cmd_testimonial_list, "testimonial-hide": cmd_testimonial_hide, "review-approve": cmd_review_approve, "review-hide": cmd_review_hide, "set-countries": cmd_set_countries}[a.cmd](a)
 
 
 if __name__ == "__main__":

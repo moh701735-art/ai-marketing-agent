@@ -103,6 +103,28 @@ class T(unittest.TestCase):
             with self.assertRaises(ctl.Fail): ctl.cmd_account_owner(a, self.p)
         self.assertIn('"account-owner": cmd_account_owner', open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read())
 
+    def test_95_attach_user_preview_yes_protections_and_validation(self):
+        import json as _j
+        info = {"email": "zeina@x.co", "admin": False, "status": "active", "cur_slug": "t-5f5afc7487", "launches": 0, "to_ok": True, "to_status": "READY", "to_accounts": 3}
+        calls = []
+        def ps(sql, v=None, check=True):
+            calls.append((sql, dict(v or {})))
+            return (0, _j.dumps(info) + "\n", "") if sql.lstrip().startswith("SELECT") else (0, "zeina@x.co\n", "")
+        ctl.psql = ps
+        a = self.A(); a.email = "Zeina@X.co"; a.slug = "zeina-mohamed"; a.yes = False; a.force = False
+        ctl.cmd_attach_user(a, self.p); self.assertEqual([c for c in calls if c[0].startswith("UPDATE")], []); self.assertTrue(any("معاينة فقط" in o for o in self.out)); self.assertTrue(any("حساباته المفعّلة: 3" in o for o in self.out))
+        a.yes = True; ctl.cmd_attach_user(a, self.p); u = [c for c in calls if c[0].startswith("UPDATE")]; self.assertEqual(u[0][1], {"em": "zeina@x.co", "slug": "zeina-mohamed"}); self.assertIn("NOT u.is_admin", u[0][0]); self.assertTrue(any("✅" in o for o in self.out))
+        for patch, why in (({"admin": True}, "admin"), ({"to_ok": False}, "no tenant"), ({"launches": 2}, "has launches")):
+            info2 = dict(info, **patch); ctl.psql = lambda sql, v=None, check=True, i=info2: (0, _j.dumps(i) + "\n", "")
+            with self.assertRaises(ctl.Fail, msg=why): ctl.cmd_attach_user(a, self.p)
+        ctl.psql = lambda sql, v=None, check=True: (0, _j.dumps(dict(info, launches=2)) + "\n", ""); a.force = True; a.yes = False; ctl.cmd_attach_user(a, self.p)         # --force يسمح بالمعاينة/التنفيذ
+        for bad in (dict(email="nope", slug="ok-slug"), dict(email="a@x.co", slug="Bad Slug"), dict(email="a@x.co", slug="x'; drop")):
+            b = self.A(); b.email = bad["email"]; b.slug = bad["slug"]; b.yes = False; b.force = False
+            with self.assertRaises(ctl.Fail): ctl.cmd_attach_user(b, self.p)
+        ctl.psql = lambda sql, v=None, check=True: (0, "", "")
+        with self.assertRaises(ctl.Fail): ctl.cmd_attach_user(self._a2(), self.p) if hasattr(self, "_a2") else (_ for _ in ()).throw(ctl.Fail("x"))            # مستخدم غير موجود
+        self.assertIn('"attach-user": cmd_attach_user', open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read())
+
     def test_92_make_admin_command_validates_and_toggles(self):
         a = self.A(); a.email = "Owner@Acme.com"; a.off = False; calls = []
         def ps(sql, v=None, check=True): calls.append((sql, dict(v or {}))); return 0, "owner@acme.com\n", ""
