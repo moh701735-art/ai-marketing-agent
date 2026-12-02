@@ -118,6 +118,10 @@ class FakeStore:
     def review_overview(self, uid): self._chk(); return getattr(self, "review", None)
     def assistant_notes(self, uid): self._chk(); return getattr(self, "notes", None)
     def admin_subs(self, uid): self._chk(); return getattr(self, "subs", None)
+    def admin_links(self, uid):
+        self._chk()
+        if getattr(self, "links_fail", False): raise RuntimeError("boom")
+        return getattr(self, "links", None)
     def admin_cmd(self, uid, email, kind, arg=""):
         self._chk()
         if not getattr(self, "admin", None): raise RuntimeError("forbidden")
@@ -898,6 +902,25 @@ class T(unittest.TestCase):
             self.st.wa = {"phone": None, "verified": False, "enabled": False, "hour": 9, "code": None}; self.assertIn("رقم واتساب غير مسجّل", self.cl.req("GET", "/whatsapp")[1])
             self.st.wa = {"phone": "0770****567", "verified": False, "enabled": False, "hour": 9, "code": None}; self.assertNotIn("<b>", self.cl.req("GET", "/whatsapp?m=%3Cb%3E")[1].split('class="e"')[-1][:0] + "")
         finally: APPCFG.pop("wa_enabled", None)
+
+    def test_11x2_admin_links_column_tiles_filters_and_failure_tolerance(self):
+        self.login(); self.st.admin = {"fb_waiting": [], "totals": {"users": 5}, "users": []}
+        U = lambda em, name, launches=0, st="active": {"email": em, "name": name, "phone": "07701234567", "status": st, "is_admin": False, "free": True, "tier": "", "sub_ends_at": None, "trial_ends_at": None, "last_login_at": None, "launches": launches, "failed": 0, "pages": 0, "orders": 0}
+        self.st.subs = {"users": [U("a@x.co", "ألف", 5), U("b@x.co", "باء"), U("c@x.co", "جيم"), U("d@x.co", "دال", 0, "invited"), U("e@x.co", "هاء")], "cmds": []}
+        self.st.links = {"users": {"a@x.co": {"tiktok_on": 3, "tiktok_all": 5, "meta_on": 1, "meta_all": 1, "snapchat_on": 0, "snapchat_all": 0, "l_tiktok": 3, "l_meta": 2, "l_snapchat": 0},
+                                   "b@x.co": {"tiktok_on": 2, "tiktok_all": 2, "meta_on": 0, "meta_all": 0, "snapchat_on": 1, "snapchat_all": 1, "l_tiktok": 0, "l_meta": 0, "l_snapchat": 0},
+                                   "c@x.co": {"tiktok_on": 0, "tiktok_all": 0, "meta_on": 0, "meta_all": 0, "snapchat_on": 0, "snapchat_all": 0, "l_tiktok": 0, "l_meta": 0, "l_snapchat": 0},
+                                   "d@x.co": {"inactive": True, "l_tiktok": 0, "l_meta": 0, "l_snapchat": 0}, "e@x.co": {"err": True, "l_tiktok": 0, "l_meta": 0, "l_snapchat": 0}}}
+        s, b, _ = self.cl.req("GET", "/admin"); self.assertEqual(s, 200)
+        for need in ("المنصات المربوطة", "🎵 تيك توك 3 من 5", "🔵 فيسبوك 1", "رفع حملات: نعم (5: 🎵3 🔵2)", "رفع حملات: لا", "لم يفعّل حسابه بعد", "تعذّرت قراءة الحسابات", "🔗 ربطوا حساب", "🚀 رفعوا حملة", 'name="lk"'): self.assertIn(need, b, need)
+        sec = lambda path: self.cl.req("GET", path)[1].split('id="subs"')[1].split("آخر العمليات")[0].split("<tbody>")[1]
+        t = sec("/admin?lk=linked"); self.assertIn("ألف", t); self.assertIn("باء", t); self.assertNotIn("جيم", t)
+        t = sec("/admin?lk=nolaunch"); self.assertIn("باء", t); self.assertNotIn("ألف", t); self.assertNotIn("جيم", t)
+        t = sec("/admin?lk=launched"); self.assertIn("ألف", t); self.assertNotIn("باء", t)
+        t = sec("/admin?lk=none"); self.assertIn("جيم", t); self.assertNotIn("ألف", t); self.assertNotIn("باء", t)
+        self.assertEqual(self.cl.req("GET", "/admin?lk=evil")[0], 200)                                      # قيمة مجهولة = بدون فلتر
+        self.st.links = None; s, b, _ = self.cl.req("GET", "/admin"); self.assertEqual(s, 200); self.assertIn("ألف", b)    # ما في بيانات ربط: الصفحة تشتغل وبدون شارات
+        self.st.links_fail = True; s, b, _ = self.cl.req("GET", "/admin"); self.assertEqual(s, 200); self.assertIn("المشتركين وإدارة الاشتراك", b)   # فشل القراءة ما يكسر الصفحة
 
     def test_11x_admin_subscriptions_section_stats_filters_actions_and_csrf(self):
         import datetime

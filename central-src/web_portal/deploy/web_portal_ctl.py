@@ -249,6 +249,7 @@ def cmd_install(a, out=print):
     if os.path.exists(os.path.join(ROOT, "db/104_web_admin_message.sql")): psql(open(os.path.join(ROOT, "db/104_web_admin_message.sql"), encoding="utf-8").read())      # رسالة المالك لعميل من /admin (v53c)
     if os.path.exists(os.path.join(ROOT, "db/107_web_plans.sql")): psql(open(os.path.join(ROOT, "db/107_web_plans.sql"), encoding="utf-8").read())      # الباقات الثلاث (v56) (تستبدل chat_enabled)
     if os.path.exists(os.path.join(ROOT, "db/108_web_admin_subs.sql")): psql(open(os.path.join(ROOT, "db/108_web_admin_subs.sql"), encoding="utf-8").read())      # إدارة الاشتراكات من /admin (v56c) — آخر هجرة (تعتمد على 107)
+    if os.path.exists(os.path.join(ROOT, "db/109_web_admin_links.sql")): psql(open(os.path.join(ROOT, "db/109_web_admin_links.sql"), encoding="utf-8").read())      # الحسابات المربوطة لكل مستخدم بلوحة المالك (v56k)
     env = read_env()
     if not env.get("WEB_DB_DSN"):
         pw = secrets.token_urlsafe(32)

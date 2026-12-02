@@ -62,6 +62,7 @@ class Store:
     def assistant_note_add(self, uid, title, body, tags): return self._one("SELECT web.assistant_note_add(%s::uuid, %s, %s, %s)", (uid, title, body, tags))
     def assistant_note_set(self, uid, nid, active): return bool(self._one("SELECT web.assistant_note_set(%s::uuid, %s, %s)", (uid, int(nid), bool(active))))
     def admin_subs(self, uid): return self._js(self._one("SELECT web.admin_subs(%s::uuid)", (uid,)))      # v56c: مشتركو لوحة المالك (مدير فقط)
+    def admin_links(self, uid): return self._js(self._one("SELECT web.admin_links(%s::uuid)", (uid,)))      # v56k: الحسابات المربوطة/المفعّلة لكل مستخدم + رفعات لكل منصة (مدير فقط)
     def admin_cmd(self, uid, email, kind, arg=""): return self._js(self._one("SELECT web.admin_cmd_create(%s::uuid, %s, %s, %s)", (uid, email, kind, arg)))      # تجديد/إيقاف/تفعيل/باقة (الطابور)
     def admin_message(self, uid, email, body): return self._js(self._one("SELECT web.admin_message(%s::uuid, %s, %s)", (uid, email, body)))      # v53c: رسالة المالك لعميل (مدير فقط)
     def wa_state(self, uid): return self._js(self._one("SELECT web.wa_state(%s::uuid)", (uid,)))      # v54: تقرير واتساب اليومي

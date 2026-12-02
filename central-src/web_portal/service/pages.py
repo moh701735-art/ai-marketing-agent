@@ -918,7 +918,34 @@ def sub_state(u, now):
     return "active", "ساري (%d يوم)" % int(-(-left // 1)), "o", left
 
 
-def admin_subs_section(subs, csrf="", flt=None, m="", now=None):
+LINK_PLATS = (("tiktok", "🎵 تيك توك"), ("meta", "🔵 فيسبوك"), ("snapchat", "👻 سناب"))
+
+
+def link_info(links, email):
+    """ربط المستخدم من web.admin_links: {'on': {plat: n}, 'all': {...}, 'l': {...}, 'state': 'ok'|'inactive'|'err'|'na'}. links=None (فشل القراءة) = na."""
+    j = ((links or {}).get("users") or {}).get(str(email or "").lower()) if isinstance(links, dict) else None
+    if not isinstance(j, dict): return {"state": "na", "on": {}, "all": {}, "l": {}}
+    num = lambda k: int(j.get(k) or 0) if str(j.get(k) or 0).lstrip("-").isdigit() else 0
+    st = "err" if j.get("err") else ("inactive" if j.get("inactive") else "ok")
+    return {"state": st, "on": {p: num(p + "_on") for p, _ in LINK_PLATS}, "all": {p: num(p + "_all") for p, _ in LINK_PLATS}, "l": {p: num("l_" + p) for p, _ in LINK_PLATS}}
+
+
+def link_cell(li, launches):
+    """خلية «المنصات المربوطة»: شارات بعدد الحسابات المفعّلة لكل منصة + سطر «رفع حملات: نعم/لا»."""
+    if li["state"] == "na": return "<span class=\"m\">—</span>"
+    if li["state"] == "inactive": return "<span class=\"m\">لم يفعّل حسابه بعد</span>"
+    if li["state"] == "err": return "<span class=\"m\">⚠️ تعذّرت قراءة الحسابات</span>"
+    chips = []
+    for p, lab in LINK_PLATS:
+        on, al = li["on"][p], li["all"][p]
+        txt = "%s %d" % (lab, on) + ((" من %d" % al) if al > on else "")
+        chips.append("<span class=\"chip%s\" title=\"مربوط %d · مفعّل %d\">%s</span>" % (" ok" if on else "", al, on, esc(txt)))
+    tot = sum(li["l"].values()) or (launches or 0)
+    det = " ".join("%s%d" % (lab.split(" ")[0], n) for (p, lab), n in zip(LINK_PLATS, (li["l"][p] for p, _ in LINK_PLATS)) if n)
+    return "<div style=\"display:flex;gap:4px;flex-wrap:wrap\">%s</div><span class=\"m\">%s</span>" % ("".join(chips), ("رفع حملات: نعم (%d%s)" % (tot, (": " + det) if det else "")) if tot else "رفع حملات: لا")
+
+
+def admin_subs_section(subs, csrf="", flt=None, m="", now=None, links=None):
     """قسم «المشتركين وإدارة الاشتراك» بلوحة المالك: بطاقات إحصاء، فلاتر (بحث/باقة/حالة)، نموذج تجديد بالإيميل، جدول فيه أزرار (تجديد/إيقاف/تفعيل/باقة)، وآخر العمليات. كل القيم مهروبة."""
     import datetime
     now = now or datetime.datetime.now(datetime.timezone.utc); flt = flt or {}
@@ -927,6 +954,8 @@ def admin_subs_section(subs, csrf="", flt=None, m="", now=None):
     for u in users:
         k, lab, cls, left = sub_state(u, now); rows_all.append((u, k, lab, cls, left))
     cnt = lambda f: sum(1 for r in rows_all if f(r))
+    LI = {r[0].get("email"): link_info(links, r[0].get("email")) for r in rows_all}
+    n_linked = sum(1 for li in LI.values() if li["state"] == "ok" and any(li["on"].values())); n_launched = sum(1 for r in rows_all if (r[0].get("launches") or 0) > 0)
     tier = lambda r: r[0].get("tier") if r[0].get("tier") in ("p1", "p2", "p3") else ""
     def tile(lab, v, href="", col="#fff"):
         inner = "<span style=\"font-size:.82rem;color:var(--mut)\">%s</span><b style=\"display:block;font-size:1.7rem;line-height:1.2;color:%s\">%s</b>" % (esc(lab), col, esc(v))
@@ -934,15 +963,20 @@ def admin_subs_section(subs, csrf="", flt=None, m="", now=None):
         return ("<a href=\"%s#subs\" style=\"%s\">%s</a>" % (esc(href), st, inner)) if href else ("<div style=\"%s\">%s</div>" % (st, inner))
     stats = ("<div style=\"display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:14px 0\">%s</div>" % "".join((
         tile("👥 المستخدمين", len(rows_all), "/admin"), tile("✅ اشتراك ساري", cnt(lambda r: r[1] == "active"), "/admin?st=active", "#86efac"), tile("⏳ ينتهي خلال 7 أيام", cnt(lambda r: r[1] == "expiring"), "/admin?st=expiring", "#fcd34d"),
-        tile("⛔ منتهي", cnt(lambda r: r[1] == "expired"), "/admin?st=expired", "#fca5a5"), tile("⏸ موقوف", cnt(lambda r: r[1] == "suspended"), "/admin?st=suspended"), tile("🆓 مجاني", cnt(lambda r: r[1] == "free"), "/admin?st=free"),
+        tile("⛔ منتهي", cnt(lambda r: r[1] == "expired"), "/admin?st=expired", "#fca5a5"), tile("⏸ موقوف", cnt(lambda r: r[1] == "suspended"), "/admin?st=suspended"), tile("🔗 ربطوا حساب", n_linked, "/admin?lk=linked", "#93c5fd"), tile("🚀 رفعوا حملة", n_launched, "/admin?lk=launched", "#86efac"), tile("🆓 مجاني", cnt(lambda r: r[1] == "free"), "/admin?st=free"),
         tile(PLAN_AR["p1"], cnt(lambda r: tier(r) == "p1"), "/admin?plan=1"), tile(PLAN_AR["p2"], cnt(lambda r: tier(r) == "p2"), "/admin?plan=2"), tile(PLAN_AR["p3"], cnt(lambda r: tier(r) == "p3"), "/admin?plan=3"))))
-    q = str(flt.get("q") or "").strip().lower()[:60]; pf = str(flt.get("plan") or ""); sf = str(flt.get("st") or "")
+    q = str(flt.get("q") or "").strip().lower()[:60]; pf = str(flt.get("plan") or ""); sf = str(flt.get("st") or ""); lf = str(flt.get("lk") or "") if str(flt.get("lk") or "") in ("none", "linked", "nolaunch", "launched") else ""
     sel = []
     for u, k, lab, cls, left in rows_all:
         if q and q not in " ".join(str(u.get(x) or "") for x in ("email", "name", "phone")).lower(): continue
         if pf in ("1", "2", "3") and (u.get("tier") or "") != "p" + pf: continue
         if pf == "none" and (u.get("tier") or ""): continue
         if sf and k != sf: continue
+        li = LI.get(u.get("email")) or {"state": "na", "on": {}}; lnk = li["state"] == "ok" and any(li["on"].values()); lch = (u.get("launches") or 0) > 0
+        if lf == "none" and (lnk or li["state"] != "ok"): continue
+        if lf == "linked" and not lnk: continue
+        if lf == "nolaunch" and not (lnk and not lch): continue
+        if lf == "launched" and not lch: continue
         sel.append((u, k, lab, cls, left))
     sel.sort(key=lambda r: (r[4] is None, r[4] if r[4] is not None else 0))      # الأقرب انتهاءً أول
     c = esc(csrf)
@@ -958,12 +992,12 @@ def admin_subs_section(subs, csrf="", flt=None, m="", now=None):
         act = form(em, "renew", "", "تجديد +30 يوم", "") + (" " + (form(em, "resume", "", "تفعيل") if u.get("status") == "disabled" else ("" if adm else form(em, "suspend", "", "إيقاف"))))
         plansel = ("<form method=\"post\" action=\"/admin/sub\" class=\"inl\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><input type=\"hidden\" name=\"email\" value=\"%s\"><input type=\"hidden\" name=\"kind\" value=\"set_plan\">"
                    "<select name=\"arg\" style=\"width:auto;padding:6px 8px;font-size:.82rem;display:inline-block\">%s</select> <button class=\"g\" style=\"margin:0;padding:6px 12px;font-size:.82rem\">حفظ</button></form>" % (c, esc(em), "".join("<option value=\"%s\"%s>%s</option>" % (v, " selected" if (u.get("tier") or "none") == ("p" + v if v != "none" else "none") else "", l) for v, l in (("1", PLAN_AR["p1"]), ("2", PLAN_AR["p2"]), ("3", PLAN_AR["p3"]), ("none", "بدون باقة")))))
-        rows.append("<tr><td>%s<br><span class=\"m\" dir=\"ltr\">%s</span></td><td>%s</td><td>%s</td><td><span class=\"chip%s\">%s</span><br><span class=\"m\" dir=\"ltr\">%s</span></td><td>%s</td><td>%s</td><td>%s/%s · %s صفحات · %s طلبات</td><td><div style=\"display:flex;gap:6px;flex-wrap:wrap;align-items:center\">%s %s</div></td></tr>" % (
-            esc(u.get("name") or "-"), esc(em), phl, esc(tr), {"o": " ok", "e": " off"}.get(cls, ""), esc(lab), esc(end), esc(str(u.get("last_login_at") or "-")[:10]), esc("أدمن" if adm else {"active": "فعّال", "disabled": "موقوف", "invited": "مدعو"}.get(u.get("status"), u.get("status"))), esc(u.get("launches") or 0), esc(u.get("failed") or 0), esc(u.get("pages") or 0), esc(u.get("orders") or 0), act, plansel))
-    table = ("<div style=\"overflow-x:auto\"><table style=\"width:100%%;border-collapse:collapse;font-size:.85rem\"><thead><tr><th>العميل</th><th>الهاتف</th><th>الباقة</th><th>الاشتراك</th><th>آخر دخول</th><th>الحساب</th><th>رفع (تم/فشل) · صفحات · طلبات</th><th>إجراءات</th></tr></thead><tbody>%s</tbody></table></div>" % "".join(rows)) if rows else "<p class=\"m\">ما في نتائج بهذا الفلتر.</p>"
+        rows.append("<tr><td>%s<br><span class=\"m\" dir=\"ltr\">%s</span></td><td>%s</td><td>%s</td><td><span class=\"chip%s\">%s</span><br><span class=\"m\" dir=\"ltr\">%s</span></td><td>%s</td><td>%s</td><td>%s</td><td>%s/%s · %s صفحات · %s طلبات</td><td><div style=\"display:flex;gap:6px;flex-wrap:wrap;align-items:center\">%s %s</div></td></tr>" % (
+            esc(u.get("name") or "-"), esc(em), phl, esc(tr), {"o": " ok", "e": " off"}.get(cls, ""), esc(lab), esc(end), link_cell(LI.get(em) or {"state": "na", "on": {}}, u.get("launches")), esc(str(u.get("last_login_at") or "-")[:10]), esc("أدمن" if adm else {"active": "فعّال", "disabled": "موقوف", "invited": "مدعو"}.get(u.get("status"), u.get("status"))), esc(u.get("launches") or 0), esc(u.get("failed") or 0), esc(u.get("pages") or 0), esc(u.get("orders") or 0), act, plansel))
+    table = ("<div style=\"overflow-x:auto\"><table style=\"width:100%%;border-collapse:collapse;font-size:.85rem\"><thead><tr><th>العميل</th><th>الهاتف</th><th>الباقة</th><th>الاشتراك</th><th>المنصات المربوطة</th><th>آخر دخول</th><th>الحساب</th><th>رفع (تم/فشل) · صفحات · طلبات</th><th>إجراءات</th></tr></thead><tbody>%s</tbody></table></div>" % "".join(rows)) if rows else "<p class=\"m\">ما في نتائج بهذا الفلتر.</p>"
     fo = lambda cur, items: "".join("<option value=\"%s\"%s>%s</option>" % (esc(v), " selected" if v == cur else "", esc(l)) for v, l in items)
-    filt = ("<form method=\"get\" action=\"/admin\" class=\"inl\"><input name=\"q\" value=\"%s\" placeholder=\"بحث: اسم / إيميل / هاتف\" maxlength=\"60\" style=\"width:240px;display:inline-block\"> <select name=\"plan\" style=\"width:auto;display:inline-block\">%s</select> <select name=\"st\" style=\"width:auto;display:inline-block\">%s</select> <button class=\"g\">فلترة</button> <a class=\"b g\" href=\"/admin#subs\">مسح</a></form>"
-            % (esc(q), fo(pf, (("", "كل الباقات"), ("1", PLAN_AR["p1"]), ("2", PLAN_AR["p2"]), ("3", PLAN_AR["p3"]), ("none", "بدون باقة"))), fo(sf, SUB_STATES)))
+    filt = ("<form method=\"get\" action=\"/admin\" class=\"inl\"><input name=\"q\" value=\"%s\" placeholder=\"بحث: اسم / إيميل / هاتف\" maxlength=\"60\" style=\"width:240px;display:inline-block\"> <select name=\"plan\" style=\"width:auto;display:inline-block\">%s</select> <select name=\"st\" style=\"width:auto;display:inline-block\">%s</select> <select name=\"lk\" style=\"width:auto;display:inline-block\">%s</select> <button class=\"g\">فلترة</button> <a class=\"b g\" href=\"/admin#subs\">مسح</a></form>"
+            % (esc(q), fo(pf, (("", "كل الباقات"), ("1", PLAN_AR["p1"]), ("2", PLAN_AR["p2"]), ("3", PLAN_AR["p3"]), ("none", "بدون باقة"))), fo(sf, SUB_STATES), fo(lf, (("", "كل الربط"), ("none", "ما ربط شي"), ("linked", "ربط حساب"), ("nolaunch", "ربط ولا رفع حملة"), ("launched", "رفع حملات")))))
     quick = ("<form method=\"post\" action=\"/admin/sub\" autocomplete=\"off\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><input type=\"hidden\" name=\"kind\" value=\"renew\"><label>تجديد اشتراك بالإيميل (+30 يوم من نهاية اشتراكه الحالي)</label>"
              "<input name=\"email\" type=\"email\" dir=\"ltr\" required placeholder=\"client@example.com\" maxlength=\"120\"><label>الباقة (اختياري: نفس باقته الحالية)</label><select name=\"arg\"><option value=\"\">نفس الباقة</option><option value=\"1\">%s</option><option value=\"2\">%s</option><option value=\"3\">%s</option></select><button>تجديد شهر</button></form>" % (c, PLAN_AR["p1"], PLAN_AR["p2"], PLAN_AR["p3"])) if csrf else ""
     mm = SUB_MSG.get(m); note = ("<p class=\"%s\">%s</p>" % mm) if mm else ""
@@ -974,7 +1008,7 @@ def admin_subs_section(subs, csrf="", flt=None, m="", now=None):
 
 
 
-def admin_page(ov, now=None, fb_business_set=True, usage=None, obj_enabled=frozenset(), review=None, notes=None, csrf="", sent="", biz_id="", subs=None, flt=None, subm=""):
+def admin_page(ov, now=None, fb_business_set=True, usage=None, obj_enabled=frozenset(), review=None, notes=None, csrf="", sent="", biz_id="", subs=None, flt=None, subm="", links=None):
     """نظرة المالك (مدير فقط): أرقام عامة + المستخدمون بثلاث فئات حسب آخر دخول: نشطين / خاملين / غير نشطين. كل القيم مهروبة. للقراءة فقط."""
     import datetime
     now = now or datetime.datetime.now(datetime.timezone.utc)
@@ -1004,7 +1038,7 @@ def admin_page(ov, now=None, fb_business_set=True, usage=None, obj_enabled=froze
         fw.append("<li><b>%s</b> · <span dir=\"ltr\">%s</span> · حساب <span dir=\"ltr\">%s</span> · %s</li>" % (esc(w.get("name") or w.get("email")), esc(w.get("email")), esc(w.get("account")), ("<a href=\"https://wa.me/%s\" dir=\"ltr\">%s</a>" % (esc(wa), esc(ph))) if wa else esc(ph or "بدون رقم")))
     fwb = ("<div class=\"c seg-fbw\"><h2>🔗 طلبات فيسبوك بانتظار مشاركة العميل (%d)</h2><p class=\"m\">عملاء أرسلوا رقم حسابهم والحساب لسا ما ظهر عندنا. ميتا ما تطلب قبول منك: العميل لازم يكمل المشاركة (إعدادات الأعمال ← المستخدمون ← الشركاء ← إضافة ← رقم الشريك، بصلاحية تحكم كامل). أول ما يظهر ينربط لحاله؛ إذا طالت كلّمه بواتساب.</p><ul>%s</ul></div>" % (len(fw), "".join(fw))) if fw else ""
     nobid = "" if fb_business_set else "<div class=\"c\"><p class=\"e\"><b>⚠️ رقم الشريك لربط فيسبوك غير مضبوط:</b> العملاء لن يقدروا يكملون ربط فيسبوك. شغّل بالسيرفر: <code dir=\"ltr\">cd /opt/central &amp;&amp; python3 ops/web-portal.py fb-agency-business --id رقم_إدارة_الأعمال</code> (الرقم الحقيقي من إعدادات الأعمال ← معلومات الأعمال).</p></div>"
-    head = admin_subs_section(subs, csrf, flt, subm, now) + "<div class=\"c\"><a class=\"b\" href=\"/admin/pages\">📄 مراجعة صفحات الهبوط</a></div>" + nobid + fwb + "%s<div class=\"two\">%s%s</div>%s" % (cnt, box("تسجيلات آخر 7 أيام", t.get("signups_7d")), box("رفعات ناجحة آخر 7 أيام", t.get("launches_7d")), box("رفعات فاشلة آخر 7 أيام", t.get("failed_7d")))
+    head = admin_subs_section(subs, csrf, flt, subm, now, links) + "<div class=\"c\"><a class=\"b\" href=\"/admin/pages\">📄 مراجعة صفحات الهبوط</a></div>" + nobid + fwb + "%s<div class=\"two\">%s%s</div>%s" % (cnt, box("تسجيلات آخر 7 أيام", t.get("signups_7d")), box("رفعات ناجحة آخر 7 أيام", t.get("launches_7d")), box("رفعات فاشلة آخر 7 أيام", t.get("failed_7d")))
     secs = (tbl(seg["act"], "🟢 نشطين", "دخلوا الموقع خلال آخر %d أيام (يستعملونه شبه يومياً)." % ACTIVE_DAYS, "act") + tbl(seg["dor"], "🟡 خاملين", "آخر دخول قبل %d إلى %d يوم (يفتحونه مرة بالأسبوع تقريباً): كلمهم قبل ما يبرد." % (ACTIVE_DAYS + 1, DORMANT_DAYS), "dor")
             + tbl(seg["ina"], "🔴 غير نشطين", "أكثر من %d يوم بدون دخول، أو ما دخلوا أبداً." % DORMANT_DAYS, "ina"))
     return page("لوحة المالك", "<div class=\"c\"><h1>لوحة المالك</h1><p class=\"m\">التصنيف أدناه حسب آخر تسجيل دخول (مو حسب كل فتحة صفحة). الأرقام للتواصل والمتابعة، ما تظهر لأي عميل ثاني. <a href=\"/\">‹ رجوع</a></p></div>" + head + admin_message_form(users, csrf, sent, biz_id) + secs + objectives_admin(usage, obj_enabled) + employee_admin(review, notes, csrf))

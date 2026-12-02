@@ -644,9 +644,11 @@ def make_handler(store, cookie_secure=True, cfg=None):
             except Exception as e: log("admin_review_error %s" % type(e).__name__); rv, notes = None, []
             try: subs = store.admin_subs(who["user_id"])
             except Exception as e: log("admin_subs_error %s" % type(e).__name__); subs = None
+            try: links = store.admin_links(who["user_id"])
+            except Exception as e: log("admin_links_error %s" % type(e).__name__); links = None
             csrf, ck = self.csrf_cookie(); qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, max_num_fields=8)
-            sent = (qs.get("sent") or [""])[0]; flt = {"q": (qs.get("q") or [""])[0][:60], "plan": (qs.get("plan") or [""])[0][:5], "st": (qs.get("st") or [""])[0][:12]}
-            return self.send(200, pages.admin_page(ov, usage=usage, review=rv, notes=notes, csrf=csrf, subs=subs, flt=flt, subm=(qs.get("m") or [""])[0][:6], sent=sent if sent in ("ok", "bad", "err") else "", biz_id=str(cfg.get("fb_agency_business") or ""), obj_enabled=objectives.parse_enabled(cfg.get("obj_enabled")), fb_business_set=bool(re.fullmatch(r"[0-9]{5,25}", str(cfg.get("fb_agency_business") or "")))), cookies=ck)
+            sent = (qs.get("sent") or [""])[0]; flt = {"q": (qs.get("q") or [""])[0][:60], "plan": (qs.get("plan") or [""])[0][:5], "st": (qs.get("st") or [""])[0][:12], "lk": (qs.get("lk") or [""])[0][:9]}
+            return self.send(200, pages.admin_page(ov, usage=usage, review=rv, notes=notes, csrf=csrf, subs=subs, links=links, flt=flt, subm=(qs.get("m") or [""])[0][:6], sent=sent if sent in ("ok", "bad", "err") else "", biz_id=str(cfg.get("fb_agency_business") or ""), obj_enabled=objectives.parse_enabled(cfg.get("obj_enabled")), fb_business_set=bool(re.fullmatch(r"[0-9]{5,25}", str(cfg.get("fb_agency_business") or "")))), cookies=ck)
 
         def admin_note(self, path, f):
             """«تعليم الموظف»: المدير يضيف/يعطّل ملاحظة (نصيحة بصياغته). الأذونات بالقاعدة (is_admin)، وللمدير فقط."""
