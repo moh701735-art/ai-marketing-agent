@@ -23,7 +23,7 @@ class T84(B.WebDB):
     @classmethod
     def setUpClass(cls):
         B.WebDB.setUpClass.__func__(cls)
-        cls.sql(STUB2); cls.base2 = cls.sql(B.SNAP); cls.file("83_web_links.sql"); cls.file("84_web_actions.sql"); cls.file("85_web_chat.sql"); cls.file("86_web_signup.sql"); cls.file("87_web_platform_links.sql"); cls.file("88_web_notify.sql"); cls.file("89_web_reviews.sql"); cls.file("90_web_testimonials.sql"); cls.file("91_web_reads.sql"); cls.file("92_web_interests.sql"); cls.file("93_web_fb_shares.sql"); cls.file("94_web_fb_pages.sql"); cls.file("95_web_read_balance.sql"); cls.file("96_web_read_balance_meta.sql"); cls.file("97_web_bc_balance.sql"); cls.file("98_web_menu_balances.sql"); cls.file("99_web_snap_reads.sql"); cls.file("100_web_guard.sql"); cls.file("101_web_objectives.sql"); cls.file("101_web_objectives.sql"); cls.file("102_web_review.sql"); cls.file("102_web_review.sql"); cls.file("103_web_first_launch_limit.sql"); cls.file("103_web_first_launch_limit.sql"); cls.file("104_web_admin_message.sql"); cls.file("104_web_admin_message.sql"); cls.file("105_web_wa.sql"); cls.file("105_web_wa.sql"); cls.file("106_web_landing.sql"); cls.file("106_web_landing.sql"); cls.file("107_web_plans.sql"); cls.file("108_web_admin_subs.sql"); cls.file("109_web_admin_links.sql")
+        cls.sql(STUB2); cls.base2 = cls.sql(B.SNAP); cls.file("83_web_links.sql"); cls.file("84_web_actions.sql"); cls.file("85_web_chat.sql"); cls.file("86_web_signup.sql"); cls.file("87_web_platform_links.sql"); cls.file("88_web_notify.sql"); cls.file("89_web_reviews.sql"); cls.file("90_web_testimonials.sql"); cls.file("91_web_reads.sql"); cls.file("92_web_interests.sql"); cls.file("93_web_fb_shares.sql"); cls.file("94_web_fb_pages.sql"); cls.file("95_web_read_balance.sql"); cls.file("96_web_read_balance_meta.sql"); cls.file("97_web_bc_balance.sql"); cls.file("98_web_menu_balances.sql"); cls.file("99_web_snap_reads.sql"); cls.file("100_web_guard.sql"); cls.file("101_web_objectives.sql"); cls.file("101_web_objectives.sql"); cls.file("102_web_review.sql"); cls.file("102_web_review.sql"); cls.file("103_web_first_launch_limit.sql"); cls.file("103_web_first_launch_limit.sql"); cls.file("104_web_admin_message.sql"); cls.file("104_web_admin_message.sql"); cls.file("105_web_wa.sql"); cls.file("105_web_wa.sql"); cls.file("106_web_landing.sql"); cls.file("106_web_landing.sql"); cls.file("107_web_plans.sql"); cls.file("108_web_admin_subs.sql"); cls.file("109_web_admin_links.sql"); cls.file("110_web_client_memory.sql")
         for slug, tag in (("acme", "a1"), ("beta", "b1")):
             h = tag * 32; cls.sql("SELECT web.invite_create('%s','%s@x.co','%s',24)" % (slug, slug, h)); cls.sql("SELECT web.invite_accept('%s','%s')" % (h, B.PWD), "web_rt")
         cls.ua = cls.sql("SELECT user_id FROM web.users WHERE email = 'acme@x.co'"); cls.ub = cls.sql("SELECT user_id FROM web.users WHERE email = 'beta@x.co'")
@@ -1188,6 +1188,26 @@ class T84(B.WebDB):
             self.sql("UPDATE web.users SET tenant_id = '%s', tenant_slug = '%s' WHERE user_id = '%s'" % (otid, oslug, self.ua))
             self.sql("UPDATE web.users SET is_admin = true WHERE user_id = '%s'" % self.ua); self.assertEqual(self.run_sql(ctl.ATTACH_SQL, {"em": eml, "slug": "beta"}), "")       # الأدمن: ما يتغيّر
         finally: self.sql("UPDATE web.users SET is_admin = false, tenant_id = '%s', tenant_slug = nullif('%s', '') WHERE user_id = '%s'" % (otid, oslug, self.ua))
+
+    def test_118_client_memory_isolated_per_tenant_web_rt_has_no_access_and_limits_for_real(self):
+        """هجرة 110: ذاكرة العميل. عامل المضيف يقرأ بـMEMORY_SQL حسب tenant المستخدم فقط؛ حاوية الموقع (web_rt) ما عندها أي صلاحية؛ القيود (600/2000/كائن)؛ إعادة التطبيق آمنة؛ ctl SQL يشتغل."""
+        sys.path.insert(0, os.path.join(B.HERE, "..", "deploy")); import web_portal_ctl as ctl
+        ta = self.sql("SELECT tenant_id FROM web.users WHERE user_id = '%s'" % self.ua); tb = self.sql("SELECT tenant_id FROM web.users WHERE user_id = '%s'" % self.ub); self.assertNotEqual(ta, tb)
+        try:
+            self.assertEqual(self.run_sql(ctl.MEM_SET_SQL, {"t": ta, "n": "عميل A يفضّل الواتساب", "f": json.dumps({"goals": ["رسائل واتساب"]}, ensure_ascii=False)}), ta)
+            ma = json.loads(self.run_sql(wa.MEMORY_SQL, {"u": self.ua})); mb = json.loads(self.run_sql(wa.MEMORY_SQL, {"u": self.ub}))
+            self.assertEqual(ma["note"], "عميل A يفضّل الواتساب"); self.assertEqual(ma["facts"]["goals"], ["رسائل واتساب"]); self.assertEqual(mb, {})                       # B ما يشوف ذاكرة A
+            self.assertEqual(self.run_sql(ctl.MEM_SET_SQL, {"t": tb, "n": "عميل B", "f": "{}"}), tb)
+            self.assertEqual(json.loads(self.run_sql(wa.MEMORY_SQL, {"u": self.ub}))["note"], "عميل B"); self.assertEqual(json.loads(self.run_sql(wa.MEMORY_SQL, {"u": self.ua}))["note"], "عميل A يفضّل الواتساب")
+            self.assertEqual(json.loads(self.run_sql(ctl.MEM_SHOW_SQL, {"t": ta}))["note"], "عميل A يفضّل الواتساب")
+            self.raises("SELECT * FROM web.client_memory", "permission denied", "web_rt")                                                                                     # حاوية الموقع: ممنوع
+            self.raises("INSERT INTO web.client_memory (tenant_id, note) VALUES (gen_random_uuid(), 'x')", "permission denied", "web_rt")
+            self.assertEqual(self.sql("SELECT count(*) FROM information_schema.role_table_grants WHERE table_schema = 'web' AND table_name = 'client_memory' AND grantee IN ('web_rt', 'PUBLIC')"), "0")
+            r = self.run_pg([B.PGBIN + "/psql", "-h", self.sock, "-p", "54331", "-U", "postgres", "-X", "-q", "-At", "-d", "postgres", "-c", "INSERT INTO web.client_memory (tenant_id, note) VALUES (gen_random_uuid(), '%s')" % ("ا" * 601)], check=False); self.assertNotEqual(r.returncode, 0)   # >600
+            r = self.run_pg([B.PGBIN + "/psql", "-h", self.sock, "-p", "54331", "-U", "postgres", "-X", "-q", "-At", "-d", "postgres", "-c", "INSERT INTO web.client_memory (tenant_id, facts) VALUES (gen_random_uuid(), '[1]'::jsonb)"], check=False); self.assertNotEqual(r.returncode, 0)   # مو كائن
+            self.file("110_web_client_memory.sql"); self.assertEqual(json.loads(self.run_sql(wa.MEMORY_SQL, {"u": self.ua}))["note"], "عميل A يفضّل الواتساب")                      # إعادة التطبيق ما تمسح
+            self.assertEqual(self.run_sql(ctl.MEM_CLEAR_SQL, {"t": ta}), ta); self.assertEqual(json.loads(self.run_sql(wa.MEMORY_SQL, {"u": self.ua})), {})
+        finally: self.sql("DELETE FROM web.client_memory")
 
 for _n in [n for n in dir(B.WebDB) if n.startswith("test_")]: setattr(T84, _n, None)
 if __name__ == "__main__": unittest.main()

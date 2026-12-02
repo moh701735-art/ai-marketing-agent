@@ -57,6 +57,64 @@ class T(unittest.TestCase):
         with self.assertRaises(ctl.Fail): ctl.cmd_delete_users(a, self.p)                                                                                           # أكثر من 10 مطابقات
         self.assertIn('"delete-users": cmd_delete_users', open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read())
 
+    def test_96_notes_import_preview_yes_rejects_leaks_and_limits(self):
+        import json as _j
+        os.makedirs(self.d + "/actions"); shutil.copy(os.path.join(ROOT, "actions", "tg_knowledge.py"), self.d + "/actions/tg_knowledge.py")
+        f = os.path.join(self.d, "n.json")
+        notes = [{"title": "إيقاف الحملة", "body": "اكتب طفي حملة واسمها.", "tags": "stop"}, {"title": "تواصل", "body": "كلمنا 07811317191 او https://wa.me/9647811317191", "tags": "x"},
+                 {"title": "طويل", "body": "ا" * 601, "tags": ""}, {"title": "", "body": "x", "tags": ""}]
+        _j.dump({"notes": notes}, open(f, "w", encoding="utf-8"), ensure_ascii=False)
+        calls = []; st = {"count": "3"}
+        def ps(sql, v=None, check=True):
+            calls.append((sql, dict(v or {})))
+            if "is_admin" in sql: return 0, "aaaaaaaa-1111-1111-1111-111111111111\n", ""
+            if "count(*) FROM web.assistant_notes" in sql: return 0, st["count"] + "\n", ""
+            return 0, "1\n", ""
+        ctl.psql = ps
+        a = self.A(); a.admin_email = "Boss@x.co"; a.file = f; a.yes = False
+        ctl.cmd_notes_import(a, self.p); self.assertEqual([c for c in calls if "assistant_note_add" in c[0]], [])                                  # معاينة فقط
+        self.assertIn("معاينة فقط", self.out[-1]); self.assertTrue(any("أثر حساس" in o for o in self.out)); self.assertTrue(any("فاضي أو أطول" in o for o in self.out))
+        a.yes = True; ctl.cmd_notes_import(a, self.p); ad = [c for c in calls if "assistant_note_add" in c[0]]
+        self.assertEqual(len(ad), 1); self.assertEqual(ad[0][1]["t"], "إيقاف الحملة"); self.assertEqual(ad[0][1]["u"], "aaaaaaaa-1111-1111-1111-111111111111"); self.assertEqual(ad[0][1]["g"], "stop")   # فقط النظيف
+        st["count"] = "60"; calls.clear()
+        with self.assertRaises(ctl.Fail): ctl.cmd_notes_import(a, self.p)                                                                           # يتعدى 60
+        self.assertEqual([c for c in calls if "assistant_note_add" in c[0]], [])
+        for bad in ("nope", "a'b@x.co"):
+            a2 = self.A(); a2.admin_email = bad; a2.file = f; a2.yes = False
+            with self.assertRaises(ctl.Fail): ctl.cmd_notes_import(a2, self.p)
+        self.assertIn('"assistant-notes-import": cmd_notes_import', open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read())
+
+    def test_97_client_memory_show_preview_set_clear_and_validation(self):
+        import json as _j
+        os.makedirs(self.d + "/actions", exist_ok=True); shutil.copy(os.path.join(ROOT, "actions", "tg_knowledge.py"), self.d + "/actions/tg_knowledge.py")
+        calls = []; st = {"mem": ""}
+        def ps(sql, v=None, check=True):
+            calls.append((sql, dict(v or {})))
+            if "FROM core.tenants WHERE slug" in sql: return (0, "bbbbbbbb-2222-2222-2222-222222222222\n", "") if (v or {}).get("slug") == "acme" else (0, "", "")
+            if "FROM web.client_memory" in sql and sql.startswith("SELECT"): return 0, st["mem"], ""
+            return 0, "x\n", ""
+        ctl.psql = ps
+        def A(**k):
+            a = self.A(); a.slug = "acme"; a.note = None; a.facts_file = ""; a.show = False; a.clear = False; a.yes = False
+            for kk, vv in k.items(): setattr(a, kk, vv)
+            return a
+        ctl.cmd_client_memory(A(show=True), self.p); self.assertTrue(any(o.startswith("ملاحظة:") for o in self.out))
+        sets = lambda: [c for c in calls if c[0].startswith("INSERT INTO web.client_memory")]
+        ctl.cmd_client_memory(A(note="يفضّل الواتساب"), self.p); self.assertEqual(sets(), []); self.assertIn("معاينة فقط", self.out[-1])               # معاينة
+        ctl.cmd_client_memory(A(note="يفضّل الواتساب", yes=True), self.p); self.assertEqual(len(sets()), 1); self.assertEqual(sets()[0][1]["t"], "bbbbbbbb-2222-2222-2222-222222222222"); self.assertEqual(sets()[0][1]["n"], "يفضّل الواتساب")
+        ff = os.path.join(self.d, "f.json"); _j.dump({"goals": ["رسائل واتساب"], "budget": "غالباً 5 دولار"}, open(ff, "w", encoding="utf-8"), ensure_ascii=False)
+        st["mem"] = _j.dumps({"note": "قديمة", "facts": {}}, ensure_ascii=False) + "\n"; calls.clear(); ctl.cmd_client_memory(A(facts_file=ff, yes=True), self.p)
+        self.assertEqual(sets()[0][1]["n"], "قديمة"); self.assertIn("رسائل واتساب", sets()[0][1]["f"])                                                      # ملف الحقائق يبدّل الحقائق ويبقي الملاحظة
+        for bad in (dict(note="كلمني 07811317191"), dict(note="ا" * 601), dict(slug="nope"), dict(slug="A b")):
+            with self.assertRaises(ctl.Fail): ctl.cmd_client_memory(A(yes=True, **bad), self.p)
+        for badf in ({"zzz": "x"}, {"goals": ["https://x.com"]}, {"goals": ["a"] * 6}, {"budget": 5}, [1]):
+            _j.dump(badf, open(ff, "w", encoding="utf-8")); calls.clear()
+            with self.assertRaises(ctl.Fail): ctl.cmd_client_memory(A(facts_file=ff, yes=True), self.p)
+            self.assertEqual(sets(), [])
+        calls.clear(); ctl.cmd_client_memory(A(clear=True), self.p); self.assertEqual([c for c in calls if c[0].startswith("DELETE")], []); ctl.cmd_client_memory(A(clear=True, yes=True), self.p); self.assertEqual(len([c for c in calls if c[0].startswith("DELETE")]), 1)
+        self.assertIn('"client-memory": cmd_client_memory', open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read())
+        from actions import review as R; self.assertEqual(ctl.MEM_FACT_KEYS, tuple(k for k, _ in R.MEM_KEYS))
+
     def test_94_account_owner_readonly_release_protections_and_validation(self):
         import json as _j
         T1, T2 = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"

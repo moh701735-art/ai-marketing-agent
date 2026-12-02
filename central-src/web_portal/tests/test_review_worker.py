@@ -159,3 +159,30 @@ class TAssistContext(unittest.TestCase):
         try: d2.broker = lambda job: (sent.append(job), {"ok": True, "data": {"reply": "رد"}})[1]; txt, ok = wa.ask_assist(d2, UID, TID, "5", "سؤال", {"accounts": [], "launch": True})
         finally: wa.scrub_ctx = orig
         self.assertTrue(ok)                                                                       # بدون ملخص/ملاحظات: يشتغل عادي
+
+
+class TAssistMemory(unittest.TestCase):
+    def run_(self, mem_fn):
+        sent = []
+        class D(FD):
+            def psql(s, sql, v=None):
+                if sql.startswith("SELECT coalesce((SELECT jsonb_build_object('note'"): return mem_fn(s, sql, v)
+                if sql.startswith("SELECT jsonb_agg") or "chat_messages" in sql and "SELECT" in sql[:10]: return "[]"
+                return super().psql(sql, v)
+            def broker(s, job): sent.append(job); return {"ok": True, "data": {"reply": "رد"}}
+        d = D(); orig = wa.scrub_ctx; wa.scrub_ctx = lambda dd, t: "ctx"
+        try: txt, ok = wa.ask_assist(d, UID, TID, "5", "شنو أسوي؟", {"accounts": [], "launch": True})
+        finally: wa.scrub_ctx = orig
+        self.assertTrue(ok); return sent[0]["params"].get("context", "")
+
+    def test_01_memory_of_this_user_is_injected_from_own_tenant_query(self):
+        seen = []
+        def mem(s, sql, v): seen.append((sql, dict(v or {}))); return json.dumps({"note": "عميل يفضّل الواتساب", "facts": {"goals": ["رسائل واتساب"]}})
+        ctx = self.run_(mem); self.assertIn("ذاكرة هذا العميل", ctx); self.assertIn("يفضّل الواتساب", ctx); self.assertLessEqual(len(ctx), 1800)
+        self.assertEqual(seen[0][1], {"u": UID}); self.assertIn("web.users u WHERE u.user_id = :'u'", seen[0][0]); self.assertNotIn("tenant_id = :'t'", seen[0][0])     # tenant من المستخدم نفسه، مو من الطلب
+
+    def test_02_sensitive_memory_or_missing_table_never_breaks_or_leaks(self):
+        ctx = self.run_(lambda s, q, v: json.dumps({"note": "اتصل 07811317191", "facts": {"goals": ["https://x.com/a"]}})); self.assertNotIn("07811317191", ctx); self.assertNotIn("x.com", ctx)
+        def boom(s, q, v): raise RuntimeError("relation web.client_memory does not exist")
+        ctx = self.run_(boom); self.assertNotIn("ذاكرة هذا العميل", ctx)                                    # جدول غير موجود (قبل install) ← الباقي يشتغل
+

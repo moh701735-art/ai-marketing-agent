@@ -250,6 +250,7 @@ def cmd_install(a, out=print):
     if os.path.exists(os.path.join(ROOT, "db/107_web_plans.sql")): psql(open(os.path.join(ROOT, "db/107_web_plans.sql"), encoding="utf-8").read())      # الباقات الثلاث (v56) (تستبدل chat_enabled)
     if os.path.exists(os.path.join(ROOT, "db/108_web_admin_subs.sql")): psql(open(os.path.join(ROOT, "db/108_web_admin_subs.sql"), encoding="utf-8").read())      # إدارة الاشتراكات من /admin (v56c) — آخر هجرة (تعتمد على 107)
     if os.path.exists(os.path.join(ROOT, "db/109_web_admin_links.sql")): psql(open(os.path.join(ROOT, "db/109_web_admin_links.sql"), encoding="utf-8").read())      # الحسابات المربوطة لكل مستخدم بلوحة المالك (v56k)
+    if os.path.exists(os.path.join(ROOT, "db/110_web_client_memory.sql")): psql(open(os.path.join(ROOT, "db/110_web_client_memory.sql"), encoding="utf-8").read())      # ذاكرة العميل (v57)
     env = read_env()
     if not env.get("WEB_DB_DSN"):
         pw = secrets.token_urlsafe(32)
@@ -1187,6 +1188,91 @@ def cmd_set_countries(a, out=print):
     out("✅ الدول المسموحة للعميل %s: %s. (بقية العملاء ما انلمسوا؛ الافتراضي لهم العراق فقط)" % (a.slug, ",".join(cs)))
 
 
+NOTE_ADMIN_SQL = "SELECT user_id FROM web.users WHERE lower(email) = :'em' AND is_admin AND status = 'active';"
+NOTE_COUNT_SQL = "SELECT count(*) FROM web.assistant_notes WHERE active;"
+NOTE_ADD_SQL = "SELECT web.assistant_note_add(:'u'::uuid, :'t', :'b', :'g');"
+
+
+def _load_tgk():
+    import importlib.util
+    sp = importlib.util.spec_from_file_location("tg_knowledge", os.path.join(ROOT, "actions", "tg_knowledge.py")); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m); return m
+
+
+def cmd_notes_import(a, out=print):
+    """يدخل مسودات «دليل الموظف» (ملف JSON {"notes":[{title,body,tags}]}) بعد مراجعة المالك. معاينة افتراضياً؛ --yes ينفّذ. يرفض أي نص فيه أثر حساس (أرقام طويلة/روابط/إيميل/كود) أو أطول من الحد."""
+    em = str(a.admin_email or "").strip().lower()
+    if not re.fullmatch(r"[^@\s'\";,\\]+@[^@\s'\";,\\]+\.[^@\s'\";,\\]{2,20}", em): raise Fail("FAIL: --admin-email غير صالح")
+    try: data = json.load(open(a.file, encoding="utf-8"))
+    except Exception as e: raise Fail("FAIL: ما قدرت أقرأ الملف: %s" % str(e)[:120])
+    k = _load_tgk(); ok, bad = [], []
+    for n in (data.get("notes") if isinstance(data, dict) else None) or []:
+        t, b, g = str(n.get("title") or "").strip(), str(n.get("body") or "").strip(), re.sub(r"[^A-Za-z0-9_,\-]", "", str(n.get("tags") or ""))[:120]
+        why = ("عنوان/نص فاضي أو أطول من الحد (80/600)" if not (1 <= len(t) <= 80 and 1 <= len(b) <= 600) else "") or ("أثر حساس: " + ",".join(k.leaks(t + " " + b)) if k.leaks(t + " " + b) else "")
+        (bad if why else ok).append((t, b, g, why))
+    rc, o, e = psql(NOTE_ADMIN_SQL, {"em": em}, check=False)
+    uid = o.strip().splitlines()[0] if rc == 0 and o.strip() else ""
+    if not uid: raise Fail("FAIL: ما لقيت أدمن فعّال بهذا الإيميل")
+    rc, o, e = psql(NOTE_COUNT_SQL, check=False); cur = int(o.strip() or 0) if rc == 0 and o.strip().isdigit() else 0
+    out("مسودات صالحة: %d · مرفوضة: %d · ملاحظات فعّالة حالياً: %d (الحد 60)" % (len(ok), len(bad), cur))
+    for t, b, g, w in bad: out("⛔ %s — %s" % (t[:50] or "-", w))
+    for i, (t, b, g, _) in enumerate(ok, 1): out("%d) %s\n   %s" % (i, t, b))
+    if cur + len(ok) > 60: raise Fail("FAIL: المجموع (%d) يتعدى 60 ملاحظة فعّالة: قلّل المسودات أو عطّل ملاحظات قديمة" % (cur + len(ok)))
+    if not ok: out("ما في شي ينضاف."); return
+    if not a.yes: out("معاينة فقط. للإدخال أعد الأمر مع --yes."); return
+    n = 0
+    for t, b, g, _ in ok:
+        rc, o, e = psql(NOTE_ADD_SQL, {"u": uid, "t": t, "b": b, "g": g}, check=False)
+        if rc: out("⛔ فشل إدخال «%s»: %s" % (t[:40], (e or o).strip()[-120:])); continue
+        n += 1
+    out("✅ انضافت %d ملاحظة لدليل الموظف." % n)
+
+
+MEM_TENANT_SQL = "SELECT tenant_id FROM core.tenants WHERE slug = :'slug';"
+MEM_SHOW_SQL = "SELECT jsonb_build_object('note', note, 'facts', facts)::text FROM web.client_memory WHERE tenant_id = :'t'::uuid;"
+MEM_SET_SQL = ("INSERT INTO web.client_memory (tenant_id, note, facts) VALUES (:'t'::uuid, :'n', :'f'::jsonb) "
+               "ON CONFLICT (tenant_id) DO UPDATE SET note = EXCLUDED.note, facts = EXCLUDED.facts, updated_at = now() RETURNING tenant_id;")
+MEM_CLEAR_SQL = "DELETE FROM web.client_memory WHERE tenant_id = :'t'::uuid RETURNING tenant_id;"
+MEM_FACT_KEYS = ("goals", "products", "budget", "countries", "audience", "platforms", "tone", "topics")      # تطابق review.MEM_KEYS (اختبار)
+
+
+def cmd_client_memory(a, out=print):
+    """ذاكرة عميل واحد للموظف الذكي (معزولة بالـtenant؛ حاوية الموقع ما تقدر تقرأ الجدول). --show يعرض، --note/--facts-file يعدّل (معاينة افتراضياً؛ --yes يحفظ)، --clear يمسح. يرفض أي أثر حساس."""
+    slug = str(a.slug or "").strip().lower()
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,48}", slug): raise Fail("FAIL: --slug غير صالح")
+    rc, o, e = psql(MEM_TENANT_SQL, {"slug": slug}, check=False)
+    tid = o.strip().splitlines()[0] if rc == 0 and o.strip() else ""
+    if not tid: raise Fail("FAIL: ما لقيت عميل بهذا الـslug")
+    rc, o, e = psql(MEM_SHOW_SQL, {"t": tid}, check=False)
+    try: cur = json.loads(o.strip().splitlines()[0]) if rc == 0 and o.strip() else {"note": "", "facts": {}}
+    except Exception: cur = {"note": "", "facts": {}}
+    if a.show or not (a.note is not None or a.facts_file or a.clear):
+        out("ملاحظة: %s" % (cur.get("note") or "-")); out("حقائق: %s" % json.dumps(cur.get("facts") or {}, ensure_ascii=False)); return
+    if a.clear:
+        if not a.yes: out("معاينة فقط: سيُمسح ذاكرة %s. أعد الأمر مع --yes." % slug); return
+        rc, o, e = psql(MEM_CLEAR_SQL, {"t": tid}, check=False); out("✅ انمسحت ذاكرة %s." % slug if rc == 0 else "⛔ فشل: %s" % (e or o).strip()[-120:]); return
+    k = _load_tgk(); note = cur.get("note") or ""; facts = dict(cur.get("facts") or {})
+    if a.note is not None:
+        note = str(a.note).strip()
+        if len(note) > 600: raise Fail("FAIL: الملاحظة أطول من 600 حرف")
+        if k.leaks(note): raise Fail("FAIL: الملاحظة فيها أثر حساس (" + ",".join(k.leaks(note)) + "): شيله")
+    if a.facts_file:
+        try: fx = json.load(open(a.facts_file, encoding="utf-8"))
+        except Exception as e: raise Fail("FAIL: ما قدرت أقرأ ملف الحقائق: %s" % str(e)[:100])
+        if not isinstance(fx, dict): raise Fail("FAIL: ملف الحقائق لازم كائن JSON")
+        for kk, vv in fx.items():
+            if kk not in MEM_FACT_KEYS: raise Fail("FAIL: مفتاح غير مسموح: %s (المسموح: %s)" % (str(kk)[:30], ",".join(MEM_FACT_KEYS)))
+            items = vv if isinstance(vv, list) else [vv]
+            if len(items) > 5 or any(not isinstance(x, str) or not (1 <= len(x) <= 80) for x in items): raise Fail("FAIL: قيمة %s لازم نص ≤80 حرف (أو قائمة ≤5)" % kk)
+            if k.leaks(" ".join(items)): raise Fail("FAIL: %s فيه أثر حساس: شيله" % kk)
+        facts = fx
+    fj = json.dumps(facts, ensure_ascii=False)
+    if len(fj) > 1900: raise Fail("FAIL: الحقائق كبيرة (>1900 حرف)")
+    out("العميل: %s\nملاحظة: %s\nحقائق: %s" % (slug, note or "-", fj))
+    if not a.yes: out("معاينة فقط. للحفظ أعد الأمر مع --yes."); return
+    rc, o, e = psql(MEM_SET_SQL, {"t": tid, "n": note, "f": fj}, check=False)
+    out("✅ انحفظت ذاكرة %s." % slug if rc == 0 else "⛔ فشل: %s" % (e or o).strip()[-150:])
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); s = p.add_subparsers(dest="cmd", required=True)
     s.add_parser("install"); s.add_parser("status"); s.add_parser("down")
@@ -1200,6 +1286,8 @@ def main(argv=None):
     s.add_parser("self-check"); oe = s.add_parser("objectives-enable"); oe.add_argument("--platform"); oe.add_argument("--objective"); oe.add_argument("--off", action="store_true"); fbb = s.add_parser("fb-agency-business"); fbb.add_argument("--id"); fbb.add_argument("--clear", action="store_true"); hv = s.add_parser("fb-help-video"); hv.add_argument("--url"); hv.add_argument("--clear", action="store_true")
     ma = s.add_parser("make-admin"); ma.add_argument("--email", required=True); ma.add_argument("--off", action="store_true")
     ipg = s.add_parser("install-pages"); ipg.add_argument("--relay-url", default=""); ipg.add_argument("--off", action="store_true"); ipg.add_argument("--visible", action="store_true"); s.add_parser("pages-status"); s.add_parser("pages-retry"); sp = s.add_parser("set-plan"); sp.add_argument("--email", required=True); sp.add_argument("--tier", required=True); sp.add_argument("--days", type=int, default=0); pr = s.add_parser("pages-review"); pr.add_argument("--on", action="store_true"); pr.add_argument("--off", action="store_true")
+    cm = s.add_parser("client-memory"); cm.add_argument("--slug", required=True); cm.add_argument("--note", default=None); cm.add_argument("--facts-file", default=""); cm.add_argument("--show", action="store_true"); cm.add_argument("--clear", action="store_true"); cm.add_argument("--yes", action="store_true")
+    ni = s.add_parser("assistant-notes-import"); ni.add_argument("--admin-email", required=True); ni.add_argument("--file", required=True); ni.add_argument("--yes", action="store_true")
     dl = s.add_parser("delete-users"); dl.add_argument("--email", action="append", default=[]); dl.add_argument("--like", action="append", default=[]); dl.add_argument("--yes", action="store_true"); dl.add_argument("--force", action="store_true")
     ao = s.add_parser("account-owner"); ao.add_argument("--id", action="append", default=[]); ao.add_argument("--email", default=""); ao.add_argument("--name", default=""); ao.add_argument("--web-only", dest="web_only", action="store_true"); ao.add_argument("--taken-for", dest="taken_for", default=""); ao.add_argument("--allow-bot", dest="allow_bot", action="store_true"); ao.add_argument("--release", action="store_true"); ao.add_argument("--yes", action="store_true"); ao.add_argument("--force", action="store_true")
     at_ = s.add_parser("attach-user"); at_.add_argument("--email", required=True); at_.add_argument("--slug", required=True); at_.add_argument("--yes", action="store_true"); at_.add_argument("--force", action="store_true")
@@ -1215,7 +1303,7 @@ def main(argv=None):
     ct = s.add_parser("create-tenant"); ct.add_argument("--slug", required=True); ct.add_argument("--name", required=True); ct.add_argument("--currency", default="IQD"); ct.add_argument("--days", type=int, default=30)
     ct.add_argument("--tz", default="Asia/Baghdad"); ct.add_argument("--plan", default="standard")
     i = s.add_parser("invite"); i.add_argument("--slug", required=True); i.add_argument("--email", required=True); i.add_argument("--hours", type=int, default=72)
-    a = p.parse_args(argv); {"install-waha": cmd_install_waha, "waha-status": cmd_waha_status, "install-wa": cmd_install_wa, "wa-test": cmd_wa_test, "wa-status": cmd_wa_status, "install": cmd_install, "objectives-enable": cmd_objectives_enable, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "reviews": cmd_reviews, "self-check": cmd_self_check, "fb-agency-business": cmd_fb_agency_business, "fb-help-video": cmd_fb_help_video, "install-pages": cmd_install_pages, "pages-status": cmd_pages_status, "pages-retry": cmd_pages_retry, "set-plan": cmd_set_plan, "pages-review": cmd_pages_review, "set-phone": cmd_set_phone, "delete-users": cmd_delete_users, "account-owner": cmd_account_owner, "attach-user": cmd_attach_user, "make-admin": cmd_make_admin, "users": cmd_users, "install-fb-agency": cmd_install_fb_agency, "fb-agency-email": cmd_fb_agency_email, "fb-agency-probe": cmd_fb_agency_probe, "fb-agency-status": cmd_fb_agency_status, "fb-shares": cmd_fb_shares, "fb-approve": cmd_fb_approve, "fb-reject": cmd_fb_reject, "fb-auto": cmd_fb_auto, "testimonial-add": cmd_testimonial_add, "testimonial-list": cmd_testimonial_list, "testimonial-hide": cmd_testimonial_hide, "review-approve": cmd_review_approve, "review-hide": cmd_review_hide, "set-countries": cmd_set_countries}[a.cmd](a)
+    a = p.parse_args(argv); {"install-waha": cmd_install_waha, "waha-status": cmd_waha_status, "install-wa": cmd_install_wa, "wa-test": cmd_wa_test, "wa-status": cmd_wa_status, "install": cmd_install, "objectives-enable": cmd_objectives_enable, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "reviews": cmd_reviews, "self-check": cmd_self_check, "fb-agency-business": cmd_fb_agency_business, "fb-help-video": cmd_fb_help_video, "install-pages": cmd_install_pages, "pages-status": cmd_pages_status, "pages-retry": cmd_pages_retry, "set-plan": cmd_set_plan, "pages-review": cmd_pages_review, "set-phone": cmd_set_phone, "delete-users": cmd_delete_users, "assistant-notes-import": cmd_notes_import, "client-memory": cmd_client_memory, "account-owner": cmd_account_owner, "attach-user": cmd_attach_user, "make-admin": cmd_make_admin, "users": cmd_users, "install-fb-agency": cmd_install_fb_agency, "fb-agency-email": cmd_fb_agency_email, "fb-agency-probe": cmd_fb_agency_probe, "fb-agency-status": cmd_fb_agency_status, "fb-shares": cmd_fb_shares, "fb-approve": cmd_fb_approve, "fb-reject": cmd_fb_reject, "fb-auto": cmd_fb_auto, "testimonial-add": cmd_testimonial_add, "testimonial-list": cmd_testimonial_list, "testimonial-hide": cmd_testimonial_hide, "review-approve": cmd_review_approve, "review-hide": cmd_review_hide, "set-countries": cmd_set_countries}[a.cmd](a)
 
 
 if __name__ == "__main__":

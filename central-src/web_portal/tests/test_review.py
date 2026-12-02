@@ -108,3 +108,25 @@ class TCtx(unittest.TestCase):
         items = [{"plat": "tiktok", "name": "حملة%03d" % i, "obj": "traffic", "spend_usd": 1.0, "results": 1, "cost": 1.0, "v": "ok"} for i in range(150)]
         msgs = R.build_report(items); body = "\n".join(msgs); self.assertTrue(all(len(m) <= R.MAX_MSG for m in msgs))
         for i in range(150): self.assertIn("حملة%03d" % i, body)
+
+
+class TMemory(unittest.TestCase):
+    def test_01_memory_line_formats_cleans_and_caps(self):
+        m = {"note": "يفضّل رسائل واتساب وميزانية صغيرة", "facts": {"goals": ["رسائل واتساب", "زيارات"], "budget": "غالباً 5 دولار", "countries": ["العراق"], "zzz": "x"}}
+        t = R.memory_line(m); self.assertIn("ذاكرة هذا العميل", t); self.assertIn("رسائل واتساب", t); self.assertIn("غالباً 5 دولار", t); self.assertNotIn("zzz", t); self.assertLessEqual(len(t), 350)
+        self.assertLessEqual(len(R.memory_line({"note": "ا" * 600, "facts": {k: "ب" * 70 for k, _ in R.MEM_KEYS}})), 350)
+        self.assertEqual(R.memory_line({}), ""); self.assertEqual(R.memory_line(None), ""); self.assertEqual(R.memory_line({"note": "", "facts": {}}), "")
+
+    def test_02_memory_line_scrubs_any_leftover_sensitive_text(self):
+        m = {"note": "كلمه 07811317191 او https://wa.me/9647811317191", "facts": {"products": "act_1143673748321865", "goals": ["a@b.com"], "tone": "ودّي"}}
+        t = R.memory_line(m)
+        for bad in ("07811317191", "wa.me", "act_1143", "a@b.com"): self.assertNotIn(bad, t)
+        self.assertIn("ودّي", t)
+
+    def test_03_compose_keeps_memory_inside_cap_and_trims_base_first(self):
+        mem = R.memory_line({"note": "عميل مبتدئ", "facts": {"goals": ["مبيعات"]}}); ctx = R.compose_context("ب" * 3000, "ملخص", "- ن: ك", mem)
+        self.assertLessEqual(len(ctx), 1800); self.assertIn(mem, ctx); self.assertIn("ملخص", ctx)
+        self.assertEqual(R.compose_context("حسابات", "", "", ""), "حسابات")
+
+
+if __name__ == "__main__": unittest.main()

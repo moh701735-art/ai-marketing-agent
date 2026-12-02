@@ -189,8 +189,34 @@ def pick_notes(notes, text, limit=450):
     return "\n".join(out)
 
 
-def compose_context(base, dig="", notes=""):
-    """base (حسابات/قواعد) + ملخص المراجعة + نصائح المالك ضمن حد Broker (1800). الأولوية للأحدث: نقصّ base أول."""
-    tail = "\n".join(x for x in (dig, ("نصائح مالك النظام (اتبعها بصياغتك):\n" + notes) if notes else "") if x)
+MEM_KEYS = (("goals", "أهدافه"), ("products", "منتجاته"), ("budget", "ميزانيته المعتادة"), ("countries", "دوله"), ("audience", "جمهوره"), ("platforms", "منصاته"), ("tone", "أسلوبه"), ("topics", "يسأل عادة عن"))
+
+
+def memory_line(mem, limit=350):
+    """سطر «ذاكرة هذا العميل» (≤limit) من ملاحظة + حقائق منقّحة لعميل واحد. دفاع ثاني: ينقّح كل نص هنا (أرقام طويلة/روابط/إيميل/أكواد) ويُسقط أي شي بقي فيه أثر.
+    يُستعمل للصياغة والاقتراح فقط؛ ما فيه أي رقم حساب/هاتف. أي خلل بالاستيراد/الشكل -> سطر فاضي (ما نحقن شي)."""
+    try: from actions import tg_knowledge as tk
+    except Exception: return ""
+    if not isinstance(mem, dict): return ""
+    parts = []
+    note = mem.get("note")
+    if isinstance(note, str) and note.strip():
+        t, _ = tk.redact(note); t = t.strip()[:200]
+        if t and not tk.leaks(t): parts.append(t)
+    f = mem.get("facts") if isinstance(mem.get("facts"), dict) else {}
+    for k, lab in MEM_KEYS:
+        v = f.get(k)
+        v = "، ".join(str(x) for x in v[:5]) if isinstance(v, list) else (str(v) if isinstance(v, (str, int, float)) and not isinstance(v, bool) else "")
+        if not v.strip(): continue
+        t, _ = tk.redact(v); t = t.strip()[:70]
+        if t and not tk.leaks(t): parts.append("%s: %s" % (lab, t))
+    if not parts: return ""
+    out = "ذاكرة هذا العميل (للصياغة فقط): " + " · ".join(parts)
+    return out[:limit]
+
+
+def compose_context(base, dig="", notes="", memory=""):
+    """base (حسابات/قواعد) + ملخص المراجعة + ذاكرة العميل + نصائح المالك ضمن حد Broker (1800). الأولوية للأحدث: نقصّ base أول."""
+    tail = "\n".join(x for x in (dig, memory, ("نصائح مالك النظام (اتبعها بصياغتك):\n" + notes) if notes else "") if x)
     room = max(0, CTX_MAX - len(tail) - 1)
     return ((base or "")[:room] + ("\n" if base and tail else "") + tail)[:CTX_MAX]

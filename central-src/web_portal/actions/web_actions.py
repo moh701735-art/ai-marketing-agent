@@ -1052,7 +1052,9 @@ def ask_assist(deps, uid, tid, mid, text, ctx):
     c = assist_context(ctx)
     try: extra = json.loads(deps.psql(ASSIST_EXTRA_SQL, {"u": uid}) or "{}")
     except Exception: extra = {}
-    c = review.compose_context(c, str(extra.get("digest") or ""), review.pick_notes(extra.get("notes"), text))      # + ملخص آخر مراجعة + نصائح المالك الأقرب للسؤال (ضمن حد 1800)
+    try: mem = review.memory_line(json.loads(deps.psql(MEMORY_SQL, {"u": uid}) or "{}"))      # جدول ذاكرة العميل ممكن ما ينوجد قبل install: فشلها ما يمس الباقي
+    except Exception: mem = ""
+    c = review.compose_context(c, str(extra.get("digest") or ""), review.pick_notes(extra.get("notes"), text), mem)      # + ملخص آخر مراجعة + نصائح المالك الأقرب للسؤال (ضمن حد 1800)
     if c: params["context"] = c
     if h: params["history"] = h
     try: resp = deps.broker({"ctx": scrub_ctx(deps, tid) if ctx.get("launch", True) else service_ctx(deps), "host": HOST, "acct": "", "params": params, "idem": "wl-" + secrets.token_hex(15), "platform": "llm", "op": "llm.assist"})
@@ -1295,6 +1297,8 @@ REVIEW_MSG_SQL = ("INSERT INTO web.chat_messages (user_id, tenant_id, role, body
 REVIEW_DIGEST_SQL = "UPDATE web.review_state SET last_digest = :'d' WHERE user_id = :'u'::uuid;"
 ASSIST_EXTRA_SQL = ("SELECT jsonb_build_object('digest', coalesce((SELECT last_digest FROM web.review_state WHERE user_id = :'u'::uuid), ''), "
                     "'notes', coalesce((SELECT jsonb_agg(jsonb_build_object('title', title, 'body', body, 'tags', tags)) FROM (SELECT title, body, tags FROM web.assistant_notes WHERE active ORDER BY note_id DESC LIMIT 60) x), '[]'::jsonb))::text;")
+MEMORY_SQL = ("SELECT coalesce((SELECT jsonb_build_object('note', m.note, 'facts', m.facts) FROM web.client_memory m "
+              "WHERE m.tenant_id = (SELECT u.tenant_id FROM web.users u WHERE u.user_id = :'u'::uuid)), '{}'::jsonb)::text;")      # ذاكرة عميل المستخدم فقط (tenant من المستخدم نفسه، مو من الطلب)
 TT_RUNNING = {"on": True, "warn": True, "wait": True, "off": False, "done": False}
 
 
