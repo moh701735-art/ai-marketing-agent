@@ -34,6 +34,29 @@ class T(unittest.TestCase):
         ctl.psql = ps; ctl.cmd_users(self.A(), self.p); self.assertIn("07701234567 | a@b.co", self.out[-2]); self.assertTrue(calls[0].startswith("SELECT")); self.assertNotIn("UPDATE", calls[0]); self.assertIn("الهاتف", self.out[-3])
         self.assertIn('"users": cmd_users', open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read())
 
+    def test_93_delete_users_preview_yes_protections_and_validation(self):
+        import json as _j
+        rows = [{"id": "11111111-1111-1111-1111-111111111111", "email": "x@x.co", "name": "", "status": "invited", "admin": False, "launches": 0, "pages": 0, "orders": 0, "last": "-"},
+                {"id": "22222222-2222-2222-2222-222222222222", "email": "boss@x.co", "name": "", "status": "active", "admin": True, "launches": 2, "pages": 1, "orders": 1, "last": "2026-12-02"},
+                {"id": "33333333-3333-3333-3333-333333333333", "email": "real@x.co", "name": "", "status": "active", "admin": False, "launches": 3, "pages": 0, "orders": 0, "last": "2026-12-01"}]
+        calls = []
+        def ps(sql, v=None, check=True):
+            calls.append((sql, dict(v or {})))
+            return (0, "\n".join(_j.dumps(r) for r in rows) + "\n", "") if sql.lstrip().startswith("SELECT") else (0, "x@x.co\n", "")
+        ctl.psql = ps
+        a = self.A(); a.email = ["X@X.co"]; a.like = []; a.yes = False; a.force = False
+        ctl.cmd_delete_users(a, self.p); self.assertEqual([c for c in calls if c[0].startswith("DELETE")], []); self.assertIn("معاينة فقط", self.out[-1]); self.assertTrue(any("ما يتمسح: boss@x.co" in o and "أدمن" in o for o in self.out)); self.assertTrue(any("real@x.co" in o and "بيانات حقيقية" in o for o in self.out))
+        a.yes = True; ctl.cmd_delete_users(a, self.p); d = [c for c in calls if c[0].startswith("DELETE")]; self.assertEqual(len(d), 1); self.assertEqual(d[0][1]["ids"], "11111111-1111-1111-1111-111111111111")      # فقط المسموح؛ الأدمن وصاحب البيانات ما انرسلوا
+        self.assertIn("NOT is_admin", d[0][0]); self.assertTrue(any("انمسح 1 حساب" in o for o in self.out))
+        a.force = True; calls.clear(); ctl.cmd_delete_users(a, self.p); ids = [c for c in calls if c[0].startswith("DELETE")][0][1]["ids"]; self.assertIn("3333", ids); self.assertNotIn("2222", ids)   # --force يشمل صاحب البيانات، والأدمن لا
+        for bad in (dict(email=[], like=[]), dict(email=["nope"], like=[]), dict(email=["a'b@x.co"], like=[]), dict(email=[], like=["ab%"]), dict(email=[], like=["x y%"]), dict(email=[], like=["a;b%c"])):
+            a = self.A(); a.yes = False; a.force = False; a.email = bad["email"]; a.like = bad["like"]
+            with self.assertRaises(ctl.Fail): ctl.cmd_delete_users(a, self.p)
+        a = self.A(); a.email = []; a.like = ["%ايميلك%"]; a.yes = False; a.force = False; ctl.cmd_delete_users(a, self.p); self.assertEqual(calls[-1][1]["lk"], "%ايميلك%")          # نمط عربي مقبول
+        rows[:] = [dict(rows[0], id="%08d-1111-1111-1111-111111111111" % i, email="t%d@x.co" % i) for i in range(11)]; a.like = ["%t%x.co%"]
+        with self.assertRaises(ctl.Fail): ctl.cmd_delete_users(a, self.p)                                                                                           # أكثر من 10 مطابقات
+        self.assertIn('"delete-users": cmd_delete_users', open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read())
+
     def test_92_make_admin_command_validates_and_toggles(self):
         a = self.A(); a.email = "Owner@Acme.com"; a.off = False; calls = []
         def ps(sql, v=None, check=True): calls.append((sql, dict(v or {}))); return 0, "owner@acme.com\n", ""

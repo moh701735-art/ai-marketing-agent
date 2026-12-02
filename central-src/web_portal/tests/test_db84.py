@@ -1,5 +1,5 @@
 """اختبار الهجرة 84 (إجراءات الرفع من الموقع) على Postgres مؤقت. يعيد استعمال مختبر الهجرة 81 ويضيف features لـreadiness_facts مثل الحي."""
-import json, os, sys, unittest
+import json, os, sys, unittest, uuid
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import importlib.util
 from tests import test_db as B
@@ -1144,6 +1144,22 @@ class T84(B.WebDB):
             for f in ("91_web_reads.sql", "92_web_interests.sql", "93_web_fb_shares.sql", "94_web_fb_pages.sql", "95_web_read_balance.sql", "96_web_read_balance_meta.sql", "97_web_bc_balance.sql", "98_web_menu_balances.sql", "100_web_guard.sql", "99_web_snap_reads.sql", "103_web_first_launch_limit.sql"): self.file(f)
             self.assertEqual(self.sql("SELECT count(*) FROM web.reads WHERE kind = 'meta_interests'"), "1")
         finally: self.sql("DELETE FROM web.reads")
+
+    def test_115_delete_users_sql_cascades_children_and_spares_admins_for_real(self):
+        """DEL_LIST_SQL/DEL_SQL الحقيقية: حذف مستخدم له جلسة/قراءة/أمر أدمن/صفحة يمر بلا خطأ FK، والأدمن ما ينحذف حتى لو انرسل id تبعه."""
+        sys.path.insert(0, os.path.join(B.HERE, "..", "deploy")); import web_portal_ctl as ctl
+        em = "del-test-%s@x.co" % uuid.uuid4().hex[:6]; me = self.ua
+        self.sql("INSERT INTO web.users (email, status, tenant_id, tenant_slug, tenant_name) SELECT '%s', 'invited', tenant_id, tenant_slug, tenant_name FROM web.users WHERE user_id = '%s'" % (em, me))
+        uid = self.sql("SELECT user_id FROM web.users WHERE email = '%s'" % em)
+        self.sql("UPDATE web.users SET is_admin = true WHERE user_id = '%s'" % me)
+        try:
+            self.sql("INSERT INTO web.reads (user_id, tenant_id, kind, key) SELECT user_id, tenant_id, 'campaigns', 'all' FROM web.users WHERE user_id = '%s'" % uid)
+            self.sql("INSERT INTO web.admin_cmds (admin_id, user_id, email, kind) VALUES ('%s','%s','%s','renew')" % (me, uid, em))
+            listed = self.run_sql(ctl.DEL_LIST_SQL, {"ems": em, "lk": ""}); self.assertIn(em, listed); self.assertEqual(json.loads(listed)["admin"], False)
+            self.assertEqual(self.run_sql(ctl.DEL_SQL, {"ids": me}), "")                                  # أدمن/غير أدمن: DEL_SQL بحد ذاتها ما تمسح الأدمن
+            self.assertEqual(self.run_sql(ctl.DEL_SQL, {"ids": uid}), em)
+            self.assertEqual(self.sql("SELECT count(*) FROM web.users WHERE user_id = '%s'" % uid), "0"); self.assertEqual(self.sql("SELECT count(*) FROM web.reads WHERE user_id = '%s'" % uid), "0"); self.assertEqual(self.sql("SELECT count(*) FROM web.admin_cmds WHERE user_id = '%s'" % uid), "0")
+        finally: self.sql("DELETE FROM web.admin_cmds; DELETE FROM web.users WHERE email = '%s'; UPDATE web.users SET is_admin = false WHERE user_id = '%s'" % (em, me))
 
 for _n in [n for n in dir(B.WebDB) if n.startswith("test_")]: setattr(T84, _n, None)
 if __name__ == "__main__": unittest.main()
