@@ -80,7 +80,7 @@ class T(unittest.TestCase):
         d = Deps(taken="70010000001\n99999\n"); r, out, ids = run(d); st, msg, res = d.finish()[0]; self.assertEqual(st, "done"); self.assertEqual(d.linked[3], [ids[1]]); self.assertEqual(res["skipped_taken"], 1); self.assertIn("مربوطة بحساب ثاني", msg)
 
     def test_06_all_taken_fails_without_linking(self):
-        d = Deps(taken="70010000001 70010000002"); r, out, ids = run(d); st, msg, res = d.finish()[0]; self.assertEqual(st, "failed"); self.assertIsNone(d.linked); self.assertIn("مربوط بحساب ثاني", msg)
+        d = Deps(taken="70010000001 70010000002"); r, out, ids = run(d); st, msg, res = d.finish()[0]; self.assertEqual(st, "failed"); self.assertIsNone(d.linked); self.assertIn("مربوط بحساب ثاني", msg); self.assertTrue(any("taken slug=" in str(x) and "70010000001" in str(x) for x in out)); self.assertNotIn("70010000001", msg)      # الأرقام بسجل المالك فقط، مو برسالة العميل
 
     def test_07_currency_mismatch_skipped(self):
         d = Deps(); info = {"70010000001": ("A", "USD"), "70010000002": ("B", "IQD")}; r, out, ids = run(d, info=info); st, msg, res = d.finish()[0]; self.assertEqual(d.linked[3], ["70010000002"]); self.assertEqual(res["skipped_currency"], 1)

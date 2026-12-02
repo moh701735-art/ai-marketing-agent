@@ -79,6 +79,22 @@ class T(unittest.TestCase):
         a = self.A(); a.id = []; a.email = ""; a.name = "عبايه"; a.release = False; a.yes = False; a.force = False; calls.clear(); ctl.cmd_account_owner(a, self.p); self.assertEqual(calls[0][1]["nm"], "عبايه")        # بحث باسم الحساب
         a = self.A(); a.id = []; a.email = ""; a.name = ""; a.web_only = True; a.release = False; a.yes = False; a.force = False; calls.clear(); ctl.cmd_account_owner(a, self.p); self.assertEqual(calls[0][1]["wo"], "1"); self.assertIn("t-[0-9a-f]", calls[0][0])   # كل حسابات عملاء الموقع
         a.web_only = False; a.name = "عبايه"
+        # --taken-for: ids من سجل الخدمة، و--allow-bot يفك عميل البوت صراحة
+        ctl.journal_text = lambda: "x\ntaken slug=t-other ids=111111\ntaken slug=t-new1 ids=7001000001,7001000002\ntaken slug=t-new1 ids=7001000002,7001000003\n"
+        def ps2(sql, v=None, check=True):
+            calls.append((sql, dict(v or {})))
+            if "tenant_slug" in sql: return 0, "t-new1\n", ""
+            return ps(sql, v, check)
+        ctl.psql = ps2; calls.clear()
+        a = self.A(); a.id = []; a.email = ""; a.name = ""; a.web_only = False; a.taken_for = "New@X.co"; a.allow_bot = False; a.release = True; a.yes = True; a.force = False
+        ctl.cmd_account_owner(a, self.p); lst = [c for c in calls if c[0].startswith("SELECT jsonb")][0][1]; self.assertEqual(lst["ids"], "7001000002,7001000003")      # آخر سطر فقط لهذا العميل
+        self.assertTrue(any("محمي" in o and "--allow-bot" in o for o in self.out))                                                  # عميل البوت (mohm) محمي بدون العلم
+        a.allow_bot = True; a.force = True; calls.clear(); ctl.cmd_account_owner(a, self.p); up = [c for c in calls if c[0].startswith("UPDATE")][0][1]; self.assertIn("7001000002", up["ids"])
+        ctl.journal_text = lambda: ""
+        with self.assertRaises(ctl.Fail): ctl.cmd_account_owner(a, self.p)                                                           # بدون سطر بالسجل: رسالة واضحة
+        ctl.psql = ps
+        self.assertEqual(ctl.taken_ids_for("t-a", "taken slug=t-a ids=123456,7001000009"), ["123456", "7001000009"]); self.assertEqual(ctl.taken_ids_for("t-a", ""), [])
+        a = self.A(); a.id = []; a.email = ''; a.name = ''; a.web_only = False; a.taken_for = ''; a.allow_bot = False; a.release = False; a.yes = False; a.force = False
         for badn in ("ab", "x';drop"):
             a.name = badn
             with self.assertRaises(ctl.Fail): ctl.cmd_account_owner(a, self.p)

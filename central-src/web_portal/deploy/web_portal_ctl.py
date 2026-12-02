@@ -914,10 +914,34 @@ ACC_RELEASE_SQL = ("UPDATE core.ad_accounts SET unlinked_at = now(), enabled = f
                    "AND external_id = ANY(string_to_array(:'ids', ',')) AND tenant_id = ANY(string_to_array(:'tids', ',')::uuid[]) RETURNING external_id;")
 
 
+def journal_text():
+    """سجل خدمة الربط (قراءة فقط) لاستخراج أرقام الحسابات اللي انرفضت لأنها عند عميل ثاني."""
+    r = subprocess.run(["journalctl", "-u", "web-linker", "-n", "3000", "--no-pager", "-o", "cat"], capture_output=True, text=True)
+    return r.stdout if r.returncode == 0 else ""
+
+
+def taken_ids_for(slug, text):
+    """آخر سطر `taken slug=<slug> ids=a,b,c` بالسجل لهذا العميل -> قائمة أرقام (أو [])."""
+    last = []
+    for l in (text or "").splitlines():
+        m = re.search(r"taken slug=%s ids=([0-9,]+)" % re.escape(slug), l)
+        if m: last = [x for x in m.group(1).split(",") if re.fullmatch(r"[0-9]{6,25}", x)]
+    return last
+
+
 def cmd_account_owner(a, out=print):
     """يبيّن مين يملك حسابات تيك توك الإعلانية المربوطة (أي عميل/مستخدمو موقع)؛ مع --release --yes يفكّ ربطها من ذاك العميل (حتى ينربط العميل الجديد بها).
     الافتراضي قراءة فقط. التحرير يرفض عميل بوت (غير t-xxxx) وعميل موقع عنده مستخدم فعّال إلا مع --force. ما يمس التوكن ولا اتصال المنصة، وحملات العميل القديم الجارية تبقى بالمنصة."""
     ids = [str(x).strip() for x in (a.id or [])]; em = str(getattr(a, "email", "") or "").strip().lower()
+    tf = str(getattr(a, "taken_for", "") or "").strip().lower()
+    if tf:
+        if not re.fullmatch(r"[^@\s'\";,\\]+@[^@\s'\";,\\]+\.[^@\s'\";,\\]{2,20}", tf): raise Fail("FAIL: إيميل غير صالح")
+        rc0, o0, e0 = psql("SELECT tenant_slug FROM web.users WHERE lower(email) = :'em' LIMIT 1;", {"em": tf}, check=False)
+        slug0 = (o0 or "").strip().splitlines()[0] if rc0 == 0 and (o0 or "").strip() else ""
+        if not slug0: raise Fail("FAIL: ما لقيت مستخدم بهذا الإيميل")
+        got = taken_ids_for(slug0, journal_text())
+        if not got: raise Fail("FAIL: ما لقيت بسجل الربط أي حسابات مرفوضة لهذا العميل. خلّيه يعيد محاولة الربط مرة وحدة (بعد تحديث الحزمة وإعادة تشغيل web-linker) ثم أعد الأمر.")
+        ids = sorted(set(ids) | set(got)); out("الحسابات المرفوضة بآخر محاولة ربط لـ%s: %s" % (tf, ", ".join(got)))
     if em and not re.fullmatch(r"[^@\s'\";,\\]+@[^@\s'\";,\\]+\.[^@\s'\";,\\]{2,20}", em): raise Fail("FAIL: إيميل غير صالح")
     nm = str(getattr(a, "name", "") or "").strip()
     if nm and (len(nm) < 3 or re.search(r"['\";,\\]", nm)): raise Fail("FAIL: --name لازم ≥3 حروف بلا علامات خاصة")
@@ -942,7 +966,7 @@ def cmd_account_owner(a, out=print):
     ok, blocked = [], []
     for r in rows:
         active = [u for u in (r.get("users") or []) if u.get("status") == "active"]
-        why = "عميل بوت/عميل رئيسي (مو عميل موقع t-xxxx): محمي" if not r.get("webonly") else ("عنده مستخدم موقع فعّال (%s): أوقفه أول من لوحة الأدمن أو استعمل --force" % active[0].get("email") if active and not a.force else "")
+        why = ("عميل بوت/عميل رئيسي (%s، مو عميل موقع): محمي. للفك أضف --allow-bot (يوقف قراءة حارسه لهالحساب)" % r.get("tenant") if not r.get("webonly") and not getattr(a, "allow_bot", False) else "") if not r.get("webonly") else ("عنده مستخدم موقع فعّال (%s): أوقفه أول من لوحة الأدمن أو استعمل --force" % active[0].get("email") if active and not a.force else "")
         (blocked if why else ok).append((r, why))
     for r, why in blocked: out("⛔ ما ينفك: %s — %s" % (r["id"], why))
     if not ok: out("ما في شي ينفك."); return
@@ -1148,7 +1172,7 @@ def main(argv=None):
     ma = s.add_parser("make-admin"); ma.add_argument("--email", required=True); ma.add_argument("--off", action="store_true")
     ipg = s.add_parser("install-pages"); ipg.add_argument("--relay-url", default=""); ipg.add_argument("--off", action="store_true"); ipg.add_argument("--visible", action="store_true"); s.add_parser("pages-status"); s.add_parser("pages-retry"); sp = s.add_parser("set-plan"); sp.add_argument("--email", required=True); sp.add_argument("--tier", required=True); sp.add_argument("--days", type=int, default=0); pr = s.add_parser("pages-review"); pr.add_argument("--on", action="store_true"); pr.add_argument("--off", action="store_true")
     dl = s.add_parser("delete-users"); dl.add_argument("--email", action="append", default=[]); dl.add_argument("--like", action="append", default=[]); dl.add_argument("--yes", action="store_true"); dl.add_argument("--force", action="store_true")
-    ao = s.add_parser("account-owner"); ao.add_argument("--id", action="append", default=[]); ao.add_argument("--email", default=""); ao.add_argument("--name", default=""); ao.add_argument("--web-only", dest="web_only", action="store_true"); ao.add_argument("--release", action="store_true"); ao.add_argument("--yes", action="store_true"); ao.add_argument("--force", action="store_true")
+    ao = s.add_parser("account-owner"); ao.add_argument("--id", action="append", default=[]); ao.add_argument("--email", default=""); ao.add_argument("--name", default=""); ao.add_argument("--web-only", dest="web_only", action="store_true"); ao.add_argument("--taken-for", dest="taken_for", default=""); ao.add_argument("--allow-bot", dest="allow_bot", action="store_true"); ao.add_argument("--release", action="store_true"); ao.add_argument("--yes", action="store_true"); ao.add_argument("--force", action="store_true")
     sp = s.add_parser("set-phone"); sp.add_argument("--email", required=True); sp.add_argument("--phone", required=True)
     s.add_parser("reviews"); s.add_parser("users"); ra = s.add_parser("review-approve"); ra.add_argument("--email", required=True); rh = s.add_parser("review-hide"); rh.add_argument("--email", required=True)
     ta = s.add_parser("testimonial-add"); ta.add_argument("--name", required=True); ta.add_argument("--text", required=True); ta.add_argument("--stars", type=int, default=None); ta.add_argument("--real", action="store_true")

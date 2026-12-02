@@ -321,6 +321,7 @@ def process_one(deps, cfg, out=print, exch=exchange, info_fn=account_info, snap_
         readable = [a for a in granted if a in info]
         taken = set(deps.psql("SELECT external_id FROM core.ad_accounts WHERE platform = 'tiktok' AND unlinked_at IS NULL;").split())
         skipped_taken = [a for a in readable if a in taken]
+        if skipped_taken: out("taken slug=%s ids=%s" % (slug, ",".join(skipped_taken[:60])))      # للمالك فقط (سجل الخدمة): أرقام الحسابات المرفوضة لأنها عند عميل ثاني؛ ما تنعرض للعميل
         cand = [a for a in readable if a not in taken]
         cur = pick_currency(deps, tid, cur, __import__("collections").Counter(info[a][1] for a in cand))
         chosen = [a for a in cand if info[a][1] == cur] if cur else []
