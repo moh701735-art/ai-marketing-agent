@@ -75,7 +75,11 @@ class T(unittest.TestCase):
         a.yes = True; ctl.cmd_account_owner(a, self.p); u = [c for c in calls if c[0].startswith("UPDATE")]; self.assertEqual(len(u), 1); self.assertEqual(u[0][1]["ids"], "7001000001"); self.assertEqual(u[0][1]["tids"], T1)      # فقط عميل الموقع الموقوف
         self.assertIn("unlinked_at = now()", u[0][0]); self.assertIn("tenant_id = ANY", u[0][0]); self.assertTrue(any("انفك ربط 1 حساب" in o for o in self.out))
         a.force = True; calls.clear(); ctl.cmd_account_owner(a, self.p); u = [c for c in calls if c[0].startswith("UPDATE")][0][1]; self.assertIn("7001000003", u["ids"]); self.assertNotIn("7001000002", u["ids"])       # --force يشمل عميل الموقع الفعّال، وعميل البوت لا
-        a = self.A(); a.id = []; a.email = "Old@X.co"; a.release = False; a.yes = False; a.force = False; calls.clear(); ctl.cmd_account_owner(a, self.p); self.assertEqual(calls[0][1], {"ids": "", "em": "old@x.co"})      # بحث بإيميل المستخدم القديم
+        a = self.A(); a.id = []; a.email = "Old@X.co"; a.release = False; a.yes = False; a.force = False; calls.clear(); ctl.cmd_account_owner(a, self.p); self.assertEqual(calls[0][1], {"ids": "", "em": "old@x.co", "nm": ""})      # بحث بإيميل المستخدم القديم
+        a = self.A(); a.id = []; a.email = ""; a.name = "عبايه"; a.release = False; a.yes = False; a.force = False; calls.clear(); ctl.cmd_account_owner(a, self.p); self.assertEqual(calls[0][1]["nm"], "عبايه")        # بحث باسم الحساب
+        for badn in ("ab", "x';drop"):
+            a.name = badn
+            with self.assertRaises(ctl.Fail): ctl.cmd_account_owner(a, self.p)
         for bad in ([], ["abc"], ["12345"], ["7001000001'; drop"], ["7001000001"] * 41):
             a = self.A(); a.id = bad; a.email = ""; a.release = False; a.yes = False; a.force = False
             with self.assertRaises(ctl.Fail): ctl.cmd_account_owner(a, self.p)
