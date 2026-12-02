@@ -1,0 +1,18 @@
+import os, re, shutil, subprocess, sys
+BASE = os.environ.get('P330_BASE', '/opt/central/')
+p = 'n8n/wf_readiness.py'
+s = open(BASE + p, encoding='utf-8').read()
+if 'p330' in s: print('APPLY330_OK changed=0'); sys.exit(0)
+PAT = re.compile(r"(job_contexts_for_status\(ARRAY\['TESTING',\s*'NEEDS_REVIEW',\s*'READY'\],\s*)25(\))")
+ms = list(PAT.finditer(s))
+if len(ms) != 1:
+    sys.exit('PATCH FAIL (nothing written): probeable-tenants anchor count=%d; lines: %s' % (len(ms), ' | '.join(ascii(l.strip()[:220]) for l in s.split('\n') if 'job_contexts_for_status' in l)[:700]))
+new = PAT.sub(lambda m: m.group(1) + '200' + m.group(2), s) + "\n# p330: readiness probes up to 200 tenants per run (was 25: later tenants were never checked)\n"
+try: compile(new, p, 'exec')
+except SyntaxError as e: sys.exit('PATCH FAIL (nothing written): syntax %s' % e)
+shutil.copy(BASE + p, BASE + p + '.pre330'); open(BASE + p, 'w', encoding='utf-8').write(new)
+if os.path.exists(BASE + 'n8n/build.py'):
+    r = subprocess.run(['python3', 'n8n/build.py'], cwd=BASE, capture_output=True, text=True)
+    if r.returncode:
+        shutil.copy(BASE + p + '.pre330', BASE + p); sys.exit('PATCH FAIL: build failed, restored: ' + (r.stderr or r.stdout)[-400:])
+print('APPLY330_OK sites=1 readiness now probes up to 200 tenants per run (was 25)')
