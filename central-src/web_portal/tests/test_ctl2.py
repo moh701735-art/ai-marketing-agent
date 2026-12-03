@@ -120,6 +120,28 @@ class T(unittest.TestCase):
         self.assertIn('"client-memory": cmd_client_memory', open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read())
         from actions import review as R; self.assertEqual(ctl.MEM_FACT_KEYS, tuple(k for k, _ in R.MEM_KEYS))
 
+    def test_98_readiness_why_prints_checks_verdicts_and_validates(self):
+        import json as _j
+        rows = [{"slug": "t-aaaaaa", "status": "TESTING", "users": "x@x.co", "accts": {"tiktok": 2}, "probe": True, "checks": [{"code": "R08", "st": "fail", "exp": False, "ev": "platform_not_enabled"}]},
+                {"slug": "t-bbbbbb", "status": "TESTING", "users": "y@x.co", "accts": {}, "probe": True, "checks": []},
+                {"slug": "t-cccccc", "status": "TESTING", "users": "z@x.co", "accts": {"tiktok": 1}, "probe": False, "checks": []},
+                {"slug": "t-dddddd", "status": "TESTING", "users": "w@x.co", "accts": {"tiktok": 1}, "probe": True, "checks": [{"code": "R12", "st": "MISSING", "exp": False, "ev": ""}]},
+                {"slug": "t-eeeeee", "status": "NEEDS_REVIEW", "users": "v@x.co", "accts": {"meta": 1}, "probe": True, "checks": []}]
+        calls = []
+        def ps(sql, v=None, check=True): calls.append((sql, dict(v or {}))); return 0, "\n".join(_j.dumps(r, ensure_ascii=False) for r in rows) + "\n", ""
+        old = ctl.psql, ctl.run; ctl.psql = ps; ctl.run = lambda cmd, input=None, check=True, timeout=300: (0, "x readiness kick started\n", "")
+        try:
+            a = self.A(); a.slug = ""; a.email = ""; ctl.cmd_readiness_why(a, self.p)
+            txt = "\n".join(self.out); self.assertIn("R08 fail platform_not_enabled", txt); self.assertIn("فحوصات فاشلة فعلاً: R08", txt); self.assertIn("ما عنده حساب إعلاني", txt); self.assertIn("خارج قائمة الفحص", txt); self.assertIn("فحوصات ناقصة/منتهية: R12", txt)
+            self.assertIn("الترقية", txt); self.assertIn("readiness kick", txt)
+            self.assertNotIn("UPDATE", calls[0][0].upper().replace("COALESCE", "")); self.assertNotIn("INSERT", calls[0][0].upper())                      # قراءة فقط
+            for bad in (dict(slug="A b", email=""), dict(slug="", email="a'b@x.co")):
+                a = self.A(); a.slug = bad["slug"]; a.email = bad["email"]
+                with self.assertRaises(ctl.Fail): ctl.cmd_readiness_why(a, self.p)
+            a = self.A(); a.slug = ""; a.email = "Ali@X.co"; ctl.cmd_readiness_why(a, self.p); self.assertEqual(calls[-1][1]["em"], "ali@x.co")
+        finally: ctl.psql, ctl.run = old
+        self.assertIn('"readiness-why": cmd_readiness_why', open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read())
+
     def test_94_account_owner_readonly_release_protections_and_validation(self):
         import json as _j
         T1, T2 = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"

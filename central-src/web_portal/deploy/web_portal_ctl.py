@@ -1275,6 +1275,51 @@ def cmd_client_memory(a, out=print):
     out("✅ انحفظت ذاكرة %s." % slug if rc == 0 else "⛔ فشل: %s" % (e or o).strip()[-150:])
 
 
+RWHY_SQL = ("SELECT jsonb_build_object('slug', t.slug, 'status', t.status::text, "
+            "'users', coalesce((SELECT string_agg(u.email, ',') FROM web.users u WHERE u.tenant_id = t.tenant_id), ''), "
+            "'accts', coalesce((SELECT jsonb_object_agg(x.p, x.n) FROM (SELECT a.platform::text p, count(*) n FROM core.ad_accounts a WHERE a.tenant_id = t.tenant_id AND a.unlinked_at IS NULL AND a.enabled GROUP BY 1) x), '{}'::jsonb), "
+            "'probe', EXISTS (SELECT 1 FROM api.job_contexts_for_status(ARRAY['TESTING','NEEDS_REVIEW','READY'], 200) j WHERE j.tenant_id = t.tenant_id), "
+            "'checks', coalesce((SELECT jsonb_agg(jsonb_build_object('code', d.check_code, 'st', coalesce(c.status, 'MISSING'), 'exp', (c.expires_at IS NOT NULL AND c.expires_at < now()), 'ev', left(coalesce(c.evidence::text, ''), 150)) ORDER BY d.check_code) "
+            "FROM core.readiness_check_defs d LEFT JOIN core.readiness_checks c ON c.tenant_id = t.tenant_id AND c.check_code = d.check_code "
+            "WHERE (d.applies_when = 'always' OR coalesce(t.features->>d.applies_when, '') = 'true') AND (c.status IS DISTINCT FROM 'pass' OR c.expires_at < now())), '[]'::jsonb))::text "
+            "FROM core.tenants t WHERE (CASE WHEN :'slug' <> '' THEN t.slug = :'slug' WHEN :'em' <> '' THEN t.tenant_id IN (SELECT w.tenant_id FROM web.users w WHERE lower(w.email) = :'em') "
+            "ELSE (t.slug ~ '^t-[0-9a-f]{6,16}$' AND t.status::text <> 'READY') END) ORDER BY t.slug LIMIT 40;")
+
+
+def rwhy_verdict(r):
+    """جملة تشخيص من حقائق السطر فقط (ما نخمّن): وين العلوق؟"""
+    ch = r.get("checks") or []; acc = sum((r.get("accts") or {}).values()) if isinstance(r.get("accts"), dict) else 0
+    if r.get("status") == "READY": return "READY (نشط)."
+    if not acc: return "ما عنده حساب إعلاني مفعّل مربوط: لازم يربط أول (مو مشكلة جاهزية)."
+    if not r.get("probe"): return "خارج قائمة الفحص (job_contexts_for_status): الفحص الدوري ما يشوفه."
+    fail = [c for c in ch if c.get("st") not in ("pass", "MISSING")]; miss = [c for c in ch if c.get("st") == "MISSING" or c.get("exp")]
+    if not ch: return "كل الفحوصات pass لكن الحالة مو READY: الترقية (try_promote_ready/sweep) ما اشتغلت بعد."
+    if fail: return "فحوصات فاشلة فعلاً: %s. العلاج بسبب الفحص نفسه (ما نتجاوز guard)." % ",".join(c["code"] for c in fail)
+    return "فحوصات ناقصة/منتهية: %s. الفحص ما اشتغل عليه أو ما كمل." % ",".join(c["code"] for c in miss)
+
+
+def cmd_readiness_why(a, out=print):
+    """تشخيص قراءة فقط: ليش عميل ما صار READY (حساباته، فحوصاته الفاشلة/الناقصة، هل الفحص الدوري يشوفه). بدون --slug/--email: كل عملاء الموقع (t-…) غير الجاهزين."""
+    slug = str(a.slug or "").strip().lower(); em = str(a.email or "").strip().lower()
+    if slug and not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,48}", slug): raise Fail("FAIL: --slug غير صالح")
+    if em and not re.fullmatch(r"[^@\s'\";,\\]+@[^@\s'\";,\\]+\.[^@\s'\";,\\]{2,20}", em): raise Fail("FAIL: --email غير صالح")
+    rc, o, e = psql(RWHY_SQL, {"slug": slug, "em": em}, check=False)
+    if rc: raise Fail("FAIL: " + (e or o).strip()[-250:])
+    rows = []
+    for l in o.splitlines():
+        try: rows.append(json.loads(l))
+        except Exception: pass
+    if not rows: out("ما لقيت عملاء غير جاهزين (أو ما في تطابق)."); return
+    for r in rows:
+        out("%s | %s | %s | حسابات: %s | بقائمة الفحص: %s" % (r["slug"], r["status"], r.get("users") or "-", ", ".join("%s=%s" % kv for kv in (r.get("accts") or {}).items()) or "0", "نعم" if r.get("probe") else "لا"))
+        for c in r.get("checks") or []: out("   %s %s%s %s" % (c["code"], c["st"], " (منتهي)" if c.get("exp") else "", c.get("ev") or ""))
+        out("   ← " + rwhy_verdict(r))
+    if not slug and not em:
+        rc, jo, _ = run(["journalctl", "-u", "web-linker", "-n", "400", "--no-pager", "-o", "cat"], check=False)
+        ks = [l for l in (jo or "").splitlines() if "readiness kick" in l][-5:]
+        out("آخر تشغيلات الجاهزية من الربط: " + (" | ".join(k[-70:] for k in ks) if ks else "ما في سطور (الفحص بعد الربط ما اشتغل أو السجل قديم)"))
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); s = p.add_subparsers(dest="cmd", required=True)
     s.add_parser("install"); s.add_parser("status"); s.add_parser("down")
@@ -1289,6 +1334,7 @@ def main(argv=None):
     ma = s.add_parser("make-admin"); ma.add_argument("--email", required=True); ma.add_argument("--off", action="store_true")
     ipg = s.add_parser("install-pages"); ipg.add_argument("--relay-url", default=""); ipg.add_argument("--off", action="store_true"); ipg.add_argument("--visible", action="store_true"); s.add_parser("pages-status"); s.add_parser("pages-retry"); sp = s.add_parser("set-plan"); sp.add_argument("--email", required=True); sp.add_argument("--tier", required=True); sp.add_argument("--days", type=int, default=0); pr = s.add_parser("pages-review"); pr.add_argument("--on", action="store_true"); pr.add_argument("--off", action="store_true")
     cm = s.add_parser("client-memory"); cm.add_argument("--slug", required=True); cm.add_argument("--note", default=None); cm.add_argument("--facts-file", default=""); cm.add_argument("--show", action="store_true"); cm.add_argument("--clear", action="store_true"); cm.add_argument("--yes", action="store_true")
+    rw = s.add_parser("readiness-why"); rw.add_argument("--slug", default=""); rw.add_argument("--email", default="")
     ni = s.add_parser("assistant-notes-import"); ni.add_argument("--admin-email", default=""); ni.add_argument("--file", required=True); ni.add_argument("--yes", action="store_true")
     dl = s.add_parser("delete-users"); dl.add_argument("--email", action="append", default=[]); dl.add_argument("--like", action="append", default=[]); dl.add_argument("--yes", action="store_true"); dl.add_argument("--force", action="store_true")
     ao = s.add_parser("account-owner"); ao.add_argument("--id", action="append", default=[]); ao.add_argument("--email", default=""); ao.add_argument("--name", default=""); ao.add_argument("--web-only", dest="web_only", action="store_true"); ao.add_argument("--taken-for", dest="taken_for", default=""); ao.add_argument("--allow-bot", dest="allow_bot", action="store_true"); ao.add_argument("--release", action="store_true"); ao.add_argument("--yes", action="store_true"); ao.add_argument("--force", action="store_true")
@@ -1305,7 +1351,7 @@ def main(argv=None):
     ct = s.add_parser("create-tenant"); ct.add_argument("--slug", required=True); ct.add_argument("--name", required=True); ct.add_argument("--currency", default="IQD"); ct.add_argument("--days", type=int, default=30)
     ct.add_argument("--tz", default="Asia/Baghdad"); ct.add_argument("--plan", default="standard")
     i = s.add_parser("invite"); i.add_argument("--slug", required=True); i.add_argument("--email", required=True); i.add_argument("--hours", type=int, default=72)
-    a = p.parse_args(argv); {"install-waha": cmd_install_waha, "waha-status": cmd_waha_status, "install-wa": cmd_install_wa, "wa-test": cmd_wa_test, "wa-status": cmd_wa_status, "install": cmd_install, "objectives-enable": cmd_objectives_enable, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "reviews": cmd_reviews, "self-check": cmd_self_check, "fb-agency-business": cmd_fb_agency_business, "fb-help-video": cmd_fb_help_video, "install-pages": cmd_install_pages, "pages-status": cmd_pages_status, "pages-retry": cmd_pages_retry, "set-plan": cmd_set_plan, "pages-review": cmd_pages_review, "set-phone": cmd_set_phone, "delete-users": cmd_delete_users, "assistant-notes-import": cmd_notes_import, "client-memory": cmd_client_memory, "account-owner": cmd_account_owner, "attach-user": cmd_attach_user, "make-admin": cmd_make_admin, "users": cmd_users, "install-fb-agency": cmd_install_fb_agency, "fb-agency-email": cmd_fb_agency_email, "fb-agency-probe": cmd_fb_agency_probe, "fb-agency-status": cmd_fb_agency_status, "fb-shares": cmd_fb_shares, "fb-approve": cmd_fb_approve, "fb-reject": cmd_fb_reject, "fb-auto": cmd_fb_auto, "testimonial-add": cmd_testimonial_add, "testimonial-list": cmd_testimonial_list, "testimonial-hide": cmd_testimonial_hide, "review-approve": cmd_review_approve, "review-hide": cmd_review_hide, "set-countries": cmd_set_countries}[a.cmd](a)
+    a = p.parse_args(argv); {"install-waha": cmd_install_waha, "waha-status": cmd_waha_status, "install-wa": cmd_install_wa, "wa-test": cmd_wa_test, "wa-status": cmd_wa_status, "install": cmd_install, "objectives-enable": cmd_objectives_enable, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "reviews": cmd_reviews, "self-check": cmd_self_check, "fb-agency-business": cmd_fb_agency_business, "fb-help-video": cmd_fb_help_video, "install-pages": cmd_install_pages, "pages-status": cmd_pages_status, "pages-retry": cmd_pages_retry, "set-plan": cmd_set_plan, "pages-review": cmd_pages_review, "set-phone": cmd_set_phone, "delete-users": cmd_delete_users, "assistant-notes-import": cmd_notes_import, "readiness-why": cmd_readiness_why, "client-memory": cmd_client_memory, "account-owner": cmd_account_owner, "attach-user": cmd_attach_user, "make-admin": cmd_make_admin, "users": cmd_users, "install-fb-agency": cmd_install_fb_agency, "fb-agency-email": cmd_fb_agency_email, "fb-agency-probe": cmd_fb_agency_probe, "fb-agency-status": cmd_fb_agency_status, "fb-shares": cmd_fb_shares, "fb-approve": cmd_fb_approve, "fb-reject": cmd_fb_reject, "fb-auto": cmd_fb_auto, "testimonial-add": cmd_testimonial_add, "testimonial-list": cmd_testimonial_list, "testimonial-hide": cmd_testimonial_hide, "review-approve": cmd_review_approve, "review-hide": cmd_review_hide, "set-countries": cmd_set_countries}[a.cmd](a)
 
 
 if __name__ == "__main__":

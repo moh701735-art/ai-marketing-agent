@@ -1209,6 +1209,34 @@ class T84(B.WebDB):
             self.assertEqual(self.run_sql(ctl.MEM_CLEAR_SQL, {"t": ta}), ta); self.assertEqual(json.loads(self.run_sql(wa.MEMORY_SQL, {"u": self.ua})), {})
         finally: self.sql("DELETE FROM web.client_memory")
 
+    def test_119_readiness_why_sql_runs_for_real_and_reports_failing_missing_expired_and_probe(self):
+        """RWHY_SQL الحقيقية: الفحوصات المنطبقة فقط (always أو feature=true)، الفاشل/الناقص/المنتهي يطلع والـpass الحي لا، وقائمة الفحص (probe)، والبحث بالإيميل/slug."""
+        sys.path.insert(0, os.path.join(B.HERE, "..", "deploy")); import web_portal_ctl as ctl
+        had = {t: self.sql("SELECT to_regclass('core.%s') IS NOT NULL" % t) == "t" for t in ("readiness_check_defs", "readiness_checks")}
+        self.sql("CREATE TABLE IF NOT EXISTS core.readiness_check_defs (check_code text PRIMARY KEY, applies_when text NOT NULL DEFAULT 'always')")
+        self.sql("CREATE TABLE IF NOT EXISTS core.readiness_checks (tenant_id uuid, check_code text, status text, evidence jsonb, expires_at timestamptz, PRIMARY KEY (tenant_id, check_code))")
+        self.sql("CREATE OR REPLACE FUNCTION api.job_contexts_for_status(p_status text[], p_n int) RETURNS TABLE (tenant_id uuid, ctx text) LANGUAGE sql AS $f$ SELECT t.tenant_id, 'ctx-' || t.slug FROM core.tenants t WHERE t.status = ANY(p_status) AND t.slug <> 'gone' $f$")
+        tb = self.sql("SELECT tenant_id FROM core.tenants WHERE slug = 'beta'")
+        try:
+            self.sql("DELETE FROM core.readiness_check_defs; DELETE FROM core.readiness_checks WHERE tenant_id = '%s'" % tb)
+            self.sql("INSERT INTO core.readiness_check_defs VALUES ('R01','always'), ('R05','tiktok'), ('R06','meta'), ('R08','always'), ('R12','always')")
+            self.sql("UPDATE core.tenants SET features = '{\"tiktok\": true}'::jsonb, status = 'NEEDS_REVIEW' WHERE slug = 'beta'")
+            self.sql("INSERT INTO core.readiness_checks VALUES ('%s','R01','pass','{}', now() + interval '1 day'), ('%s','R05','fail','{\"why\":\"no_permission\"}', now() + interval '1 day'), ('%s','R08','pass','{}', now() - interval '1 hour')" % (tb, tb, tb))
+            base_n = int(self.sql("SELECT count(*) FROM core.ad_accounts WHERE tenant_id = '%s' AND unlinked_at IS NULL AND enabled AND platform::text = 'tiktok'" % tb))
+            self.sql("INSERT INTO core.ad_accounts VALUES ('%s','tiktok','9999991','Z','IQD','ENABLE',true,NULL)" % tb)
+            r = json.loads(self.run_sql(ctl.RWHY_SQL, {"slug": "beta", "em": ""})); codes = {c["code"]: c for c in r["checks"]}
+            self.assertEqual(set(codes), {"R05", "R08", "R12"})                                   # R01 pass حي ما يطلع، R06 غير منطبق (meta مو مفعّل)
+            self.assertEqual(codes["R05"]["st"], "fail"); self.assertIn("no_permission", codes["R05"]["ev"]); self.assertEqual(codes["R12"]["st"], "MISSING"); self.assertTrue(codes["R08"]["exp"])
+            self.assertTrue(r["probe"]); self.assertEqual(r["accts"], {"tiktok": base_n + 1}); self.assertEqual(r["status"], "NEEDS_REVIEW"); self.assertIn("فحوصات فاشلة فعلاً", ctl.rwhy_verdict(r))
+            eml = self.sql("SELECT lower(email) FROM web.users WHERE user_id = '%s'" % self.ub); self.assertEqual(json.loads(self.run_sql(ctl.RWHY_SQL, {"slug": "", "em": eml}))["slug"], "beta")   # بالإيميل
+            self.assertEqual(self.run_sql(ctl.RWHY_SQL, {"slug": "", "em": ""}), "")                                                                                                   # بلا معاملات: فقط t-… غير READY (ما في)
+            self.assertFalse(json.loads(self.run_sql(ctl.RWHY_SQL, {"slug": "gone", "em": ""}))["probe"])                                                                              # خارج قائمة الفحص
+        finally:
+            self.sql("DELETE FROM core.readiness_checks WHERE tenant_id = '%s'; DELETE FROM core.ad_accounts WHERE external_id = '9999991'; UPDATE core.tenants SET features = '{\"web_launch\": false}'::jsonb, status = 'READY' WHERE slug = 'beta'; DROP FUNCTION api.job_contexts_for_status(text[], int)" % tb)
+            for t, h in had.items():
+                if not h: self.sql("DROP TABLE core.%s" % t)
+            if had["readiness_check_defs"]: pass
+
 for _n in [n for n in dir(B.WebDB) if n.startswith("test_")]: setattr(T84, _n, None)
 if __name__ == "__main__": unittest.main()
 
