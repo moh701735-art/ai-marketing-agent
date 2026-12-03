@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """صفحات HTML عربية (RTL) بسيطة. كل نص متغيّر يمر عبر esc()."""
 import html, re, urllib.parse
-from . import objectives, errdiag
+from . import objectives, errdiag, ui
 
 esc = lambda v: html.escape(str(v if v is not None else ""), quote=True)
 CSS = """
@@ -305,6 +305,20 @@ def wa_page(csrf, st, active=True, note="", ok=""):
     return page("تقارير واتساب", "<div class=\"c\">%s%s%s<p><a href=\"/\">‹ رجوع</a></p></div>" % (head, msg, body))
 
 
+MENU_ITEMS = (("/", "اللوحة", "dashboard", "pink"), ("/campaigns", "حملاتي", "chart", "blue"), ("/launch", "ابدأ حملة", "rocket", "pink"), ("/whatsapp", "تقارير واتساب", "bell", "green"),
+              ("/plans", "الباقات", "gem", "violet"), ("/pages", "صفحات الهبوط", "panels", "blue"), ("/orders", "الطلبات", "package", "violet"))
+
+
+def _menu_nav(nb=""):
+    """روابط القائمة (نفس الأسماء والوجهات) بأيقونات SVG موحّدة ولون لكل مجموعة، وتمييز القسم الحالي (aria-current)."""
+    cur = str(getattr(CTX, "path", "") or "")
+    out = []
+    for href, label, ic, k in MENU_ITEMS:
+        act = (cur == "/") if href == "/" else (cur == href or cur.startswith(href + "/"))
+        out.append("<a class=\"ni k-%s\" href=\"%s\"%s><span class=\"ni-i\">%s</span><span>%s</span>%s</a>" % (k, href, " aria-current=\"page\"" if act else "", ui.icon(ic), label, nb if href == "/orders" else ""))
+    return "<nav class=\"mnav\" aria-label=\"التنقل\">%s</nav>" % "".join(out)
+
+
 def menu_html():
     """زر الثلاث خطوط (أعلى اليمين) + لوحة جانبية: تفاصيل الحساب، الأرصدة، من نحن، التواصل المباشر. CSS فقط (:target) فتشتغل بلا JS."""
     w = getattr(CTX, "who", None)
@@ -318,7 +332,7 @@ def menu_html():
     try: n_ord = max(0, int(w.get("new_orders") or 0))
     except (TypeError, ValueError): n_ord = 0
     nb = ("<span class=\"nb\" aria-label=\"%d طلب جديد\">%d</span>" % (n_ord, n_ord)) if n_ord else ""
-    acct = "<h3>تنقّل</h3><p><a class=\"b\" href=\"/\">اللوحة</a> <a class=\"b\" href=\"/campaigns\">حملاتي</a> <a class=\"b\" href=\"/launch\">ابدأ حملة</a> <a class=\"b\" href=\"/whatsapp\">🔔 تقارير واتساب</a> <a class=\"b\" href=\"/plans\">💎 الباقات</a> <a class=\"b\" href=\"/pages\">📄 صفحات الهبوط</a> <a class=\"b\" href=\"/orders\">📦 الطلبات%s</a></p><h3>حسابي</h3><dl class=\"kv\">%s</dl>" % (nb, "".join("<dt>%s</dt><dd%s>%s</dd>" % (esc(k), " dir=\"ltr\"" if k == "البريد" else "", esc(v)) for k, v in kv))
+    acct = "<h3>تنقّل</h3>%s<h3>حسابي</h3><dl class=\"kv\">%s</dl>" % (_menu_nav(nb), "".join("<dt>%s</dt><dd%s>%s</dd>" % (esc(k), " dir=\"ltr\"" if k == "البريد" else "", esc(v)) for k, v in kv))
     if bal is None:
         balh = "<h3>الأرصدة</h3><p class=\"m\">الأرصدة تظهر باللوحة الرئيسية. <a href=\"/#menu\">افتحها</a></p>"
     else:
@@ -345,7 +359,7 @@ def page(title, body, nav="", public=False):
             % (esc(PUBLIC_DESC), esc(title), esc(PUBLIC_DESC))) if public else "<meta name=\"robots\" content=\"noindex,nofollow\">"
     return ("<!doctype html><html lang=\"ar\" dir=\"rtl\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
             "%s<title>%s</title><style>%s</style></head><body><div class=\"bg\"><span></span><span></span><span></span></div>%s<div class=\"w\">%s%s</div>%s</body></html>"
-            % (meta, esc(title), CSS, SUPPORT, nav, body, menu_html()))
+            % (meta, esc(title), CSS + ui.UI_CSS, SUPPORT, nav, body, menu_html()))
 
 
 def how_block():
@@ -553,16 +567,20 @@ def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None, links=Non
     if st and st != "READY":
         hint = "<div class=\"c\"><p class=\"m\" style=\"margin:0\">%s</p></div>" % (
             ("ربطت حساباتك: نفحصها الحين فحص الأمان قبل الرفع (دقيقتين تقريباً). الصفحة تتحدّث لحالها." if accounts else "حسابك قيد الإعداد: اربط حسابك الإعلاني (تيك توك أو فيسبوك أو سناب) ويصير جاهزاً للرفع تلقائياً خلال دقائق.") if st in ("TESTING", "CONFIGURATION_REQUIRED") else "حسابك يتجهّز؛ حدّث الصفحة بعد شوي.")
-    hero = "<div class=\"hero\"><h1>أهلاً، <span>%s</span></h1><div>%s</div></div><p><a class=\"b\" href=\"/launch\">🚀 ابدأ حملة</a> <a class=\"b\" href=\"/campaigns\">📋 حملاتي: متابعة وإيقاف وتشغيل</a></p>" % (esc(name), chip)
+    hero = "<div class=\"hero\"><h1>أهلاً، <span>%s</span></h1><div>%s</div></div><p><a class=\"b\" href=\"/launch\">%s ابدأ حملة</a> <a class=\"b yes\" href=\"/campaigns\">%s حملاتي: متابعة وإيقاف وتشغيل</a></p>" % (esc(name), chip, ui.icon("rocket"), ui.icon("chart"))
     hint = onboarding_card(accounts, st, campaigns) + hint
     hint = employee_card(report) + hint
     fb = [a for a in accounts if a.get("platform") == "meta"]; tt = [a for a in accounts if a.get("platform") == "tiktok"]; sn = [a for a in accounts if a.get("platform") == "snapchat"]
     lcard = "" if tt else "<div class=\"c\"><h2>ربط الحسابات</h2><p class=\"m\">ما عندك حساب تيك توك مربوط.</p><a class=\"b\" href=\"/link\">اربط تيك توك</a></div>"
-    def tile(i, tid, key, label, n):
-        return "<label class=\"tile\" for=\"%s\" style=\"--i:%d\">%s<b>%s</b><small>%s</small></label>" % (tid, i, LOGO[key], n, label)
+    def tile(i, tid, key, label, n, lst=None):
+        chip = ""
+        if lst:                                                                       # حالة مؤكدة فقط: كلها مفعّلة = متصل، وإلا نذكر عدد غير المفعّل (ما نخترع «يحتاج إعادة ربط»)
+            off = sum(1 for a in lst if not a.get("enabled"))
+            chip = ("<span class=\"tc\">متصل</span>" if not off else "<span class=\"tc w2\">%d غير مفعّل</span>" % off)
+        return "<label class=\"tile\" for=\"%s\" style=\"--i:%d\">%s<b>%s</b><small>%s</small>%s</label>" % (tid, i, LOGO[key], n, label, chip)
     # الترتيب (RTL من اليمين): الكل، إنستغرام، فيسبوك، تيك توك، سناب شات، الحملات. إنستغرام يستعمل حسابات ميتا نفسها (ما له حساب إعلاني منفصل).
-    tiles = (tile(0, "t-all", "all", "الحسابات الإعلانية", len(accounts)) + tile(1, "t-ig", "instagram", "إنستغرام", len(fb)) + tile(2, "t-meta", "meta", "فيسبوك", len(fb)) +
-             tile(3, "t-tt", "tiktok", "تيك توك", len(tt)) + tile(4, "t-sn", "snapchat", "سناب شات", len(sn)) + tile(5, "t-camp", "camp", "الحملات", ("%d+" % len(campaigns)) if len(campaigns) >= 50 else len(campaigns)))
+    tiles = (tile(0, "t-all", "all", "الحسابات الإعلانية", len(accounts)) + tile(1, "t-ig", "instagram", "إنستغرام", len(fb), fb) + tile(2, "t-meta", "meta", "فيسبوك", len(fb), fb) +
+             tile(3, "t-tt", "tiktok", "تيك توك", len(tt), tt) + tile(4, "t-sn", "snapchat", "سناب شات", len(sn), sn) + tile(5, "t-camp", "camp", "الحملات", ("%d+" % len(campaigns)) if len(campaigns) >= 50 else len(campaigns)))
     camp = campaigns_panel(campaigns, accounts)
     soon = lambda what: "<div class=\"soon\">🔧 %s بزر تسجيل الدخول قريباً.</div>" % esc(what)
     def fb_btn(have):
@@ -821,8 +839,8 @@ def preview_page(csrf, acct, plan, action_id, token):
     warn = ("ℹ️ بعد «تأكيد وارفع» تنرفع الحملة والمجموعة والإعلان «متوقفة» (PAUSED). ما في صرف لين تفعّلها بنفسك من Snap Ads Manager بعد ما تراجعها." if snap else
             "⚠️ بعد «تأكيد وارفع» تنرفع الحملة وتنفعّل وتصرف من رصيد الحساب. %s" % ("حارس الصرف يراقب الحملة كل 5 دقايق ويوقفها تلقائياً عند الحد (0.50$) ويبلّغك هنا، وتقدر تطفّيها بنفسك بأي وقت من Ads Manager." if meta else "تيك توك يوزّع الصرف على المدة وما يضمن صرف الميزانية كلها."))
     body = ("<div class=\"c card\"><h1>راجع الحملة قبل الرفع</h1><dl>%s</dl><div class=\"warn\">%s</div>"
-            "<div class=\"btns\"><form method=\"post\" action=\"/launch/confirm\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><input type=\"hidden\" name=\"action_id\" value=\"%s\"><input type=\"hidden\" name=\"token\" value=\"%s\"><button>تأكيد وارفع</button></form>"
-            "<a href=\"/account/%s/%s\">إلغاء وتعديل</a></div><p class=\"m\">المراجعة صالحة 15 دقيقة.</p></div>" % (rows, esc(warn), esc(csrf), esc(action_id), esc(token), "snapchat" if snap else "meta" if meta else "tiktok", esc(acct.get("external_id"))))
+            "<div class=\"btns\"><form method=\"post\" action=\"/launch/confirm\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><input type=\"hidden\" name=\"action_id\" value=\"%s\"><input type=\"hidden\" name=\"token\" value=\"%s\"><button class=\"go\" type=\"submit\">تأكيد وارفع</button></form>"
+            "<a class=\"b neutral\" href=\"/account/%s/%s\">إلغاء وتعديل</a></div><p class=\"m\">المراجعة صالحة 15 دقيقة.</p></div>" % (rows, esc(warn), esc(csrf), esc(action_id), esc(token), "snapchat" if snap else "meta" if meta else "tiktok", esc(acct.get("external_id"))))
     return page("مراجعة الحملة", body)
 
 
@@ -860,7 +878,7 @@ def action_page(a, csrf="", who=None):
 
 
 def status_form(csrf, src, to, label):
-    return "<form method=\"post\" action=\"/campaign/status\" class=\"inl\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><input type=\"hidden\" name=\"src\" value=\"%s\"><input type=\"hidden\" name=\"to\" value=\"%s\"><button>%s</button></form>" % (esc(csrf), esc(src), esc(to), esc(label))
+    return "<form method=\"post\" action=\"/campaign/status\" class=\"inl\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><input type=\"hidden\" name=\"src\" value=\"%s\"><input type=\"hidden\" name=\"to\" value=\"%s\"><button class=\"%s\" type=\"submit\">%s</button></form>" % (esc(csrf), esc(src), esc(to), "no" if to == "pause" else "go", esc(label))
 
 
 PLAT_AR = {"tiktok": "تيك توك", "meta": "فيسبوك/إنستغرام", "snapchat": "سناب شات"}
@@ -878,7 +896,7 @@ def campaigns_page(csrf, who, items, note=""):
             lab = "إيقاف" if lc.get("status") == "PAUSED" else "تشغيل"; stt = {"done": "تم", "failed": "فشل", "confirmed": "بالانتظار", "processing": "جاري"}.get(lc.get("state"), lc.get("state"))
             info.append("آخر أمر: %s (%s)" % (lab, stt))
         plat = c.get("platform"); extra = "" if plat != "tiktok" else " · الصرف الحي بصفحة الحساب"
-        rows.append("<div class=\"c\"><h2>%s</h2><p class=\"m\">%s · حساب %s · %s%s</p>%s<div class=\"btns\">%s%s<a href=\"/action/%s\">تفاصيل الرفعة</a></div></div>" % (
+        rows.append("<div class=\"c\"><h2>%s</h2><p class=\"m\">%s · حساب %s · %s%s</p>%s<div class=\"btns\">%s%s<a class=\"b neutral\" href=\"/action/%s\">تفاصيل الرفعة</a></div></div>" % (
             esc(c.get("name") or "حملة بلا اسم"), esc(PLAT_AR.get(plat, plat)), esc(c.get("ad_account")), esc(str(c.get("created_at") or "")[:10]), esc(extra),
             ("<p>%s</p>" % esc(" — ".join(info))) if info else "", status_form(csrf, c["action_id"], "pause", "⏸ إيقاف"), status_form(csrf, c["action_id"], "resume", "▶ تشغيل"), esc(c["action_id"])))
     empty = "<div class=\"c\"><h2>ما عندك حملات مرفوعة من الموقع بعد</h2><p class=\"m\">أول ما ترفع حملة من حسابك تظهر هنا مع أزرار الإيقاف والتشغيل. <a href=\"/\">ارجع للوحة</a></p></div>"
@@ -1163,6 +1181,54 @@ BOT = ("<svg viewBox=\"0 0 24 24\" role=\"img\" aria-label=\"الموظف الذ
        "<rect x=\"11\" y=\"3.2\" width=\"2\" height=\"3.4\" rx=\"1\" fill=\"#fff\"/><circle cx=\"12\" cy=\"3\" r=\"1.4\" fill=\"#ff7ab6\"/><rect x=\"2\" y=\"11\" width=\"2\" height=\"4\" rx=\"1\" fill=\"#fff\"/><rect x=\"20\" y=\"11\" width=\"2\" height=\"4\" rx=\"1\" fill=\"#fff\"/></svg>")
 
 
+def _bidi(t):
+    """أرقام/مبالغ بسياق عربي (≈$25.72) تنعكس بالعرض؛ نعزلها بعلامات اتجاه Unicode (LRI/PDI) بدون تغيير النص."""
+    return re.sub(r"(≈\s?\$?[0-9][0-9,\.]*|\$[0-9][0-9,\.]*)", lambda m: "\u2066" + m.group(1) + "\u2069", t)
+
+
+def _say_form(csrf, text, cls, label, ic):
+    """زر يرسل نصاً جاهزاً عبر نفس نموذج الدردشة (/assistant/send) = نفس كتابته بإيدك؛ المنطق ما يتغير."""
+    return ("<form method=\"post\" action=\"/assistant/send\" class=\"say\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><input type=\"hidden\" name=\"text\" value=\"%s\"><button class=\"%s\" type=\"submit\">%s<span>%s</span></button></form>"
+            % (esc(csrf), esc(text), cls, ui.icon(ic), esc(label)))
+
+
+def _rc_acts(rc, csrf):
+    try: n = int(rc.get("seq"))
+    except (TypeError, ValueError): return ""
+    if not (1 <= n <= 999): return ""
+    v = str(rc.get("v"))
+    if v == "weak": return "<div class=\"acts\">%s%s%s</div>" % (_say_form(csrf, "تبديل %d" % n, "yes", "تبديل", "sparkles"), _say_form(csrf, "طفّي %d" % n, "no", "طفّي", "x"), _say_form(csrf, "خليها %d" % n, "neutral", "خليها", "check"))
+    if v == "strong": return "<div class=\"acts\">%s</div>" % _say_form(csrf, "كرر %d" % n, "yes", "كرر الحملة", "rocket")
+    return ""
+
+
+CARD_KEYS = ("الحساب", "الهدف", "الميزانية الإجمالية", "المدة", "الدول", "العمر", "الجنس", "الجمهور", "التفاصيل", "أكواد Spark", "المنصة", "الاسم", "اللغة", "أماكن العرض", "الصفحة", "الاهتمامات", "نوع الحملة",
+             "المنشور", "الفيديو", "العنوان", "بعد التأكيد", "البداية", "النهاية", "وقت التشغيل", "وقت الإيقاف", "التشغيل", "الإيقاف")
+CARD_WIDE = ("التفاصيل", "أكواد Spark", "بعد التأكيد", "الاهتمامات", "المنشور", "الفيديو", "الجمهور", "الصفحة", "العنوان")
+
+
+def _card_plat(rows):
+    t = " ".join(str(v) for _, v in rows)
+    for kw, lg in (("تيك", "tiktok"), ("سناب", "snapchat"), ("انستغرام", "instagram"), ("إنستغرام", "instagram"), ("فيس", "meta")):
+        if kw in t: return lg
+    return ""
+
+
+def _review_card(pay, csrf):
+    """بطاقة مراجعة منظمة: رأس (شعار المنصة + عنوان + حالة)، أهم المعلومات بارزة والثانوية أهدأ، وأزرار تأكيد (نفس /launch/confirm) وإلغاء (يرسل «إلغاء» للدردشة؛ ما ينفّذ شي)."""
+    rows = [(k, v) for k, v in (pay.get("card") or []) if isinstance(k, str) and k in CARD_KEYS]
+    c = pay.get("confirm"); ok = bool(c) and re.fullmatch(r"[0-9a-f-]{36}", str((c or {}).get("action_id"))) and re.fullmatch(r"[0-9a-f]{32}", str((c or {}).get("token")))
+    if not rows and not ok: return ""
+    lg = _card_plat(rows); pl = ("<span class=\"pl\">%s</span>" % LOGO[lg]) if lg in LOGO else ""
+    cells = "".join("<div class=\"%s\"><dt>%s</dt><dd>%s</dd></div>" % ("pri" if k in ("الحساب", "الهدف") else ("wide" if k in CARD_WIDE else ("" if k in ("الميزانية الإجمالية", "المدة") else "sec")), esc(k), esc(v)) for k, v in rows)
+    btns = ""
+    if ok:
+        btns = ("<div class=\"rvbtns\"><form method=\"post\" action=\"/launch/confirm\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><input type=\"hidden\" name=\"action_id\" value=\"%s\"><input type=\"hidden\" name=\"token\" value=\"%s\"><button class=\"go\" type=\"submit\">%s<span>تأكيد وارفع</span></button></form>%s</div>"
+                % (esc(csrf), esc(c["action_id"]), esc(c["token"]), ui.icon("check"), _say_form(csrf, "إلغاء", "no", "إلغاء", "x")))
+    return ("<div class=\"rv\"><div class=\"rvh\">%s<div class=\"tt\"><b>مراجعة الحملة</b><small>تأكد قبل أي صرف</small></div>%s</div>%s%s</div>"
+            % (pl, "<span class=\"rvs\">بانتظار تأكيدك</span>" if ok else "", ("<dl class=\"rvg\">%s</dl>" % cells) if cells else "", btns))
+
+
 def chat_bubble(m, csrf):
     """فقاعة رسالة واحدة (HTML مهروب). نفس الدالة لعرض الصفحة ولنقطة /assistant/poll."""
     body = esc(m.get("body"))
@@ -1172,15 +1238,13 @@ def chat_bubble(m, csrf):
     rc = pay.get("rcard") if isinstance(pay.get("rcard"), dict) else None
     if rc and rc.get("name"):                                                                          # v60: بطاقة حملة بالتقرير الساعي (الحقول مهروبة، الحكم من قائمة بيضاء)
         v = str(rc.get("v")) if str(rc.get("v")) in ("strong", "ok", "weak", "learning", "nodata", "stopped", "paused") else "ok"
-        cells = "".join("<div><dt>%s</dt><dd>%s</dd></div>" % (esc(r[0]), esc(r[1])) for r in (rc.get("rows") or [])[:6] if isinstance(r, (list, tuple)) and len(r) == 2)
-        return ("<div class=\"bub a rcb\" data-id=\"%s\"><div class=\"rc v-%s\"><div class=\"rh\"><b>%s</b><span class=\"pl\">%s</span><span class=\"vd\">%s</span></div>%s%s</div></div>"
+        cells = "".join("<div><dt>%s</dt><dd>%s</dd></div>" % (esc(r[0]), _bidi(esc(r[1]))) for r in (rc.get("rows") or [])[:6] if isinstance(r, (list, tuple)) and len(r) == 2)
+        return ("<div class=\"bub a rcb\" data-id=\"%s\"><div class=\"rc v-%s\"><div class=\"rh\"><b>%s</b><span class=\"pl\">%s</span><span class=\"vd\">%s</span></div>%s%s%s</div></div>"
                 % (int(m.get("msg_id") or 0), v, esc(str(rc.get("name"))[:60]), esc(str(rc.get("plat") or "")[:30]), esc(str(rc.get("verdict") or "")[:20]), ("<dl class=\"rg\">%s</dl>" % cells) if cells else "",
-                   ("<div class=\"ra\">%s</div>" % esc(str(rc.get("hint"))[:200])) if rc.get("hint") else ""))
-    if pay.get("card"):
-        extra += "<dl>%s</dl>" % "".join("<dt>%s</dt><dd>%s</dd>" % (esc(k), esc(v)) for k, v in pay["card"] if k in ("الحساب", "الهدف", "الميزانية الإجمالية", "المدة", "الدول", "العمر", "الجنس", "الجمهور", "التفاصيل", "أكواد Spark"))
-    c = pay.get("confirm")
-    if c and re.fullmatch(r"[0-9a-f-]{36}", str(c.get("action_id"))) and re.fullmatch(r"[0-9a-f]{32}", str(c.get("token"))):
-        extra += "<form method=\"post\" action=\"/launch/confirm\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><input type=\"hidden\" name=\"action_id\" value=\"%s\"><input type=\"hidden\" name=\"token\" value=\"%s\"><button>تأكيد وارفع</button></form>" % (esc(csrf), esc(c["action_id"]), esc(c["token"]))
+                   ("<div class=\"ra\">%s</div>" % esc(str(rc.get("hint"))[:400])) if rc.get("hint") else "", _rc_acts(rc, csrf)))
+    rvc = _review_card(pay, csrf)
+    if rvc:                                                                                              # v61: بطاقة مراجعة منظمة (نص الرد فوقها). جذر واحد لأن chat.js يدرج firstChild فقط
+        return "<div class=\"bub a rvb\" data-id=\"%s\"><p class=\"rvt\">%s</p>%s</div>" % (int(m.get("msg_id") or 0), body, rvc)
     kind = pay.get("kind") if pay.get("kind") in ("alert", "stop", "report", "order") else ""      # رسائل تلقائية من الحارس/التقرير: شكل مميّز
     return "<div class=\"bub a%s\" data-id=\"%s\">%s%s</div>" % ((" al" if kind in ("alert", "stop") else " rp" if kind else ""), int(m.get("msg_id") or 0), body, extra)
 
@@ -1194,9 +1258,12 @@ def assistant_widget(csrf, chat):
     try: unread = max(0, int(chat.get("unread") or 0))
     except Exception: unread = 0
     dot = ("<b class=\"dot\">%d</b>" % min(unread, 99)) if unread else ""      # نقطة حمراء بعدد رسائل الحارس/التقرير غير المقروءة
+    allm = chat.get("messages") or []; last = allm[-1] if allm else None
+    awaiting = bool(last and last.get("role") != "user" and isinstance(last.get("payload"), dict) and last["payload"].get("confirm"))
+    scls, stxt = ("st-work", "يحلل ويجهّز طلبك…") if chat.get("pending") else (("st-wait", "ينتظر موافقتك") if awaiting else ("", "جاهز"))      # فقط الحالات المعروفة من الخادم (ما نخترع مراحل)
     return ("<a class=\"fab\" href=\"#assistant\" aria-label=\"الموظف الذكي\">%s%s<small>الموظف الذكي</small></a>"
-            "<div id=\"assistant\" class=\"c chat\"><div class=\"hd\"><b>🤖 الموظف الذكي</b><a href=\"#\" aria-label=\"إغلاق\">×</a></div><div class=\"msgs\">%s</div>"
-            "<form class=\"send\" method=\"post\" action=\"/assistant/send\" autocomplete=\"off\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><textarea name=\"text\" rows=\"2\" maxlength=\"3000\" required placeholder=\"اكتب طلبك…\"></textarea><button>إرسال</button></form></div>" % (BOT, dot, "".join(reversed(items)), esc(csrf)) + "<script src=\"/static/chat.js\" defer></script>")
+            "<div id=\"assistant\" class=\"c chat\"><div class=\"hd\"><div class=\"who\"><span class=\"av\">%s</span><div><b>الموظف الذكي</b><span class=\"st %s\" id=\"ai-st\" role=\"status\" aria-live=\"polite\">%s</span></div></div><a class=\"x\" href=\"#\" aria-label=\"إغلاق\">%s</a></div><div class=\"msgs\">%s</div>"
+            "<form class=\"send\" method=\"post\" action=\"/assistant/send\" autocomplete=\"off\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><textarea name=\"text\" rows=\"2\" maxlength=\"3000\" required placeholder=\"اكتب طلبك…\"></textarea><button aria-label=\"إرسال\">%s<span>إرسال</span></button></form></div>" % (ui.bot_glyph(), dot, ui.icon("bot"), scls, stxt, ui.icon("x"), "".join(reversed(items)), esc(csrf), ui.icon("send")) + "<script src=\"/static/chat.js\" defer></script>")
 
 
 # ---------- شرح الموقع + آراء العملاء الحقيقية (هجرة 89): الآراء من مستخدمين مسجّلين وبعد موافقة المالك فقط؛ بدون آراء = ما يظهر شي مصطنع ----------

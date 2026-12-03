@@ -226,7 +226,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
 
         # ---- GET ----
         def do_GET(self):
-            pages.CTX.__dict__.clear(); path = urllib.parse.urlsplit(self.path).path
+            pages.CTX.__dict__.clear(); path = urllib.parse.urlsplit(self.path).path; pages.CTX.path = path
             if path == "/healthz":
                 try: ok = store.ping()
                 except Exception: ok = False
@@ -296,7 +296,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
 
         # ---- POST ----
         def do_POST(self):
-            pages.CTX.__dict__.clear(); path = urllib.parse.urlsplit(self.path).path
+            pages.CTX.__dict__.clear(); path = urllib.parse.urlsplit(self.path).path; pages.CTX.path = path
             if path == "/internal/order": return self.internal_order()
             mimg = LP_IMG_RE.fullmatch(path)
             if mimg: return self.lp_image_upload(mimg.group(1))

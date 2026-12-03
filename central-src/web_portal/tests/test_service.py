@@ -1057,7 +1057,7 @@ class T(unittest.TestCase):
         self.st.actions[aid]["status"] = "done"; self.st.actions[aid]["result"] = {}; self.assertNotIn("تشغيل الحملة", self.cl.req("GET", "/action/" + aid)[1])
 
     def test_11w_my_campaigns_link_is_visible_on_dashboard_and_menu(self):
-        self.login(); b = self.cl.req("GET", "/")[1]; self.assertIn('href="/campaigns">📋 حملاتي', b); self.assertIn('<h3>تنقّل</h3>', b); self.assertGreaterEqual(b.count('href="/campaigns"'), 3)
+        self.login(); b = self.cl.req("GET", "/")[1]; self.assertRegex(b, r'href="/campaigns">(?:<svg.*?</svg>)? حملاتي'); self.assertIn("<span>حملاتي</span>", b); self.assertIn('<h3>تنقّل</h3>', b); self.assertGreaterEqual(b.count('href="/campaigns"'), 3)
 
     def test_13d_facebook_share_stepper_copy_buttons_video_and_url_normalization(self):
         cfg = {**self.SHCFG, "fb_help_video": "https://youtu.be/abc123"}

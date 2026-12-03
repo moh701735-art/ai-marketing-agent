@@ -8,11 +8,16 @@
   function first(node) { box.insertBefore(node, box.firstChild); }                       // الأحدث أول عنصر (CSS column-reverse)
   function dots(on) {
     var d = box.querySelector('.bub.wait');
+    if (on) setSt('st-work', 'يحلل ويجهّز طلبك…');
     if (on && !d) { d = document.createElement('div'); d.className = 'bub a wait'; d.innerHTML = '<span class="dots"><i></i><i></i><i></i></span>'; first(d); }
     if (!on && d) d.remove();
   }
   function note(t) { var e = document.createElement('div'); e.className = 'bub a'; e.textContent = t; first(e); }
-  function release() { busy = false; btn.disabled = false; dots(false); ta.focus(); }
+  /* حالة الموظف بالرأس: فقط من إشارات حقيقية (إرسال، انتظار الرد، وجود بطاقة تأكيد، فشل اتصال) */
+  var stEl = document.getElementById('ai-st');
+  function setSt(cls, txt) { if (!stEl) return; stEl.className = 'st ' + cls; stEl.textContent = txt; }
+  function idleSt() { var n = box.firstElementChild; if (n && n.querySelector && n.querySelector('.rvbtns')) setSt('st-wait', 'ينتظر موافقتك'); else setSt('', 'جاهز'); }
+  function release() { busy = false; btn.disabled = false; dots(false); idleSt(); ta.focus(); }
 
   function poll(n) {
     if (Date.now() - t0 > 90000) { note('تأخر الرد. حدّث الصفحة وشوف المحادثة.'); return release(); }
@@ -30,7 +35,7 @@
   f.addEventListener('submit', function (e) {
     e.preventDefault();
     var t = ta.value.trim(); if (!t || busy) return;
-    busy = true; btn.disabled = true; t0 = Date.now();
+    busy = true; btn.disabled = true; t0 = Date.now(); setSt('st-work', 'يستقبل طلبك…');
     fetch('/assistant/send', { method: 'POST', credentials: 'same-origin', headers: { 'X-Chat': '1', 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(new FormData(f)).toString() })
       .then(function (r) { return r.json().then(function (j) { return { s: r.status, j: j || {} }; }); })
       .then(function (x) {
@@ -39,7 +44,13 @@
           ta.value = ''; dots(true); poll(0);
         } else if (x.s === 401) { location.href = '/login'; }
         else { note(x.j.error || 'ما تم الإرسال. حاول بعد شوي.'); release(); }
-      }).catch(function () { note('تعذّر الاتصال بالموقع.'); release(); });
+      }).catch(function () { note('تعذّر الاتصال بالموقع.'); release(); setSt('st-err', 'حدث خطأ بالاتصال'); });
+  });
+  /* أزرار الاقتراحات (تبديل/طفّي/خليها/كرر/إلغاء): تعبّي نفس نص الدردشة وترسله بنفس المسار (بدون JS تشتغل كنموذج عادي) */
+  box.addEventListener('submit', function (e) {
+    var fm = e.target; if (!fm || !fm.classList || !fm.classList.contains('say')) return;
+    var tx = fm.querySelector('input[name=text]'); if (!tx || busy) { e.preventDefault(); return; }
+    e.preventDefault(); ta.value = tx.value; f.requestSubmit ? f.requestSubmit() : btn.click();
   });
   ta.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); f.requestSubmit ? f.requestSubmit() : btn.click(); } });
   /* رسائل الحارس/التقرير التلقائية: فحص هادئ كل 45 ثانية (والصفحة ظاهرة) + نقطة حمراء بعدد غير المقروء؛ فتح المحادثة = مقروء. */
