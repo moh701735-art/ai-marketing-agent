@@ -272,6 +272,18 @@ class T(unittest.TestCase):
         self.assertIsNone(sec.norm_invite("short")); self.assertIsNone(sec.norm_invite("7k3m-q9xp-4tnu")); self.assertIsNone(sec.invite_hash("x" * 70))
         self.assertEqual(sec.invite_hash("a" * 43), sec.token_hash("a" * 43)); self.assertNotIn(sec.new_invite_code()[0], "ilou")
 
+    def test_09g_dashboard_without_linked_accounts_shows_link_buttons_first_and_honest_status(self):
+        from service import pages as PG
+        links = {"meta_share": "/link/facebook-share", "meta": "/link/facebook", "snapchat": "/link/snapchat"}
+        for st in ("TESTING", "CONFIGURATION_REQUIRED", "READY"):
+            b = PG.dashboard_page("c", {"name": "علي", "email": "a@x.co", "status": st}, [], [], links=links)
+            self.assertIn("ابدأ بربط حساباتك", b); self.assertIn('href="/link"', b); self.assertIn("/link/facebook-share", b); self.assertIn("/link/snapchat", b)             # الأزرار الثلاثة بأعلى الصفحة لكل حالة
+            self.assertLess(b.index("ابدأ بربط حساباتك"), b.index('<div class="tiles">'))
+        t = PG.dashboard_page("c", {"name": "علي", "email": "a@x.co", "status": "TESTING"}, [], [], links=links)
+        self.assertIn("بانتظار ربط حسابك", t); self.assertNotIn("حالة الحساب: قيد الإعداد", t); self.assertNotIn('content="15"', t)                                          # ما في حساب: الناقص الربط مو الفحص
+        w = PG.dashboard_page("c", {"name": "علي", "email": "a@x.co", "status": "TESTING"}, [{"platform": "tiktok", "external_id": "111", "name": "x", "currency": "USD", "enabled": True}], [], links=links)
+        self.assertIn("حالة الحساب: قيد الإعداد", w); self.assertIn('content="15"', w); self.assertNotIn("ابدأ بربط حساباتك", w)                                              # بحساب مربوط: السلوك القديم
+
     def test_09f_dashboard_status_and_error_logging(self):
         self.st.tstatus = "TESTING"; self.login(); s, b, _ = self.cl.req("GET", "/"); self.assertEqual(s, 200); self.assertIn("قيد الإعداد", b); self.assertIn("نفحصها الحين", b); self.assertIn('http-equiv="refresh" content="15"', b)      # حسابات مربوطة + ينتظر الفحص: تحديث تلقائي
         self.st.tstatus = "READY"; s, b, _ = self.cl.req("GET", "/"); self.assertIn("جاهز", b); self.assertNotIn("قيد الإعداد", b); self.assertNotIn('content="15"', b)

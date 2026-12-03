@@ -542,7 +542,7 @@ def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None, links=Non
     st = who.get("status")
     chip = ""
     if st:
-        chip = "<span class=\"chip %s\">حالة الحساب: %s</span>" % ("ok" if st == "READY" else "off", esc(STAT.get(st, st)))
+        chip = "<span class=\"chip %s\">حالة الحساب: %s</span>" % ("ok" if st == "READY" else "off", esc("بانتظار ربط حسابك" if (not accounts and st in ("TESTING", "CONFIGURATION_REQUIRED")) else STAT.get(st, st)))      # بلا حساب مربوط «قيد الإعداد» تضلّل: الناقص هو الربط مو الجاهزية
     hint = ""
     if st and st != "READY":
         hint = "<div class=\"c\"><p class=\"m\" style=\"margin:0\">%s</p></div>" % (
@@ -583,7 +583,7 @@ def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None, links=Non
                                    "<div class=\"two\"><div>%s <b>تيك توك</b><br><a class=\"b\" href=\"/link\">اربط تيك توك</a></div><div>%s <b>فيسبوك وإنستغرام</b><br>%s</div><div>%s <b>سناب شات</b><br>%s</div></div></div>" % (
                                        LOGO["tiktok"], LOGO["meta"], (("<a class=\"b fb\" href=\"%s\">%s</a>" % (esc(links.get("meta_share") or links["meta"]), "ربط فيسبوك بالمشاركة" if links.get("meta_share") else "سجّل بفيسبوك")) if (links.get("meta") or links.get("meta_share")) else soon("ربط فيسبوك")), LOGO["snapchat"],
                                        (("<a class=\"b snap\" href=\"%s\">اربط سناب شات</a>" % esc(links["snapchat"])) if links.get("snapchat") else soon("ربط سناب شات"))))
-    body = (nav + hero + (trial_banner(who.get("trial_ends_at")) or quota_banner(who)) + (("<div class=\"c\">%s</div>" % msg("e", note)) if note else "") + hint + (start if not accounts and st == "READY" else lcard) + radios + "<div class=\"tiles\">" + tiles + "</div>" + panels + site_blocks(rev, csrf, True))
+    body = (nav + hero + (trial_banner(who.get("trial_ends_at")) or quota_banner(who)) + (("<div class=\"c\">%s</div>" % msg("e", note)) if note else "") + (start if not accounts else "") + hint + ("" if not accounts else lcard) + radios + "<div class=\"tiles\">" + tiles + "</div>" + panels + site_blocks(rev, csrf, True))
     out = page("لوحة التحكم", body + assistant_widget(csrf, chat))
     if accounts and st in ("TESTING", "CONFIGURATION_REQUIRED") and not (chat and chat.get("pending")):      # ربط وينتظر الفحص التلقائي: تحديث كل 15 ثانية بدل «حدّث الصفحة»
         out = out.replace("<title>", "<meta http-equiv=\"refresh\" content=\"15\"><title>", 1)
