@@ -1051,6 +1051,32 @@ def cmd_pages_review(a, out=print):
 PAGES_RETRY_SQL = "WITH u AS (UPDATE web.landing_pages SET publish_tries = 0, publish_try_at = NULL, publish_error = NULL WHERE status = 'approved' AND deleted_at IS NULL RETURNING 1) SELECT count(*) FROM u;"
 
 
+PUB_DRAFTS_LIST_SQL = ("SELECT jsonb_build_object('slug', l.slug, 'title', coalesce(l.content->>'title', ''), 'email', u.email, 'images', (SELECT count(*) FROM web.landing_images i WHERE i.page_id = l.page_id), 'auto', web.lp_auto())::text "
+                       "FROM web.landing_pages l JOIN web.users u ON u.user_id = l.user_id WHERE l.status = 'draft' AND l.deleted_at IS NULL ORDER BY l.created_at;")
+PUB_DRAFTS_SQL = ("WITH u AS (UPDATE web.landing_pages l SET status = web.lp_live_status(), publish_tries = 0, reject_reason = NULL, updated_at = now() "
+                  "WHERE l.status = 'draft' AND l.deleted_at IS NULL AND web.lp_auto() AND EXISTS (SELECT 1 FROM web.landing_images i WHERE i.page_id = l.page_id) RETURNING l.slug) SELECT slug FROM u;")
+
+
+def cmd_pages_publish_drafts(a, out=print):
+    """ينشر مسودات صفحات الهبوط اللي فيها صورة (بوضع النشر المباشر فقط). معاينة افتراضياً؛ --yes ينفّذ. المسودة بلا صورة ما تنشر."""
+    rc, o, e = psql(PUB_DRAFTS_LIST_SQL, check=False)
+    if rc: raise Fail("FAIL: %s (هجرة 106 غير مطبّقة؟ شغّل install)" % (e or o).strip()[-150:])
+    rows = []
+    for l in o.splitlines():
+        try: rows.append(json.loads(l))
+        except Exception: pass
+    if not rows: out("ما في مسودات."); return
+    if not rows[0].get("auto"): raise Fail("FAIL: وضع الصفحات «مراجعة» مو «مباشر»: شغّل أول  pages-review --off")
+    ok = [r for r in rows if int(r.get("images") or 0) > 0]
+    out("المسودات: %d · فيها صورة (تنشر): %d" % (len(rows), len(ok)))
+    for r in rows: out("%s | %s | %s | صور: %s%s" % (r["slug"], r.get("title") or "-", r["email"], r.get("images"), "" if int(r.get("images") or 0) else "  ← بلا صورة: ما تنشر"))
+    if not ok: out("ما في شي ينشر."); return
+    if not a.yes: out("معاينة فقط. للنشر أعد الأمر مع --yes."); return
+    rc, o, e = psql(PUB_DRAFTS_SQL, check=False)
+    if rc: raise Fail("FAIL: " + (e or o).strip()[-150:])
+    out("✅ انحوّلت %d صفحة لحالة النشر. العامل ينشرها خلال ~20 ثانية؛ تأكد بـ pages-status." % len([l for l in o.splitlines() if l.strip()]))
+
+
 def cmd_pages_retry(a, out=print):
     """يصفّر عدّاد فشل نشر الصفحات العالقة («جاري النشر…») فيعيد العامل المحاولة فوراً (بعد تصحيح السر/الخدمة)."""
     rc, o, e = psql(PAGES_RETRY_SQL, check=False)
@@ -1347,6 +1373,7 @@ def main(argv=None):
     ipg = s.add_parser("install-pages"); ipg.add_argument("--relay-url", default=""); ipg.add_argument("--off", action="store_true"); ipg.add_argument("--visible", action="store_true"); s.add_parser("pages-status"); s.add_parser("pages-retry"); sp = s.add_parser("set-plan"); sp.add_argument("--email", required=True); sp.add_argument("--tier", required=True); sp.add_argument("--days", type=int, default=0); pr = s.add_parser("pages-review"); pr.add_argument("--on", action="store_true"); pr.add_argument("--off", action="store_true")
     cm = s.add_parser("client-memory"); cm.add_argument("--slug", required=True); cm.add_argument("--note", default=None); cm.add_argument("--facts-file", default=""); cm.add_argument("--show", action="store_true"); cm.add_argument("--clear", action="store_true"); cm.add_argument("--yes", action="store_true")
     rw = s.add_parser("readiness-why"); rw.add_argument("--slug", default=""); rw.add_argument("--email", default="")
+    pd = s.add_parser("pages-publish-drafts"); pd.add_argument("--yes", action="store_true")
     ni = s.add_parser("assistant-notes-import"); ni.add_argument("--admin-email", default=""); ni.add_argument("--file", required=True); ni.add_argument("--yes", action="store_true")
     dl = s.add_parser("delete-users"); dl.add_argument("--email", action="append", default=[]); dl.add_argument("--like", action="append", default=[]); dl.add_argument("--yes", action="store_true"); dl.add_argument("--force", action="store_true")
     ao = s.add_parser("account-owner"); ao.add_argument("--id", action="append", default=[]); ao.add_argument("--email", default=""); ao.add_argument("--name", default=""); ao.add_argument("--web-only", dest="web_only", action="store_true"); ao.add_argument("--taken-for", dest="taken_for", default=""); ao.add_argument("--allow-bot", dest="allow_bot", action="store_true"); ao.add_argument("--release", action="store_true"); ao.add_argument("--yes", action="store_true"); ao.add_argument("--force", action="store_true")
@@ -1363,7 +1390,7 @@ def main(argv=None):
     ct = s.add_parser("create-tenant"); ct.add_argument("--slug", required=True); ct.add_argument("--name", required=True); ct.add_argument("--currency", default="IQD"); ct.add_argument("--days", type=int, default=30)
     ct.add_argument("--tz", default="Asia/Baghdad"); ct.add_argument("--plan", default="standard")
     i = s.add_parser("invite"); i.add_argument("--slug", required=True); i.add_argument("--email", required=True); i.add_argument("--hours", type=int, default=72)
-    a = p.parse_args(argv); {"install-waha": cmd_install_waha, "waha-status": cmd_waha_status, "install-wa": cmd_install_wa, "wa-test": cmd_wa_test, "wa-status": cmd_wa_status, "install": cmd_install, "objectives-enable": cmd_objectives_enable, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "reviews": cmd_reviews, "self-check": cmd_self_check, "fb-agency-business": cmd_fb_agency_business, "fb-help-video": cmd_fb_help_video, "install-pages": cmd_install_pages, "pages-status": cmd_pages_status, "pages-retry": cmd_pages_retry, "set-plan": cmd_set_plan, "pages-review": cmd_pages_review, "set-phone": cmd_set_phone, "delete-users": cmd_delete_users, "assistant-notes-import": cmd_notes_import, "readiness-why": cmd_readiness_why, "client-memory": cmd_client_memory, "account-owner": cmd_account_owner, "attach-user": cmd_attach_user, "make-admin": cmd_make_admin, "users": cmd_users, "install-fb-agency": cmd_install_fb_agency, "fb-agency-email": cmd_fb_agency_email, "fb-agency-probe": cmd_fb_agency_probe, "fb-agency-status": cmd_fb_agency_status, "fb-shares": cmd_fb_shares, "fb-approve": cmd_fb_approve, "fb-reject": cmd_fb_reject, "fb-auto": cmd_fb_auto, "testimonial-add": cmd_testimonial_add, "testimonial-list": cmd_testimonial_list, "testimonial-hide": cmd_testimonial_hide, "review-approve": cmd_review_approve, "review-hide": cmd_review_hide, "set-countries": cmd_set_countries}[a.cmd](a)
+    a = p.parse_args(argv); {"install-waha": cmd_install_waha, "waha-status": cmd_waha_status, "install-wa": cmd_install_wa, "wa-test": cmd_wa_test, "wa-status": cmd_wa_status, "install": cmd_install, "objectives-enable": cmd_objectives_enable, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "reviews": cmd_reviews, "self-check": cmd_self_check, "fb-agency-business": cmd_fb_agency_business, "fb-help-video": cmd_fb_help_video, "install-pages": cmd_install_pages, "pages-status": cmd_pages_status, "pages-retry": cmd_pages_retry, "set-plan": cmd_set_plan, "pages-review": cmd_pages_review, "set-phone": cmd_set_phone, "delete-users": cmd_delete_users, "assistant-notes-import": cmd_notes_import, "readiness-why": cmd_readiness_why, "pages-publish-drafts": cmd_pages_publish_drafts, "client-memory": cmd_client_memory, "account-owner": cmd_account_owner, "attach-user": cmd_attach_user, "make-admin": cmd_make_admin, "users": cmd_users, "install-fb-agency": cmd_install_fb_agency, "fb-agency-email": cmd_fb_agency_email, "fb-agency-probe": cmd_fb_agency_probe, "fb-agency-status": cmd_fb_agency_status, "fb-shares": cmd_fb_shares, "fb-approve": cmd_fb_approve, "fb-reject": cmd_fb_reject, "fb-auto": cmd_fb_auto, "testimonial-add": cmd_testimonial_add, "testimonial-list": cmd_testimonial_list, "testimonial-hide": cmd_testimonial_hide, "review-approve": cmd_review_approve, "review-hide": cmd_review_hide, "set-countries": cmd_set_countries}[a.cmd](a)
 
 
 if __name__ == "__main__":

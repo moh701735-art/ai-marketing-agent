@@ -309,3 +309,16 @@ class TagTests(unittest.TestCase):
         for other in ("https://example.com/x", "https://pages.example.test.evil.com/x", "http://pages.example.test/x", "", None): self.assertEqual(t(other, self.B, "tiktok", "n"), str(other or ""))
         self.assertEqual(t(self.B + "/d-abc123", "", "tiktok", "n"), self.B + "/d-abc123"); self.assertNotIn("<", t(self.B + "/d-abc123", self.B, "tiktok", '<script>"x"'))
         self.assertEqual(t(self.B + "/d-abc123", self.B, "weird", "n").count("utm_source=tiktok"), 1)
+
+class TAutoText(unittest.TestCase):
+    def test_hints_follow_publish_mode(self):
+        from service import lp_pages as LP
+        on = LP.lp_edit_page("c", None, "", None, True); off = LP.lp_edit_page("c", None, "", None, False)
+        self.assertIn("ترفع صورة وتنشر الصفحة تلقائياً", on); self.assertNotIn("تنشر الصفحة تلقائياً", off)
+        pg = {"page_id": "11111111-1111-1111-1111-111111111111", "status": "draft", "slug": "a-111111", "content": {"title": "x", "price": 1000, "business": "b", "govs": ["بغداد"]}, "images": []}
+        self.assertIn("أول ما ترفع صورة تنشر الصفحة تلقائياً", LP.lp_edit_page("c", pg, "", None, True)); self.assertNotIn("أول ما ترفع صورة", LP.lp_edit_page("c", pg, "", None, False))
+        items = [{"title": "فستان", "email": "a@x.co", "status": "draft", "images": 1, "orders": 0, "page_id": "p1"}]
+        self.assertIn("نشر مباشر: العميل ينشر صفحته بنفسه بدون موافقتك", LP.admin_pages_page(items, "c", True)); self.assertIn("المعلّقة أولاً", LP.admin_pages_page(items, "c", False))
+
+
+if __name__ == "__main__": unittest.main()

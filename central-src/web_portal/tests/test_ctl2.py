@@ -145,6 +145,23 @@ class T(unittest.TestCase):
         finally: ctl.psql, ctl.run = old
         self.assertIn('"readiness-why": cmd_readiness_why', open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read())
 
+    def test_99_pages_publish_drafts_preview_yes_and_requires_auto_mode(self):
+        import json as _j
+        rows = [{"slug": "a-111111", "title": "فستان", "email": "x@x.co", "images": 1, "auto": True}, {"slug": "b-222222", "title": "بلا صورة", "email": "y@x.co", "images": 0, "auto": True}]
+        calls = []
+        def ps(sql, v=None, check=True):
+            calls.append(sql)
+            if sql.startswith("SELECT jsonb_build_object"): return 0, "\n".join(_j.dumps(r, ensure_ascii=False) for r in rows) + "\n", ""
+            return 0, "a-111111\n", ""
+        ctl.psql = ps; a = self.A(); a.yes = False
+        ctl.cmd_pages_publish_drafts(a, self.p); self.assertEqual([c for c in calls if c.startswith("WITH u AS")], []); self.assertIn("معاينة فقط", self.out[-1]); self.assertTrue(any("بلا صورة: ما تنشر" in o for o in self.out))
+        a.yes = True; ctl.cmd_pages_publish_drafts(a, self.p); self.assertEqual(len([c for c in calls if c.startswith("WITH u AS")]), 1); self.assertIn("انحوّلت 1 صفحة", self.out[-1])
+        self.assertIn("web.lp_auto()", ctl.PUB_DRAFTS_SQL); self.assertIn("landing_images", ctl.PUB_DRAFTS_SQL)                                                              # مباشر فقط + صورة فقط
+        rows[:] = [dict(rows[0], auto=False)]
+        with self.assertRaises(ctl.Fail): ctl.cmd_pages_publish_drafts(a, self.p)                                                                                       # وضع مراجعة: يرفض
+        rows[:] = []; self.out.clear(); ctl.cmd_pages_publish_drafts(a, self.p); self.assertIn("ما في مسودات", self.out[-1])
+        self.assertIn('"pages-publish-drafts": cmd_pages_publish_drafts', open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read())
+
     def test_94_account_owner_readonly_release_protections_and_validation(self):
         import json as _j
         T1, T2 = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"

@@ -883,9 +883,8 @@ class T84(B.WebDB):
         try:
             self.assertEqual(self.sql("SELECT web.lp_auto()", "web_rt"), "t"); self.assertEqual(self.sql("SELECT count(*) FROM web.lp_config"), "1")
             r = self.psql("INSERT INTO web.lp_config (id, auto_publish) VALUES (false, false)", "postgres"); self.assertNotEqual(r.returncode, 0)                                                      # صف واحد فقط
-            pid = save(None, J())["page_id"]; self.sql("SELECT web.lp_image_put('%s'::uuid, '%s'::uuid, 1, 'image/jpeg', %s)" % (self.ua, pid, img), "web_rt"); self.assertEqual(st(pid), "draft")
-            self.assertEqual(self.sql("SELECT web.lp_submit('%s'::uuid, '%s'::uuid)" % (self.ua, pid), "web_rt"), "t"); self.assertEqual(st(pid), "approved")                                    # بدون pending: العامل ينشر مباشرة
-            self.assertEqual(self.sql("SELECT web.lp_submit('%s'::uuid, '%s'::uuid)" % (self.ua, pid), "web_rt"), "f")
+            pid = save(None, J())["page_id"]; self.sql("SELECT web.lp_image_put('%s'::uuid, '%s'::uuid, 1, 'image/jpeg', %s)" % (self.ua, pid, img), "web_rt"); self.assertEqual(st(pid), "approved")                                    # v59: أول صورة على مسودة بالوضع المباشر ← تنشر بدون ضغط «نشر» ولا موافقة (العامل ينشر approved)
+            self.assertEqual(self.sql("SELECT web.lp_submit('%s'::uuid, '%s'::uuid)" % (self.ua, pid), "web_rt"), "f")                                                                          # منشورة أصلاً
             self.sql("UPDATE web.landing_pages SET status = 'published', published_at = now() WHERE page_id = '%s'" % pid)                                                                  # = نشر العامل
             self.assertEqual(save(pid, J(title="فستان جديد"))["status"], "approved"); self.assertEqual(self.sql("SELECT published_at IS NOT NULL FROM web.landing_pages WHERE page_id = '%s'" % pid), "t")      # تعديل صفحة حيّة ← إعادة نشر مباشرة
             self.sql("UPDATE web.landing_pages SET status = 'published' WHERE page_id = '%s'" % pid); self.sql("SELECT web.lp_image_put('%s'::uuid, '%s'::uuid, 2, 'image/jpeg', %s)" % (self.ua, pid, img), "web_rt"); self.assertEqual(st(pid), "approved")
@@ -899,6 +898,30 @@ class T84(B.WebDB):
             self.assertEqual(self.sql("SELECT web.lp_submit('%s'::uuid, '%s'::uuid)" % (self.ua, d), "web_rt"), "t"); self.assertEqual(st(d), "pending")                                       # رجّعنا المراجعة
             self.file("106_web_landing.sql"); self.assertEqual(self.sql("SELECT auto_publish FROM web.lp_config"), "f")                                                                       # إعادة تطبيق الهجرة (install) ما تصفّر وضع المالك
         finally: self.sql("DELETE FROM web.orders; DELETE FROM web.landing_images; DELETE FROM web.landing_pages; UPDATE web.users SET is_admin = false; UPDATE web.lp_config SET auto_publish = true")
+
+    def test_110c_auto_publish_on_first_image_and_publish_drafts_sql_for_real(self):
+        """v59: بالنشر المباشر مسودة فيها صورة تنشر تلقائياً (رفع صورة / حفظ)؛ بلا صورة تبقى مسودة؛ rejected/disabled ما تنشر تلقائياً؛ وبوضع المراجعة السلوك القديم. PUB_DRAFTS_* بالـctl تنشر المسودات القديمة بصورة فقط وبالوضع المباشر فقط."""
+        sys.path.insert(0, os.path.join(B.HERE, "..", "deploy")); import web_portal_ctl as ctl
+        J = lambda **k: json.dumps(dict({"title": "فستان", "price": 25000, "business": "متجر", "govs": ["بغداد"]}, **k), ensure_ascii=False).replace("'", "''")
+        save = lambda u, page, c: json.loads(self.sql("SELECT web.lp_save('%s'::uuid, %s, 'x', '%s'::jsonb)" % (u, ("'%s'::uuid" % page) if page else "NULL", c), "web_rt"))
+        st = lambda pid: self.sql("SELECT status FROM web.landing_pages WHERE page_id = '%s'" % pid); img = "decode('ffd8ff' || repeat('00', 200), 'hex')"
+        put = lambda u, pid: self.sql("SELECT web.lp_image_put('%s'::uuid, '%s'::uuid, 1, 'image/jpeg', %s)" % (u, pid, img), "web_rt")
+        self.sql("DELETE FROM web.orders; DELETE FROM web.landing_images; DELETE FROM web.landing_pages; UPDATE web.lp_config SET auto_publish = true; UPDATE web.users SET is_admin = false")
+        try:
+            a = save(self.ua, None, J())["page_id"]; self.assertEqual(st(a), "draft"); put(self.ua, a); self.assertEqual(st(a), "approved")                                                           # صورة ← نشر
+            self.assertEqual(self.sql("SELECT publish_tries FROM web.landing_pages WHERE page_id = '%s'" % a), "0")
+            b = save(self.ua, None, J()); self.assertEqual(b["status"], "draft"); self.sql("DELETE FROM web.landing_pages WHERE page_id = '%s'" % b["page_id"])
+            c = save(self.ub, None, J())["page_id"]; self.sql("INSERT INTO web.landing_images (page_id, idx, mime, data) VALUES ('%s', 1, 'image/jpeg', %s)" % (c, img))                                  # مسودة قديمة فيها صورة (قبل v59)
+            self.assertEqual(st(c), "draft"); save(self.ub, c, J(title="تعديل")); self.assertEqual(st(c), "approved")                                                                      # حفظ مسودة فيها صورة ← نشر
+            d = save(self.ua, None, J())["page_id"]; save(self.ua, d, J(title="تعديل")); self.assertEqual(st(d), "draft")                                                                  # بلا صورة ← تبقى مسودة
+            e = save(self.ua, None, J())["page_id"]; self.sql("UPDATE web.landing_pages SET status = 'rejected' WHERE page_id = '%s'" % e); put(self.ua, e); self.assertEqual(st(e), "draft")           # rejected ما ينشر تلقائياً (يرجع draft مثل قبل)
+            f = save(self.ua, None, J())["page_id"]; self.sql("INSERT INTO web.landing_images (page_id, idx, mime, data) VALUES ('%s', 1, 'image/jpeg', %s)" % (f, img))
+            old = json.loads(self.run_sql(ctl.PUB_DRAFTS_LIST_SQL).splitlines()[0]); self.assertTrue(old["auto"]); slugs = self.run_sql(ctl.PUB_DRAFTS_SQL).splitlines(); self.assertEqual(len(slugs), 2)  # f (فيها صورة) + e (draft فيها صورة)
+            self.assertEqual(st(f), "approved"); self.assertEqual(st(d), "draft")                                                                                                             # d بلا صورة ما تنشر
+            self.sql("UPDATE web.lp_config SET auto_publish = false"); g = save(self.ua, None, J())["page_id"]; put(self.ua, g); self.assertEqual(st(g), "draft")                                  # مراجعة: صورة ما تنشر
+            self.assertEqual(self.run_sql(ctl.PUB_DRAFTS_SQL), "")                                                                                                                            # ولا أمر النشر الجماعي
+            self.assertEqual(self.sql("SELECT web.lp_submit('%s'::uuid, '%s'::uuid)" % (self.ua, g), "web_rt"), "t"); self.assertEqual(st(g), "pending")                                          # الإرسال الصريح = مراجعة
+        finally: self.sql("DELETE FROM web.orders; DELETE FROM web.landing_images; DELETE FROM web.landing_pages; UPDATE web.lp_config SET auto_publish = true; UPDATE web.users SET is_admin = false")
 
     def test_110b_publish_failure_columns_flag_and_retry_window_for_real(self):
         J = json.dumps({"title": "فستان", "price": 25000, "business": "متجر", "govs": ["بغداد"]}, ensure_ascii=False).replace("'", "''"); img = "decode('ffd8ff' || repeat('00', 200), 'hex')"

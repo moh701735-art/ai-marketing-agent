@@ -133,7 +133,7 @@ BEGIN
   ELSE
     SELECT * INTO pg FROM web.landing_pages WHERE page_id = p_page AND user_id = p_user AND deleted_at IS NULL FOR UPDATE;
     IF NOT FOUND THEN RAISE EXCEPTION 'not_found' USING ERRCODE = '22023'; END IF;
-    v_st := CASE WHEN pg.status IN ('published', 'approved', 'pending') THEN web.lp_live_status() ELSE 'draft' END;
+    v_st := CASE WHEN pg.status IN ('published', 'approved', 'pending') OR (pg.status = 'draft' AND web.lp_auto() AND EXISTS (SELECT 1 FROM web.landing_images WHERE page_id = p_page)) THEN web.lp_live_status() ELSE 'draft' END;      -- v59: بالنشر المباشر مسودة فيها صورة تنشر بدون خطوة إضافية
     UPDATE web.landing_pages SET content = v_c, status = v_st, reject_reason = NULL, updated_at = now() WHERE page_id = p_page RETURNING * INTO pg;
   END IF;
   RETURN jsonb_build_object('page_id', pg.page_id, 'slug', pg.slug, 'status', pg.status);
@@ -172,7 +172,8 @@ BEGIN
   IF NOT FOUND THEN RAISE EXCEPTION 'not_found' USING ERRCODE = '22023'; END IF;
   INSERT INTO web.landing_images (page_id, idx, mime, data) VALUES (p_page, p_idx, p_mime, p_data)
   ON CONFLICT (page_id, idx) DO UPDATE SET mime = EXCLUDED.mime, data = EXCLUDED.data, created_at = now();
-  UPDATE web.landing_pages SET status = CASE WHEN status IN ('published', 'approved', 'pending') THEN web.lp_live_status() ELSE 'draft' END, reject_reason = NULL, updated_at = now() WHERE page_id = p_page;
+  UPDATE web.landing_pages SET status = CASE WHEN status IN ('published', 'approved', 'pending') OR (status = 'draft' AND web.lp_auto()) THEN web.lp_live_status() ELSE 'draft' END,      -- v59: بالنشر المباشر أول صورة على مسودة تنشر الصفحة (rejected/disabled قرار مقصود: يحتاج «نشر» صريح)
+    publish_tries = CASE WHEN status IN ('published', 'approved', 'pending') OR (status = 'draft' AND web.lp_auto()) THEN 0 ELSE publish_tries END, reject_reason = NULL, updated_at = now() WHERE page_id = p_page;
   RETURN true;
 END $$;
 

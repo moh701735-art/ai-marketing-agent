@@ -894,7 +894,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             nf = lambda: self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
             try:
                 if path == "/admin/pages":
-                    items = store.lp_admin_list(who["user_id"]); return self.send(200, lp_pages.admin_pages_page(items, csrf), cookies=ck)
+                    items = store.lp_admin_list(who["user_id"]); return self.send(200, lp_pages.admin_pages_page(items, csrf, self.lp_auto()), cookies=ck)
                 if len(parts) >= 3 and LP_ID_RE.fullmatch(parts[2]):
                     pg = store.lp_admin_get(who["user_id"], parts[2])
                     if not pg: return nf()

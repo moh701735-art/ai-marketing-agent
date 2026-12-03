@@ -76,13 +76,13 @@ def lp_edit_page(csrf, pg=None, note="", form=None, auto=False):
                          % (esc(pid), n, esc(have[n].get("size")), esc(pid), esc(csrf), n))
             else: inner = "<div class=\"m\" style=\"height:120px;display:flex;align-items:center;justify-content:center\">فاضية</div>"
             slots.append("<div class=\"lp-slot\">%s<label class=\"b g\" style=\"cursor:pointer;text-align:center\">%s<input type=\"file\" accept=\"image/jpeg,image/png,image/webp\" data-lp-idx=\"%d\" style=\"display:none\"></label></div>" % (inner, "استبدال" if n in have else "رفع صورة", n))
-        imgs = ("<div class=\"c\" id=\"lp-up\" data-page=\"%s\" data-csrf=\"%s\"><h2>الصور (1–4)</h2><p class=\"m\">الصورة الأولى هي الرئيسية. تنضغط تلقائياً قبل الرفع. JPG أو PNG أو WebP.</p><div class=\"two\">%s</div><p class=\"m\" id=\"lp-msg\"></p></div><script src=\"/static/lp.js\" defer></script>"
-                % (esc(pid), esc(csrf), "".join(slots)))
+        imgs = ("<div class=\"c\" id=\"lp-up\" data-page=\"%s\" data-csrf=\"%s\"><h2>الصور (1–4)</h2><p class=\"m\">الصورة الأولى هي الرئيسية. تنضغط تلقائياً قبل الرفع. JPG أو PNG أو WebP.%s</p><div class=\"two\">%s</div><p class=\"m\" id=\"lp-msg\"></p></div><script src=\"/static/lp.js\" defer></script>"
+                % (esc(pid), esc(csrf), " أول ما ترفع صورة تنشر الصفحة تلقائياً." if auto and (pg or {}).get("status") == "draft" else "", "".join(slots)))
     actions = ""
     if pid:
         actions = "<div class=\"c\"><p><a class=\"b g\" href=\"/pages/%s/preview\" target=\"_blank\">معاينة</a> %s</p></div>" % (esc(pid), ("<form method=\"post\" action=\"/pages/%s/submit\" class=\"inl\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><button>%s</button></form>" % (esc(pid), esc(csrf), "نشر الصفحة" if auto else "إرسال للمراجعة")) if (pg.get("status") in ("draft", "rejected", "disabled")) else "<span class=\"m\">الحالة: %s</span>" % esc(LP_STAT.get(pg.get("status"), ("", ""))[0]))
         if pg.get("status") == "rejected" and pg.get("reject_reason"): actions = "<div class=\"c\"><p class=\"e\">سبب الرفض: %s</p></div>" % esc(pg.get("reject_reason")) + actions
-    body = "<div class=\"c\"><h1>%s</h1>%s%s</div>%s%s%s<p><a href=\"/pages\">‹ صفحاتي</a></p>" % ("تعديل الصفحة" if pid else "صفحة جديدة", _note(note) if not isinstance(note, tuple) else "", "" if pid else "<p class=\"m\">احفظ المعلومات أول، وبعدها تظهر خانة رفع الصور.</p>", form_html, imgs, actions)
+    body = "<div class=\"c\"><h1>%s</h1>%s%s</div>%s%s%s<p><a href=\"/pages\">‹ صفحاتي</a></p>" % ("تعديل الصفحة" if pid else "صفحة جديدة", _note(note) if not isinstance(note, tuple) else "", "" if pid else ("<p class=\"m\">احفظ المعلومات أول، وبعدها ترفع صورة وتنشر الصفحة تلقائياً.</p>" if auto else "<p class=\"m\">احفظ المعلومات أول، وبعدها تظهر خانة رفع الصور.</p>"), form_html, imgs, actions)
     return page("صفحة هبوط", body)
 
 
@@ -140,9 +140,9 @@ def orders_page(csrf, data, f_status="", f_source="", note=""):
     return page("الطلبات", body)
 
 
-def admin_pages_page(items, csrf=""):
+def admin_pages_page(items, csrf="", auto=False):
     rows = "".join("<tr><td>%s</td><td dir=\"ltr\">%s</td><td>%s</td><td>%s</td><td>%s</td><td><a class=\"b\" href=\"/admin/pages/%s\">فتح</a></td></tr>" % (esc(it.get("title")), esc(it.get("email")), esc(LP_STAT.get(it.get("status"), (it.get("status"), ""))[0]), esc(it.get("images")), esc(it.get("orders")), esc(it.get("page_id"))) for it in items or [])
-    return page("مراجعة الصفحات", "<div class=\"c\"><h1>📄 مراجعة صفحات الهبوط</h1><p class=\"m\">المعلّقة أولاً. افتح الصفحة، عاين، ثم وافق أو ارفض بسبب.</p><div style=\"overflow-x:auto\"><table><thead><tr><th>المنتج</th><th>العميل</th><th>الحالة</th><th>صور</th><th>طلبات</th><th></th></tr></thead><tbody>%s</tbody></table></div><p><a href=\"/admin\">‹ لوحة المالك</a></p></div>" % (rows or "<tr><td colspan=\"6\" class=\"m\">لا صفحات.</td></tr>"))
+    return page("مراجعة الصفحات", "<div class=\"c\"><h1>📄 مراجعة صفحات الهبوط</h1>%s<div style=\"overflow-x:auto\"><table><thead><tr><th>المنتج</th><th>العميل</th><th>الحالة</th><th>صور</th><th>طلبات</th><th></th></tr></thead><tbody>%s</tbody></table></div><p><a href=\"/admin\">‹ لوحة المالك</a></p></div>" % (("<p class=\"m\">نشر مباشر: العميل ينشر صفحته بنفسه بدون موافقتك. «مسودة» = حفظها ولسا ما رفع صورة (أو صفحة مرفوضة/موقوفة). تقدر توقف أي صفحة.</p>" if auto else "<p class=\"m\">المعلّقة أولاً. افتح الصفحة، عاين، ثم وافق أو ارفض بسبب.</p>"), rows or "<tr><td colspan=\"6\" class=\"m\">لا صفحات.</td></tr>"))
 
 
 def admin_page_view(pg, csrf, base="", note=""):
