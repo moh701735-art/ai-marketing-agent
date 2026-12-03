@@ -284,6 +284,16 @@ class T(unittest.TestCase):
         w = PG.dashboard_page("c", {"name": "علي", "email": "a@x.co", "status": "TESTING"}, [{"platform": "tiktok", "external_id": "111", "name": "x", "currency": "USD", "enabled": True}], [], links=links)
         self.assertIn("حالة الحساب: قيد الإعداد", w); self.assertIn('content="15"', w); self.assertNotIn("ابدأ بربط حساباتك", w)                                              # بحساب مربوط: السلوك القديم
 
+    def test_09h_admin_fb_waiting_says_no_approval_needed_and_has_ready_whatsapp_message(self):
+        import urllib.parse as up
+        from service import pages as PG
+        ov = {"fb_waiting": [{"name": "Zaid <b>", "email": "z@x.co", "account": "act_1263042974448441", "phone": "07807805306"}, {"name": "بلا رقم", "email": "n@x.co", "account": "act_1", "phone": ""}], "totals": {}, "users": []}
+        h = PG.admin_page(ov, biz_id="902995544761908", csrf="c")
+        self.assertIn("ما عليك موافقة", h); self.assertIn("بانتظار العميل (2)", h); self.assertIn("wa.me/9647807805306?text=", h)
+        txt = up.unquote(h.split("wa.me/9647807805306?text=")[1].split('"')[0]); self.assertIn("902995544761908", txt); self.assertIn("الشركاء", txt); self.assertIn("بدون ما تنتظر موافقة", txt)
+        self.assertNotIn("Zaid <b>", h); self.assertIn("بدون رقم", h)                                                                        # escape + صف بلا رقم
+        self.assertNotIn("902995544761908", up.unquote(PG.admin_page(ov, biz_id="", csrf="c").split("wa.me/9647807805306?text=")[1].split('"')[0]))     # بلا رقم شريك: ما ننسخ فاضي
+
     def test_09f_dashboard_status_and_error_logging(self):
         self.st.tstatus = "TESTING"; self.login(); s, b, _ = self.cl.req("GET", "/"); self.assertEqual(s, 200); self.assertIn("قيد الإعداد", b); self.assertIn("نفحصها الحين", b); self.assertIn('http-equiv="refresh" content="15"', b)      # حسابات مربوطة + ينتظر الفحص: تحديث تلقائي
         self.st.tstatus = "READY"; s, b, _ = self.cl.req("GET", "/"); self.assertIn("جاهز", b); self.assertNotIn("قيد الإعداد", b); self.assertNotIn('content="15"', b)
@@ -1076,7 +1086,7 @@ class T(unittest.TestCase):
         s, b, h = self.cl.req("GET", "/admin"); self.assertEqual(s, 200)
         for frag in ("لوحة المالك", "https://wa.me/9647701234567", "07701234567", "2026-12-02", "2/1", "علي &lt;i&gt;", "a&lt;b&gt;@x.co", "bad&lt;x&gt;", "🟢 نشطين (2)", "🟡 خاملين (1)", "🔴 غير نشطين (2)", "اليوم", "قبل 9 يوم", "قبل 40 يوم", "ما دخل أبداً"): self.assertIn(frag, b, frag)
         self.assertNotIn("علي <i>", b); self.assertNotIn("wa.me/bad", b)
-        for frag in ("طلبات فيسبوك بانتظار مشاركة العميل (1)", "عميل &lt;u&gt;", "https://wa.me/9647701112223", "act_1234567890123", "الشركاء"): self.assertIn(frag, b, frag)
+        for frag in ("فيسبوك: بانتظار العميل (1)", "عميل &lt;u&gt;", "https://wa.me/9647701112223?text=", "act_1234567890123", "الشركاء"): self.assertIn(frag, b, frag)
         self.assertNotIn("<u>", b)
         seg = lambda c: re.search(r'class="c seg-%s">(.*?)</table>' % c, b, re.S).group(1)       # كل مستخدم بفئته الصحيحة
         self.assertIn("a&lt;b&gt;@x.co", seg("act")); self.assertIn("act2@x.co", seg("act")); self.assertIn("dor@x.co", seg("dor")); self.assertNotIn("dor@x.co", seg("act")); self.assertIn("ina@x.co", seg("ina")); self.assertIn("never@x.co", seg("ina"))
