@@ -134,6 +134,9 @@ class T(unittest.TestCase):
             a = self.A(); a.slug = ""; a.email = ""; ctl.cmd_readiness_why(a, self.p)
             txt = "\n".join(self.out); self.assertIn("R08 fail platform_not_enabled", txt); self.assertIn("فحوصات فاشلة فعلاً: R08", txt); self.assertIn("ما عنده حساب إعلاني", txt); self.assertIn("خارج قائمة الفحص", txt); self.assertIn("فحوصات ناقصة/منتهية: R12", txt)
             self.assertIn("الترقية", txt); self.assertIn("readiness kick", txt)
+            rows[:] = [dict(rows[1], links=[{"k": "tiktok", "st": "failed", "msg": "كل الحسابات مربوطة بعميل ثاني", "min": 30}], clicks=2), dict(rows[1], slug="t-ffffff", clicks=3, links=[]), dict(rows[1], slug="t-gggggg", clicks=0, links=[]), dict(rows[1], slug="t-hhhhhh", links=[{"k": "fb-share", "st": "awaiting", "msg": "", "min": 5}])]
+            self.out.clear(); a = self.A(); a.slug = ""; a.email = ""; ctl.cmd_readiness_why(a, self.p); t2 = "\n".join(self.out)
+            self.assertIn("آخر محاولة ربط فشلت", t2); self.assertIn("كل الحسابات مربوطة بعميل ثاني", t2); self.assertIn("ضغط زر الربط ورجع بدون طلب", t2); self.assertIn("وما ضغط زر الربط", t2); self.assertIn("قيد المعالجة", t2); self.assertIn("ضغطات زر الربط (3 أيام): 3", t2)
             self.assertNotIn("UPDATE", calls[0][0].upper().replace("COALESCE", "")); self.assertNotIn("INSERT", calls[0][0].upper())                      # قراءة فقط
             for bad in (dict(slug="A b", email=""), dict(slug="", email="a'b@x.co")):
                 a = self.A(); a.slug = bad["slug"]; a.email = bad["email"]

@@ -1278,6 +1278,10 @@ def cmd_client_memory(a, out=print):
 RWHY_SQL = ("SELECT jsonb_build_object('slug', t.slug, 'status', t.status::text, "
             "'users', coalesce((SELECT string_agg(u.email, ',') FROM web.users u WHERE u.tenant_id = t.tenant_id), ''), "
             "'accts', coalesce((SELECT jsonb_object_agg(x.p, x.n) FROM (SELECT a.platform::text p, count(*) n FROM core.ad_accounts a WHERE a.tenant_id = t.tenant_id AND a.unlinked_at IS NULL AND a.enabled GROUP BY 1) x), '{}'::jsonb), "
+            "'clicks', (SELECT count(*) FROM web.link_states ls JOIN web.users w ON w.user_id = ls.user_id WHERE w.tenant_id = t.tenant_id AND ls.created_at > now() - interval '3 days'), "
+            "'links', coalesce((SELECT jsonb_agg(jsonb_build_object('k', x.k, 'st', x.st, 'msg', x.msg, 'min', x.mn) ORDER BY x.at DESC) FROM (SELECT * FROM ("
+            "SELECT 'tiktok' k, r.status st, left(coalesce(r.message, ''), 110) msg, (extract(epoch FROM now() - r.created_at) / 60)::int mn, r.created_at at FROM web.link_requests r WHERE r.tenant_id = t.tenant_id "
+            "UNION ALL SELECT 'fb-share', f.status, left(coalesce(f.message, ''), 110), (extract(epoch FROM now() - f.created_at) / 60)::int, f.created_at FROM web.fb_shares f WHERE f.tenant_id = t.tenant_id) u ORDER BY at DESC LIMIT 3) x), '[]'::jsonb), "
             "'probe', EXISTS (SELECT 1 FROM api.job_contexts_for_status(ARRAY['TESTING','NEEDS_REVIEW','READY'], 200) j WHERE j.tenant_id = t.tenant_id), "
             "'checks', coalesce((SELECT jsonb_agg(jsonb_build_object('code', d.check_code, 'st', coalesce(c.status::text, 'MISSING'), 'exp', (c.expires_at IS NOT NULL AND c.expires_at < now()), 'ev', left(coalesce(c.evidence::text, ''), 150)) ORDER BY d.check_code) "
             "FROM core.readiness_check_defs d LEFT JOIN core.readiness_checks c ON c.tenant_id = t.tenant_id AND c.check_code = d.check_code "
@@ -1290,7 +1294,13 @@ def rwhy_verdict(r):
     """جملة تشخيص من حقائق السطر فقط (ما نخمّن): وين العلوق؟"""
     ch = r.get("checks") or []; acc = sum((r.get("accts") or {}).values()) if isinstance(r.get("accts"), dict) else 0
     if r.get("status") == "READY": return "READY (نشط)."
-    if not acc: return "ما عنده حساب إعلاني مفعّل مربوط: لازم يربط أول (مو مشكلة جاهزية)."
+    if not acc:
+        lk = r.get("links") or []
+        if lk and lk[0].get("st") == "failed": return "ما عنده حساب مربوط وآخر محاولة ربط فشلت: «%s»." % (lk[0].get("msg") or "بدون سبب")[:100]
+        if lk and lk[0].get("st") in ("pending", "processing", "checking", "awaiting"): return "ما عنده حساب مربوط وربطه لسا قيد المعالجة (%s)." % lk[0].get("st")
+        if lk: return "ما عنده حساب مربوط (آخر محاولة: %s)." % lk[0].get("st")
+        if int(r.get("clicks") or 0) > 0: return "ضغط زر الربط ورجع بدون طلب ربط: ما كمّل الموافقة عند تيك توك/فيسبوك."
+        return "ما عنده حساب إعلاني مربوط وما ضغط زر الربط: لازم يربط أول (مو مشكلة جاهزية)."
     if not r.get("probe"): return "خارج قائمة الفحص (job_contexts_for_status): الفحص الدوري ما يشوفه."
     fail = [c for c in ch if c.get("st") not in ("pass", "MISSING")]; miss = [c for c in ch if c.get("st") == "MISSING" or c.get("exp")]
     if not ch: return "كل الفحوصات pass لكن الحالة مو READY: الترقية (try_promote_ready/sweep) ما اشتغلت بعد."
@@ -1313,6 +1323,8 @@ def cmd_readiness_why(a, out=print):
     for r in rows:
         out("%s | %s | %s | حسابات: %s | بقائمة الفحص: %s" % (r["slug"], r["status"], r.get("users") or "-", ", ".join("%s=%s" % kv for kv in (r.get("accts") or {}).items()) or "0", "نعم" if r.get("probe") else "لا"))
         for c in r.get("checks") or []: out("   %s %s%s %s" % (c["code"], c["st"], " (منتهي)" if c.get("exp") else "", c.get("ev") or ""))
+        out("   ضغطات زر الربط (3 أيام): %s" % r.get("clicks", 0))
+        for l in r.get("links") or []: out("   ربط %s: %s قبل %s دقيقة %s" % (l.get("k"), l.get("st"), l.get("min"), l.get("msg") or ""))
         out("   ← " + rwhy_verdict(r))
     if not slug and not em:
         rc, jo, _ = run(["journalctl", "-u", "web-linker", "-n", "400", "--no-pager", "-o", "cat"], check=False)

@@ -1229,6 +1229,10 @@ class T84(B.WebDB):
             r = json.loads(self.run_sql(ctl.RWHY_SQL, {"slug": "beta", "em": ""})); codes = {c["code"]: c for c in r["checks"]}
             self.assertEqual(set(codes), {"R05", "R08", "R12"})                                   # R01 pass حي ما يطلع، R06 غير منطبق (meta مو مفعّل)
             self.assertEqual(codes["R05"]["st"], "fail"); self.assertIn("no_permission", codes["R05"]["ev"]); self.assertEqual(codes["R12"]["st"], "MISSING"); self.assertTrue(codes["R08"]["exp"])
+            self.assertEqual(r["clicks"], 0); self.assertEqual(r["links"], [])
+            self.sql("INSERT INTO web.link_requests (user_id, tenant_id, status, message) VALUES ('%s','%s','failed','كل الحسابات مربوطة بعميل ثاني')" % (self.ub, tb))
+            r2 = json.loads(self.run_sql(ctl.RWHY_SQL, {"slug": "beta", "em": ""})); self.assertEqual(r2["links"][0]["st"], "failed"); self.assertEqual(r2["links"][0]["k"], "tiktok"); self.assertIn("ثاني", r2["links"][0]["msg"])
+            self.sql("DELETE FROM web.link_requests WHERE tenant_id = '%s' AND status = 'failed'" % tb)
             self.assertTrue(r["probe"]); self.assertEqual(r["accts"], {"tiktok": base_n + 1}); self.assertEqual(r["status"], "NEEDS_REVIEW"); self.assertIn("فحوصات فاشلة فعلاً", ctl.rwhy_verdict(r))
             eml = self.sql("SELECT lower(email) FROM web.users WHERE user_id = '%s'" % self.ub); self.assertEqual(json.loads(self.run_sql(ctl.RWHY_SQL, {"slug": "", "em": eml}))["slug"], "beta")   # بالإيميل
             self.assertEqual(self.run_sql(ctl.RWHY_SQL, {"slug": "", "em": ""}), "")                                                                                                   # بلا معاملات: فقط t-… غير READY (ما في)
