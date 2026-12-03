@@ -1279,9 +1279,9 @@ RWHY_SQL = ("SELECT jsonb_build_object('slug', t.slug, 'status', t.status::text,
             "'users', coalesce((SELECT string_agg(u.email, ',') FROM web.users u WHERE u.tenant_id = t.tenant_id), ''), "
             "'accts', coalesce((SELECT jsonb_object_agg(x.p, x.n) FROM (SELECT a.platform::text p, count(*) n FROM core.ad_accounts a WHERE a.tenant_id = t.tenant_id AND a.unlinked_at IS NULL AND a.enabled GROUP BY 1) x), '{}'::jsonb), "
             "'probe', EXISTS (SELECT 1 FROM api.job_contexts_for_status(ARRAY['TESTING','NEEDS_REVIEW','READY'], 200) j WHERE j.tenant_id = t.tenant_id), "
-            "'checks', coalesce((SELECT jsonb_agg(jsonb_build_object('code', d.check_code, 'st', coalesce(c.status, 'MISSING'), 'exp', (c.expires_at IS NOT NULL AND c.expires_at < now()), 'ev', left(coalesce(c.evidence::text, ''), 150)) ORDER BY d.check_code) "
+            "'checks', coalesce((SELECT jsonb_agg(jsonb_build_object('code', d.check_code, 'st', coalesce(c.status::text, 'MISSING'), 'exp', (c.expires_at IS NOT NULL AND c.expires_at < now()), 'ev', left(coalesce(c.evidence::text, ''), 150)) ORDER BY d.check_code) "
             "FROM core.readiness_check_defs d LEFT JOIN core.readiness_checks c ON c.tenant_id = t.tenant_id AND c.check_code = d.check_code "
-            "WHERE (d.applies_when = 'always' OR coalesce(t.features->>d.applies_when, '') = 'true') AND (c.status IS DISTINCT FROM 'pass' OR c.expires_at < now())), '[]'::jsonb))::text "
+            "WHERE (d.applies_when = 'always' OR coalesce(t.features->>d.applies_when, '') = 'true') AND (c.status::text IS DISTINCT FROM 'pass' OR c.expires_at < now())), '[]'::jsonb))::text "
             "FROM core.tenants t WHERE (CASE WHEN :'slug' <> '' THEN t.slug = :'slug' WHEN :'em' <> '' THEN t.tenant_id IN (SELECT w.tenant_id FROM web.users w WHERE lower(w.email) = :'em') "
             "ELSE (t.slug ~ '^t-[0-9a-f]{6,16}$' AND t.status::text <> 'READY') END) ORDER BY t.slug LIMIT 40;")
 

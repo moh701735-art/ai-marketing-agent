@@ -1214,7 +1214,9 @@ class T84(B.WebDB):
         sys.path.insert(0, os.path.join(B.HERE, "..", "deploy")); import web_portal_ctl as ctl
         had = {t: self.sql("SELECT to_regclass('core.%s') IS NOT NULL" % t) == "t" for t in ("readiness_check_defs", "readiness_checks")}
         self.sql("CREATE TABLE IF NOT EXISTS core.readiness_check_defs (check_code text PRIMARY KEY, applies_when text NOT NULL DEFAULT 'always')")
-        self.sql("CREATE TABLE IF NOT EXISTS core.readiness_checks (tenant_id uuid, check_code text, status text, evidence jsonb, expires_at timestamptz, PRIMARY KEY (tenant_id, check_code))")
+        had_enum = self.sql("SELECT to_regtype('core.check_status') IS NOT NULL") == "t"
+        if not had_enum: self.sql("CREATE TYPE core.check_status AS ENUM ('pass','fail','warn')")                      # مثل الحي: status من نوع enum (خطأ المالك الحي: «MISSING» مو قيمة enum)
+        self.sql("CREATE TABLE IF NOT EXISTS core.readiness_checks (tenant_id uuid, check_code text, status core.check_status, evidence jsonb, expires_at timestamptz, PRIMARY KEY (tenant_id, check_code))")
         self.sql("CREATE OR REPLACE FUNCTION api.job_contexts_for_status(p_status text[], p_n int) RETURNS TABLE (tenant_id uuid, ctx text) LANGUAGE sql AS $f$ SELECT t.tenant_id, 'ctx-' || t.slug FROM core.tenants t WHERE t.status = ANY(p_status) AND t.slug <> 'gone' $f$")
         tb = self.sql("SELECT tenant_id FROM core.tenants WHERE slug = 'beta'")
         try:
@@ -1235,6 +1237,7 @@ class T84(B.WebDB):
             self.sql("DELETE FROM core.readiness_checks WHERE tenant_id = '%s'; DELETE FROM core.ad_accounts WHERE external_id = '9999991'; UPDATE core.tenants SET features = '{\"web_launch\": false}'::jsonb, status = 'READY' WHERE slug = 'beta'; DROP FUNCTION api.job_contexts_for_status(text[], int)" % tb)
             for t, h in had.items():
                 if not h: self.sql("DROP TABLE core.%s" % t)
+            if not had_enum: self.sql("DROP TYPE core.check_status")
             if had["readiness_check_defs"]: pass
 
 for _n in [n for n in dir(B.WebDB) if n.startswith("test_")]: setattr(T84, _n, None)
