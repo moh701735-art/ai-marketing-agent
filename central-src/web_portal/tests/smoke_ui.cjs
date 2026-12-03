@@ -10,6 +10,7 @@ const CHECK = () => { const vw = innerWidth, r = {};
     r.overlap = [...document.querySelectorAll('.hero a.b, .c a.b')].filter(a => { const b = a.getBoundingClientRect(); return b.width && b.top < innerHeight && !(b.right < f.left || b.left > f.right || b.bottom < f.top || b.top > f.bottom); }).length; }
   const ch = document.querySelector('#assistant'); if (ch && getComputedStyle(ch).display !== 'none') { const c = ch.getBoundingClientRect(); r.chat_in = c.left >= -1 && c.right <= vw + 1 && c.top >= -1 && c.bottom <= innerHeight + 1; }
   if (ch && getComputedStyle(ch).display !== 'none') { const c = ch.getBoundingClientRect(); r.chat_hit = [...document.querySelectorAll('.burger,.support')].filter(e => { const b = e.getBoundingClientRect(); return !(b.right < c.left || b.left > c.right || b.bottom < c.top || b.top > c.bottom); }).length; }
+  r.bigsvg = [...document.querySelectorAll('.w svg')].filter(e => { const b = e.getBoundingClientRect(); return b.width > 130 || b.height > 130; }).length;
   r.dir = document.documentElement.dir; return r; };
 const VIEWS = [['android-360', 360, 740, 2, true], ['iphone-390', 390, 844, 3, true], ['tablet-768', 768, 1024, 2, false], ['desktop-1440', 1440, 900, 1, false]];
 const STATES = [['dashboard', ''], ['dashboard', '#assistant'], ['dashboard_nolink', ''], ['preview', ''], ['menu', '#menu']];
@@ -26,6 +27,7 @@ const STATES = [['dashboard', ''], ['dashboard', '#assistant'], ['dashboard_noli
       if (r.overlap && !hash) problems.push(tag + ': الزر العائم يغطي ' + r.overlap + ' زر رئيسي');
       if (r.chat_in === false) problems.push(tag + ': نافذة الموظف خارج الشاشة');
       if (r.chat_hit) problems.push(tag + ': نافذة الموظف تغطي زر ثابت (قائمة/دعم)');
+      if (r.bigsvg) problems.push(tag + ': ' + r.bigsvg + ' أيقونة ضخمة (>130px)');
       if (r.dir !== 'rtl') problems.push(tag + ': اتجاه الصفحة مو RTL');
       await pg.screenshot({ path: path.join(OUT, vn + '__' + name + hash.replace('#', '_') + '.png'), fullPage: hash === '' });
     }

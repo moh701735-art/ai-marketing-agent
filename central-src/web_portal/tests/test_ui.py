@@ -79,6 +79,12 @@ class T(unittest.TestCase):
         self.assertNotIn("يحتاج إعادة ربط", h)                                                                                                      # ما نعرض حالة غير مؤكدة
         self.assertEqual(P.dashboard_page("c", {"name": "a", "email": "a@x.co", "status": "READY"}, [], [], links={}).count('class="tc'), 0)
 
+    def test_07b_unlinked_dashboard_shows_link_block_with_sized_logos_for_every_status(self):
+        for st in ("TESTING", "READY"):
+            h = P.dashboard_page("c", {"name": "a", "email": "a@x.co", "status": st}, [], [], links={"meta_share": "/link/facebook-share", "snapchat": "/link/snapchat"})
+            self.assertIn('class="two plats"', h)                                                                                                 # الشعارات بحجم محدد (كانت تطلع ضخمة)
+        self.assertRegex(ui.UI_CSS, r"\.plats svg\{width:38px")
+
     def test_08_preview_page_buttons_keep_actions(self):
         plan = {"card": [["الحساب", "x"], ["الهدف", "y"]], "kind": "tiktok_launch"}; h = P.preview_page("C" * 40, {"external_id": "111"}, plan, UID, TOK)
         self.assertIn('action="/launch/confirm"', h); self.assertIn('class="go"', h); self.assertIn("تأكيد وارفع", h); self.assertRegex(h, r'<a class="b neutral" href="/account/tiktok/111">إلغاء وتعديل</a>')
