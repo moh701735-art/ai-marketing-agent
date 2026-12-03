@@ -109,6 +109,12 @@ select option{color:#111}textarea:focus,select:focus{border-color:var(--pink);bo
 .bub.a{align-self:flex-end;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.16)}
 .bub dl{margin:8px 0;display:grid;grid-template-columns:auto 1fr;gap:3px 10px;font-size:.84rem}.bub dt{color:var(--mut)}.bub dd{margin:0;font-weight:600}
 .bub button{margin-top:8px;padding:9px 16px}
+.bub.rcb{max-width:94%;padding:0;background:none;border:0}.rc{border-radius:16px;overflow:hidden;background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.18);border-inline-start:6px solid #7c8bd6;min-width:240px}
+.rc.v-strong{border-inline-start-color:#2fd37d}.rc.v-ok{border-inline-start-color:#f4c542}.rc.v-weak{border-inline-start-color:#ff4d6d}.rc.v-learning{border-inline-start-color:#5aa9ff}
+.rc .rh{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;padding:10px 12px 4px}.rc .rh b{font-size:1rem;flex:1 1 100%}.rc .pl,.rc .vd{font-size:.74rem;padding:2px 9px;border-radius:99px;background:rgba(255,255,255,.14)}
+.rc.v-strong .vd{background:#1f8f5a}.rc.v-ok .vd{background:#8a6d12}.rc.v-weak .vd{background:#b3203d}.rc.v-learning .vd{background:#2a5fa8}
+.rc .rg{display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;margin:0;padding:6px 12px 10px}.rc .rg div{background:rgba(0,0,0,.18);border-radius:10px;padding:6px 8px}.rc .rg dt{font-size:.7rem;color:var(--mut)}.rc .rg dd{margin:2px 0 0;font-weight:700;font-size:.82rem;overflow-wrap:anywhere}
+.rc .ra{padding:8px 12px;background:rgba(0,0,0,.22);font-size:.85rem}
 .dots{display:inline-flex;gap:4px}.dots i{width:7px;height:7px;border-radius:50%;background:var(--pink2);animation:blink 1.2s infinite}.dots i:nth-child(2){animation-delay:.2s}.dots i:nth-child(3){animation-delay:.4s}
 .chat form.send{display:flex;gap:8px;padding:10px;border-top:1px solid rgba(255,255,255,.14);align-items:flex-end}
 .chat form.send textarea{flex:1;min-height:44px;max-height:120px;resize:none}.chat form.send button{margin:0;padding:11px 16px}
@@ -1163,6 +1169,13 @@ def chat_bubble(m, csrf):
     if m.get("role") == "user":
         return "<div class=\"bub u\" data-id=\"%s\">%s</div>" % (int(m.get("msg_id") or 0), body)
     extra = ""; pay = m.get("payload") or {}
+    rc = pay.get("rcard") if isinstance(pay.get("rcard"), dict) else None
+    if rc and rc.get("name"):                                                                          # v60: بطاقة حملة بالتقرير الساعي (الحقول مهروبة، الحكم من قائمة بيضاء)
+        v = str(rc.get("v")) if str(rc.get("v")) in ("strong", "ok", "weak", "learning", "nodata", "stopped", "paused") else "ok"
+        cells = "".join("<div><dt>%s</dt><dd>%s</dd></div>" % (esc(r[0]), esc(r[1])) for r in (rc.get("rows") or [])[:6] if isinstance(r, (list, tuple)) and len(r) == 2)
+        return ("<div class=\"bub a rcb\" data-id=\"%s\"><div class=\"rc v-%s\"><div class=\"rh\"><b>%s</b><span class=\"pl\">%s</span><span class=\"vd\">%s</span></div>%s%s</div></div>"
+                % (int(m.get("msg_id") or 0), v, esc(str(rc.get("name"))[:60]), esc(str(rc.get("plat") or "")[:30]), esc(str(rc.get("verdict") or "")[:20]), ("<dl class=\"rg\">%s</dl>" % cells) if cells else "",
+                   ("<div class=\"ra\">%s</div>" % esc(str(rc.get("hint"))[:200])) if rc.get("hint") else ""))
     if pay.get("card"):
         extra += "<dl>%s</dl>" % "".join("<dt>%s</dt><dd>%s</dd>" % (esc(k), esc(v)) for k, v in pay["card"] if k in ("الحساب", "الهدف", "الميزانية الإجمالية", "المدة", "الدول", "العمر", "الجنس", "الجمهور", "التفاصيل", "أكواد Spark"))
     c = pay.get("confirm")

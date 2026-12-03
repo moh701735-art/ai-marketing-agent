@@ -294,6 +294,16 @@ class T(unittest.TestCase):
         self.assertNotIn("Zaid <b>", h); self.assertIn("بدون رقم", h)                                                                        # escape + صف بلا رقم
         self.assertNotIn("902995544761908", up.unquote(PG.admin_page(ov, biz_id="", csrf="c").split("wa.me/9647807805306?text=")[1].split('"')[0]))     # بلا رقم شريك: ما ننسخ فاضي
 
+    def test_09i_chat_report_card_renders_escaped_with_whitelisted_verdict(self):
+        from service import pages as PG
+        rc = {"name": "حملة <script>x</script>", "plat": "تيك توك", "v": "weak", "verdict": "ضعيفة", "rows": [["صرف اليوم", "20,000 د.ع (≈$12.86)"], ["النتائج", "5 رسالة"], ["x", "<b>y</b>"]], "hint": "اكتب «تبديل 3» <i>", "seq": 3}
+        h = PG.chat_bubble({"role": "assistant", "msg_id": 7, "body": "نص احتياطي لا يظهر", "payload": {"kind": "report", "rcard": rc}}, "c")
+        self.assertIn('class="rc v-weak"', h); self.assertIn("20,000 د.ع", h); self.assertIn("تبديل 3", h); self.assertNotIn("<script>", h); self.assertNotIn("<b>y</b>", h); self.assertNotIn("<i>", h); self.assertNotIn("نص احتياطي", h)
+        self.assertIn("&lt;script&gt;", h)
+        self.assertIn('class="rc v-ok"', PG.chat_bubble({"role": "assistant", "msg_id": 8, "body": "b", "payload": {"rcard": dict(rc, v="evil\"><x")}}, "c"))      # حكم مجهول ← ok، ما ينحقن
+        old = PG.chat_bubble({"role": "assistant", "msg_id": 9, "body": "تقرير قديم", "payload": {"kind": "report"}}, "c"); self.assertIn("تقرير قديم", old); self.assertNotIn('class="rc', old)   # رسالة بلا rcard: نص عادي
+        self.assertIn(".rc.v-weak", PG.dashboard_page("c", {"name": "a", "email": "a@x.co", "status": "READY"}, [], []))
+
     def test_09f_dashboard_status_and_error_logging(self):
         self.st.tstatus = "TESTING"; self.login(); s, b, _ = self.cl.req("GET", "/"); self.assertEqual(s, 200); self.assertIn("قيد الإعداد", b); self.assertIn("نفحصها الحين", b); self.assertIn('http-equiv="refresh" content="15"', b)      # حسابات مربوطة + ينتظر الفحص: تحديث تلقائي
         self.st.tstatus = "READY"; s, b, _ = self.cl.req("GET", "/"); self.assertIn("جاهز", b); self.assertNotIn("قيد الإعداد", b); self.assertNotIn('content="15"', b)

@@ -485,6 +485,27 @@ class TR(unittest.TestCase):
         self.assertEqual(T("ENABLE", "CAMPAIGN_STATUS_TIME_DONE")[0], "done"); self.assertEqual(T("ENABLE", "CAMPAIGN_STATUS_NOT_START")[0], "wait"); self.assertEqual(T("DISABLE", "CAMPAIGN_STATUS_DELETE")[0], "gone")
         self.assertEqual(T("ENABLE", "CAMPAIGN_STATUS_AUDIT_DENY")[0], "warn"); self.assertEqual(T("ENABLE", "")[0], "on"); self.assertEqual(T("", "")[0], "wait")
 
+    def test_read_campaigns_today_spend_uses_baghdad_date_and_failure_keeps_rest(self):
+        import datetime
+        camp = {"campaign_id": "1000001", "campaign_name": "A", "operation_status": "ENABLE", "secondary_status": "CAMPAIGN_STATUS_DELIVERY_OK", "objective_type": "LEAD_GENERATION"}
+        calls = []
+        class D:
+            fail_today = False
+            def psql(s, sql, v=None): return ""
+            def broker(s, job):
+                calls.append((job["op"], dict(job["params"])))
+                if job["op"] == "tiktok.read_campaigns": return {"ok": True, "data": {"data": {"list": [camp], "page_info": {"total_page": 1}}}}
+                if "query_lifetime" not in job["params"]:
+                    if s.fail_today: return {"ok": False, "error": {"message": "x"}}
+                    return {"ok": True, "data": {"data": {"list": [{"dimensions": {"campaign_id": "1000001"}, "metrics": {"spend": "20000"}}]}}}
+                return {"ok": True, "data": {"data": {"list": [{"dimensions": {"campaign_id": "1000001"}, "metrics": {"spend": "40000", "impressions": "900", "clicks": "20", "result": "10"}}]}}}
+        now = datetime.datetime(2026, 12, 3, 22, 30, tzinfo=datetime.timezone.utc)        # 01:30 ببغداد = اليوم التالي
+        d = D(); r = wa.read_campaigns(d, "c", "7593807340588253185", "IQD", now=now, today=True); it = r["items"][0]
+        self.assertEqual((it["spend"], it["spend_today"]), (40000.0, 20000.0)); tcall = [p for o, p in calls if o == "tiktok.read_report" and "query_lifetime" not in p][0]
+        self.assertEqual((tcall["start_date"], tcall["end_date"], tcall["metrics"]), ("2026-12-04", "2026-12-04", ["spend"]))               # تاريخ بغداد مو UTC
+        calls.clear(); d.fail_today = True; r = wa.read_campaigns(d, "c", "7593807340588253185", "IQD", now=now, today=True); self.assertEqual((r["items"][0]["spend"], r["items"][0]["spend_today"]), (40000.0, None))   # فشل اليوم ما يكسر الباقي
+        calls.clear(); wa.read_campaigns(d, "c", "7593807340588253185", "IQD", now=now); self.assertEqual([1 for o, p in calls if o == "tiktok.read_report" and "query_lifetime" not in p], [])    # بدون today: ما نضيف نداء
+
     def test_read_campaigns_counts_order_and_honest_missing_numbers(self):
         c = lambda i, n, op, sec="CAMPAIGN_STATUS_DELIVERY_OK": {"campaign_id": str(i), "campaign_name": n, "operation_status": op, "secondary_status": sec, "objective_type": "LEAD_GENERATION"}
         pages = [[c(1000001, "A", "ENABLE"), c(1000002, "B", "DISABLE", "CAMPAIGN_STATUS_DISABLE"), c(1000003, "C", "ENABLE"), c(1000004, "محذوفة", "DISABLE", "CAMPAIGN_STATUS_DELETE"), {"campaign_id": "bad", "campaign_name": "x"}]]

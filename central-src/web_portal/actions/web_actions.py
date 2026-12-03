@@ -483,7 +483,7 @@ def _call(deps, ctx, op, acct, params):
     return tt_body(resp)
 
 
-def read_campaigns(deps, ctx, acct, currency, now=None):
+def read_campaigns(deps, ctx, acct, currency, now=None, today=False):
     """يقرأ كل حملات الحساب من تيك توك (حالة + ميزانية) ثم الصرف والنتائج من بداية الحملة. الأرقام اللي ما رجعت = None (ما نخترع)."""
     import datetime
     items, page = [], 1
@@ -502,6 +502,16 @@ def read_campaigns(deps, ctx, acct, currency, now=None):
             cid = str((x.get("dimensions") or {}).get("campaign_id") or ""); m = x.get("metrics") or {}
             if cid: rep[cid] = {k: _num(m.get(k)) for k in ("spend", "impressions", "clicks", "result")}
         metrics_ok = True; break
+    tdy = {}
+    if today and metrics_ok:                                                                                  # صرف اليوم (ببغداد = UTC+3) للبطاقات؛ فشلها ما يكسر شي (يبقى «غير متوفر»)
+        bg = ((now or datetime.datetime.now(datetime.timezone.utc)) + datetime.timedelta(hours=3)).strftime("%Y-%m-%d")
+        try:
+            body = _call(deps, ctx, "tiktok.read_report", acct, {"report_type": "BASIC", "data_level": "AUCTION_CAMPAIGN", "dimensions": ["campaign_id"], "metrics": ["spend"], "start_date": bg, "end_date": bg, "page_size": 1000})
+            for x in body.get("list") or []:
+                if isinstance(x, dict):
+                    k = str((x.get("dimensions") or {}).get("campaign_id") or ""); sv = _num((x.get("metrics") or {}).get("spend"))
+                    if k and sv is not None: tdy[k] = sv
+        except Exception: tdy = {}
     out, gone_ids = [], []
     for c in items:
         cid = str(c.get("campaign_id") or "")
@@ -510,7 +520,7 @@ def read_campaigns(deps, ctx, acct, currency, now=None):
         if code == "gone": gone_ids.append(cid); continue
         m = rep.get(cid) or {}; sp, rs = m.get("spend"), m.get("result")
         out.append({"id": cid, "name": scrub(c.get("campaign_name") or "بدون اسم", 80), "code": code, "label": label, "objective": scrub(c.get("objective_type") or "", 30),
-                    "spend": sp, "results": rs, "impressions": m.get("impressions"), "clicks": m.get("clicks"), "cpr": (round(sp / rs, 2) if sp is not None and rs and rs > 0 else None)})
+                    "spend": sp, "results": rs, "impressions": m.get("impressions"), "clicks": m.get("clicks"), "cpr": (round(sp / rs, 2) if sp is not None and rs and rs > 0 else None), "spend_today": tdy.get(cid)})
     rank = {"on": 0, "warn": 1, "wait": 2, "off": 3, "done": 4}
     out.sort(key=lambda x: (rank.get(x["code"], 5), -(x["spend"] or 0)))
     cnt = lambda k: len([x for x in out if x["code"] == k])
@@ -1314,18 +1324,19 @@ def collect_review_items(deps, tid, acts, now_ts):
         kind = a.get("kind"); plat = {"meta_launch": "meta", "snap_launch": "snapchat"}.get(kind, "tiktok"); p = a.get("params") if isinstance(a.get("params"), dict) else {}
         cid = str(a.get("cid") or ""); obj = _act_obj(kind, p); age = max(0.0, (now_ts - float(a.get("created") or now_ts)) / 3600.0)
         if a.get("last_status") == "PAUSED": continue                              # أوقفها العميل من الموقع: ما تظهر بالتقرير
-        base = {"plat": plat, "name": scrub(p.get("campaign_name") or p.get("name") or "حملة", 60), "obj": obj, "age_h": age, "cid": cid, "action": a, "kind": kind, "acct": str(a.get("ad_account") or "")}
+        base = {"cur": str(a.get("currency") or "USD"), "plat": plat, "name": scrub(p.get("campaign_name") or p.get("name") or "حملة", 60), "obj": obj, "age_h": age, "cid": cid, "action": a, "kind": kind, "acct": str(a.get("ad_account") or "")}
         sp = rs = None; running = None; stopped_by = None
         if plat == "tiktok":
             acct = str(a.get("ad_account") or "")
             if acct not in tt:
                 try:
-                    ctx = ctx or read_ctx(deps, tid); r0 = read_campaigns(deps, ctx, acct, a.get("currency")); tt[acct] = {x["id"]: x for x in r0.get("items", [])}; tt_gone[acct] = set(r0.get("gone") or [])
+                    ctx = ctx or read_ctx(deps, tid); r0 = read_campaigns(deps, ctx, acct, a.get("currency"), today=True); tt[acct] = {x["id"]: x for x in r0.get("items", [])}; tt_gone[acct] = set(r0.get("gone") or [])
                 except Exception as e: tt[acct] = None; deps.last_review_err = scrub(e, 80)
             m = (tt.get(acct) or {}).get(cid) if tt.get(acct) is not None else None
             if tt.get(acct) is not None and m is None and cid in tt_gone.get(acct, ()): continue     # انحذفت من تيك توك: ما تنعرض بالتقرير
             if m is not None:
                 sp = review.usd(m.get("spend"), a.get("currency")); rs = m.get("results"); running = TT_RUNNING.get(m.get("code"))
+                base.update({"spend_raw": m.get("spend"), "spend_today_raw": m.get("spend_today"), "spend_today_usd": review.usd(m.get("spend_today"), a.get("currency")) if m.get("spend_today") is not None else None})
                 base.update({"impressions": m.get("impressions"), "clicks": m.get("clicks"), "ts_label": m.get("label")})
                 if sp is None: base["why_nodata"] = "تيك توك ما رجّع لها صرف بعد (غالباً ما صرفت)"
             elif tt.get(acct) is not None: base["why_nodata"] = "ما لقيتها بحساب تيك توك (انحذفت أو انتقلت)"
@@ -1367,12 +1378,12 @@ def process_review(deps, out=print, now=time.time):
         except Exception as e: out("proposal insert failed: %s" % scrub(e, 100))
     for it in items:
         vs = it["action"].get("variants"); it["variants"] = [x.get("label") for x in vs if isinstance(x, dict) and x.get("label")] if isinstance(vs, list) else []
-    msgs = review.build_report(items)
+    msgs = review.build_cards(items)                                                                                  # [(نص احتياطي, payload فيه rcard)]
     try: deps.psql(REVIEW_DIGEST_SQL, {"u": uid, "d": review.digest(items)})
     except Exception as e: out("review digest failed: %s" % scrub(e, 80))
-    if deps.last_review_err: msgs[-1] = (msgs[-1] + "\nℹ️ ما كدرت أقرأ بعض حسابات تيك توك الحين (%s). أحاول بالساعة الجاية." % deps.last_review_err)[:2900]
-    for m in msgs:
-        try: deps.psql(REVIEW_MSG_SQL, {"u": uid, "body": m, "payload": json.dumps({"kind": "report"})})
+    if deps.last_review_err: msgs[0] = ((msgs[0][0] + "\nℹ️ ما كدرت أقرأ بعض حسابات تيك توك الحين (%s). أحاول بالساعة الجاية." % deps.last_review_err)[:2900], msgs[0][1])
+    for m, pl in msgs:
+        try: deps.psql(REVIEW_MSG_SQL, {"u": uid, "body": m, "payload": json.dumps(pl, ensure_ascii=False)})
         except Exception as e: out("review send failed: %s" % scrub(e, 100)); break
     out("review sent %s (%d campaigns)" % (uid[:8], len(items))); return True
 

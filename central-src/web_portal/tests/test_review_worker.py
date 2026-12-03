@@ -47,7 +47,7 @@ class TReview(unittest.TestCase):
         self._rc, self._rx = wa.read_campaigns, wa.read_ctx
         wa.read_ctx = lambda d, t: "ctx"
         self.camps = [{"id": "1883000000000001", "code": "on", "spend": 7 * 1555, "results": 10}]
-        wa.read_campaigns = lambda d, c, a, cur: (_ for _ in ()).throw(RuntimeError("tiktok down")) if d.fail_tt else {"items": self.camps}
+        wa.read_campaigns = lambda d, c, a, cur, **kw: (_ for _ in ()).throw(RuntimeError("tiktok down")) if d.fail_tt else {"items": self.camps}
 
     def tearDown(self): wa.read_campaigns, wa.read_ctx = self._rc, self._rx
 
@@ -59,9 +59,10 @@ class TReview(unittest.TestCase):
     def test_01_hourly_report_verdicts_proposals_and_marking(self):
         d = FD(self.acts()); self.assertTrue(wa.process_review(d, lambda m: None)); self.assertEqual(d.marked, [UID])
         body = "\n".join(m["body"] for m in d.msgs); self.assertIn("📊 تقرير الساعة", body); self.assertIn("سعر ال", body)
-        self.assertIn("⚠️", body); self.assertIn("«بدّل 1 أ»", body); self.assertIn("نساء فقط", body); self.assertIn("✅", body); self.assertIn("«كرر 2»", body); self.assertIn("⏳", body)
+        self.assertIn("⚠️", body); self.assertIn("«تبديل 1»", body); self.assertIn("نساء فقط", body); self.assertIn("✅", body); self.assertIn("«كرر 2»", body); self.assertIn("⏳", body)
         self.assertEqual([(p["kind"], p["plat"]) for p in d.new_props], [("relaunch", "tiktok"), ("repeat", "meta")])                                  # اقتراحات للضعيفة والقوية فقط
         self.assertTrue(all(len(m["body"]) <= 2900 for m in d.msgs)); self.assertTrue(all(json.loads(m["payload"])["kind"] == "report" for m in d.msgs))
+        pls = [json.loads(m["payload"]) for m in d.msgs]; self.assertNotIn("rcard", pls[0]); self.assertEqual(len([p for p in pls if "rcard" in p]), 3); self.assertEqual(pls[1]["rcard"]["v"], "weak")      # ملخص نصي ثم بطاقة لكل حملة، الضعيفة أولاً
         self.assertFalse(wa.process_review(FD(self.acts(), due=False), lambda m: None))                                                             # مو مستحقة: ما يرسل
 
     def test_02_site_paused_and_recently_declined_are_not_reproposed(self):
@@ -78,7 +79,7 @@ class TReview(unittest.TestCase):
 
     def test_04b_deleted_skipped_missing_has_reason_and_detail_line(self):
         self.camps = [{"id": "1883000000000001", "code": "on", "spend": 7 * 1555, "results": 10, "impressions": 2000, "clicks": 50}]
-        wa.read_campaigns = lambda d, c, a, cur: {"items": self.camps, "gone": ["1883000000000009"]}
+        wa.read_campaigns = lambda d, c, a, cur, **kw: {"items": self.camps, "gone": ["1883000000000009"]}
         a = [self.acts()[0], act(SRC2, "tiktok_launch", TP_PLAN["params"], TT["id"], "IQD", "1883000000000009"), act(SRC3, "tiktok_launch", TP_PLAN["params"], TT["id"], "IQD", "1883000000000008")]
         d = FD(a); wa.process_review(d, lambda m: None); body = "\n".join(m["body"] for m in d.msgs)
         self.assertIn("ظهور 2000 · نقرات 50 · CTR 2.50%", body); self.assertIn("ما لقيتها بحساب تيك توك", body); self.assertEqual(body.count("ما قدرت أقرأها"), 1); self.assertIn("رقم الحملة 1883000000000008", body)   # المحذوفة (…09) ما تظهر، المفقودة (…08) تظهر بسببها

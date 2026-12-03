@@ -111,11 +111,67 @@ def build_report(items, hello=""):
     return msgs
 
 
+# ---------- بطاقات التقرير (v60): بطاقة لكل حملة بدل نص طويل. الأرقام كلها بالكود؛ المنسّق هنا يجهّز نصوص جاهزة (الواجهة تهرب كل شي) ----------
+CARD_LIMIT = 12
+V_ORDER = {"weak": 0, "strong": 1, "ok": 2, "learning": 3, "nodata": 4, "stopped": 5, "paused": 6}
+
+
+def money2(usd_val, cur, raw=None):
+    """«40,000 د.ع (≈$25.7)» لحساب دينار، «$25.7 (≈40,000 د.ع)» لغيره. raw = الرقم الأصلي بعملة الحساب إن توفر؛ بدونه نحوّل من الدولار بـ1555. None ← «—»."""
+    if usd_val is None and raw is None: return "—"
+    cur = str(cur or "USD").upper()
+    if cur == "IQD":
+        iqd = float(raw) if raw is not None else float(usd_val) * FX; d = (float(raw) / FX) if raw is not None else float(usd_val)
+        return "{:,.0f} د.ع (≈${})".format(iqd, _num(d))
+    d = float(usd_val) if usd_val is not None else float(raw)
+    return "${} (≈{:,.0f} د.ع)".format(_num(d), d * FX)
+
+
+def card(c):
+    """dict بطاقة حملة وحدة للواجهة: name/plat/v/verdict/rows[(label,value)]/hint. ما فيه أي معرّف حساب ولا رقم حملة."""
+    v = c["v"]; lab = RES_LABEL.get(c.get("obj"), "نتيجة"); cur = c.get("cur") or "USD"; rows = []
+    if v in ("strong", "ok", "weak", "learning"):
+        today = c.get("spend_today_usd")
+        rows.append(("صرف اليوم", money2(today, cur, c.get("spend_today_raw")) if today is not None else "غير متوفر"))
+        rows.append(("الصرف الكلي", money2(c.get("spend_usd"), cur, c.get("spend_raw"))))
+        rows.append(("النتائج", ("%s %s" % (_num(c.get("results")), lab)) if c.get("results") is not None else "؟"))
+        rows.append(("سعر ال%s" % lab, money2(c.get("cost"), cur) if c.get("cost") is not None else "—"))
+        im, ck = c.get("impressions"), c.get("clicks")
+        rows.append(("الظهور", _num(im) if im is not None else "؟"))
+        rows.append(("CTR", ("%.2f%%" % (100.0 * ck / im)) if (im and ck is not None and im > 0) else "—"))
+    seq = c.get("seq")
+    hint = {"weak": ("اكتب «تبديل %d» أو «طفّي %d»" % (seq, seq)) if seq else "حملة ضعيفة: راجعها أو طفّها من «حملاتي».",
+            "strong": ("ناجحة! اكتب «كرر %d» لو تريد نكررها" % seq) if seq else "ناجحة ✅",
+            "learning": "لسا تتعلّم: لا تحكم عليها بالساعات الأولى.",
+            "ok": "أداء عادي: خليها وتابع.",
+            "nodata": c.get("why_nodata") or "ما رجع رد من المنصة.", "stopped": c.get("why") or "أوقفها الحارس.", "paused": "متوقفة."}.get(v, "")
+    if v == "weak" and seq and c.get("variants"):
+        hint += "\nالجمهور البديل: " + " · ".join("%s) %s" % ("أبج"[i], x) for i, x in enumerate(c["variants"][:3])) + " — «تبديل %d» يختار أ، أو اكتب «تبديل %d ب»" % (seq, seq)
+    return {"name": (c.get("name") or "حملة")[:50], "plat": PLAT_AR.get(c.get("plat"), ""), "v": v, "verdict": VERDICT_AR.get(v, ""), "rows": rows, "hint": hint, "seq": seq}
+
+
+def build_cards(items, limit=CARD_LIMIT):
+    """التقرير كبطاقات: [(body, payload)] — أول رسالة ملخص نصي، بعدها بطاقة لكل حملة (الضعيفة أولاً ثم الأعلى صرفاً، حتى limit) + سطر «و N أخرى». body = نص احتياطي (digest/لوحة/الموظف يقرؤونه)؛ payload فيه rcard للعرض."""
+    act = [c for c in items if c["v"] in ("strong", "ok", "weak", "learning")]
+    cnt = lambda k: sum(1 for c in items if c["v"] == k)
+    tdy = [c.get("spend_today_usd") for c in act if c.get("spend_today_usd") is not None]
+    head = "📊 تقرير الساعة — عندك %d حملة شغّالة\n✅ ناجحة %d · 🟡 عادية %d · ⚠️ ضعيفة %d · ⏳ تتعلّم %d" % (len(act), cnt("strong"), cnt("ok"), cnt("weak"), cnt("learning"))
+    if tdy: head += "\n💰 صرف اليوم (تيك توك): " + money2(sum(tdy), "USD")
+    if cnt("weak"): head += "\n\nالضعيفة أولاً. اكتب «تبديل رقمها» أو «طفّي رقمها» (يعني الرقم اللي بالبطاقة)."
+    order = sorted(items, key=lambda c: (V_ORDER.get(c["v"], 9), -(c.get("spend_usd") or 0)))
+    out = [(head, {"kind": "report"})]
+    for c in order[:limit]:
+        k = card(c); body = line(c) + (("\n   " + k["hint"].replace("\n", "\n   ")) if k["hint"] and c["v"] in ("weak", "strong") else "")
+        out.append((body[:900], {"kind": "report", "rcard": k}))
+    if len(order) > limit: out.append(("و %d حملة أخرى ما انعرضت هنا. افتح «حملاتي» تشوفها كلها." % (len(order) - limit), {"kind": "report"}))
+    return out
+
+
 _YES = r"(?:نعم|ايه|أيه|إيه|اي|أي|ايوه|أيوه|تمام|اوكي|أوكي|ok|okay|yes|موافق|ماشي)"
 _NO = r"(?:لا|لاء|كلا|خليها|خلها|ما اريد|ما أريد|مو الحين|بعدين|no)"
 _PAUSE = r"(?:طفي|طفّي|اطفي|أطفي|اطفيها|أطفيها|طفيها|وقف|أوقف|اوقف|وقّف)"
 _REPEAT = r"(?:كرر|كرّر|كررها|كرّرها|عيد|أعد|اعد|اعيد)"
-_CHANGE = r"(?:بدل|بدّل|بدلها|بدّلها|غير|غيّر|غيرها|غيّرها)"
+_CHANGE = r"(?:بدل|بدّل|بدلها|بدّلها|تبديل|تبدّل|غير|غيّر|غيرها|غيّرها)"
 _LET = {"أ": 0, "ا": 0, "a": 0, "1": 0, "ب": 1, "b": 1, "2": 1, "ج": 2, "c": 2, "3": 2}
 
 

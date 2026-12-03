@@ -129,4 +129,33 @@ class TMemory(unittest.TestCase):
         self.assertEqual(R.compose_context("حسابات", "", "", ""), "حسابات")
 
 
+class TCards(unittest.TestCase):
+    def mk(self, v, plat="tiktok", seq=None, **k): return {"plat": plat, "name": "حملة حسن", "obj": "whatsapp", "spend_usd": 25.7, "spend_raw": 40000, "cur": "IQD", "results": 20, "cost": 1.29, "impressions": 2000, "clicks": 50, "v": v, "seq": seq, **k}
+
+    def test_01_money2_both_currencies_and_unknowns(self):
+        self.assertEqual(R.money2(25.7, "IQD", 40000), "40,000 د.ع (≈$25.72)"); self.assertEqual(R.money2(None, "IQD"), "—")
+        self.assertEqual(R.money2(10, "USD"), "$10 (≈15,550 د.ع)"); self.assertEqual(R.money2(2, "IQD"), "3,110 د.ع (≈$2)")                    # بلا raw: من الدولار بـ1555
+
+    def test_02_card_rows_verdict_hint_and_no_ids(self):
+        c = R.card(self.mk("weak", seq=3, spend_today_usd=12.86, spend_today_raw=20000, variants=["نساء فقط", "18–34"]))
+        d = dict(c["rows"]); self.assertEqual(d["صرف اليوم"], "20,000 د.ع (≈$12.86)"); self.assertEqual(d["الصرف الكلي"], "40,000 د.ع (≈$25.72)"); self.assertEqual(d["النتائج"], "20 رسالة"); self.assertIn("سعر الرسالة", d); self.assertEqual(d["CTR"], "2.50%")
+        self.assertIn("«تبديل 3»", c["hint"]); self.assertIn("أ) نساء فقط", c["hint"]); self.assertEqual(c["verdict"], "ضعيفة"); self.assertEqual(c["plat"], "تيك توك")
+        self.assertEqual(dict(R.card(self.mk("strong", "meta", seq=2)))["hint"], "ناجحة! اكتب «كرر 2» لو تريد نكررها"); self.assertEqual(dict(R.card(self.mk("ok")))["hint"], "أداء عادي: خليها وتابع.")
+        self.assertEqual(dict(R.card(self.mk("weak", seq=1)))["rows"][0], ("صرف اليوم", "غير متوفر"))                                                      # فيسبوك/سناب أو قراءة اليوم فشلت: صريح
+        self.assertEqual(R.card(self.mk("nodata", why_nodata="ما لقيتها"))["rows"], []); self.assertIn("ما لقيتها", R.card(self.mk("nodata", why_nodata="ما لقيتها"))["hint"])
+
+    def test_03_build_cards_order_limit_summary_and_fallback_text(self):
+        items = [self.mk("ok", spend_usd=9), self.mk("strong", seq=2, spend_usd=5), self.mk("weak", seq=1, spend_usd=1), self.mk("learning", spend_usd=0.2)]
+        out = R.build_cards(items); self.assertEqual(out[0][1], {"kind": "report"}); self.assertIn("عندك 4 حملة شغّالة", out[0][0]); self.assertIn("⚠️ ضعيفة 1", out[0][0]); self.assertIn("«تبديل رقمها»", out[0][0])
+        self.assertEqual([p["rcard"]["v"] for _, p in out[1:]], ["weak", "strong", "ok", "learning"])                                                       # الضعيفة أولاً ثم ناجحة ثم الأعلى صرفاً
+        self.assertTrue(all("rcard" in p and b for b, p in out[1:])); self.assertIn("تبديل 1", out[1][0])                                                  # نص احتياطي للـdigest/الموظف
+        big = [self.mk("ok", spend_usd=i) for i in range(30)]; o2 = R.build_cards(big); self.assertEqual(len(o2), 1 + R.CARD_LIMIT + 1); self.assertIn("و 18 حملة أخرى", o2[-1][0])
+        self.assertTrue(all(len(b) <= 2900 for b, _ in o2))
+
+    def test_04_parse_tabdeel_forms(self):
+        P = [{"seq": 1, "kind": "relaunch", "variants": 2}, {"seq": 3, "kind": "relaunch", "variants": 2}]
+        self.assertEqual(R.parse_reply("تبديل 3", P), {"act": "change", "seq": 3, "variant": None}); self.assertEqual(R.parse_reply("تبديل 3 ب", P), {"act": "change", "seq": 3, "variant": 1})
+        self.assertEqual(R.parse_reply("تبديل", P)["act"], "ask"); self.assertEqual(R.parse_reply("تبديل", [P[0]]), {"act": "change", "seq": 1, "variant": None}); self.assertEqual(R.parse_reply("تبديل 9", P)["why"], "unknown_seq")
+
+
 if __name__ == "__main__": unittest.main()
