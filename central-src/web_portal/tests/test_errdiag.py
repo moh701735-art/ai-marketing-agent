@@ -55,5 +55,11 @@ class T(unittest.TestCase):
     def test_page_hint_mentions_plain_share_links(self):
         d = E.diagnose("رفض: post_has_no_video_or_not_on_your_pages [invalid_params]", {}); self.assertEqual(d["cat"], "page"); self.assertIn("/share/p/", d["fix"])
 
+    def test_page_card_names_the_post_page_when_broker_returns_post_ids(self):
+        res = {"stage": "post", "follow": "302 www.facebook.com > -> www.facebook.com/permalink.php", "pages_n": "9", "post_ids": {"page": "61552534012109", "post": "pfbid02DW44QKBEkihdqQhmVeXfVgF"}, "currency": "USD"}      # نتيجة المالك الحرفية
+        d = E.diagnose("رفض: post_has_no_video_or_not_on_your_pages [invalid_params]", res); self.assertEqual(d["cat"], "page")
+        self.assertIn("61552534012109", d["why"]); self.assertIn("9 صفحات", d["why"]); self.assertIn("اعرض فيديوهات الصفحة", d["fix"]); self.assertIn("ربط فيسبوك بالمشاركة", d["fix"])
+        for bad in ({}, {"post_ids": {"page": "x<b>"}}, {"post_ids": "z"}): self.assertNotIn("تابع لصفحة رقمها", E.diagnose("رفض: post_has_no_video_or_not_on_your_pages", bad)["why"])      # بلا رقم صالح: النص العام
+
 
 if __name__ == "__main__": unittest.main()

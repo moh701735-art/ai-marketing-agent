@@ -40,6 +40,17 @@ def _country_text(result):
     return why, fix
 
 
+def _page_text(result, why, fix):
+    """v68: لو الـBroker رجّع رقم صفحة المنشور (post_ids.page) نوضّح السبب الدقيق: المنشور تابع لصفحة مو من صفحات حسابه."""
+    ids = result.get("post_ids") if isinstance(result, dict) else None
+    pg = str((ids or {}).get("page") or "") if isinstance(ids, dict) else ""
+    if not re.fullmatch(r"[0-9]{5,25}", pg): return why, fix
+    n = str(result.get("pages_n") or "").strip(); n = n if n.isdigit() else ""
+    why = "المنشور تابع لصفحة رقمها %s، وهي مو من الصفحات المربوطة بحسابك%s. ما انخلقت حملة ولا انصرف شي." % (pg, (" (نشوف %s صفحات فقط)" % n) if n else "")
+    fix = "اختر الصفحة الصح واضغط «اعرض فيديوهات الصفحة» وانتقِ الفيديو منها. أو إذا تريد تروّج من الصفحة %s اربطها من «ربط فيسبوك بالمشاركة» (اكتب رقمها) وشاركها مع حساب الإدارة، وبعدها أعد المحاولة." % pg
+    return why, fix
+
+
 def diagnose(message, result=None, kind=None):
     """-> {cat, icon, title, why, fix, action, partial}. partial: انخلق جزء من الحملة قبل الفشل."""
     result = result if isinstance(result, dict) else {}
@@ -47,6 +58,7 @@ def diagnose(message, result=None, kind=None):
     for cat, icon, title, why, fix, action, rx in RULES:
         if re.search(rx, hay, re.I):
             if cat == "country": why, fix = _country_text(result)
+            if cat == "page": why, fix = _page_text(result, why, fix)
             return {"cat": cat, "icon": icon, "title": title, "why": why, "fix": fix, "action": action, "partial": _partial(message, result)}
     cat, icon, title, why, fix, action = OTHER
     return {"cat": cat, "icon": icon, "title": title, "why": why, "fix": fix, "action": action, "partial": _partial(message, result)}
