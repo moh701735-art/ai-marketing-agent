@@ -106,7 +106,7 @@ def order_cells(r, csv=False):
     ph = str(r.get("phone") or ""); ph = (ph if not csv else '="%s"' % ph) if ph.isdigit() else _safe(ph)      # الرقم نص (الصفر الأول ما يضيع بإكسل)؛ مقيّد بالقاعدة 07xxxxxxxxx
     if not csv and ph.isdigit(): ph = "'" + ph
     total = int(r.get("price") or 0) * int(r.get("qty") or 1)
-    return [bgd(r.get("created_at")), _safe(r.get("title")), _safe(r.get("name")), ph, _safe(r.get("gov")), _safe(r.get("district")), _safe(r.get("notes")), str(int(r.get("qty") or 1)), str(total),
+    return [bgd(r.get("created_at")), _safe(" — ".join(x for x in (str(r.get("title") or ""), str(r.get("variant") or "")) if x)), _safe(r.get("name")), ph, _safe(r.get("gov")), _safe(r.get("district")), _safe(r.get("notes")), str(int(r.get("qty") or 1)), str(total),
             _safe(SRC_AR.get(r.get("src"), r.get("src"))), _safe(r.get("campaign")), ORD_STAT.get(r.get("status"), _safe(r.get("status")))]
 
 
@@ -128,7 +128,7 @@ def orders_page(csrf, data, f_status="", f_source="", note=""):
         total = (int(r.get("price") or 0)) * int(r.get("qty") or 1)
         opts = "".join("<option value=\"%s\"%s>%s</option>" % (k, " selected" if r.get("status") == k else "", esc(v)) for k, v in ORD_STAT.items())
         rows.append("<tr data-tsv=\"%s\"><td><input type=\"checkbox\" class=\"o-sel\" aria-label=\"تحديد\"></td><td>%s</td><td>%s<br><span class=\"m\">%s</span></td><td>%s<br><a href=\"%s\" dir=\"ltr\">%s</a></td><td>%s<br>%s</td><td>%s</td><td>%s × %s<br><b>%s</b></td><td>%s</td><td><form method=\"post\" action=\"/orders/status\" class=\"inl\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><input type=\"hidden\" name=\"order_id\" value=\"%s\"><select name=\"status\">%s</select><button class=\"g\">حفظ</button></form></td></tr>"
-                    % (esc("\t".join(order_cells(r))), esc(bgd(r.get("created_at"))), esc(r.get("title")), esc(r.get("campaign") or ""), esc(r.get("name")), esc(wa), esc(ph), esc(r.get("gov")), esc(r.get("district")), esc(r.get("notes")),
+                    % (esc("\t".join(order_cells(r))), esc(bgd(r.get("created_at"))), esc(r.get("title")), esc(" · ".join(x for x in (str(r.get("variant") or ""), str(r.get("campaign") or "")) if x)), esc(r.get("name")), esc(wa), esc(ph), esc(r.get("gov")), esc(r.get("district")), esc(r.get("notes")),
                        esc(r.get("qty")), esc(r.get("price")), esc("{:,}".format(total)) + " د.ع", esc(SRC_AR.get(r.get("src"), r.get("src"))), esc(csrf), esc(r.get("order_id")), opts))
     qs = "&amp;".join(p for p in (("status=" + esc(f_status)) if f_status else "", ("source=" + esc(f_source)) if f_source else "") if p)
     tools = ("<p class=\"tb\"><label style=\"display:inline-block\"><input type=\"checkbox\" id=\"o-all\"> تحديد الكل</label> <button type=\"button\" id=\"o-copy\" class=\"g\">📋 نسخ <span id=\"o-n\"></span></button> "

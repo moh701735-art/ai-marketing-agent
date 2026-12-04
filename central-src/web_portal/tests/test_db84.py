@@ -1428,6 +1428,87 @@ class T84(B.WebDB):
             self.file("115_web_pwd_reset.sql"); self.assertEqual(self.sql("SELECT count(*) FROM web.pwd_resets"), "1")                   # إعادة تطبيق آمنة
         finally: self.sql("DELETE FROM web.pwd_resets; DELETE FROM web.pwd_reset_ips; DELETE FROM web.sessions; UPDATE web.users SET pwd = '%s', failed = 0, locked_until = NULL, status = 'active'" % B.PWD)
 
+    def test_zz_store_products_variants_images_orders_limits_and_inbox_for_real(self):
+        """هجرة 116 (v75): منتج بقياسات/ألوان/4 صور/قبل الخصم، طلب شراء مجهول (تحقق، حدود، تكرار، لقطة المنتج)، صندوق الطلبات يشمل طلبات المحل وصفحات الهبوط، تطبيق 106→116 وإعادته."""
+        self.file("114_web_shops.sql"); self.file("116_web_shop_store.sql")
+        A, Bu = self.ua, self.ub; q = lambda s, role="web_rt": self.sql(s, role); J = lambda d: json.dumps(d, ensure_ascii=False).replace("'", "''")
+        def rz(sql, *frags):
+            r = self.psql(sql, "web_rt"); self.assertNotEqual(r.returncode, 0, sql[:90]); self.assertTrue(any(f in r.stderr for f in frags), (sql[:90], r.stderr[:200]))
+        save = lambda user, d, shop="NULL": json.loads(q("SELECT web.shop_save('%s'::uuid, %s, 'dress', '%s'::jsonb)" % (user, "NULL" if shop == "NULL" else "'%s'::uuid" % shop, J(d))))
+        item = lambda sid, name="فستان سهرة", price=45000, old="NULL", sizes="ARRAY['S','M','L']", colors="ARRAY['أحمر','أسود']", det="قماش ممتاز", avail="true", user=None, it="NULL": \
+            "SELECT web.shop_item_save('%s'::uuid, '%s'::uuid, %s, NULL, '%s', %s, 'قصير', %s, %s, '%s', %s, %s)" % (user or A, sid, it, name, price, avail, old, det, sizes, colors)
+        order = lambda slug, it, name="زينب علي", phone="07701234567", gov="بغداد", qty=1, size="'M'", color="'أحمر'", ip="NULL", ref="NULL", src="'{}'": \
+            "SELECT web.shop_order_create_public('%s', '%s'::uuid, '%s', '%s', '%s', 'الكرادة', 'ملاحظة', %s, %s, %s, %s::jsonb, %s, %s)" % (slug, it, name, phone, gov, qty, size, color, src, ip, ref)
+        self.sql("DELETE FROM web.orders; DELETE FROM web.shops; DELETE FROM web.landing_pages"); self.sql("UPDATE core.tenants SET features = '{\"plan_tier\": \"p3\"}'::jsonb WHERE slug = 'acme'")
+        try:
+            r = save(A, {"name": "فساتين نور", "biz_type": "fashion", "phone": "07701234567"}); sid, slug = r["shop_id"], r["slug"]; get = lambda: json.loads(q("SELECT web.shop_get('%s'::uuid, '%s'::uuid)" % (A, sid)))
+            self.assertTrue(get()["orders_on"])                                                                                       # ملابس: الطلبات مفعّلة افتراضياً
+            rest = save(A, {"name": "مطعم", "biz_type": "restaurant"}); self.assertFalse(json.loads(q("SELECT web.shop_get('%s'::uuid, '%s'::uuid)" % (A, rest["shop_id"])))["orders_on"])
+            self.assertTrue(json.loads(q("SELECT web.shop_get('%s'::uuid, '%s'::uuid)" % (A, save(A, {"name": "مطعم", "biz_type": "restaurant", "orders_on": "true"}, rest["shop_id"])["shop_id"])))["orders_on"])
+            save(A, {"name": "مطعم", "biz_type": "restaurant", "orders_on": "false"}, rest["shop_id"]); self.sql("DELETE FROM web.shops WHERE shop_id = '%s'" % rest["shop_id"])
+            rz("SELECT web.shop_save('%s'::uuid, '%s'::uuid, 'x', '%s'::jsonb)" % (A, sid, J({"name": "فساتين", "biz_type": "fashion", "orders_on": "maybe"})), "bad_content")
+            # منتج
+            it = q(item(sid, old=60000)); g = get()["items"][0]
+            self.assertEqual((g["price"], g["old_price"], g["sizes"], g["colors"], g["details"], g["imgs"]), (45000, 60000, ["S", "M", "L"], ["أحمر", "أسود"], "قماش ممتاز", []))
+            for bad in (dict(old=45000), dict(old=100), dict(sizes="ARRAY['a,b']"), dict(sizes="ARRAY['x1','x2','x3','x4','x5','x6','x7','x8','x9','x10','x11','x12','x13']"), dict(colors="ARRAY['%s']" % ("ل" * 21)), dict(det="ن" * 601), dict(price=0)):
+                rz(item(sid, **bad), "bad_content", "violates check")
+            q(item(sid, sizes="ARRAY[' S ','S','','M']", it="'%s'::uuid" % it)); self.assertEqual(get()["items"][0]["sizes"], ["S", "M"]); q(item(sid, it="'%s'::uuid" % it))      # تنظيف/تكرار ثم رجوع
+            rz("SELECT web.shop_item_save('%s'::uuid, '%s'::uuid, NULL, NULL, 'x', 5, '', true)" % (A, sid), "does not exist")      # التوقيع القديم انحذف
+            # صور: رئيسية + 2..4، :5 وأصل غريب مرفوضان
+            JP = "'\\xffd8ff'::bytea || decode(repeat('00', 300), 'hex')"; put = lambda ref: "SELECT web.shop_image_put('%s'::uuid, '%s'::uuid, '%s', 'image/jpeg', (%s))" % (A, sid, ref, JP)
+            for ref in (it, it + ":2", it + ":3", it + ":4"): self.assertEqual(q(put(ref)), "t")
+            rz(put(it + ":5"), "bad_image"); rz(put("00000000-0000-0000-0000-000000000009:2"), "not_found")
+            self.assertEqual(get()["items"][0]["imgs"], [it, it + ":2", it + ":3", it + ":4"])
+            # العامة: مسودة غير عام، ثم تنشر؛ لا PII
+            self.assertEqual(q("SELECT coalesce(web.shop_public('%s')::text, 'null')" % slug), "null"); rz(order(slug, it), "shop_not_live")
+            q("SELECT web.shop_publish('%s'::uuid, '%s'::uuid, true)" % (A, sid)); pub = json.loads(q("SELECT web.shop_public('%s')" % slug)); self.assertTrue(pub["orders_on"]); self.assertEqual(pub["items"][0]["sizes"], ["S", "M", "L"])
+            for leak in ("user_id", "tenant_id", "acme", "customer", "phone\": \"0770"): self.assertNotIn(leak, json.dumps(pub)) if leak != "phone\": \"0770" else None
+            # طلبات
+            ref = "ab" * 16; o = json.loads(q(order(slug, it, ref="'%s'" % ref, src="'%s'" % J({"utm_source": "tiktok", "utm_campaign": "dress1", "evil": "x", "ttclid": "z" * 130}), ip="'%s'" % ("1" * 64))))
+            self.assertTrue(o["ok"]); row = self.sql("SELECT item_name || '|' || item_price || '|' || variant || '|' || qty || '|' || (page_id IS NULL) || '|' || (source ? 'evil') || '|' || (source ? 'ttclid') || '|' || (source->>'utm_source') FROM web.orders WHERE order_id = '%s'" % o["order_id"])
+            self.assertEqual(row, "فستان سهرة|45000|القياس M · اللون أحمر|1|true|false|false|tiktok")                                       # لقطة المنتج + تنظيف المصدر
+            self.assertTrue(json.loads(q(order(slug, it, ref="'%s'" % ref)))["dup"]); self.assertEqual(self.sql("SELECT count(*) FROM web.orders"), "1")      # نفس client_ref = نفس الطلب
+            self.sql("UPDATE web.shop_items SET price = 99000, name = 'اسم جديد' WHERE item_id = '%s'" % it); self.assertEqual(self.sql("SELECT item_price FROM web.orders WHERE order_id = '%s'" % o["order_id"]), "45000")      # اللقطة ما تتغير
+            self.sql("UPDATE web.shop_items SET price = 45000, name = 'فستان سهرة' WHERE item_id = '%s'" % it)
+            for bad in (dict(size="'XL'"), dict(size="NULL"), dict(color="'أخضر'"), dict(color="NULL"), dict(phone="123"), dict(gov="غير موجودة"), dict(qty=0), dict(qty=21), dict(name="x"), dict(name="م\u0001م")):
+                rz(order(slug, it, **bad), "bad_order")
+            rz(order(slug, "00000000-0000-0000-0000-000000000001"), "item_unavailable"); self.assertEqual(q(item(sid, name="منتج بلا قياسات", sizes="'{}'", colors="'{}'")) != "", True)
+            plain = self.sql("SELECT item_id FROM web.shop_items WHERE name = 'منتج بلا قياسات'"); self.assertTrue(json.loads(q(order(slug, plain, size="NULL", color="NULL", phone="07702222222")))["ok"]); rz(order(slug, plain, size="'M'", color="NULL", phone="07703333333"), "bad_order")
+            self.sql("UPDATE web.shop_items SET available = false WHERE item_id = '%s'" % plain); rz(order(slug, plain, size="NULL", color="NULL", phone="07704444444"), "item_unavailable")
+            # حدود: 3/ساعة/هاتف، 20/ساعة/IP، 30/ساعة/محل
+            ph = "07705555555"; self.sql("DELETE FROM web.orders")
+            for i in range(3): q(order(slug, it, phone=ph))
+            rz(order(slug, it, phone=ph), "rate_limited"); self.sql("DELETE FROM web.orders")
+            ipx = "'%s'" % ("2" * 64)
+            for i in range(20): self.sql("INSERT INTO web.orders (shop_id, item_id, item_name, item_price, user_id, tenant_id, customer_name, phone, governorate, ip_hash) SELECT shop_id, '%s', 'x', 1, user_id, tenant_id, 'اسم طويل', '0771%07d', 'بغداد', %s FROM web.shops WHERE shop_id = '%s'" % (it, i, ipx, sid))
+            rz(order(slug, it, ip=ipx, phone="07706666666"), "rate_limited"); self.sql("DELETE FROM web.orders")
+            for i in range(30): self.sql("INSERT INTO web.orders (shop_id, item_id, item_name, item_price, user_id, tenant_id, customer_name, phone, governorate) SELECT shop_id, '%s', 'x', 1, user_id, tenant_id, 'اسم طويل', '0772%07d', 'بغداد' FROM web.shops WHERE shop_id = '%s'" % (it, i, sid))
+            rz(order(slug, it, phone="07707777777"), "rate_limited"); self.sql("DELETE FROM web.orders")
+            # الطلبات متوقفة / الإدارة / المحل غير حيّ
+            save(A, {"name": "فساتين نور", "biz_type": "fashion", "orders_on": "false"}, sid); rz(order(slug, it), "shop_not_live"); save(A, {"name": "فساتين نور", "biz_type": "fashion", "orders_on": "true"}, sid)
+            self.sql("UPDATE web.shops SET admin_off = true WHERE shop_id = '%s'" % sid); rz(order(slug, it), "shop_not_live"); self.sql("UPDATE web.shops SET admin_off = false WHERE shop_id = '%s'" % sid)
+            # صندوق الطلبات: طلب محل + طلب صفحة هبوط معاً
+            o1 = json.loads(q(order(slug, it, phone="07708888888")))["order_id"]
+            self.sql("INSERT INTO web.landing_pages (page_id, user_id, tenant_id, slug, status, content, published_at) SELECT gen_random_uuid(), user_id, tenant_id, 'lp-test-abc123', 'published', '{\"title\": \"منتج الصفحة\", \"price\": 12000, \"govs\": [\"بغداد\"]}'::jsonb, now() FROM web.shops WHERE shop_id = '%s'" % sid)
+            q("SELECT web.order_create_public('lp-test-abc123', 'علي حسن', '07709999999', 'بغداد', NULL, NULL, 2, '{}'::jsonb, NULL, NULL)")
+            lst = json.loads(q("SELECT web.order_list('%s'::uuid, NULL, NULL, 50)" % A)); rows = {r["title"]: r for r in lst["rows"]}
+            self.assertEqual(set(rows), {"فستان سهرة", "منتج الصفحة"}); shop_r, page_r = rows["فستان سهرة"], rows["منتج الصفحة"]
+            self.assertEqual((shop_r["kind"], shop_r["variant"], shop_r["price"], shop_r["slug"]), ("shop", "القياس M · اللون أحمر", 45000, slug)); self.assertEqual((page_r["kind"], page_r["variant"], page_r["price"]), ("page", "", 12000))
+            self.assertEqual(lst["counts"], {"new": 2}); self.assertEqual(json.loads(q("SELECT web.order_list('%s'::uuid, NULL, NULL, 50)" % Bu))["rows"], []); self.assertEqual(q("SELECT web.order_new_count('%s'::uuid)" % A), "2")
+            ex = json.loads(q("SELECT web.order_export('%s'::uuid, NULL, NULL)" % A)); self.assertIn("فستان سهرة — القياس M · اللون أحمر", [e["title"] for e in ex]); self.assertEqual(len(ex), 2)
+            self.assertEqual(q("SELECT web.order_set_status('%s'::uuid, '%s'::uuid, 'confirmed')" % (A, o1)), "t"); self.assertEqual(q("SELECT web.order_set_status('%s'::uuid, '%s'::uuid, 'confirmed')" % (Bu, o1)), "f")
+            self.assertEqual(get()["new_orders"], 0)
+            pp = importlib.util.spec_from_file_location("pp_v75", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "actions", "pages_pub.py")); ppm = importlib.util.module_from_spec(pp); pp.loader.exec_module(ppm)
+            self.sql("UPDATE web.orders SET notified_at = NULL"); claim = json.loads(self.sql(ppm.ORD_CLAIM_SQL)); self.assertEqual(len(claim), 1); self.assertEqual(claim[0]["n"], 2)           # طلب محل + طلب صفحة هبوط: إشعار واحد للمالك
+            self.assertIn(claim[0]["title"], ("فستان سهرة", "منتج الصفحة"))
+            self.sql("DELETE FROM web.orders WHERE page_id IS NOT NULL"); claim = json.loads(self.sql(ppm.ORD_CLAIM_SQL)); self.assertEqual(claim[0]["title"], "فستان سهرة")           # طلب محل وحده يُلتقط (LEFT JOIN)
+            self.sql("INSERT INTO web.orders (page_id, user_id, tenant_id, customer_name, phone, governorate, qty) SELECT page_id, user_id, tenant_id, 'علي حسن', '07709999999', 'بغداد', 2 FROM web.landing_pages WHERE slug = 'lp-test-abc123'")
+            # حذف المنتج يحذف صوره؛ تطبيق 106 ثم 116 يرجّع دوال الصندوق الجديدة
+            q("SELECT web.shop_item_del('%s'::uuid, '%s'::uuid, '%s'::uuid)" % (A, sid, it)); self.assertEqual(self.sql("SELECT count(*) FROM web.shop_images WHERE ref LIKE '%s%%'" % it), "0")
+            self.file("106_web_landing.sql"); self.file("114_web_shops.sql"); self.file("116_web_shop_store.sql"); self.assertEqual(len(json.loads(q("SELECT web.order_list('%s'::uuid, NULL, NULL, 50)" % A))["rows"]), 2)
+            self.raises("SELECT count(*) FROM web.orders", "permission denied", "web_rt"); self.raises("SELECT web.shop_list_clean(ARRAY['a'], 5, 5)", "permission denied", "web_rt")
+        finally: self.sql("DELETE FROM web.orders; DELETE FROM web.shops; DELETE FROM web.landing_pages; UPDATE core.tenants SET features = '{}'::jsonb WHERE slug = 'acme'")
+
     def test_120_wa_numbers_limit_isolation_eligibility_worker_and_permissions_for_real(self):
         """هجرة 111: مدير أرقام واتساب. الميزة مطفية افتراضياً؛ حد 30 لكل حساب إعلاني (قابل للتعديل بالباقة)؛ عزل المستخدمين؛ الأرقام الصالحة للحملة = مربوطة فعلاً + مفعّلة + نفس الحساب؛ دوال العامل ما تُمنح لـweb_rt؛ ما نخزّن رموز/أسرار."""
         U, A = self.ua, "1111111"; add = lambda ph, nm="رقم", acct=A, user=None, loc="": self.sql("SELECT web.wa_num_add('%s'::uuid, '%s', '%s', '%s', '+964', 'العراق', %s, '')" % (user or U, acct, nm, ph, "NULL" if not loc else "'%s'" % loc), "web_rt")

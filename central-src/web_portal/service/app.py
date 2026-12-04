@@ -335,6 +335,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if re.fullmatch("/shops/" + LP_ID + "/img", path): return shop_routes.image_upload(self, store, path)
             f = self.form()
             if f is None: return self.send(413, "too large", "text/plain")
+            if shop_routes.ORDER_RE.fullmatch(path): return shop_routes.order_post(self, store, cfg, path, f)      # زائر مجهول بلا جلسة: honeypot + حدود القاعدة بدل CSRF
             if not sec.csrf_ok(self.cookies().get("csrf"), f.get("csrf")):
                 if self.headers.get("X-Chat") == "1": return self.send(403, json.dumps({"error": "انتهت الجلسة. حدّث الصفحة وحاول من جديد."}, ensure_ascii=False), "application/json; charset=utf-8")
                 return self.send(403, pages.message_page("انتهت الجلسة", "حدّث الصفحة وحاول من جديد."))

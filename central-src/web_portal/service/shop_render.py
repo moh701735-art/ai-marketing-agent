@@ -6,7 +6,7 @@ import re
 from .lp_render import E, money
 
 COLOR_RE = re.compile(r"#[0-9a-fA-F]{6}")
-TYPE_AR = {"restaurant": "مطعم", "cafe": "كوفي", "shop": "محل", "other": "نشاط تجاري"}
+TYPE_AR = {"restaurant": "مطعم", "cafe": "كوفي", "shop": "محل", "fashion": "ملابس وفساتين", "other": "نشاط تجاري"}
 HOUR_TXT = lambda h: ("%d %s" % ((h % 12) or 12, "ص" if h < 12 else "م"))
 
 
@@ -44,7 +44,7 @@ def offer_status(o, today):
     return "شغّال", "ok"
 
 
-def render_shop(shop, img_base, preview=False, banner="", host="", today=None):
+def render_shop(shop, img_base, preview=False, banner="", host="", today=None, prod_base=None):
     c = shop.get("color") if COLOR_RE.fullmatch(shop.get("color") or "") else "#3b2417"
     dark = _shade(c, 0.45); v = shop.get("v", 0); name = E(shop.get("name", ""))
     sections = shop.get("sections") or []; items = shop.get("items") or []
@@ -66,7 +66,7 @@ def render_shop(shop, img_base, preview=False, banner="", host="", today=None):
             pr += "</div>"
         until = ('<div class="un">حتى %s</div>' % E(o["ends_on"])) if o.get("ends_on") else ""
         ocards.append('<div class="cd"><b>%s</b>%s%s%s</div>' % (E(o.get("title", "")), ('<div class="dt">%s</div>' % E(o["detail"])) if o.get("detail") else "", pr, until))
-    offers_html = "".join(ocards) or '<p class="em">ما في عروض حالياً. شوف المنيو 👇</p>'
+    offers_html = "".join(ocards) or ('<p class="em">ما في عروض حالياً. شوف المنتجات 👇</p>' if shop.get("orders_on") else '<p class="em">ما في عروض حالياً. شوف المنيو 👇</p>')
     # المنيو
     groups, seen = [], set()
     for s in sections:
@@ -75,15 +75,19 @@ def render_shop(shop, img_base, preview=False, banner="", host="", today=None):
     rest = [i for i in items if i["item_id"] not in seen]
     if rest: groups.append(("أخرى" if groups else "", rest))
     chips = "".join('<a class="ch" href="#s%d">%s</a>' % (n, E(g[0])) for n, g in enumerate(groups) if g[0]) if len([g for g in groups if g[0]]) > 1 else ""
-    menu = []
+    menu = []; store_on = bool(shop.get("orders_on")) and bool(prod_base)
     for n, (gname, its) in enumerate(groups):
         cells = []
         for i in its:
             ph = ('<img src="%s" alt="%s" loading="lazy">' % (img(i["item_id"]), E(i.get("name", "")))) if i.get("img") else '<div class="ph">%s</div>' % E((i.get("name") or "؟")[:1])
-            cells.append('<div class="it%s">%s<div class="in"><b>%s</b>%s<div class="pr">%s</div>%s</div></div>' % (" na" if not i.get("available", True) else "", ph, E(i.get("name", "")),
-                         ('<div class="dt">%s</div>' % E(i["descr"])) if i.get("descr") else "", money(i["price"]), '<div class="nv">غير متوفر حالياً</div>' if not i.get("available", True) else ""))
+            pr = money(i["price"])
+            if i.get("old_price") and i["old_price"] > i["price"]: pr += '<br><s>%s</s> <b class="off">-%d%%</b>' % (money(i["old_price"]), round((i["old_price"] - i["price"]) * 100 / i["old_price"]))
+            body = '%s<div class="in"><b>%s</b>%s<div class="pr">%s</div>%s%s</div>' % (ph, E(i.get("name", "")), ('<div class="dt">%s</div>' % E(i["descr"])) if i.get("descr") else "", pr,
+                    '<div class="nv">غير متوفر حالياً</div>' if not i.get("available", True) else "", '<div class="by">اطلب الآن ←</div>' if store_on and i.get("available", True) else "")
+            cls = "it" + ("" if i.get("available", True) else " na")
+            cells.append(('<a class="%s lk" href="%s%s">%s</a>' % (cls, E(prod_base), E(i["item_id"]), body)) if store_on else '<div class="%s">%s</div>' % (cls, body))
         menu.append('<h3 id="s%d">%s</h3><div class="gr">%s</div>' % (n, E(gname), "".join(cells)) if gname else '<div class="gr">%s</div>' % "".join(cells))
-    menu_html = "".join(menu) or '<p class="em">المنيو قيد الإعداد.</p>'
+    menu_html = "".join(menu) or ('<p class="em">المنتجات قيد الإضافة.</p>' if store_on else '<p class="em">المنيو قيد الإعداد.</p>')
     title = "%s%s" % (name, (" · " + E(meta)) if meta else "")
     ogimg = ('<meta property="og:image" content="https://%s%s">' % (E(host), img("logo").replace("&amp;", "&"))) if host and shop.get("logo") and not preview else ""
     css = ("*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,'Segoe UI',Tahoma,sans-serif;background:#faf7f2;color:#22170f;line-height:1.65}"
@@ -101,17 +105,17 @@ def render_shop(shop, img_base, preview=False, banner="", host="", today=None):
            "h3{margin:18px 0 8px;font-size:1.05rem}.gr{display:grid;grid-template-columns:1fr 1fr;gap:10px}.it{background:#fff;border:1px solid #eadfcf;border-radius:14px;overflow:hidden}"
            ".it img,.ph{width:100%%;height:104px;object-fit:cover;display:block}.ph{display:grid;place-items:center;background:#efe5d5;color:%(c)s;font-size:1.8rem;font-weight:800}"
            ".in{padding:8px 10px}.na{opacity:.55}.nv{color:#991b1b;font-size:.78rem}.ch{display:inline-block;border:1px solid #e5dccd;border-radius:99px;padding:3px 12px;margin:0 0 6px 6px;text-decoration:none;color:inherit;font-size:.88rem;background:#fff}"
-           ".em{color:#8a7d70;text-align:center;padding:20px 0}.ft{text-align:center;color:#8a7d70;font-size:.8rem;padding:18px 16px 0}.ft a{color:inherit}"
+           ".em{color:#8a7d70;text-align:center;padding:20px 0}.lk{display:block;color:inherit;text-decoration:none}.by{color:%(c)s;font-weight:700;font-size:.82rem;margin-top:4px}.ft{text-align:center;color:#8a7d70;font-size:.8rem;padding:18px 16px 0}.ft a{color:inherit}"
            ".bn{background:#fde68a;color:#111;padding:8px;text-align:center;font-size:.9rem}") % {"c": c, "d": dark}
     return ('<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">'
             '<title>%(title)s</title><meta property="og:title" content="%(title)s"><meta property="og:description" content="%(desc)s">%(og)s<meta name="theme-color" content="%(c)s"><style>%(css)s</style></head><body>'
             '%(banner)s<div class="w"><div class="cv">%(logo)s<h1>%(name)s</h1><div class="mt">%(meta)s%(tag)s</div>%(pill)s<div class="hr">%(hours)s</div><div class="ac">%(wa)s</div></div>'
-            '<input type="radio" name="t" id="t1" checked><input type="radio" name="t" id="t2"><div class="tb"><label for="t1">العروض%(oc)s</label><label for="t2">المنيو</label></div>'
+            '<input type="radio" name="t" id="t1" checked><input type="radio" name="t" id="t2"><div class="tb"><label for="t1">العروض%(oc)s</label><label for="t2">%(mlabel)s</label></div>'
             '<div class="pn" id="p1">%(offers)s</div><div class="pn" id="p2">%(chips)s%(menu)s</div>'
-            '<div class="ft">منيو رقمي · <a href="/">اصنع منيو لمحلك</a></div></div></body></html>') % {
+            '<div class="ft">%(foot)s · <a href="/">اصنع صفحة لمحلك</a></div></div></body></html>') % {
         "title": title, "desc": E(shop.get("tagline") or ("منيو وعروض %s" % (shop.get("name") or ""))), "og": ogimg, "c": c, "css": css, "banner": ('<div class="bn">%s</div>' % banner) if banner else "",
         "logo": logo, "name": name, "meta": E(meta), "tag": (" · " + E(shop["tagline"])) if shop.get("tagline") else "", "pill": pill, "hours": E(hours), "wa": wa,
-        "oc": (" (%d)" % len(offers)) if offers else "", "offers": offers_html, "chips": ('<p>%s</p>' % chips) if chips else "", "menu": menu_html}
+        "mlabel": "المنتجات" if store_on or shop.get("biz_type") == "fashion" else "المنيو", "foot": "متجر رقمي" if store_on else "منيو رقمي", "oc": (" (%d)" % len(offers)) if offers else "", "offers": offers_html, "chips": ('<p>%s</p>' % chips) if chips else "", "menu": menu_html}
 
 
 def not_found_page():

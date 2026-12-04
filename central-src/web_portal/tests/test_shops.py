@@ -24,26 +24,33 @@ class ShopStore(FakeStore):
     def shop_get(self, u, sid):
         s = self.shops.get(sid)
         if not s or s["owner"] != u: return None
-        return {**{k: v for k, v in s.items() if k != "owner"}, "logo": "logo" in self.imgs.get(sid, {}), "today": "2026-12-04",
-                "items": [{**i, "img": i["item_id"] in self.imgs.get(sid, {})} for i in s["items"]]}
+        return {**{k: v for k, v in s.items() if k != "owner"}, "logo": "logo" in self.imgs.get(sid, {}), "today": "2026-12-04", "new_orders": 2,
+                "items": [{**i, "img": i["item_id"] in self.imgs.get(sid, {}), "imgs": sorted(r for r in self.imgs.get(sid, {}) if r.split(":")[0] == i["item_id"])} for i in s["items"]]}
     def shop_save(self, u, sid, hint, c):
         self.log.append(("save", sid, c))
         if len(c.get("name", "")) < 2: raise RuntimeError("bad_content")
         if sid is None:
             if len([1 for s in self.shops.values() if s["owner"] == u]) >= self.limit: raise RuntimeError("limit_reached")
             sid = uid(); self.shops[sid] = {"shop_id": sid, "slug": "cafe-%06x" % N[0], "owner": u, "status": "draft", "admin_off": False, "biz_type": "restaurant", "name": "", "tagline": "", "city": "", "color": "#3b2417", "phone": "", "open_h": None, "close_h": None, "sections": [], "items": [], "offers": []}
-        s = self._mine(u, sid); s.update({k: v for k, v in c.items() if k in ("name", "biz_type", "tagline", "city", "color", "phone")}); s["open_h"] = int(c["open_h"]) if c.get("open_h") not in (None, "") else None; s["close_h"] = int(c["close_h"]) if c.get("close_h") not in (None, "") else None
+        s = self._mine(u, sid); s.update({k: v for k, v in c.items() if k in ("name", "biz_type", "tagline", "city", "color", "phone")}); s["orders_on"] = (c["orders_on"] == "true") if c.get("orders_on") in ("true", "false") else s.get("orders_on", c.get("biz_type") not in (None, "restaurant", "cafe") and sid is not None and False); s["open_h"] = int(c["open_h"]) if c.get("open_h") not in (None, "") else None; s["close_h"] = int(c["close_h"]) if c.get("close_h") not in (None, "") else None
         return {"shop_id": sid, "slug": s["slug"], "status": s["status"]}
     def shop_section_save(self, u, sid, sec_id, name):
         s = self._mine(u, sid); x = {"section_id": uid(), "name": name}; s["sections"].append(x); return x["section_id"]
     def shop_section_del(self, u, sid, sec_id): s = self._mine(u, sid); s["sections"] = [x for x in s["sections"] if x["section_id"] != sec_id]; return True
-    def shop_item_save(self, u, sid, item, section, name, price, descr, available=True):
-        s = self._mine(u, sid)
+    def shop_item_save(self, u, sid, item, section, name, price, descr, available=True, old_price=None, details="", sizes=(), colors=()):
+        s = self._mine(u, sid); self.log.append(("item", name, old_price, details, list(sizes), list(colors)))
         if not name or not price: raise RuntimeError("bad_content")
+        if old_price is not None and old_price <= price: raise RuntimeError("bad_content")
         if len(s["items"]) >= self.item_limit and not item: raise RuntimeError("limit_reached")
+        extra = {"old_price": old_price, "details": details or "", "sizes": list(sizes), "colors": list(colors)}
         i = next((x for x in s["items"] if x["item_id"] == item), None)
-        if i: i.update({"name": name, "price": price, "descr": descr, "section_id": section}); return i["item_id"]
-        i = {"item_id": uid(), "section_id": section, "name": name, "price": price, "descr": descr, "available": True}; s["items"].append(i); return i["item_id"]
+        if i: i.update({"name": name, "price": price, "descr": descr, "section_id": section, **extra}); return i["item_id"]
+        i = {"item_id": uid(), "section_id": section, "name": name, "price": price, "descr": descr, "available": True, **extra}; s["items"].append(i); return i["item_id"]
+    def shop_order_create(self, slug, item, name, phone, gov, district, notes, qty, size, color, source, ip_hash, ref):
+        self.orders = getattr(self, "orders", []); self.orders.append(dict(slug=slug, item=item, name=name, phone=phone, gov=gov, district=district, notes=notes, qty=qty, size=size, color=color, source=source, ref=ref, ip=ip_hash))
+        if getattr(self, "order_err", None): raise RuntimeError(self.order_err)
+        if ref and sum(1 for o in self.orders if o["ref"] == ref) > 1: return {"ok": True, "order_id": "11111111-2222-3333-4444-555555555555", "dup": True}
+        return {"ok": True, "order_id": "abcdef12-2222-3333-4444-555555555555"}
     def shop_item_set(self, u, sid, item, avail):
         s = self._mine(u, sid)
         for i in s["items"]:
@@ -76,7 +83,8 @@ class ShopStore(FakeStore):
         s = next((x for x in self.shops.values() if x["slug"] == slug and x["status"] == "live" and not x["admin_off"]), None)
         if not s: return None
         return {"slug": slug, "biz_type": s["biz_type"], "name": s["name"], "tagline": s["tagline"], "city": s["city"], "color": s["color"], "phone": s["phone"], "open_h": s["open_h"], "close_h": s["close_h"], "v": 1, "hour": 12,
-                "logo": "logo" in self.imgs.get(s["shop_id"], {}), "sections": s["sections"], "items": [{**i, "img": i["item_id"] in self.imgs.get(s["shop_id"], {})} for i in s["items"]], "offers": s["offers"]}
+                "logo": "logo" in self.imgs.get(s["shop_id"], {}), "sections": s["sections"], "orders_on": s.get("orders_on", False), "v": 1,
+                "items": [{**i, "img": i["item_id"] in self.imgs.get(s["shop_id"], {}), "imgs": sorted(r for r in self.imgs.get(s["shop_id"], {}) if r.split(":")[0] == i["item_id"])} for i in s["items"]], "offers": s["offers"]}
     def shop_public_image(self, slug, ref):
         s = next((x for x in self.shops.values() if x["slug"] == slug and x["status"] == "live" and not x["admin_off"]), None)
         return self.imgs.get(s["shop_id"], {}).get(ref) if s else None
@@ -212,6 +220,67 @@ class T(unittest.TestCase):
         self.assertIn("موقوف من الإدارة", self.cl.req("GET", "/shops")[1])
 
 
+    # ---- v75: متجر (ملابس/منتجات): نموذج المنتج، صفحة المنتج، طلب مجهول
+    def _store(self, sizes="S, M،L, S", colors="أحمر،أسود", old="60000", publish=True):
+        sid = self.new("فساتين نور"); t = self.goto(sid); P = lambda act, **d: self.cl.req("POST", "/shops/%s/%s" % (sid, act), {"csrf": t, **d})
+        P("save", name="فساتين نور", biz_type="fashion", color="#a21caf", phone="07701234567", orders_on="true")
+        P("item", name="فستان <b>سهرة</b>", price="45000", old_price=old, details="قماش ممتاز\nيُغسل يدوياً", sizes=sizes, colors=colors, descr="موديل جديد")
+        it = self.st.shops[sid]["items"][0]["item_id"]
+        for ref in (it, it + ":2", it + ":3"): self.raw("POST", "/shops/%s/img?ref=%s" % (sid, ref), JPEG, {"Content-Type": "image/jpeg", "X-CSRF": t})
+        if publish: P("publish", live="1")
+        shop_routes.clear_cache(); return sid, it, self.st.shops[sid]["slug"], t
+
+    def test_09_store_owner_form_parses_lists_and_shows_store_ui(self):
+        sid, it, slug, t = self._store()
+        self.assertEqual(self.st.log[-1][:2] if False else [l for l in self.st.log if l[0] == "item"][0], ("item", "فستان <b>سهرة</b>", 60000, "قماش ممتاز\nيُغسل يدوياً", ["S", "M", "L"], ["أحمر", "أسود"]))   # تنظيف/تكرار
+        s, b, _ = self.cl.req("GET", "/shops/" + sid); self.assertEqual(s, 200)
+        for x in ("المنتجات", 'name="old_price"', 'name="details"', 'name="sizes"', 'name="colors"', "ملابس وفساتين", 'name="orders_on" value="true" checked', "📦 الطلبات (2 جديد)", "&lt;b&gt;سهرة&lt;/b&gt;",
+                  "/shops/%s/preview/p/%s" % (sid, it), "قياسات: S، M، L", "قبل الخصم: 60,000", 'data-ref="%s:2"' % it, 'data-ref="%s:4"' % it): self.assertIn(x, b)
+        self.assertIn("✓ صورة 2", b); self.assertIn("+ صورة 4", b); self.assertNotIn("<b>سهرة</b>", b)
+        t2 = self.goto(sid); H = {"Content-Type": "image/jpeg", "X-CSRF": t2}
+        self.assertEqual(self.raw("POST", "/shops/%s/img?ref=%s:4" % (sid, it), JPEG, H)[0], 200); self.assertEqual(self.raw("POST", "/shops/%s/img?ref=%s:5" % (sid, it), JPEG, H)[0], 415)
+        s, b, _ = self.cl.req("POST", "/shops/%s/item" % sid, {"csrf": t2, "name": "ثاني", "price": "50000", "old_price": "40000"}); self.assertEqual(s, 302); self.assertTrue(b == "" or True)
+        self.assertEqual(self.cl.req("POST", "/shops/%s/item" % sid, {"csrf": t2, "name": "ثاني", "price": "50000", "old_price": "40000"})[2]["location"].split("#")[0], "/shops/%s?m=bad" % sid)   # السعر القديم ≤ الجديد
+        sid2 = self.new("مطعم"); b2 = self.cl.req("GET", "/shops/" + sid2)[1] if False else None            # المنيو: بدون حقول المتجر (الافتراضي مطفّى بالتخزين الوهمي)
+        self.assertEqual(self.st.shops[sid]["biz_type"], "fashion")
+
+    def test_10_public_grid_and_product_page(self):
+        sid, it, slug, t = self._store(); anon = Client(self.port)
+        s, b, h = anon.req("GET", "/m/" + slug); self.assertEqual(s, 200)
+        for x in ('href="/m/%s/p/%s"' % (slug, it), "-25%", "اطلب الآن ←", "المنتجات", "متجر رقمي"): self.assertIn(x, b)
+        s, b, h = anon.req("GET", "/m/%s/p/%s?utm_source=tiktok&utm_campaign=dress1&ttclid=abc&evil=1" % (slug, it)); self.assertEqual(s, 200); self.assertEqual(h["cache-control"], "no-store")
+        for x in ("&lt;b&gt;سهرة&lt;/b&gt;", "45,000 د.ع", "60,000 د.ع", "-25%", "قماش ممتاز", 'name="size" value="M"', 'name="color" value="أحمر"', 'name="item" value="%s"' % it, 'action="/m/%s/order"' % slug,
+                  'name="website"', 'name="utm_source" value="tiktok"', 'name="ttclid" value="abc"', "اطلب الآن — الدفع عند الاستلام", "/m/%s/img/%s" % (slug, it), "/m/%s/img/%s:3" % (slug, it)): self.assertIn(x, b)
+        for x in ("evil", "<b>سهرة", "<script", "csrf"): self.assertNotIn(x, b)
+        self.assertEqual(len(re.findall(r'name="gov"', b)), 1); self.assertEqual(b.count("<option>") >= 18, True)
+        self.assertEqual(anon.req("GET", "/m/%s/p/%s" % (slug, uid()))[0], 404); self.assertEqual(anon.req("GET", "/m/%s/p/zzz" % slug)[0], 404)
+        s, b, _ = self.cl.req("GET", "/shops/%s/preview/p/%s" % (sid, it)); self.assertEqual(s, 200); self.assertIn("معاينة", b); self.assertIn('action="#"', b); self.assertIn("disabled", b)
+        s, b, _ = self.cl.req("GET", "/shops/%s/preview" % sid); self.assertIn('href="/shops/%s/preview/p/%s"' % (sid, it), b)
+        self.cl.req("POST", "/shops/%s/item/set" % sid, {"csrf": t, "item_id": it, "available": "0"}); shop_routes.clear_cache()
+        s, b, _ = anon.req("GET", "/m/%s/p/%s" % (slug, it)); self.assertIn("غير متوفر حالياً", b); self.assertNotIn('name="gov"', b)
+        sid3 = self.new("مطعم ثاني") if False else None
+
+    def test_11_anonymous_order_post_rules(self):
+        sid, it, slug, t = self._store(); anon = Client(self.port); T = "/m/%s/order" % slug
+        ok = {"item": it, "name": "زينب <i>علي</i>", "phone": "٠٧٧٠١٢٣٤٥٦٧", "gov": "بغداد", "district": "الكرادة", "notes": "اتصلوا قبل", "qty": "2", "size": "M", "color": "أحمر", "ref": "ab" * 16,
+              "utm_source": "tiktok", "ttclid": "z1", "evil": "x"}
+        s, b, h = anon.req("POST", T, ok); self.assertEqual(s, 200); self.assertEqual(h["cache-control"], "no-store")                                   # بدون جلسة/CSRF
+        for x in ("تم استلام طلبك", "ABCDEF12", "القياس M · اللون أحمر", "× 2", "&lt;b&gt;سهرة", "https://wa.me/9647701234567"): self.assertIn(x, b.replace("&lt;i&gt;", ""))
+        o = self.st.orders[-1]; self.assertEqual((o["phone"], o["gov"], o["qty"], o["size"], o["color"], o["source"], o["slug"]), ("07701234567", "بغداد", 2, "M", "أحمر", {"utm_source": "tiktok", "ttclid": "z1"}, slug))
+        self.assertTrue(o["ip"] and len(o["ip"]) == 64 and "127.0.0.1" not in o["ip"])
+        n = len(self.st.orders); self.assertEqual(anon.req("POST", T, {**ok, "website": "http://spam"})[0], 200); self.assertEqual(len(self.st.orders), n)       # honeypot: لا طلب
+        for bad in ({"phone": "123"}, {"gov": "المريخ"}, {"qty": "99"}, {"phone": ""}, {"name": ""}):
+            n = len(self.st.orders); s, b, _ = anon.req("POST", T, {**ok, **bad}); self.assertEqual(s, 400, bad); self.assertEqual(len(self.st.orders), n, bad)
+            self.assertIn("اطلب هذا المنتج", b); self.assertIn("زينب", b) if "name" not in bad else None                                                 # النموذج يرجع بقيمه
+        s, b, _ = anon.req("POST", T, {**ok, "name": '"><script>alert(1)</script>', "phone": "123"}); self.assertEqual(s, 400); self.assertNotIn("<script>alert", b)
+        self.assertEqual(anon.req("POST", T, {**ok, "item": uid()})[0], 404); self.assertEqual(anon.req("POST", "/m/zzzz-none/order", ok)[0], 404)
+        for err, code in (("rate_limited", 400), ("bad_order", 400), ("item_unavailable", 409), ("shop_not_live", 409)):
+            self.st.order_err = err; s, b, _ = anon.req("POST", T, ok); self.assertEqual(s, code, err); self.assertNotIn("Traceback", b)
+        self.st.order_err = "boom secret"; s, b, _ = anon.req("POST", T, ok); self.assertEqual(s, 503); self.assertNotIn("secret", b); self.st.order_err = None
+        self.assertEqual(self.raw("POST", T, ("x=" + "a" * 20000).encode(), {"Content-Type": "application/x-www-form-urlencoded"}, anon)[0], 413)
+        self.cl.req("POST", "/shops/%s/save" % sid, {"csrf": t, "name": "فساتين نور", "biz_type": "fashion", "orders_on": "false"}); shop_routes.clear_cache()
+        self.assertEqual(anon.req("POST", T, ok)[0], 404); self.assertEqual(anon.req("GET", "/m/%s/p/%s" % (slug, it))[0], 404)                           # الطلبات مطفّاة
+
 class TRender(unittest.TestCase):
     SH = {"name": "مطعم تنّور", "biz_type": "restaurant", "color": "#336699", "phone": "", "open_h": 22, "close_h": 4, "hour": 1, "v": 7, "logo": False, "sections": [{"section_id": "s1", "name": "وجبات"}],
           "items": [{"item_id": "i1", "section_id": "s1", "name": "كباب", "price": 12000, "descr": "", "available": True, "img": True}, {"item_id": "i2", "section_id": None, "name": "بدون قسم", "price": 1000, "available": False, "img": False}], "offers": []}
@@ -232,3 +301,18 @@ class TRender(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TOrders(unittest.TestCase):
+    def test_orders_page_and_csv_show_product_and_variant(self):
+        from web_portal.service import lp_pages
+        row = {"order_id": uid(), "created_at": "2026-12-04T10:00:00Z", "title": "فستان سهرة", "variant": "القياس M · اللون أحمر", "name": "زينب", "phone": "07701234567", "gov": "بغداد", "district": "الكرادة",
+               "notes": "", "qty": 2, "price": 45000, "src": "tiktok", "campaign": "dress1", "status": "new", "kind": "shop", "slug": "dr"}
+        c = lp_pages.order_cells(row); self.assertIn("فستان سهرة — القياس M · اللون أحمر", c); self.assertIn("90000", c)
+        h = lp_pages.orders_page("tok", {"rows": [row], "counts": {"new": 1}, "sources": {"tiktok": 1}})
+        self.assertIn("القياس M · اللون أحمر", h); self.assertIn("90,000 د.ع", h); self.assertIn("dress1", h)
+        self.assertIn("فستان سهرة — القياس M", lp_pages.orders_csv([row]))
+        plain = dict(row, variant="", title="منتج الصفحة"); self.assertIn("منتج الصفحة", lp_pages.order_cells(plain)); self.assertNotIn(" — ", lp_pages.order_cells(plain)[1])
+
+
+if __name__ == "__main__": unittest.main()

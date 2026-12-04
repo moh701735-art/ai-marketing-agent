@@ -4,9 +4,9 @@ from . import pages, shop_render
 from .pages import esc, page
 
 HOURS = [(h, shop_render.HOUR_TXT(h)) for h in range(24)]
-TYPES = (("restaurant", "مطعم"), ("cafe", "كوفي"), ("shop", "محل"), ("other", "غيره"))
+TYPES = (("restaurant", "مطعم"), ("cafe", "كوفي"), ("fashion", "ملابس وفساتين / منتجات"), ("shop", "محل"), ("other", "غيره"))
 MSG = {"saved": ("", "انحفظ."), "published": ("", "صارت صفحتك شغّالة ✅ شاركها أو اطبع الـQR."), "stopped": ("", "أوقفنا الصفحة. ما يشوفها أحد لحد ما تنشرها من جديد."),
-       "bad": ("تحقق من الحقول: الاسم 2–60 حرف، الأسعار أرقام صحيحة، والسعر القديم لازم يكون أكبر من الجديد، وتاريخ النهاية بعد البداية.", ""),
+       "bad": ("تحقق من الحقول: الاسم 2–60 حرف، الأسعار أرقام صحيحة، والسعر القديم لازم يكون أكبر من الجديد، القياسات حتى 12 (كل واحد ≤12 حرف) والألوان حتى 12 (≤20 حرف)، والتفاصيل ≤600 حرف، وتاريخ النهاية بعد البداية.", ""),
        "limit": ("وصلت الحد الأقصى (محلات: حسب باقتك، 12 قسم، 80 صنف، 20 عرض، وحجم الصور 12MB). شوف «الباقات» للترقية.", ""),
        "empty": ("أضف صنف أو عرض واحد على الأقل قبل النشر.", ""), "adminoff": ("أوقفت الإدارة هذا المحل. تواصل معنا.", ""),
        "err": ("صار خطأ مؤقت. حاول بعد قليل.", ""), "nf": ("غير موجود.", ""), "del": ("", "انحذف.")}
@@ -32,7 +32,7 @@ def shops_list_page(csrf, shops, note="", base=""):
         st, cls = STAT.get(s.get("status"), (s.get("status"), "m"))
         if s.get("admin_off"): st, cls = "موقوف من الإدارة", "off"
         link = ("<div class=\"sh-url\">%s/m/%s</div>" % (esc(base.rstrip("/")), esc(s.get("slug")))) if s.get("status") == "live" else ""
-        rows.append("<div class=\"c\"><div class=\"sp\"><h2 style=\"margin:0;flex:1\">%s</h2><span class=\"chip %s\">%s</span></div><p class=\"m\">أصناف: <b>%s</b> · عروض: <b>%s</b></p>%s<p><a class=\"b\" href=\"/shops/%s\">إدارة المحل</a></p></div>"
+        rows.append("<div class=\"c\"><div class=\"sp\"><h2 style=\"margin:0;flex:1\">%s</h2><span class=\"chip %s\">%s</span></div><p class=\"m\">أصناف/منتجات: <b>%s</b> · عروض: <b>%s</b></p>%s<p><a class=\"b\" href=\"/shops/%s\">إدارة المحل</a></p></div>"
                     % (esc(s.get("name")), cls, esc(st), esc(s.get("items") or 0), esc(s.get("offers") or 0), link, esc(s.get("shop_id"))))
     types = "".join("<label><input type=\"radio\" name=\"biz_type\" value=\"%s\"%s> %s</label>" % (k, " checked" if k == "restaurant" else "", n) for k, n in TYPES)
     new = ("<div class=\"c\"><h2>+ محل جديد</h2><form method=\"post\" action=\"/shops/new\" autocomplete=\"off\">%s<label>اسم المحل</label><input name=\"name\" required minlength=\"2\" maxlength=\"60\" placeholder=\"قهوة الدار\">"
@@ -53,22 +53,27 @@ def shop_panel_page(csrf, s, base="", note="", edit_item=None, edit_offer=None):
     url = "%s/m/%s" % (base.rstrip("/"), s["slug"])
     pub = ("<form method=\"post\" action=\"/shops/%s/publish\" class=\"inl\">%s<input type=\"hidden\" name=\"live\" value=\"0\"><button class=\"g\">إيقاف الصفحة</button></form>" % (sid, _csrf(csrf))) if live else \
           ("<form method=\"post\" action=\"/shops/%s/publish\" class=\"inl\">%s<input type=\"hidden\" name=\"live\" value=\"1\"><button>نشر الصفحة</button></form>" % (sid, _csrf(csrf)) if not s.get("admin_off") else "")
+    nn = int(s.get("new_orders") or 0)
+    olink = ("<p><a class=\"b yes\" href=\"/orders\">📦 الطلبات%s</a></p>" % ((" (%d جديد)" % nn) if nn else "")) if s.get("orders_on") else ""
     top = ("<div class=\"c\"><div class=\"sp\"><h1 style=\"margin:0;flex:1\">%s</h1><span class=\"chip %s\">%s</span></div>%s"
            "<p class=\"m\">رابط صفحتك (للزبائن): %s</p><div class=\"sh-url\">%s</div>"
            "<div class=\"sp\" style=\"margin-top:10px\">%s<a class=\"b yes\" href=\"/shops/%s/preview\" target=\"_blank\" rel=\"noopener\">شوف صفحتي</a><a class=\"b\" href=\"/shops/%s/qr\" target=\"_blank\" rel=\"noopener\">🖨 QR للطباعة</a></div>"
-           "<p><a href=\"/shops\">‹ كل محلاتي</a></p></div>") % (esc(s["name"]), cls, esc(st), _note(note), "تشتغل الحين" if live else "ما تشتغل لحد ما تنشرها", esc(url), pub, sid, sid)
+           "%s<p><a href=\"/shops\">‹ كل محلاتي</a></p></div>") % (esc(s["name"]), cls, esc(st), _note(note), "تشتغل الحين" if live else "ما تشتغل لحد ما تنشرها", esc(url), pub, sid, sid, olink)
     # الإعدادات
     types = "".join("<label><input type=\"radio\" name=\"biz_type\" value=\"%s\"%s> %s</label>" % (k, " checked" if s.get("biz_type") == k else "", n) for k, n in TYPES)
     hrs = (_opt(s.get("open_h") if s.get("open_h") is not None else "", [("", "—")] + HOURS), _opt(s.get("close_h") if s.get("close_h") is not None else "", [("", "—")] + HOURS))
     logo = ("<img src=\"/shops/%s/img/logo\" alt=\"\" style=\"width:64px;height:64px;border-radius:14px;object-fit:cover\">" % sid) if s.get("logo") else ""
+    store = bool(s.get("orders_on"))
+    otog = ("<label>استقبال طلبات شراء من الصفحة</label><div class=\"sh-types\"><label><input type=\"radio\" name=\"orders_on\" value=\"true\"%s> شغّال: الزبون يضغط «اطلب الآن» ويكتب بياناته</label>"
+            "<label><input type=\"radio\" name=\"orders_on\" value=\"false\"%s> مطفّى: عرض فقط (منيو)</label></div><p class=\"m\">الدفع عند الاستلام، منتج واحد بكل طلب. الطلبات توصلك بصفحة «📦 الطلبات».</p>") % (" checked" if store else "", "" if store else " checked")
     settings = ("<div class=\"c\"><h2>معلومات المحل</h2><form method=\"post\" action=\"/shops/%s/save\" autocomplete=\"off\">%s<label>اسم المحل</label><input name=\"name\" required minlength=\"2\" maxlength=\"60\" value=\"%s\">"
                 "<label>النوع</label><div class=\"sh-types\">%s</div><label>جملة تعريفية (اختياري)</label><input name=\"tagline\" maxlength=\"80\" value=\"%s\" placeholder=\"أطيب قهوة مختصة بالكرادة\">"
                 "<div class=\"two\"><div><label>المدينة / المنطقة</label><input name=\"city\" maxlength=\"40\" value=\"%s\"></div><div><label>لون المحل</label><input type=\"color\" name=\"color\" value=\"%s\" style=\"height:46px;padding:4px\"></div></div>"
                 "<label>رقم واتساب المحل (اختياري)</label><input name=\"phone\" inputmode=\"numeric\" dir=\"ltr\" maxlength=\"11\" value=\"%s\" placeholder=\"07XXXXXXXXX\">"
                 "<div class=\"two\"><div><label>يفتح الساعة</label><select name=\"open_h\">%s</select></div><div><label>يسكّر الساعة</label><select name=\"close_h\">%s</select></div></div>"
-                "<p class=\"m\">إذا حددت الدوام تطلع شارة «مفتوح الآن / مغلق». نفس الساعة = 24 ساعة.</p><button>حفظ</button></form>"
+                "<p class=\"m\">إذا حددت الدوام تطلع شارة «مفتوح الآن / مغلق». نفس الساعة = 24 ساعة.</p>%s<button>حفظ</button></form>"
                 "<h3>الشعار</h3><div class=\"sp\">%s<label class=\"up\">ارفع الشعار<input type=\"file\" accept=\"image/*\" data-shop=\"%s\" data-ref=\"logo\"></label></div><p class=\"m\" id=\"sh-msg\"></p></div>"
-                ) % (sid, _csrf(csrf), esc(s["name"]), types, esc(s.get("tagline") or ""), esc(s.get("city") or ""), esc(s.get("color") or "#3b2417"), esc(s.get("phone") or ""), hrs[0], hrs[1], logo, sid)
+                ) % (sid, _csrf(csrf), esc(s["name"]), types, esc(s.get("tagline") or ""), esc(s.get("city") or ""), esc(s.get("color") or "#3b2417"), esc(s.get("phone") or ""), hrs[0], hrs[1], otog, logo, sid)
     # الأقسام
     secs = s.get("sections") or []
     srows = "".join("<div class=\"sh-row\"><div class=\"nm\"><b>%s</b></div><form method=\"post\" action=\"/shops/%s/section/del\">%s<input type=\"hidden\" name=\"section_id\" value=\"%s\"><button class=\"g\">حذف</button></form></div>"
@@ -84,6 +89,15 @@ def shop_panel_page(csrf, s, base="", note="", edit_item=None, edit_offer=None):
              "<label>وصف قصير (اختياري)</label><input name=\"descr\" maxlength=\"120\" value=\"%s\"><div class=\"sp\" style=\"margin-top:8px\"><label class=\"up\">📷 صورة الصنف<input type=\"file\" accept=\"image/*\" id=\"item-img\"></label><span class=\"m\" id=\"item-img-n\"></span></div>"
              "<button>%s</button>%s</form>") % (sid, sid, _csrf(csrf), esc(ei.get("item_id") or ""), esc(ei.get("name") or ""), esc(ei.get("price") or ""), secopts, esc(ei.get("descr") or ""),
                                               "حفظ التعديل" if ei else "+ إضافة الصنف", ("<p><a href=\"/shops/%s\">إلغاء التعديل</a></p>" % sid) if ei else "")
+    if store:
+        iform = iform.replace("<label>اسم الصنف</label>", "<label>اسم المنتج</label>", 1).replace("placeholder=\"لاتيه بالكراميل\"", "placeholder=\"فستان سهرة أحمر\"", 1)
+        extra = ("<div class=\"two\"><div><label>السعر قبل الخصم (اختياري)</label><input name=\"old_price\" inputmode=\"numeric\" dir=\"ltr\" value=\"%s\" placeholder=\"60000\"></div><div></div></div>"
+                 "<label>التفاصيل الكاملة (اختياري)</label><textarea name=\"details\" maxlength=\"600\" rows=\"4\" placeholder=\"القماش، الموديل، العناية بالغسل، التوصيل…\">%s</textarea>"
+                 "<div class=\"two\"><div><label>القياسات (افصل بفاصلة)</label><input name=\"sizes\" maxlength=\"150\" value=\"%s\" placeholder=\"S, M, L, XL\"></div>"
+                 "<div><label>الألوان (افصل بفاصلة)</label><input name=\"colors\" maxlength=\"250\" value=\"%s\" placeholder=\"أحمر, أسود, كحلي\"></div></div>"
+                 "<p class=\"m\">الزبون لازم يختار القياس واللون قبل الطلب إذا كتبتهم. تقدر ترفع لين 4 صور للمنتج بعد الحفظ (من قائمة المنتجات تحت).</p>") % (
+            esc(ei.get("old_price") or ""), esc(ei.get("details") or ""), esc(", ".join(ei.get("sizes") or [])), esc(", ".join(ei.get("colors") or [])))
+        iform = iform.replace("<label>وصف قصير (اختياري)</label>", extra + "<label>وصف قصير (اختياري)</label>", 1)
     irows = []
     for it in s.get("items") or []:
         th = ("<img src=\"/shops/%s/img/%s\" alt=\"\" loading=\"lazy\">" % (sid, esc(it["item_id"]))) if it.get("img") else "<div class=\"ph\">%s</div>" % esc((it["name"] or "؟")[:1])
@@ -95,7 +109,14 @@ def shop_panel_page(csrf, s, base="", note="", edit_item=None, edit_offer=None):
                      % (th, esc(it["name"]), esc("{:,}".format(int(it["price"]))) + " د.ع", esc(next((x["name"] for x in secs if x["section_id"] == it.get("section_id")), "بدون قسم")), "" if it.get("available", True) else " · غير متوفر",
                         "صورة" if it.get("img") else "+ صورة", sid, esc(it["item_id"]), sid, _csrf(csrf), esc(it["item_id"]), "0" if it.get("available", True) else "1", "غير متوفر" if it.get("available", True) else "متوفر",
                         sid, esc(it["item_id"]), sid, _csrf(csrf), esc(it["item_id"])))
-    items = "<div class=\"c\"><h2>%s</h2>%s%s%s</div>" % ("تعديل صنف" if ei else "الأصناف (المنيو)", iform, "<h3>أصنافك (%d)</h3>" % len(s.get("items") or []), "".join(irows) or "<p class=\"m\">ما أضفت أصناف بعد.</p>")
+        if store:
+            have = set(it.get("imgs") or [])
+            ups = "".join("<label class=\"up\">%s صورة %d<input type=\"file\" accept=\"image/*\" data-shop=\"%s\" data-ref=\"%s:%d\"></label>" % ("✓" if "%s:%d" % (it["item_id"], n) in have else "+", n, sid, esc(it["item_id"]), n) for n in (2, 3, 4))
+            var = " · ".join(x for x in (("قياسات: " + "، ".join(it["sizes"])) if it.get("sizes") else "", ("ألوان: " + "، ".join(it["colors"])) if it.get("colors") else "",
+                                         ("قبل الخصم: " + "{:,}".format(int(it["old_price"]))) if it.get("old_price") else "") if x)
+            irows[-1] = irows[-1].replace("</small></div><div class=\"acts\">", "</small>%s</div><div class=\"acts\">%s<a class=\"b g\" href=\"/shops/%s/preview/p/%s\" target=\"_blank\" rel=\"noopener\" style=\"padding:6px 12px;font-size:.82rem\">معاينة</a>" % (
+                ("<small>%s</small>" % esc(var)) if var else "", ups, sid, esc(it["item_id"])), 1)
+    items = "<div class=\"c\"><h2>%s</h2>%s%s%s</div>" % ("تعديل منتج" if (ei and store) else "تعديل صنف" if ei else "المنتجات" if store else "الأصناف (المنيو)", iform, ("<h3>منتجاتك (%d)</h3>" if store else "<h3>أصنافك (%d)</h3>") % len(s.get("items") or []), "".join(irows) or ("<p class=\"m\">ما أضفت منتجات بعد.</p>" if store else "<p class=\"m\">ما أضفت أصناف بعد.</p>"))
     # العروض
     eo = edit_offer or {}
     oform = ("<form method=\"post\" action=\"/shops/%s/offer\" autocomplete=\"off\">%s<input type=\"hidden\" name=\"offer_id\" value=\"%s\"><label>عنوان العرض</label><input name=\"title\" required maxlength=\"60\" value=\"%s\" placeholder=\"كوب V60 + كليجة\">"

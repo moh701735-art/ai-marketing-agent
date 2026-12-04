@@ -57,9 +57,9 @@ PUB_FAIL_SQL = "UPDATE web.landing_pages SET publish_tries = publish_tries + 1, 
 UNPUB_CLAIM_SQL = "SELECT coalesce(jsonb_agg(jsonb_build_object('page_id', page_id, 'slug', slug)), '[]'::jsonb)::text FROM (SELECT page_id, slug FROM web.landing_pages WHERE published_at IS NOT NULL AND status IN ('disabled', 'rejected') ORDER BY updated_at LIMIT 5) q;"
 UNPUB_DONE_SQL = "UPDATE web.landing_pages SET published_at = NULL WHERE page_id = :'pid'::uuid AND status IN ('disabled', 'rejected');"
 ORD_SWEEP_SQL = "UPDATE web.orders SET notified_at = now() WHERE notified_at IS NULL AND created_at <= now() - interval '2 days';"
-ORD_CLAIM_SQL = ("SELECT coalesce(jsonb_agg(x), '[]'::jsonb)::text FROM (SELECT jsonb_build_object('uid', o.user_id, 'n', count(*), 'title', min(l.content->>'title'), "
+ORD_CLAIM_SQL = ("SELECT coalesce(jsonb_agg(x), '[]'::jsonb)::text FROM (SELECT jsonb_build_object('uid', o.user_id, 'n', count(*), 'title', min(coalesce(l.content->>'title', o.item_name)), "
                  "'src', string_agg(DISTINCT coalesce(nullif(o.source->>'utm_source', ''), 'direct'), ','), 'ids', jsonb_agg(o.order_id)) AS x "
-                 "FROM web.orders o JOIN web.landing_pages l ON l.page_id = o.page_id JOIN web.users u ON u.user_id = o.user_id AND u.status = 'active' "
+                 "FROM web.orders o LEFT JOIN web.landing_pages l ON l.page_id = o.page_id JOIN web.users u ON u.user_id = o.user_id AND u.status = 'active' "
                  "WHERE o.notified_at IS NULL GROUP BY o.user_id ORDER BY min(o.created_at) LIMIT 50) q;")
 ORD_SEND_SQL = ("BEGIN; INSERT INTO web.chat_messages (user_id, tenant_id, role, body, payload) SELECT u.user_id, u.tenant_id, 'assistant', :'body', :'payload'::jsonb FROM web.users u "
                 "WHERE u.user_id = :'uid'::uuid AND u.status = 'active' AND web.chat_enabled(u.user_id); "

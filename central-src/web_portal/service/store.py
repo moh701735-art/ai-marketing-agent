@@ -147,8 +147,13 @@ class Store:
     def shop_save(self, uid, shop, hint, c): return self._js(self._one("SELECT web.shop_save(%s::uuid, %s::uuid, %s, %s::jsonb)", (uid, shop, hint, json.dumps(c, ensure_ascii=False))))
     def shop_section_save(self, uid, shop, section, name): return self._one("SELECT web.shop_section_save(%s::uuid, %s::uuid, %s::uuid, %s)", (uid, shop, section, name))
     def shop_section_del(self, uid, shop, section): return bool(self._one("SELECT web.shop_section_del(%s::uuid, %s::uuid, %s::uuid)", (uid, shop, section)))
-    def shop_item_save(self, uid, shop, item, section, name, price, descr, available=True):
-        return self._one("SELECT web.shop_item_save(%s::uuid, %s::uuid, %s::uuid, %s::uuid, %s, %s::bigint, %s, %s)", (uid, shop, item, section, name, price, descr, bool(available)))
+    def shop_item_save(self, uid, shop, item, section, name, price, descr, available=True, old_price=None, details="", sizes=(), colors=()):
+        return self._one("SELECT web.shop_item_save(%s::uuid, %s::uuid, %s::uuid, %s::uuid, %s, %s::bigint, %s, %s, %s::bigint, %s, %s::text[], %s::text[])",
+                         (uid, shop, item, section, name, price, descr, bool(available), old_price, details or "", list(sizes or ()), list(colors or ())))
+    def shop_order_create(self, slug, item, name, phone, gov, district, notes, qty, size, color, source, ip_hash, ref):
+        """طلب شراء مجهول من صفحة منتج بمحل حيّ (بدون جلسة). يرفع bad_order/item_unavailable/shop_not_live/rate_limited."""
+        return self._js(self._one("SELECT web.shop_order_create_public(%s, %s::uuid, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s)",
+                                  (slug, item, name, phone, gov, district or None, notes or None, int(qty), size or None, color or None, json.dumps(source or {}, ensure_ascii=False), ip_hash, ref)))
     def shop_item_set(self, uid, shop, item, available): return bool(self._one("SELECT web.shop_item_set(%s::uuid, %s::uuid, %s::uuid, %s)", (uid, shop, item, bool(available))))
     def shop_item_del(self, uid, shop, item): return bool(self._one("SELECT web.shop_item_del(%s::uuid, %s::uuid, %s::uuid)", (uid, shop, item)))
     def shop_offer_save(self, uid, shop, offer, title, detail, price, old, d_from, d_to):

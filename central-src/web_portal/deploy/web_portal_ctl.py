@@ -256,6 +256,7 @@ def cmd_install(a, out=print):
     if os.path.exists(os.path.join(ROOT, "db/113_web_page_videos.sql")): psql(open(os.path.join(ROOT, "db/113_web_page_videos.sql"), encoding="utf-8").read())      # فيديوهات الصفحة للاختيار (v67)
     if os.path.exists(os.path.join(ROOT, "db/114_web_shops.sql")): psql(open(os.path.join(ROOT, "db/114_web_shops.sql"), encoding="utf-8").read())      # المحل الرقمي: منيو + عروض + QR (v73)
     if os.path.exists(os.path.join(ROOT, "db/115_web_pwd_reset.sql")): psql(open(os.path.join(ROOT, "db/115_web_pwd_reset.sql"), encoding="utf-8").read())      # نسيت كلمة السر (v74)
+    if os.path.exists(os.path.join(ROOT, "db/116_web_shop_store.sql")): psql(open(os.path.join(ROOT, "db/116_web_shop_store.sql"), encoding="utf-8").read())      # متجر الملابس/المنتجات + طلبات المحل (v75): آخر هجرة (يعيد تعريف order_list/order_export)
     env = read_env()
     if not env.get("WEB_DB_DSN"):
         pw = secrets.token_urlsafe(32)
