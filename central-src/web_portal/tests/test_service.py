@@ -223,9 +223,10 @@ class T(unittest.TestCase):
         self.login(); self.assertEqual(self.cl.req("POST", "/logout", {})[0], 403)
 
     def test_06_dashboard_needs_session_and_logout_kills_it(self):
-        self.assertEqual(self.cl.req("GET", "/")[:1], (302,)); self.login(); self.assertEqual(self.cl.req("GET", "/")[0], 200)
-        t = self.cl.csrf("/"); s, b, h = self.cl.req("POST", "/logout", {"csrf": t}); self.assertEqual((s, h["location"]), (302, "/login")); self.assertEqual(self.cl.req("GET", "/")[0], 302); self.assertEqual(self.st.sessions, {})
-        self.cl.jar["sid"] = "A" * 43; self.assertEqual(self.cl.req("GET", "/")[0], 302)
+        def guest(): r = self.cl.req("GET", "/"); self.assertEqual(r[0], 200); self.assertIn('href="/signup"', r[1]); self.assertIn('href="/login"', r[1]); self.assertIn("إنشاء حساب مجاني", r[1]); self.assertIn("أول <b>3 حملات</b>", r[1]); self.assertNotIn('name="password"', r[1])
+        guest(); self.assertEqual(self.cl.req("GET", "/campaigns")[0], 302); self.login(); self.assertEqual(self.cl.req("GET", "/")[0], 200)      # v65: الضيف بالرئيسية = بوابة بزرّين؛ الصفحات المحمية تبقى 302
+        t = self.cl.csrf("/"); s, b, h = self.cl.req("POST", "/logout", {"csrf": t}); self.assertEqual((s, h["location"]), (302, "/login")); guest(); self.assertEqual(self.cl.req("GET", "/campaigns")[0], 302); self.assertEqual(self.st.sessions, {})
+        self.cl.jar["sid"] = "A" * 43; guest(); self.assertEqual(self.cl.req("GET", "/campaigns")[0], 302)
 
     def test_07_disabled_user_cannot_login(self):
         self.st.users["client@acme.com"]["active"] = False; self.assertEqual(self.login()[0], 401)
@@ -461,8 +462,9 @@ class T(unittest.TestCase):
         self.assertIn("ابدأ بربط حساباتك", b); self.assertIn('href="/link"', b)                                                                            # عميل جديد: بطاقة بداية
 
     def test_12_open_signup_trial_flow_limits_and_gate(self):
-        s, b, h = self.cl.req("GET", "/signup"); self.assertEqual(s, 200); self.assertIn('name="phone" type="tel"', b); self.assertIn('input[type=tel]', b); self.assertIn("required", b.split('name="phone"')[1].split(">")[0]); self.assertIn('action="/signup"', b); self.assertIn('name="hp_field"', b); self.assertNotIn('left:-9999px', b); self.assertIn('class="hp"', b); self.assertIn("ارفع أول حملة مجاناً", b); self.assertNotIn("3 أيام", b)
-        self.assertIn("/signup", self.cl.req("GET", "/login")[1]); tok = self.cl.csrf("/signup")
+        s, b, h = self.cl.req("GET", "/signup"); self.assertEqual(s, 200); self.assertIn('name="phone" type="tel"', b); self.assertIn('input[type=tel]', b); self.assertIn("required", b.split('name="phone"')[1].split(">")[0]); self.assertIn('action="/signup"', b); self.assertIn('name="hp_field"', b); self.assertNotIn('left:-9999px', b); self.assertIn('class="hp"', b); self.assertIn("أنشئ حسابك مجاناً", b); self.assertIn("3 حملات", b); self.assertNotIn("3 أيام", b)
+        lg = self.cl.req("GET", "/login")[1]; self.assertIn("/signup", lg); self.assertIn("إنشاء حساب مجاني", lg); self.assertIn('action="/login"', lg)      # v65: زر كبير للإنشاء بصفحة الدخول
+        tok = self.cl.csrf("/signup"); tok = self.cl.csrf("/signup")
         good = {"csrf": tok, "name": "  أحمد   علي ", "email": "New.User@Mail.com", "phone": "٠٧٧٠١٢٣٤٥٦٧", "password": "abc123x", "confirm": "abc123x", "hp_field": ""}
         self.assertEqual(self.cl.req("POST", "/signup", {k: v for k, v in good.items() if k != "csrf"})[0], 403)                                              # بلا CSRF
         for bad, frag in (({"name": "x"}, "اسمك"), ({"email": "nope"}, "الإيميل"), ({"password": "abc"}, ""), ({"confirm": "zzz999"}, ""), ({"phone": ""}, "هاتف"), ({"phone": "12345"}, "هاتف"), ({"phone": "0770abc"}, "هاتف")):
@@ -770,9 +772,10 @@ class T(unittest.TestCase):
         """v53: حساب مجاني = حملة واحدة: شريط بالوحة، سطر «وصلت الحد الأقصى» بصفحة نتيجة الرفعة، ورفض الرفع الثاني بصفحة واضحة (واتساب الدعم)، وبلا أي «3 أيام»."""
         self.st.extra_accts = [self.ACCT]; self.st.launch_on = True; self.login()
         u = self.st.users["client@acme.com"]; u.update({"trial": True, "launches_used": 0})
-        b = self.cl.req("GET", "/")[1]; self.assertIn("حملة واحدة مجاناً", b); self.assertNotIn("3 أيام", b); self.assertIn("wa.me/9647811317191", b)
-        u["launches_used"] = 1; b = self.cl.req("GET", "/")[1]; self.assertIn("حملتك الأولى انرفعت", b); self.assertIn("الحد الأقصى", b)
-        u.update({"trial": False, "launches_used": 1}); b = self.cl.req("GET", "/")[1]; self.assertNotIn("حسابك المجاني", b)                       # مشترك: بدون شريط
+        b = self.cl.req("GET", "/")[1]; self.assertIn("أول 3 حملات مجاناً", b); self.assertNotIn("حملة واحدة", b); self.assertIn("wa.me/9647811317191", b)
+        u["launches_used"] = 1; b = self.cl.req("GET", "/")[1]; self.assertIn("انرفعت 1 من 3 حملات مجانية", b); self.assertIn("باقي لك 2", b); self.assertNotIn("وصلت الحد الأقصى للحساب", b)
+        u["launches_used"] = 3; b = self.cl.req("GET", "/")[1]; self.assertIn("انرفعت حملاتك الـ3 المجانية", b); self.assertIn("الحد الأقصى", b)
+        u.update({"trial": False, "launches_used": 3}); b = self.cl.req("GET", "/")[1]; self.assertNotIn("حسابك المجاني", b)                       # مشترك: بدون شريط
         u["trial"] = True; tok = self.cl.csrf("/account/tiktok/" + self.ACCT["external_id"])
         self.st.act_err = "trial_limit"
         s, b, _ = self.cl.req("POST", "/launch/preview", {"csrf": tok, "platform": "tiktok", "account": self.ACCT["external_id"], "objective": "traffic", "codes": "AbCdEf123456789", "budget": "25000", "currency": "IQD", "days": "1", "url": "https://example.com/x"})

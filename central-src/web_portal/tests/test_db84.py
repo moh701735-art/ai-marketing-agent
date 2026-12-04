@@ -23,7 +23,7 @@ class T84(B.WebDB):
     @classmethod
     def setUpClass(cls):
         B.WebDB.setUpClass.__func__(cls)
-        cls.sql(STUB2); cls.base2 = cls.sql(B.SNAP); cls.file("83_web_links.sql"); cls.file("84_web_actions.sql"); cls.file("85_web_chat.sql"); cls.file("86_web_signup.sql"); cls.file("87_web_platform_links.sql"); cls.file("88_web_notify.sql"); cls.file("89_web_reviews.sql"); cls.file("90_web_testimonials.sql"); cls.file("91_web_reads.sql"); cls.file("92_web_interests.sql"); cls.file("93_web_fb_shares.sql"); cls.file("94_web_fb_pages.sql"); cls.file("95_web_read_balance.sql"); cls.file("96_web_read_balance_meta.sql"); cls.file("97_web_bc_balance.sql"); cls.file("98_web_menu_balances.sql"); cls.file("99_web_snap_reads.sql"); cls.file("100_web_guard.sql"); cls.file("101_web_objectives.sql"); cls.file("101_web_objectives.sql"); cls.file("102_web_review.sql"); cls.file("102_web_review.sql"); cls.file("103_web_first_launch_limit.sql"); cls.file("103_web_first_launch_limit.sql"); cls.file("104_web_admin_message.sql"); cls.file("104_web_admin_message.sql"); cls.file("105_web_wa.sql"); cls.file("105_web_wa.sql"); cls.file("106_web_landing.sql"); cls.file("106_web_landing.sql"); cls.file("107_web_plans.sql"); cls.file("108_web_admin_subs.sql"); cls.file("109_web_admin_links.sql"); cls.file("110_web_client_memory.sql"); cls.file("111_web_wa_numbers.sql")
+        cls.sql(STUB2); cls.base2 = cls.sql(B.SNAP); cls.file("83_web_links.sql"); cls.file("84_web_actions.sql"); cls.file("85_web_chat.sql"); cls.file("86_web_signup.sql"); cls.file("87_web_platform_links.sql"); cls.file("88_web_notify.sql"); cls.file("89_web_reviews.sql"); cls.file("90_web_testimonials.sql"); cls.file("91_web_reads.sql"); cls.file("92_web_interests.sql"); cls.file("93_web_fb_shares.sql"); cls.file("94_web_fb_pages.sql"); cls.file("95_web_read_balance.sql"); cls.file("96_web_read_balance_meta.sql"); cls.file("97_web_bc_balance.sql"); cls.file("98_web_menu_balances.sql"); cls.file("99_web_snap_reads.sql"); cls.file("100_web_guard.sql"); cls.file("101_web_objectives.sql"); cls.file("101_web_objectives.sql"); cls.file("102_web_review.sql"); cls.file("102_web_review.sql"); cls.file("103_web_first_launch_limit.sql"); cls.file("103_web_first_launch_limit.sql"); cls.file("104_web_admin_message.sql"); cls.file("104_web_admin_message.sql"); cls.file("105_web_wa.sql"); cls.file("105_web_wa.sql"); cls.file("106_web_landing.sql"); cls.file("106_web_landing.sql"); cls.file("107_web_plans.sql"); cls.file("108_web_admin_subs.sql"); cls.file("109_web_admin_links.sql"); cls.file("110_web_client_memory.sql"); cls.file("111_web_wa_numbers.sql"); cls.file("112_web_free_quota.sql")
         for slug, tag in (("acme", "a1"), ("beta", "b1")):
             h = tag * 32; cls.sql("SELECT web.invite_create('%s','%s@x.co','%s',24)" % (slug, slug, h)); cls.sql("SELECT web.invite_accept('%s','%s')" % (h, B.PWD), "web_rt")
         cls.ua = cls.sql("SELECT user_id FROM web.users WHERE email = 'acme@x.co'"); cls.ub = cls.sql("SELECT user_id FROM web.users WHERE email = 'beta@x.co'")
@@ -714,19 +714,19 @@ class T84(B.WebDB):
     def trial_on(self, slug="acme", on=True):
         self.sql("UPDATE core.tenants SET features = %s WHERE slug = '%s'" % ("'{\"trial\": true}'::jsonb" if on else "'{}'::jsonb", slug))
 
-    def test_105_trial_gets_exactly_one_launch_then_trial_limit_but_subscribers_and_others_unaffected(self):
-        self.trial_on()
+    def test_105_trial_gets_exactly_three_launches_then_trial_limit_but_subscribers_and_others_unaffected(self):
+        self.file("112_web_free_quota.sql"); self.trial_on()
         try:
             a1 = self.create(); self.assertEqual(self.st(a1), "draft")
             a2 = self.create(token="y")                                                                  # مسودتين قبل أي تأكيد: مسموح (ما رفع بعد)
             self.assertIn("confirmed", self.confirm(a1)); self.sql("UPDATE web.actions SET status = 'done' WHERE action_id = '%s'" % a1)
-            self.raises("SELECT web.action_create('%s'::uuid,'1111111','tiktok_launch','{}'::jsonb,'[]'::jsonb,25,'IQD','wa-%s','%s')" % (self.ua, "5" * 30, "1" * 64), "trial_limit")   # مسودة جديدة بعد الأولى ← مرفوضة
-            self.raises("SELECT web.action_confirm('%s'::uuid,'%s'::uuid,'%s')" % (self.ua, a2, __import__("hashlib").sha256(b"y").hexdigest()), "trial_limit")           # وتأكيد المسودة القديمة ← مرفوض
-            self.assertEqual(self.st(a2), "draft")
-            q = json.loads(self.sql("SELECT web.launch_quota('%s'::uuid)" % self.ua, "web_rt")); self.assertEqual((q["limited"], q["used"], q["max"]), (True, 1, 1))
-            self.sql("UPDATE web.actions SET status = 'failed' WHERE action_id = '%s'" % a1)             # فشلت الأولى (ما انرفع شي) ← ما تنحسب، يقدر يحاول
+            self.assertIn("confirmed", self.confirm(a2, token="y")); self.sql("UPDATE web.actions SET status = 'done' WHERE action_id = '%s'" % a2)           # v65: الثانية مسموحة
+            a3 = self.create(token="y3"); self.assertIn("confirmed", self.confirm(a3, token="y3")); self.sql("UPDATE web.actions SET status = 'done' WHERE action_id = '%s'" % a3)   # والثالثة
+            q = json.loads(self.sql("SELECT web.launch_quota('%s'::uuid)" % self.ua, "web_rt")); self.assertEqual((q["limited"], q["used"], q["max"]), (True, 3, 3))
+            self.raises("SELECT web.action_create('%s'::uuid,'1111111','tiktok_launch','{}'::jsonb,'[]'::jsonb,25,'IQD','wa-%s','%s')" % (self.ua, "5" * 30, "1" * 64), "trial_limit")   # الرابعة مرفوضة
+            self.sql("UPDATE web.actions SET status = 'failed' WHERE action_id = '%s'" % a1)             # فشلت وحدة (ما انرفع شي) ← ما تنحسب، يقدر يحاول
             self.assertTrue(self.create(token="z"))
-            self.assertEqual(json.loads(self.sql("SELECT web.launch_quota('%s'::uuid)" % self.ua, "web_rt"))["used"], 0)
+            self.assertEqual(json.loads(self.sql("SELECT web.launch_quota('%s'::uuid)" % self.ua, "web_rt"))["used"], 2)
             self.sql("DELETE FROM web.actions"); self.trial_on(on=False)                                # مشترك: بدون حد
             b1 = self.create(); self.confirm(b1); self.sql("UPDATE web.actions SET status = 'done'")
             self.assertTrue(self.create(token="w")); self.assertFalse(json.loads(self.sql("SELECT web.launch_quota('%s'::uuid)" % self.ua, "web_rt"))["limited"])
@@ -1266,6 +1266,21 @@ class T84(B.WebDB):
                 if not h: self.sql("DROP TABLE core.%s" % t)
             if not had_enum: self.sql("DROP TYPE core.check_status")
             if had["readiness_check_defs"]: pass
+
+    def test_121_trial_gets_exactly_one_free_landing_page_but_subscribers_and_legacy_unaffected(self):
+        self.file("112_web_free_quota.sql")      # الاختبارات الأخرى تعيد تطبيق 107 (الأقدم)؛ بالتنصيب الحقيقي 112 يُطبَّق آخراً
+        J = json.dumps({"title": "فستان", "price": 25000, "business": "متجر", "govs": ["بغداد"]}, ensure_ascii=False).replace("'", "''")
+        lp = "SELECT web.lp_save('%s'::uuid, NULL, 'x', '%s'::jsonb)" % (self.ua, J)
+        feat = lambda f: self.sql("UPDATE core.tenants SET features = '%s'::jsonb WHERE slug = 'acme'" % f)
+        plan_pages = lambda: int(self.sql("SELECT web.plan_pages('%s'::uuid)" % self.ua))
+        self.sql("DELETE FROM web.landing_images; DELETE FROM web.landing_pages; UPDATE web.users SET phone = '07701234567' WHERE user_id = '%s'" % self.ua)
+        try:
+            feat('{"trial": true}'); self.assertEqual(plan_pages(), 1)
+            self.assertTrue(self.sql(lp, "web_rt")); self.raises(lp, "limit_reached", "web_rt")                 # الأولى مجانية، الثانية ترفض
+            feat('{}'); self.assertEqual(plan_pages(), 10)                                                       # بدون باقة وبدون تجربة (قديم/مشترك) = 10 بدون تغيير
+            feat('{"trial": true, "plan_tier": "p2"}'); self.assertEqual(plan_pages(), 3)                      # الباقة تغلب التجربة
+            self.file("112_web_free_quota.sql"); feat('{"trial": true}'); self.assertEqual(plan_pages(), 1)      # إعادة تطبيق آمنة
+        finally: feat('{}'); self.sql("DELETE FROM web.landing_images; DELETE FROM web.landing_pages")
 
     def test_120_wa_numbers_limit_isolation_eligibility_worker_and_permissions_for_real(self):
         """هجرة 111: مدير أرقام واتساب. الميزة مطفية افتراضياً؛ حد 30 لكل حساب إعلاني (قابل للتعديل بالباقة)؛ عزل المستخدمين؛ الأرقام الصالحة للحملة = مربوطة فعلاً + مفعّلة + نفس الحساب؛ دوال العامل ما تُمنح لـweb_rt؛ ما نخزّن رموز/أسرار."""

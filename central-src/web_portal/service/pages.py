@@ -351,7 +351,8 @@ def menu_html():
 
 
 
-PUBLIC_DESC = "رفع ومتابعة وإيقاف حملاتك الإعلانية على تيك توك وفيسبوك وإنستغرام وسناب شات من مكان واحد، بمساعد ذكي وحارس صرف يوقف الحملة تلقائياً. ارفع أول حملة مجاناً."
+FREE_LAUNCHES = 3      # v65: عدد الحملات المجانية (يطابق هجرة 112)
+PUBLIC_DESC = "رفع ومتابعة وإيقاف حملاتك الإعلانية على تيك توك وفيسبوك وإنستغرام وسناب شات من مكان واحد، بمساعد ذكي وحارس صرف يوقف الحملة تلقائياً. ارفع أول 3 حملات وأول صفحة هبوط مجاناً."
 
 
 def page(title, body, nav="", public=False):
@@ -367,22 +368,34 @@ def how_block():
     """«كيف يشتغل؟»: قيمة بثلاث خطوات + وعود صادقة (تظهر بصفحتي الدخول والتسجيل)."""
     return ("<div class=\"c\"><h2>كيف يشتغل؟</h2><ol class=\"m\" style=\"padding-inline-start:1.2rem;line-height:1.9\"><li><b>اربط حسابك</b> الإعلاني (تيك توك، فيسبوك/إنستغرام، سناب) بدقايق، بدون ما تراسل أحد.</li>"
             "<li><b>ارفع حملتك</b> من نموذج بسيط أو اكتب للموظف الذكي، وتراجع البطاقة قبل أي صرف.</li><li><b>تابع وأوقف</b> من «حملاتي»؛ وحارس الصرف يوقف الحملة تلقائياً إذا صرفت بدون نتائج أو سعر الرسالة ارتفع، ويبلّغك بالموقع.</li></ol>"
-            "<p class=\"m\">سقوف أمان على كل رفعة، وكل حملة تبدأ بمراجعتك. أول حملة مجاناً.</p></div>")
+            "<p class=\"m\">سقوف أمان على كل رفعة، وكل حملة تبدأ بمراجعتك. أول 3 حملات وأول صفحة هبوط مجاناً.</p></div>")
 
 
 def msg(kind, text):
     return "<div class=\"%s\">%s</div>" % ("e" if kind == "e" else "o", esc(text)) if text else ""
 
 
+BIG = "display:block;text-align:center;font-size:1.2rem;padding:18px 22px;margin-top:12px"
+
+
+def welcome_page(csrf, rev=None):
+    """v65: بوابة الضيف: زرّان كبيران فقط (إنشاء حساب / تسجيل دخول) + وعد «أول 3 حملات وأول صفحة هبوط مجاناً»."""
+    return page("أهلاً بك", "<div class=\"c\" style=\"text-align:center\"><h1>ارفع حملاتك الإعلانية من مكان واحد</h1>"
+                "<p class=\"m\">تيك توك · فيسبوك · إنستغرام · سناب شات<br>أول <b>3 حملات</b> وأول <b>صفحة هبوط</b> مجاناً، بدون بطاقة وبدون التزام.</p>"
+                "<a class=\"b\" style=\"%s\" href=\"/signup\">✨ إنشاء حساب مجاني</a>"
+                "<a class=\"b\" style=\"%s;background:transparent;border:1px solid var(--pink);box-shadow:none\" href=\"/login\">تسجيل دخول</a></div>" % (BIG, BIG)
+                + how_block() + site_blocks(rev, csrf, False), public=True)
+
+
 def login_page(csrf, error="", ok="", rev=None):
-    return page("تسجيل الدخول", "<div class=\"c\"><h1>تسجيل الدخول</h1>%s%s<form method=\"post\" action=\"/login\" autocomplete=\"on\">"
+    return page("تسجيل الدخول", "<div class=\"c\"><a class=\"b\" style=\"%s\" href=\"/signup\">✨ إنشاء حساب مجاني (أول 3 حملات + صفحة هبوط)</a></div><div class=\"c\"><h1>تسجيل الدخول</h1>%s%s<form method=\"post\" action=\"/login\" autocomplete=\"on\">"
                 "<input type=\"hidden\" name=\"csrf\" value=\"%s\"><label>البريد الإلكتروني</label><input name=\"email\" type=\"email\" required autocomplete=\"username\">"
                 "<label>كلمة السر</label><input name=\"password\" type=\"password\" required autocomplete=\"current-password\"><button>دخول</button></form>"
-                "<p class=\"m\">ما عندك حساب؟ <a href=\"/signup\">ارفع أول حملة مجاناً</a></p></div>" % (msg("e", error), msg("o", ok), esc(csrf)) + how_block() + site_blocks(rev, csrf, False), public=True)
+                "</div>" % (BIG, msg("e", error), msg("o", ok), esc(csrf)) + how_block() + site_blocks(rev, csrf, False), public=True)
 
 
 def signup_page(csrf, error="", name="", email="", rev=None, phone=""):
-    return page("حساب جديد", "<div class=\"c\"><h1>ارفع أول حملة مجاناً</h1><p class=\"m\">سجّل بالاسم والإيميل وكلمة السر، واربط حساباتك وشوف حملاتك واسأل الموظف الذكي. تقدر ترفع حملة واحدة مجاناً، وبعدها للاستمرار اشترك أو تواصل مع الدعم عبر واتساب.</p>%s"
+    return page("حساب جديد", "<div class=\"c\"><h1>أنشئ حسابك مجاناً</h1><p class=\"m\">سجّل بالاسم والإيميل وكلمة السر، واربط حساباتك وشوف حملاتك واسأل الموظف الذكي. أول <b>3 حملات</b> (على تيك توك، فيسبوك، إنستغرام، سناب) وأول <b>صفحة هبوط</b> مجاناً، وبعدها للاستمرار اشترك أو تواصل مع الدعم عبر واتساب.</p>%s"
                 "<form method=\"post\" action=\"/signup\" autocomplete=\"on\"><input type=\"hidden\" name=\"csrf\" value=\"%s\">"
                 "<label>الاسم</label><input name=\"name\" value=\"%s\" maxlength=\"60\" required autocomplete=\"name\">"
                 "<label>البريد الإلكتروني</label><input name=\"email\" type=\"email\" value=\"%s\" maxlength=\"120\" required autocomplete=\"username\">"
@@ -419,20 +432,22 @@ def trial_banner(ends_at):
 
 
 def quota_banner(w):
-    """v53: حساب مجاني = حملة واحدة (بدل تجربة 3 أيام). w: ردّ الجلسة {trial, launches_used}. يرجع شريط أو ''."""
+    """v65: حساب مجاني = أول 3 حملات (مجموع المنصات) + أول صفحة هبوط. w: ردّ الجلسة {trial, launches_used}. يرجع شريط أو ''."""
     if not isinstance(w, dict) or w.get("trial") is not True: return ""
     try: used = int(w.get("launches_used") or 0)
     except Exception: used = 0
-    if used >= 1:
-        txt, sub = "حملتك الأولى انرفعت", "وصلت الحد الأقصى للحساب المجاني. لرفع حملات إضافية اشترك أو تواصل مع الدعم عبر واتساب. تقدر تتابع حملتك وتوقفها وتشغلها."
+    if used >= FREE_LAUNCHES:
+        txt, sub = "انرفعت حملاتك الـ%d المجانية" % FREE_LAUNCHES, "وصلت الحد الأقصى للحساب المجاني. لرفع حملات إضافية اشترك أو تواصل مع الدعم عبر واتساب. تقدر تتابع حملاتك وتوقفها وتشغلها."
+    elif used >= 1:
+        txt, sub = "انرفعت %d من %d حملات مجانية" % (used, FREE_LAUNCHES), "باقي لك %d. وأول صفحة هبوط مجانية. بعدها للاستمرار اشترك أو تواصل مع الدعم عبر واتساب." % (FREE_LAUNCHES - used)
     else:
-        txt, sub = "حملة واحدة مجاناً", "اربط حساباتك وارفع أول حملة بدون اشتراك. بعدها للاستمرار اشترك أو تواصل مع الدعم عبر واتساب."
+        txt, sub = "أول %d حملات مجاناً" % FREE_LAUNCHES, "اربط حساباتك وارفع أول حملاتك بدون اشتراك، مع أول صفحة هبوط مجانية. بعدها للاستمرار اشترك أو تواصل مع الدعم عبر واتساب."
     return ("<div class=\"c trial\"><span>🎁 حسابك المجاني: <b>%s</b>. %s</span><a class=\"b\" href=\"https://wa.me/%s\" target=\"_blank\" rel=\"noopener noreferrer\">اشترك / الدعم</a></div>" % (esc(txt), esc(sub), SUPPORT_WA))
 
 
 def limit_page():
     """رسالة الحد الأقصى بعد الحملة الأولى (تُعرض عند محاولة رفع ثانية). حملته الحالية تبقى شغالة ومراقبة."""
-    return page("وصلت الحد الأقصى", "<div class=\"c\"><h1>وصلت الحد الأقصى</h1><p>حسابك المجاني يسمح بحملة واحدة فقط، وانرفعت. لرفع حملات إضافية <b>اشترك</b> أو <b>تواصل مع الدعم</b> عبر واتساب (%s).</p>"
+    return page("وصلت الحد الأقصى", "<div class=\"c\"><h1>وصلت الحد الأقصى</h1><p>حسابك المجاني يسمح بـ3 حملات فقط، وانرفعت كلها. لرفع حملات إضافية <b>اشترك</b> أو <b>تواصل مع الدعم</b> عبر واتساب (%s).</p>"
                 "<p class=\"m\">حملتك الحالية تبقى شغالة ومراقبة، وتقدر توقفها وتشغلها من «حملاتي».</p>"
                 "<p><a class=\"b\" href=\"https://wa.me/%s\" target=\"_blank\" rel=\"noopener noreferrer\">اشترك / تواصل واتساب</a> <a class=\"b\" href=\"/campaigns\">حملاتي</a></p></div>" % (esc(CONTACT_PHONE), SUPPORT_WA))
 
@@ -882,7 +897,12 @@ def action_page(a, csrf="", who=None):
     if a.get("kind") in ("tiktok_launch", "meta_launch", "snap_launch") and st == "done" and res.get("campaign_id") and csrf and re.fullmatch(r"[0-9a-f-]{36}", str(a.get("action_id") or "")):
         ctl = "<div class=\"btns\">%s%s</div><p class=\"m\">الإيقاف ينفّذ فوراً. التشغيل يطلب منك تأكيد، وبعده تصرف الحملة من رصيدك. <a href=\"/campaigns\">كل حملاتي ‹</a></p>" % (status_form(csrf, a["action_id"], "resume", "▶ تشغيل الحملة"), status_form(csrf, a["action_id"], "pause", "⏸ إيقاف الحملة"))
     if a.get("kind") in ("tiktok_launch", "meta_launch", "snap_launch") and st in ("confirmed", "processing", "done") and isinstance(who, dict) and who.get("trial") is True:
-        note += ("<p class=\"c trial\"><b>وصلت الحد الأقصى للحساب المجاني (حملة واحدة).</b> لرفع حملات إضافية اشترك أو تواصل مع الدعم عبر واتساب <a href=\"https://wa.me/%s\" target=\"_blank\" rel=\"noopener noreferrer\">%s</a>. حملتك تبقى شغالة ومراقبة.</p>" % (SUPPORT_WA, esc(CONTACT_PHONE)))
+        try: _u = int(who.get("launches_used") or 0)
+        except Exception: _u = 0
+        if _u >= FREE_LAUNCHES:
+            note += ("<p class=\"c trial\"><b>وصلت الحد الأقصى للحساب المجاني (%d حملات).</b> لرفع حملات إضافية اشترك أو تواصل مع الدعم عبر واتساب <a href=\"https://wa.me/%s\" target=\"_blank\" rel=\"noopener noreferrer\">%s</a>. حملاتك تبقى شغالة ومراقبة.</p>" % (FREE_LAUNCHES, SUPPORT_WA, esc(CONTACT_PHONE)))
+        else:
+            note += "<p class=\"c trial\"><b>حسابك المجاني: انرفعت %d من %d حملات.</b> حملاتك تبقى شغالة ومراقبة.</p>" % (_u, FREE_LAUNCHES)
     ttl = "إيقاف/تشغيل حملة" if a.get("kind") == "campaign_status" else "رفع الحملة"
     if st == "failed" and a.get("kind") in ("tiktok_launch", "meta_launch", "snap_launch"):
         d = errdiag.diagnose(a.get("message"), res, a.get("kind"))
@@ -1295,7 +1315,7 @@ ABOUT = (("🔗", "اربط حساباتك الإعلانية", "تيك توك �
          ("🤖", "موظف ذكي يفهمك", "اكتب له بالعراقي «ارفع حملة…» ويجهّز لك بطاقة مراجعة، وانت تأكد قبل ما يصرف أي شي."),
          ("🛡️", "حماية للميزانية", "تنبيه عند ارتفاع سعر الرسالة وإيقاف تلقائي لحملات تيك توك وفيسبوك عند حد الحماية (0.50$)، وإشعار فوري بالموقع."),
          ("📊", "متابعة بمكان واحد", "حساباتك وحملاتك ونتائجها وتنبيهات الحارس داخل الموقع."),
-         ("🎁", "أول حملة مجاناً", "سجّل، اربط حساباتك وارفع حملتك الأولى بدون اشتراك، وبعدها اشتراك عبر واتساب الدعم."))
+         ("🎁", "أول 3 حملات وصفحة هبوط مجاناً", "سجّل، اربط حساباتك وارفع أول 3 حملات بدون اشتراك مع أول صفحة هبوط، وبعدها اشتراك عبر واتساب الدعم."))
 
 
 def stars_html(n):
@@ -1409,7 +1429,7 @@ LEGAL = {
     "terms": ("شروط الاستخدام", "Terms of Service", [
         ("الخدمة", "الموقع يساعدك على إدارة ومتابعة حملاتك الإعلانية بحساباتك أنت. أنت المسؤول عن حساباتك الإعلانية وميزانياتك وما تنشره، وعن الالتزام بسياسات المنصات (تيك توك، ميتا، سناب)."),
         ("الميزانيات والحملات", "أي حملة تُرفع من الموقع تتم بطلبك وتأكيدك. المنصة الإعلانية هي من تصرف وتفوتر، ولا نضمن نتائج أو مبيعات أو سعر معين للنتيجة. نحاول إيقاف الحملات تلقائياً عند حدود الحماية المعلنة لكن ذلك لا يغني عن مراقبتك."),
-        ("التجربة المجانية والاشتراك", "الحساب المجاني يتيح ربط حساباتك وتصفح الموقع ورفع حملة واحدة. بعدها لرفع حملات إضافية تحتاج اشتراك عبر واتساب الدعم 07811317191؛ حملتك الحالية تبقى شغالة ومراقبة."),
+        ("التجربة المجانية والاشتراك", "الحساب المجاني يتيح ربط حساباتك وتصفح الموقع ورفع أول 3 حملات (على كل المنصات) وإنشاء أول صفحة هبوط. بعدها لرفع حملات إضافية تحتاج اشتراك عبر واتساب الدعم 07811317191؛ حملاتك الحالية تبقى شغالة ومراقبة."),
         ("إنهاء الخدمة", "تقدر تفصل ربط حساباتك وتطلب حذف بياناتك بأي وقت (/data-deletion). نحتفظ بحق إيقاف الحسابات التي تسيء استعمال الخدمة."),
         ("Summary (English)", "You are responsible for your advertising accounts, budgets and content and for complying with each platform's policies. Campaigns are created only on your request and confirmation; the ad platforms spend and bill, and we guarantee no results. The free trial lasts 3 days (connect, view, assistant; no campaign launching). You may disconnect and request deletion at any time. Contact: WhatsApp +964 781 131 7191."),
     ]),

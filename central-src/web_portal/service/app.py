@@ -281,7 +281,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/admin": return self.admin_view()
             if path == "/":
                 who = self.session()
-                if not who: return self.send(302, "", location="/login")
+                if not who:
+                    csrf, ck = self.csrf_cookie(); return self.send(200, pages.welcome_page(csrf, rev=self.rev_of()), cookies=ck)      # v65: بوابة الضيف بزرّين
                 csrf, ck = self.csrf_cookie()
                 try: dash = store.dashboard(who["user_id"])
                 except Exception as e:
@@ -334,7 +335,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
         ACT_ERR = {"launch_disabled": (403, "الرفع من الموقع غير مفعّل لحسابك."), "chat_disabled": (403, "المحادثة غير مفعّلة لحسابك (أو انتهت تجربتك)."), "account_invalid": (400, "الحساب أو عملته تغيّرت. ارجع للوحة وحاول من جديد."),
                    "plan_platform": (403, "هذي المنصة مو ضمن باقتك الحالية. للترقية افتح «الباقات» من القائمة."),
                    "plan_instagram": (403, "الإنستغرام مو ضمن باقتك الحالية (فيسبوك فقط). للترقية افتح «الباقات» من القائمة."),
-                   "trial_limit": (403, "وصلت الحد الأقصى: حسابك المجاني يسمح بحملة واحدة وانرفعت. للمزيد اشترك أو تواصل مع الدعم واتساب 07811317191."),
+                   "trial_limit": (403, "وصلت الحد الأقصى: حسابك المجاني يسمح بأول 3 حملات وانرفعت كلها. للمزيد اشترك أو تواصل مع الدعم واتساب 07811317191."),
                    "rate_limited": (429, "طلبات كثيرة بالساعة. انتظر شوي وحاول."), "action_in_progress": (409, "عندك رفعة قيد التنفيذ. انتظر تخلص وبعدين ارفع ثانية."),
                    "daily_cap": (403, "وصلت الحد اليومي للرفع من الموقع. كمّل من بوت تليجرام أو انتظر."), "action_invalid": (400, "انتهت صلاحية المراجعة أو انستعملت. ارجع وراجع الحملة من جديد."),
                    "user_inactive": (403, "الحساب غير فعّال."), "bad_message": (400, "الرسالة فاضية أو طويلة (الحد 3000 حرف).")}
