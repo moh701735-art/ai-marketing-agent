@@ -8,6 +8,8 @@ CASES = [  # (رسالة، result، التصنيف المتوقع) — أغلب�
     ("رفض: الاستهداف مسموح فقط للدول: ACTIVATE_NOW, CALL_TO_ACTION", {}, "country"),
     ("رفض: whatsapp_not_linked [invalid_params]", {}, "whatsapp"),
     ("رفض: post_not_from_selected_page [invalid_params]", {}, "page"),
+    ("رفض: post_has_no_video_or_not_on_your_pages [invalid_params]", {}, "page"),
+    ("رفض: post_has_no_video_or_not_on_your_pages [invalid_params]", {"budget_usd": 10, "currency": "USD"}, "page"),      # حقل الميزانية بالنتيجة ما يضلل التشخيص
     ("رفض: video subcode 33 (#10) permission pages_read_engagement", {}, "page"),
     ("رفض: [bad_request] platform_code 40002 Due to system maintenance", {}, "temp"),
     ("رفض: Invalid parameter (subcode 1885316)", {}, "account"),
