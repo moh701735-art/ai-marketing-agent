@@ -412,4 +412,12 @@ class TShare(unittest.TestCase):
         d = ShDeps(); d.row = lambda: "not json"; r, out = self.go(d); self.assertTrue(r); self.assertEqual(d.fin, [])
         d = ShDeps(); d.row = lambda: json.dumps({"share_id": "x"}); r, out = self.go(d); self.assertTrue(r); self.assertEqual(d.fin, [])
         d = ShDeps(); d.row = lambda: json.dumps({"share_id": SHID, "tenant_id": "bad", "account_id": "act_1234567890123", "page_ids": []}); self.go(d); self.assertEqual(d.fin[0][0], "failed")
+class TIgField(unittest.TestCase):
+    def test_instagram_id_from_business_account_then_connected_account_then_none(self):
+        self.assertEqual(wl._ig_id({"instagram_business_account": {"id": "17841"}}), "17841")
+        self.assertEqual(wl._ig_id({"connected_instagram_account": {"id": "17842"}}), "17842")                       # الربط من إعدادات الصفحة
+        self.assertEqual(wl._ig_id({"instagram_business_account": {"id": "1"}, "connected_instagram_account": {"id": "2"}}), "1")
+        for bad in ({}, {"instagram_business_account": None}, {"connected_instagram_account": "x"}, None): self.assertEqual(wl._ig_id(bad), "")
+
+
 if __name__ == "__main__": unittest.main()

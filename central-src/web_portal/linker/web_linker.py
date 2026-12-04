@@ -159,6 +159,15 @@ def meta_exchange(cfg, code, call=graph_get, now=time.time):
     return tok, uid, exp, sorted(scopes)
 
 
+def _ig_id(p):
+    """حساب إنستغرام المربوط بالصفحة: instagram_business_account أولاً، ثم connected_instagram_account (يُرجَع لما يكون الربط من إعدادات الصفحة مو من Business)."""
+    for k in ("instagram_business_account", "connected_instagram_account"):
+        v = p.get(k) if isinstance(p, dict) else None
+        i = str((v or {}).get("id") or "") if isinstance(v, dict) else ""
+        if i: return i
+    return ""
+
+
 def _paged(call, path, params, tok, cap=150):
     out, after = [], None
     for _ in range(10):
@@ -178,7 +187,7 @@ def meta_assets(tok, call=graph_get):
     af = "id,name,currency,account_status"; seen = {}
     with ThreadPoolExecutor(max_workers=8) as ex:      # نداءات Graph بالتوازي (قبل: واحد ورا الثاني؛ مع 20 بزنس كانت تاخذ نص دقيقة): الترتيب النهائي نفسه
         f_main = ex.submit(_paged, call, "/me/adaccounts", {"fields": af}, tok)
-        f_pages = ex.submit(_paged, call, "/me/accounts", {"fields": "id,name,instagram_business_account{id}"}, tok, 100)
+        f_pages = ex.submit(_paged, call, "/me/accounts", {"fields": "id,name,instagram_business_account{id},connected_instagram_account{id}"}, tok, 100)
         bids = [str(b.get("id") or "") for b in _paged(call, "/me/businesses", {"fields": "id"}, tok, cap=50)]
         futs = [ex.submit(_paged, call, "/%s/%s" % (bid, kind), {"fields": af}, tok) for bid in bids if re.fullmatch(r"[0-9]{5,25}", bid) for kind in ("owned_ad_accounts", "client_ad_accounts")]
         rows = f_main.result()
@@ -191,7 +200,7 @@ def meta_assets(tok, call=graph_get):
     pages = []
     for p in page_rows:
         pid = str(p.get("id") or "")
-        if re.fullmatch(r"[0-9]{5,25}", pid): pages.append({"id": pid, "name": str(p.get("name") or "")[:80], "ig": str(((p.get("instagram_business_account") or {}).get("id")) or "")})
+        if re.fullmatch(r"[0-9]{5,25}", pid): pages.append({"id": pid, "name": str(p.get("name") or "")[:80], "ig": _ig_id(p)})
     return list(seen.values()), pages
 
 
@@ -467,18 +476,18 @@ def share_check(deps, cfg, row, call=graph_get, now=time.time):
         pid = str(pid)
         if not PAGE_RE.fullmatch(pid): continue
         if pid in ptaken: notes.append("الصفحة %s مربوطة بحساب ثاني" % pid[-6:]); continue
-        sp, p = call("/" + pid, {"fields": "id,name,instagram_business_account{id}", "access_token": tok})
+        sp, p = call("/" + pid, {"fields": "id,name,instagram_business_account{id},connected_instagram_account{id}", "access_token": tok})
         if sp != 200 or not isinstance(p, dict) or str(p.get("id") or "") != pid: notes.append("الصفحة %s ما انقرت (شاركها مع الإدارة كمسؤول)" % pid[-6:]); continue
-        pages.append({"id": pid, "name": scrub(p.get("name") or pid, tok)[:80], "ig": str(((p.get("instagram_business_account") or {}).get("id")) or "")})
+        pages.append({"id": pid, "name": scrub(p.get("name") or pid, tok)[:80], "ig": _ig_id(p)})
     # v39: صفحات الحساب الإعلاني تنكتشف تلقائياً (promote_pages = الصفحات اللي تقدر تروّج منها هذا الحساب)، فالعميل يكتب رقم الحساب فقط. فشل الاكتشاف ما يفشّل الربط.
     try:
-        sd, d = call("/" + acct + "/promote_pages", {"fields": "id,name,instagram_business_account{id}", "limit": 25, "access_token": tok})
+        sd, d = call("/" + acct + "/promote_pages", {"fields": "id,name,instagram_business_account{id},connected_instagram_account{id}", "limit": 25, "access_token": tok})
         have = {p["id"] for p in pages}
         for p in ((d or {}).get("data") or []) if sd == 200 and isinstance(d, dict) else []:
             pid = str((p or {}).get("id") or "")
             if len(pages) >= 5 or not PAGE_RE.fullmatch(pid) or pid in have: continue
             if pid in ptaken: notes.append("الصفحة %s مربوطة بحساب ثاني" % pid[-6:]); continue
-            pages.append({"id": pid, "name": scrub((p or {}).get("name") or pid, tok)[:80], "ig": str((((p or {}).get("instagram_business_account") or {}).get("id")) or "")}); have.add(pid)
+            pages.append({"id": pid, "name": scrub((p or {}).get("name") or pid, tok)[:80], "ig": _ig_id(p or {})}); have.add(pid)
     except Exception: pass
     return {"id": acct, "name": name, "cur": cur}, pages, notes, tok, uid
 

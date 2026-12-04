@@ -172,7 +172,7 @@ class T(unittest.TestCase):
         self.st.extra_accts = [{"platform": "meta", "external_id": "act_1419858500253406", "name": "FB", "currency": "USD", "enabled": True}]; self.st.pages_list = [{"id": "109876543210", "name": "ص", "ig": True}]; self.st.launch_on = True
         self.st.plan = {"tier": "p2", "pages": 3, "snapchat": False, "instagram": True, "chat": True, "wa": True}; b = self.cl.req("GET", "/account/meta/act_1419858500253406")[1]; self.assertIn('id="pl-both"', b); self.assertIn('id="pl-ig"', b)
         self.st.plan = {"tier": "p1", "pages": 0, "snapchat": True, "instagram": False, "chat": False, "wa": False}; b = self.cl.req("GET", "/account/meta/act_1419858500253406")[1]
-        self.assertNotIn('id="pl-both"', b); self.assertNotIn('id="pl-ig"', b); self.assertIn('id="pl-fb"', b); self.assertIn("غير مشمول بباقتك", b)
+        self.assertIn('id="pl-both" value="both" disabled', b); self.assertIn('id="pl-ig" value="ig" disabled', b); self.assertIn('id="pl-fb"', b); self.assertIn("غير مشمول بباقتك", b)      # v64: ظاهر ومعطّل بسبب الباقة
 
     def test_14_plans_page_prices_whatsapp_links_current_plan_and_lock_links(self):
         import urllib.parse as up

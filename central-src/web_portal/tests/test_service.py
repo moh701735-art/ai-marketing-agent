@@ -739,11 +739,16 @@ class T(unittest.TestCase):
         import json as _j
         self.st.extra_accts = [self.MACCT]; self.st.launch_on = True; self.login(); path = "/account/meta/act_1419858500253406"
         self.st.pages_list = [{"id": "109876543210", "name": "بدون", "ig": False}]
-        b = self.cl.req("GET", path)[1]; self.assertIn('name="placement"', b); self.assertIn('id="pl-fb"', b); self.assertNotIn('id="pl-ig"', b); self.assertNotIn('id="pl-both"', b); self.assertIn("فيسبوك فقط", b)
+        b = self.cl.req("GET", path)[1]; self.assertIn('name="placement"', b); self.assertIn('id="pl-fb"', b); self.assertIn('id="pl-ig" value="ig" disabled', b); self.assertIn('id="pl-both" value="both" disabled', b); self.assertIn("فيسبوك فقط", b); self.assertIn("ما إلها حساب إنستغرام مربوط", b); self.assertIn("إنستغرام فقط:", b)      # v64: الخيارات تظهر دائماً ومعطّلة بسببها
         self.assertIn('data-plat="meta"', b); self.assertIn('id="iq"', b); self.assertIn("اهتمامات فيسبوك", b); self.assertIn('/static/acct.js', b)
         self.st.pages_list = [{"id": "109876543210", "name": "بدون", "ig": False}, {"id": "209876543210", "name": "مع", "ig": True}]
         b = self.cl.req("GET", path)[1]
         for frag in ('id="pl-fb"', 'id="pl-ig"', 'id="pl-both"', 'data-ig="1"', 'data-ig="0"', "الاثنين"): self.assertIn(frag, b, frag)
+        self.assertIn('id="pl-ig" value="ig" disabled', b)                                                                                                  # الصفحة الأولى بلا إنستغرام: معطّل لحد ما تتغيّر الصفحة بالـJS
+        self.st.pages_list = [{"id": "209876543210", "name": "مع", "ig": True}]; b = self.cl.req("GET", path)[1]; self.assertNotIn('id="pl-ig" value="ig" disabled', b); self.assertIn("بدون فيسبوك", b)
+        self.st.plan_info = lambda uid: {"instagram": False, "tier": "p1", "pages": 0, "snapchat": True, "chat": False, "wa": False}; self.login()
+        b = self.cl.req("GET", path)[1]; self.assertIn('id="pl-ig" value="ig" disabled', b); self.assertIn("غير مشمول بباقتك", b)
+        del self.st.plan_info; self.login(); self.st.pages_list = [{"id": "109876543210", "name": "بدون", "ig": False}, {"id": "209876543210", "name": "مع", "ig": True}]
         _, js, h = self.cl.req("GET", "/static/acct.js"); self.assertIn("plseg", js); self.assertIn("data-ig", js); self.assertIn("p=meta", js)
         tok = self.cl.csrf(path); base = {**self.MFORM, "csrf": tok, "page_id": "209876543210"}
         s, b, _ = self.cl.req("POST", "/launch/preview", {**base, "placement": "both"}); self.assertEqual(s, 200); self.assertIn("أماكن العرض", b)

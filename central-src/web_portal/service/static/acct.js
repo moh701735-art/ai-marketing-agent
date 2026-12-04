@@ -69,20 +69,22 @@
   q.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); go(); } });
 })();
 
-/* v53: أماكن عرض فيسبوك: خيارات إنستغرام (إنستغرام فقط / الاثنين) تظهر فقط إذا الصفحة المختارة عندها حساب إنستغرام مربوط. الخادم يتحقق بنفس القاعدة. */
+/* v64: خيارات إنستغرام (إنستغرام فقط / الاثنين) تظهر دائماً وتتعطّل بسبب واضح إذا الصفحة المختارة عندها حساب إنستغرام مربوط. الخادم يتحقق بنفس القاعدة. */
 (function () {
   var sel = document.querySelector('select[name="page_id"]'), seg = document.getElementById('plseg');
   if (!sel || !seg) return;
   var touched = false;
   seg.addEventListener('click', function (e) { if (e.target && e.target.name === 'placement') touched = true; });
+  var cap = document.getElementById('plcap');
   function apply() {
-    var o = sel.options[sel.selectedIndex], ig = !!o && o.getAttribute('data-ig') === '1';
+    var o = sel.options[sel.selectedIndex], plan = cap && cap.getAttribute('data-plan') === '1', ig = !!o && o.getAttribute('data-ig') === '1' && !plan;
     ['ig', 'both'].forEach(function (k) {
       var r = document.getElementById('pl-' + k), l = seg.querySelector('label[for="pl-' + k + '"]');
-      if (r) r.style.display = ig ? '' : 'none';
-      if (l) l.style.display = ig ? '' : 'none';
+      if (r) r.disabled = !ig;
+      if (l) l.style.opacity = ig ? '' : '.45';
       if (r && !ig && r.checked) { var f = document.getElementById('pl-fb'); if (f) f.checked = true; }
     });
+    if (cap && !plan) cap.textContent = ig ? cap.getAttribute('data-ok') : cap.getAttribute('data-noig');
     if (ig && !touched) { var b = document.getElementById('pl-both'); if (b) b.checked = true; }      /* صفحة بإنستغرام ولسا ما اخترت: الافتراضي «الاثنين» */
   }
   sel.addEventListener('change', apply); apply();
