@@ -1298,6 +1298,76 @@ class T84(B.WebDB):
             self.file("113_web_page_videos.sql"); self.assertEqual(self.sql("SELECT count(*) FROM web.reads WHERE kind = 'page_videos'"), "1")   # إعادة تطبيق آمنة
         finally: self.sql("DELETE FROM web.reads WHERE kind = 'page_videos'; DELETE FROM core.pages_stub")
 
+    def test_zz_shops_limits_isolation_images_public_and_admin_for_real(self):
+        """هجرة 114 (المحل الرقمي): حد المحلات بالباقة، عزل المستخدمين، صور (magic/حجم/مجموع)، نشر يحتاج محتوى، الصفحة العامة (حيّ فقط، عروض فعّالة اليوم فقط، بدون معرّفات)، إيقاف الأدمن."""
+        self.file("114_web_shops.sql")
+        A, Bu = self.ua, self.ub; q = lambda s, role="web_rt": self.sql(s, role); J = lambda d: json.dumps(d, ensure_ascii=False).replace("'", "''")
+        save = lambda user, d, shop="NULL", hint="cafe": json.loads(q("SELECT web.shop_save('%s'::uuid, %s, '%s', '%s'::jsonb)" % (user, shop if shop == "NULL" else "'%s'::uuid" % shop, hint, J(d))))
+        get = lambda user, sid: json.loads(q("SELECT web.shop_get('%s'::uuid, '%s'::uuid)" % (user, sid)) or "null")
+        setp = lambda t: self.sql("UPDATE core.tenants SET features = %s WHERE slug = 'acme'" % ("'{}'::jsonb" if t is None else "'{\"plan_tier\": \"%s\"}'::jsonb" % t))
+        jpg = "\\xffd8ff" + "00" * 200
+        def rz(sql, *frags):
+            r = self.psql(sql, "web_rt"); self.assertNotEqual(r.returncode, 0, sql); self.assertTrue(any(f in r.stderr for f in frags), (sql[:80], r.stderr[:200]))
+        self.sql("DELETE FROM web.shops"); setp(None)
+        try:
+            r = save(A, {"name": "قهوة الدار", "biz_type": "cafe", "city": "الكرادة", "color": "#3b2417", "open_h": 8, "close_h": 23}); sid = r["shop_id"]
+            self.assertEqual(r["status"], "draft"); self.assertRegex(r["slug"], r"^cafe-[0-9a-f]{6}$")
+            self.raises("SELECT web.shop_save('%s'::uuid, NULL, 'y', '%s'::jsonb)" % (A, J({"name": "ثاني"})), "limit_reached", "web_rt")        # باقة بدون = محل واحد
+            setp("p2"); self.assertEqual(int(q("SELECT web.plan_shops('%s'::uuid)" % A)), 3); save(A, {"name": "فرع ثاني"}, hint="b2"); setp("p3"); self.assertEqual(int(q("SELECT web.plan_shops('%s'::uuid)" % A)), 10); setp(None)
+            self.sql("DELETE FROM web.shops WHERE shop_id <> '%s'" % sid)
+            for bad in ({"name": "x"}, {"name": "محل", "color": "red"}, {"name": "محل", "phone": "123"}, {"name": "محل", "open_h": 8}, {"name": "محل", "open_h": 30, "close_h": 2}, {"name": "محل", "biz_type": "bank"}, {"name": "م\u0001حل"}):
+                self.raises("SELECT web.shop_save('%s'::uuid, '%s'::uuid, 'x', '%s'::jsonb)" % (A, sid, J(bad)), "bad_content", "web_rt")
+            self.assertIsNone(get(Bu, sid)); self.raises("SELECT web.shop_save('%s'::uuid, '%s'::uuid, 'x', '%s'::jsonb)" % (Bu, sid, J({"name": "سرقة"})), "not_found", "web_rt")      # عزل المستخدمين
+            sec = q("SELECT web.shop_section_save('%s'::uuid, '%s'::uuid, NULL, 'مشروبات ساخنة')" % (A, sid))
+            it = q("SELECT web.shop_item_save('%s'::uuid, '%s'::uuid, NULL, '%s'::uuid, 'لاتيه', 4500, 'إسبريسو مع حليب', true)" % (A, sid, sec))
+            for bad in ("NULL, '%s'::uuid, '', 4500, '', true" % sec, "NULL, '%s'::uuid, 'x', 0, '', true" % sec, "NULL, '%s'::uuid, 'x', 1000000000, '', true" % sec, "NULL, '%s'::uuid, 'x', 5, '%s', true" % (B.TB, "ع" * 121), "NULL, NULL, 'x', 5, '', true"):
+                if bad.endswith("'', true") and "NULL, NULL" in bad: continue
+                self.raises("SELECT web.shop_item_save('%s'::uuid, '%s'::uuid, %s)" % (A, sid, bad), "bad_content", "web_rt")
+            self.raises("SELECT web.shop_item_save('%s'::uuid, '%s'::uuid, NULL, '%s'::uuid, 'x', 5, '', true)" % (A, sid, "00000000-0000-0000-0000-000000000001"), "bad_content", "web_rt")     # قسم غريب
+            self.raises("SELECT web.shop_item_del('%s'::uuid, '%s'::uuid, '%s'::uuid)" % (Bu, sid, it), "not_found", "web_rt")
+            self.assertEqual(q("SELECT web.shop_item_set('%s'::uuid, '%s'::uuid, '%s'::uuid, false)" % (A, sid, it)), "t")
+            # صور
+            put = lambda user, ref, data, mime="image/jpeg": "SELECT web.shop_image_put('%s'::uuid, '%s'::uuid, '%s', '%s', %s)" % (user, sid, ref, mime, data if data.startswith("(") else "'%s'::bytea" % data)
+            self.assertEqual(q(put(A, "logo", jpg)), "t"); self.assertEqual(q(put(A, it, jpg)), "t")
+            for bad in (put(A, it, "\\x89504e47" + "00" * 200), put(A, it, "\\xffd8ff00"), put(A, it, jpg, "image/gif"), put(A, "nope", jpg), put(A, "00000000-0000-0000-0000-000000000009", jpg), put(A, it, "('\\xffd8ff'::bytea || decode(repeat('00', 409600), 'hex'))")):
+                rz(bad, "bad_image", "not_found", "invalid input")
+            self.raises(put(Bu, it, jpg), "not_found", "web_rt")
+            self.assertEqual(self.sql("SELECT count(*) FROM web.shop_images WHERE shop_id = '%s'" % sid), "2")
+            self.sql("INSERT INTO web.shop_images (shop_id, ref, mime, data) SELECT '%s', gen_random_uuid()::text, 'image/jpeg', decode(repeat('ff', 400000), 'hex') FROM generate_series(1, 31)" % sid)       # 12.4MB تقريباً (الحد 12MB)
+            rz(put(A, "logo", "('\\xffd8ff'::bytea || decode(repeat('ab', 300000), 'hex'))"), "limit_reached", "bad_image")
+            self.sql("DELETE FROM web.shop_images WHERE shop_id = '%s' AND ref NOT IN ('logo', '%s')" % (sid, it))
+            # عروض
+            today = q("SELECT (now() AT TIME ZONE 'Asia/Baghdad')::date")
+            off = lambda t, p, o, f, e: "SELECT web.shop_offer_save('%s'::uuid, '%s'::uuid, NULL, '%s', 'تفاصيل', %s, %s, %s, %s)" % (A, sid, t, p, o, f, e)
+            o1 = q(off("عرض اليوم", 5000, 7000, "NULL", "NULL")); q(off("عرض المستقبل", 1000, "NULL", "(now() + interval '3 days')::date", "NULL")); q(off("عرض منتهي", "NULL", "NULL", "NULL", "(now() - interval '3 days')::date"))
+            self.raises(off("غلط", 5000, 4000, "NULL", "NULL"), "bad_content", "web_rt"); self.raises(off("غلط", 5000, "NULL", "'2030-02-01'", "'2030-01-01'"), "bad_content", "web_rt")
+            # نشر
+            self.raises("SELECT web.shop_publish('%s'::uuid, '%s'::uuid, true)" % (Bu, sid), "not_found", "web_rt")
+            self.assertIsNone(json.loads(q("SELECT coalesce(web.shop_public('%s')::text, 'null')" % r["slug"]))); self.assertEqual(q("SELECT count(*) FROM web.shop_public_image('%s', 'logo')" % r["slug"]), "0")      # مسودة = غير عام
+            self.assertEqual(q("SELECT web.shop_publish('%s'::uuid, '%s'::uuid, true)" % (A, sid)), "live")
+            pub = json.loads(q("SELECT web.shop_public('%s')" % r["slug"]))
+            self.assertEqual([o["title"] for o in pub["offers"]], ["عرض اليوم"]); self.assertEqual(pub["items"][0]["name"], "لاتيه"); self.assertFalse(pub["items"][0]["available"]); self.assertTrue(pub["logo"] and pub["items"][0]["img"])
+            self.assertNotIn("user_id", json.dumps(pub)); self.assertNotIn("tenant_id", json.dumps(pub)); self.assertNotIn("acme", json.dumps(pub))
+            self.assertEqual(q("SELECT count(*) FROM web.shop_public_image('%s', '%s')" % (r["slug"], it)), "1"); self.assertEqual(q("SELECT count(*) FROM web.shop_public_image('%s', 'logo')" % ("zz-nope-123")), "0")
+            self.raises("SELECT count(*) FROM web.shops", "permission denied", "web_rt")                                                  # الدور ما يقرأ الجداول مباشرة
+            # الأدمن
+            self.raises("SELECT web.shop_admin_list('%s'::uuid)" % A, "forbidden", "web_rt")
+            admin = self.sql("SELECT user_id FROM web.users WHERE is_admin LIMIT 1") or self.sql("UPDATE web.users SET is_admin = true WHERE user_id = '%s' RETURNING user_id" % Bu)
+            try:
+                self.assertEqual(len(json.loads(q("SELECT web.shop_admin_list('%s'::uuid)" % admin))), 1)
+                self.assertEqual(q("SELECT web.shop_admin_off('%s'::uuid, '%s'::uuid, true)" % (admin, sid)), "t")
+                self.assertEqual(q("SELECT coalesce(web.shop_public('%s')::text, 'null')" % r["slug"]), "null"); self.raises("SELECT web.shop_publish('%s'::uuid, '%s'::uuid, true)" % (A, sid), "admin_off", "web_rt")
+                q("SELECT web.shop_admin_off('%s'::uuid, '%s'::uuid, false)" % (admin, sid))
+            finally: self.sql("UPDATE web.users SET is_admin = false WHERE user_id = '%s' AND user_id <> '%s'" % (Bu, A))
+            self.assertEqual(q("SELECT web.shop_publish('%s'::uuid, '%s'::uuid, true)" % (A, sid)), "live"); self.assertEqual(q("SELECT web.shop_publish('%s'::uuid, '%s'::uuid, false)" % (A, sid)), "disabled")
+            self.assertEqual(q("SELECT coalesce(web.shop_public('%s')::text, 'null')" % r["slug"]), "null")
+            # حذف صنف يحذف صورته، حذف قسم يترك الأصناف
+            self.assertEqual(q("SELECT web.shop_item_del('%s'::uuid, '%s'::uuid, '%s'::uuid)" % (A, sid, it)), "t"); self.assertEqual(self.sql("SELECT count(*) FROM web.shop_images WHERE shop_id = '%s'" % sid), "1")
+            self.assertEqual(q("SELECT web.shop_offer_set('%s'::uuid, '%s'::uuid, '%s'::uuid, NULL, true)" % (A, sid, o1)), "t")
+            self.assertEqual(q("SELECT web.shop_delete('%s'::uuid, '%s'::uuid)" % (A, sid)), "t"); self.assertEqual(json.loads(q("SELECT web.shop_list('%s'::uuid)" % A)), [])
+            self.file("114_web_shops.sql"); self.assertEqual(self.sql("SELECT count(*) FROM web.shops"), "1")      # إعادة تطبيق آمنة
+        finally: setp(None); self.sql("DELETE FROM web.shops")
+
     def test_120_wa_numbers_limit_isolation_eligibility_worker_and_permissions_for_real(self):
         """هجرة 111: مدير أرقام واتساب. الميزة مطفية افتراضياً؛ حد 30 لكل حساب إعلاني (قابل للتعديل بالباقة)؛ عزل المستخدمين؛ الأرقام الصالحة للحملة = مربوطة فعلاً + مفعّلة + نفس الحساب؛ دوال العامل ما تُمنح لـweb_rt؛ ما نخزّن رموز/أسرار."""
         U, A = self.ua, "1111111"; add = lambda ph, nm="رقم", acct=A, user=None, loc="": self.sql("SELECT web.wa_num_add('%s'::uuid, '%s', '%s', '%s', '+964', 'العراق', %s, '')" % (user or U, acct, nm, ph, "NULL" if not loc else "'%s'" % loc), "web_rt")

@@ -254,6 +254,7 @@ def cmd_install(a, out=print):
     if os.path.exists(os.path.join(ROOT, "db/111_web_wa_numbers.sql")): psql(open(os.path.join(ROOT, "db/111_web_wa_numbers.sql"), encoding="utf-8").read())      # مدير أرقام واتساب (v62)
     if os.path.exists(os.path.join(ROOT, "db/112_web_free_quota.sql")): psql(open(os.path.join(ROOT, "db/112_web_free_quota.sql"), encoding="utf-8").read())      # أول 3 حملات + أول صفحة هبوط مجاناً (v65)
     if os.path.exists(os.path.join(ROOT, "db/113_web_page_videos.sql")): psql(open(os.path.join(ROOT, "db/113_web_page_videos.sql"), encoding="utf-8").read())      # فيديوهات الصفحة للاختيار (v67)
+    if os.path.exists(os.path.join(ROOT, "db/114_web_shops.sql")): psql(open(os.path.join(ROOT, "db/114_web_shops.sql"), encoding="utf-8").read())      # المحل الرقمي: منيو + عروض + QR (v73)
     env = read_env()
     if not env.get("WEB_DB_DSN"):
         pw = secrets.token_urlsafe(32)

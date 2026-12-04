@@ -5,7 +5,7 @@ import hashlib, json, os, re, secrets, sys, time, urllib.parse
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import launch, lp_pages, lp_render, objectives, pages, security as sec, wa_pages
+from . import launch, lp_pages, lp_render, objectives, pages, security as sec, shop_routes, wa_pages
 
 MAX_BODY = 16384
 LP_ID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"; LP_IMG_RE = re.compile("/pages/(" + LP_ID + ")/image"); LP_ID_RE = re.compile(LP_ID)
@@ -44,6 +44,8 @@ try: ORD_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "sta
 except OSError: ORD_JS = ""
 try: LP_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "lp.js"), encoding="utf-8").read()
 except OSError: LP_JS = ""
+try: SHOP_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "shop.js"), encoding="utf-8").read()
+except OSError: SHOP_JS = ""
 try: CHAT_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "chat.js"), encoding="utf-8").read()
 except OSError: CHAT_JS = ""      # بدون الملف: المحادثة تشتغل بالنموذج العادي (بدون رد فوري)
 try: PWA_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "pwa.js"), encoding="utf-8").read()
@@ -90,10 +92,12 @@ def make_handler(store, cookie_secure=True, cfg=None):
         def send(self, code, body="", ctype="text/html; charset=utf-8", cookies=(), location=None, extra=None):
             data = body.encode("utf-8") if isinstance(body, str) else body
             self.send_response(code)
-            for k, v in HEADERS.items(): self.send_header(k, v)
+            ex = extra or {}
+            for k, v in HEADERS.items():
+                if k not in ex: self.send_header(k, v)      # extra يغلب الافتراضي (مثلاً Cache-Control للصفحة العامة)
             self.send_header("Content-Type", ctype); self.send_header("Content-Length", str(len(data)))
             if location: self.send_header("Location", location)
-            for k, v in (extra or {}).items(): self.send_header(k, v)
+            for k, v in ex.items(): self.send_header(k, v)
             for ck in cookies: self.send_header("Set-Cookie", ck)
             self.end_headers(); self.wfile.write(data)
 
@@ -254,6 +258,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/static/chat.js": return self.send(200 if CHAT_JS else 404, CHAT_JS, "application/javascript; charset=utf-8")
             if path == "/static/ord.js": return self.send(200 if ORD_JS else 404, ORD_JS, "application/javascript; charset=utf-8")
             if path == "/static/lp.js": return self.send(200 if LP_JS else 404, LP_JS, "application/javascript; charset=utf-8")
+            if path == "/static/shop.js": return self.send(200 if SHOP_JS else 404, SHOP_JS, "application/javascript; charset=utf-8")
+            if path.startswith("/m/"): return shop_routes.pub_get(self, store, cfg, path)      # v73: صفحة المحل العامة (بلا دخول)
             if path == "/static/menu.js": return self.send(200 if MENU_JS else 404, MENU_JS, "application/javascript; charset=utf-8")
             if path == "/static/fb.js": return self.send(200 if FB_JS else 404, FB_JS, "application/javascript; charset=utf-8")
             if path == "/static/acct.js": return self.send(200 if ACCT_JS else 404, ACCT_JS, "application/javascript; charset=utf-8")
@@ -296,6 +302,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/plans": return self.plans_view()
             if path == "/wa-numbers": return self.wa_numbers_view()
             if path in ("/pages", "/pages/new", "/orders", "/orders.csv") or path.startswith("/pages/"): return self.lp_get(path)
+            if path == "/admin/shops": return shop_routes.admin_get(self, store, cfg)
+            if path == "/shops" or path.startswith("/shops/"): return shop_routes.owner_get(self, store, cfg, path)
             if path == "/admin/pages" or path.startswith("/admin/pages/"): return self.lp_admin_get(path)
             if path == "/topup" or path.startswith("/topup/"): return self.topup_view(path)
             if path == "/launch": return self.launch_hub()
@@ -323,6 +331,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/internal/order": return self.internal_order()
             mimg = LP_IMG_RE.fullmatch(path)
             if mimg: return self.lp_image_upload(mimg.group(1))
+            if re.fullmatch("/shops/" + LP_ID + "/img", path): return shop_routes.image_upload(self, store, path)
             f = self.form()
             if f is None: return self.send(413, "too large", "text/plain")
             if not sec.csrf_ok(self.cookies().get("csrf"), f.get("csrf")):
@@ -348,6 +357,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path in ("/whatsapp/code", "/whatsapp/verify", "/whatsapp/save"): return self.wa_post(path, f)
             if path in ("/pages/save", "/orders/status") or (path.startswith("/pages/") and path.count("/") in (3, 4)): return self.lp_post(path, f)
             if path == "/admin/pages/decide": return self.lp_admin_decide(f)
+            if path == "/admin/shops/off": return shop_routes.admin_post(self, store, f)
+            if path == "/shops/new" or path.startswith("/shops/"): return shop_routes.owner_post(self, store, cfg, path, f)
             if path == "/wa-numbers/add" or re.fullmatch(r"/wa-numbers/" + LP_ID + r"/(edit|toggle|delete|recheck)", path): return self.wa_numbers_post(path, f)
             if path.startswith("/invite/"): return self.invite(path[len("/invite/"):], f)
             return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
