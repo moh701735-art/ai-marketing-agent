@@ -149,6 +149,34 @@ def _merge(state, got):
 MISSING_Q = (("objective", "هدف الحملة: محادثات واتساب / زيارات / عملاء محتملين / مبيعات؟"), ("codes", "كود Spark (الصقه، كل كود بسطر)"), ("budget", "الميزانية الإجمالية (مثل 25000 دينار أو 20 دولار)"), ("days", "كم يوم؟ اكتب مثل «يوم واحد» أو «3 ايام»"))
 
 
+QUESTION_RX = re.compile(r"[؟?]|^\s*(?:شنو|شلون|شكد|ليش|كيف|وين|منو|متى|هل|لماذا|شنهي|شني)\b|\b(?:شنو|شلون|ليش)\b")
+FAKE_RX = re.compile(r"استلمت وحفظت|جهّ?زتلك|جهزتلك|كليش[ةه]|انسخها واكتبها|صار عندي خربطة|حفظت لك")
+
+
+def form_status(state, accounts):
+    """سطر قصير بحالة الحملة قيد التجهيز (من الحالة الحقيقية المحفوظة، مو من الذكاء الاصطناعي)."""
+    f = (state or {}).get("form") if isinstance(state, dict) else None
+    if not isinstance(f, dict) or not f: return ""
+    acct = next((a for a in accounts or [] if str(a.get("id")) == str(f.get("account_id"))), None)
+    have = []
+    if acct: have.append("الحساب «%s»" % (acct.get("name") or acct.get("id")))
+    if f.get("platform"): have.append("المنصة " + ("فيسبوك" if f["platform"] == "meta" else "تيك توك"))
+    if f.get("objective"): have.append("الهدف " + str(f["objective"]))
+    if f.get("budget"): have.append("الميزانية %s %s" % (f["budget"], f.get("currency") or ""))
+    if f.get("days"): have.append("%s يوم" % f["days"])
+    if f.get("codes"): have.append("%d كود Spark" % len(f["codes"]))
+    if f.get("post"): have.append("رابط المنشور")
+    if f.get("whatsapp"): have.append("رقم واتساب")
+    if f.get("name"): have.append("الاسم «%s»" % str(f["name"])[:30])
+    return ("، ".join(have) or "بلا تفاصيل بعد")[:300]
+
+
+def sanitize_assist(t):
+    """جواب الذكاء الاصطناعي للعرض فقط: نشيل ماركداون **، ونرفضه (None) إذا ادّعى «استلمت/حفظت/جهّزت» لأن الحفظ والرفع من النظام فقط (صدق: ما نسمح بنجاح مزيّف)."""
+    t = str(t or "").replace("**", "").strip()
+    return None if (not t or FAKE_RX.search(t)) else t
+
+
 def handle(text, accounts, opts, state):
     """accounts: [{id,name,currency}] تيك توك المفعّلة. state: حالة المحادثة السابقة. يرجع {state, reply, launch?:{form,acct}, pause?:{name,accounts}}"""
     state = dict(state or {}); txt = str(text or "").strip()
@@ -167,6 +195,8 @@ def handle(text, accounts, opts, state):
     launch_words = re.search(r"(?:ارفع|رفع|روج|روّج|اسوي|سوي|سوّي|انشئ|أنشئ|اريد|أريد|ابي|أبي)\b[^\n]{0,30}(?:حمل[ةه]|اعلان|إعلان)|(?:حمل[ةه]|اعلان)\s+(?:جديد|على)", txt)
     got = extract(txt, accounts, opts)
     if not state.get("form") and not launch_words and not ({"codes", "budget", "post"} & set(got)): return {"state": {}, "reply": HELP, "unknown": True}     # ما فهمت نيّة: ما أخمّن (العامل يحوّلها للذكاء الاصطناعي لو مفعّل)
+    nothing = bool(state.get("form")) and not got      # v69: حملة قيد التجهيز ورسالة ما طلع منها أي حقل
+    if nothing and QUESTION_RX.search(txt): return {"state": state, "reply": HELP, "unknown": True}      # سؤال: للذكاء الاصطناعي (والحالة محفوظة)
     form = _merge(state, got)
     tt = [a for a in accounts if a.get("platform", "tiktok") != "meta"]; fb = [a for a in accounts if a.get("platform") == "meta"]
     plat = form.get("platform") or ("tiktok" if tt and not fb else "meta" if fb and not tt else None)
@@ -209,7 +239,7 @@ def handle(text, accounts, opts, state):
         if form.get("days"): have.append("%s يوم" % form["days"])
         if form.get("codes"): have.append("%d كود Spark" % len(form["codes"]))
         if form.get("post"): have.append("رابط المنشور")
-        return {"state": new_state, "reply": (note + "\n" if note else "") + "✅ استلمت وحفظت: " + "، ".join(have) + ".\n" + ("ناقصني شي واحد بس:\n" if len(missing) == 1 else "ناقصني:\n") + "\n".join("• " + q for q in missing) + "\n↩️ جاوبني على الناقص فقط، لا تعيد إرسال الباقي. (أو اكتب «إلغاء»)"}
+        return {"state": new_state, "reply": (("🤔 ما فهمت «%s»: ما لقيت بيها شي أقدر أسجله بالحملة. اكتبها بشكل ثاني (مثلاً: «الميزانية 25000 دينار»، «يوم واحد»، «محادثات واتساب»).\n" % txt[:50]) if nothing else "") + (note + "\n" if note else "") + ("📌 المحفوظ عندي لحد الآن: " if nothing else "✅ استلمت وحفظت: ") + "، ".join(have) + ".\n" + ("ناقصني شي واحد بس:\n" if len(missing) == 1 else "ناقصني:\n") + "\n".join("• " + q for q in missing) + "\n↩️ جاوبني على الناقص فقط، لا تعيد إرسال الباقي. (أو اكتب «إلغاء»)"}
     amt = ("%d" % form["budget"]) if float(form["budget"]) == int(form["budget"]) else ("%.2f" % form["budget"])
     f = {"objective": obj, "budget": amt, "currency": form["currency"], "days": form["days"], "name": form.get("name", ""), "whatsapp": form.get("whatsapp", ""), "url": form.get("url", ""),
          "age_min": form.get("age_min", ""), "age_max": form.get("age_max", ""), "gender": form.get("gender", "all"), "countries": form.get("countries", [])}

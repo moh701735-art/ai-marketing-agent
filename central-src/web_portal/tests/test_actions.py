@@ -185,6 +185,41 @@ class CDeps:
         self.jobs.append(job); return self.resp or {"ok": True, "data": {"mode": "exact", "paused": [{"name": "زوز", "account": IQ["id"], "verified": True}]}}
 
 
+class CDepsP(CDeps):
+    """نفس CDeps + اقتراحين مفتوحين (1 و3) مثل لقطات المالك: كانت أي رسالة فيها رقم تنخطف كـ«أي اقتراح تقصد؟» وتمسح الحملة الجارية."""
+    def psql(self, sql, v=None):
+        if sql == wa.PROPOSALS_OPEN_SQL: return json.dumps([{"seq": 1, "proposal_id": "c0000000-0000-0000-0000-000000000001", "kind": "relaunch", "variants": 2, "src": ""}, {"seq": 3, "proposal_id": "c0000000-0000-0000-0000-000000000003", "kind": "repeat", "variants": 0, "src": ""}])
+        return super().psql(sql, v)
+
+
+class TC69(unittest.TestCase):
+    FORM = {"form": {"platform": "tiktok", "account_id": ACCTS[0]["id"]}}
+
+    def run1(self, text, state=None, **k):
+        d = CDepsP(text, state=state, **k); out = []; self.assertTrue(wa.process_chat(d, out.append, spawn=lambda fn: fn())); return d
+
+    def test_numbers_in_a_launch_message_are_not_hijacked_as_proposal_replies_and_state_survives(self):
+        d = self.run1("ميزانيه 30 الف يوم واحد", state=self.FORM); (r,) = d.replies
+        self.assertNotIn("أي اقتراح", r["body"]); f = json.loads(r["state"])["form"]; self.assertEqual((f["account_id"], f["budget"], f["currency"], f["days"]), (ACCTS[0]["id"], 30000, "IQD", 1))      # لقطة المالك
+        d = self.run1("سميها بكج صلاه", state=json.loads(r["state"])); f = json.loads(d.replies[0]["state"])["form"]; self.assertEqual((f["name"], f["budget"], f["days"]), ("بكج صلاه", 30000, 1))
+        d = self.run1("محادثات واتساب اريدها 07819560502", state={"form": f}); f2 = json.loads(d.replies[0]["state"])["form"]; self.assertEqual((f2["objective"], f2["whatsapp"], f2["name"]), ("whatsapp", "07819560502", "بكج صلاه"))      # كل شي محفوظ
+
+    def test_unclear_message_during_a_form_asks_what_is_missing_and_keeps_everything(self):
+        d = self.run1("هههه", state=self.FORM); (r,) = d.replies
+        self.assertIn("ما فهمت «هههه»", r["body"]); self.assertIn("المحفوظ عندي", r["body"]); self.assertIn("ناقصني", r["body"]); self.assertNotIn("✅ استلمت وحفظت", r["body"]); self.assertEqual(json.loads(r["state"]), self.FORM); self.assertEqual(d.created, [])
+        d = self.run1("شنو الفرق بين CPM وCPC؟", state=self.FORM); self.assertEqual(json.loads(d.replies[0]["state"]), self.FORM)      # سؤال: ما يمسح الحملة الجارية
+
+    def test_yes_no_without_number_during_a_form_is_not_a_proposal_but_explicit_commands_still_work(self):
+        d = self.run1("نعم", state=self.FORM); self.assertNotIn("أي اقتراح", d.replies[0]["body"]); self.assertEqual(json.loads(d.replies[0]["state"])["form"]["account_id"], ACCTS[0]["id"])
+        d = self.run1("بدل 9", state=self.FORM); self.assertIn("أي اقتراح", d.replies[0]["body"]); self.assertEqual(json.loads(d.replies[0]["state"]), self.FORM)      # أمر صريح لاقتراح غلط: رد، والحملة الجارية تبقى
+        d = self.run1("نعم"); self.assertIn("أي اقتراح", d.replies[0]["body"])                                                                                                       # بلا حملة جارية: السلوك القديم لرد الاقتراحات
+
+    def test_sanitize_assist_strips_markdown_and_rejects_fake_save_claims(self):
+        self.assertEqual(wa.assistant.sanitize_assist("**CPM** هو سعر الألف ظهور"), "CPM هو سعر الألف ظهور")
+        for fake in ("✅ استلمت وحفظت: الحساب boostpro13", "جهزتلك كليشة الرفع، انسخها", "تمام عيني، حفظت لك الميزانية", "", None): self.assertIsNone(wa.assistant.sanitize_assist(fake), fake)
+        self.assertIn("boostpro13", wa.assistant.form_status({"form": {"account_id": ACCTS[0]["id"], "budget": 30000, "currency": "IQD", "days": 1}}, ACCTS)); self.assertEqual(wa.assistant.form_status({}, ACCTS), "")
+
+
 class TC(unittest.TestCase):
     def run1(self, text, **k):
         d = CDeps(text, **k); out = []; self.assertTrue(wa.process_chat(d, out.append, spawn=lambda fn: fn())); return d

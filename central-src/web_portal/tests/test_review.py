@@ -158,4 +158,14 @@ class TCards(unittest.TestCase):
         self.assertEqual(R.parse_reply("تبديل", P)["act"], "ask"); self.assertEqual(R.parse_reply("تبديل", [P[0]]), {"act": "change", "seq": 1, "variant": None}); self.assertEqual(R.parse_reply("تبديل 9", P)["why"], "unknown_seq")
 
 
+class TParse69(unittest.TestCase):
+    P = [{"seq": 1, "kind": "relaunch", "variants": 2}, {"seq": 3, "kind": "repeat", "variants": 0}]
+
+    def test_number_without_a_command_word_is_not_a_reply_and_in_form_needs_explicit_number(self):
+        for t in ("ميزانيه 30 الف يوم واحد", "30", "ارفع حمله 5 دولار", "07819560502", "سميها بكج 2"): self.assertIsNone(R.parse_reply(t, self.P), t)
+        self.assertEqual(R.parse_reply("بدل 9", self.P)["why"], "unknown_seq"); self.assertEqual(R.parse_reply("نعم", self.P)["act"], "ask")
+        self.assertIsNone(R.parse_reply("نعم", self.P, in_form=True)); self.assertIsNone(R.parse_reply("لا", self.P, in_form=True))
+        self.assertEqual(R.parse_reply("طفّي 1", self.P, in_form=True)["act"], "pause"); self.assertEqual(R.parse_reply("كرر 3", self.P, in_form=True)["seq"], 3)
+
+
 if __name__ == "__main__": unittest.main()

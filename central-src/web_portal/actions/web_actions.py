@@ -1258,10 +1258,12 @@ def process_chat(deps, out=print, spawn=_spawn):
     can_launch = bool(ctx.get("launch", ctx.get("enabled")))
     try: props = json.loads(deps.psql(PROPOSALS_OPEN_SQL, {"u": uid}) or "[]")
     except Exception: props = []
-    rv = review.parse_reply(j.get("text"), props) if props else None
+    cur_state = ctx.get("state") if isinstance(ctx.get("state"), dict) else None
+    rv = review.parse_reply(j.get("text"), props, in_form=bool((cur_state or {}).get("form"))) if props else None
     if rv:      # رد على اقتراح الموظف (نعم/طفّي/بدّل/كرّر/لا): قبل فهم الرسالة كأمر جديد
         if rv["act"] in ("accept", "change", "repeat") and not can_launch: reply(TRIAL_NO_LAUNCH, None, None); return True
-        try: return handle_proposal(deps, ctx, uid, tid, rv, props, reply, spawn, out)
+        keep = lambda body, payload=None, state=None, st="done": reply(body, payload, state if state is not None else cur_state, st)      # v69: ردود الاقتراحات ما تمسح حملة قيد التجهيز
+        try: return handle_proposal(deps, ctx, uid, tid, rv, props, keep, spawn, out)
         except Exception as e: out("proposal error %s" % type(e).__name__); reply("صار خطأ بتنفيذ ردّك. جرّب من جديد أو اكتب الأمر كامل.", st="failed"); return True
     try: r = assistant.handle(j.get("text"), ctx.get("accounts") or [], {**(ctx.get("opts") or {}), "obj_enabled": read_obj_enabled()}, ctx.get("state"))
     except Exception as e: out("assistant error %s" % type(e).__name__); reply("صار خطأ بفهم الرسالة. اكتبها من جديد أو اكتب «إلغاء».", st="failed"); return True
@@ -1293,7 +1295,9 @@ def process_chat(deps, out=print, spawn=_spawn):
     if r.get("unknown") and ctx.get("assist"):
         def do_assist():      # بخيط مستقل: الذكاء الاصطناعي ياخذ ثواني وما لازم يوقّف بقية الرسائل
             txt, ok = ask_assist(deps, uid, tid, mid, j.get("text"), ctx)
-            reply(txt if ok else assistant.HELP + ASSIST_DOWN, None, None)
+            if ok:
+                txt = assistant.sanitize_assist(txt) or ("ما فهمت سؤالك بالضبط. اكتبه بكلمات ثانية" + ((". وحملتك قيد التجهيز باقية محفوظة: " + assistant.form_status(cur_state, ctx.get("accounts") or [])) if cur_state and cur_state.get("form") else "."))
+            reply(txt if ok else assistant.HELP + ASSIST_DOWN, None, cur_state)      # v69: جواب الذكاء الاصطناعي ما يمسح حالة الحملة الجارية
         spawn(do_assist); return True
     reply(r.get("reply") or assistant.HELP, None, r.get("state") or None); return True
 

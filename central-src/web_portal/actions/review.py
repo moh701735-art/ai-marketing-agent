@@ -180,13 +180,12 @@ def _norm(t):
     return re.sub(r"[ـً-ْ]", "", re.sub(r"\s+", " ", t))
 
 
-def parse_reply(text, open_props):
+def parse_reply(text, open_props, in_form=False):
     """open_props: [{seq, kind(relaunch|repeat|pause), variants:int}]. يرجّع None (مو رد على اقتراح) أو {act: accept|decline|pause|repeat|change|ask, seq, variant, why}.
     رد قصير غامض مع أكثر من اقتراح مفتوح ← ask (نسأل أي رقم) بدل التخمين."""
     t = _norm(text)
     if not open_props or not t or len(t) > 60: return None
     seqs = [int(p["seq"]) for p in open_props]; m = re.search(r"\b(\d{1,3})\b", t); n = int(m.group(1)) if m else None
-    if n is not None and n not in seqs: return {"act": "ask", "seq": None, "variant": None, "why": "unknown_seq"}
     only = seqs[0] if len(seqs) == 1 else None
     seq = n if n is not None else only
     word = re.sub(r"\b\d{1,3}\b", " ", t); word = re.sub(r"\s+", " ", word).strip()
@@ -199,7 +198,9 @@ def parse_reply(text, open_props):
     elif re.match(_REPEAT, word): act = "repeat"
     elif re.match(_CHANGE, word): act = "change"
     elif re.fullmatch(_YES + r"(?: .*)?", word): act = "accept"
-    if not act: return None
+    if not act: return None      # v69: رقم بلا كلمة أمر (مثل «ميزانية 30 الف») ما هو رد على اقتراح: كان يخطف رسائل الحملة الجارية
+    if in_form and n is None: return None      # حملة قيد التجهيز: «نعم/لا» بلا رقم ما نعتبرها ردّ على اقتراح (نخلي المحادثة بمسارها)
+    if n is not None and n not in seqs: return {"act": "ask", "seq": None, "variant": None, "why": "unknown_seq"}
     if seq is None: return {"act": "ask", "seq": None, "variant": None, "why": "ambiguous"}
     return {"act": act, "seq": seq, "variant": letter}
 
