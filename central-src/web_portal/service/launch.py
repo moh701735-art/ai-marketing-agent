@@ -272,7 +272,13 @@ def build_meta_plan(form, acct, opts=None):
     except Exception: return None, "عدد الأيام لازم رقم (1 إلى 30)."
     if not 1 <= days <= 30: return None, "عدد الأيام لازم بين 1 و 30."
     name = clean_text(form.get("name"), 120) or "حملة موقع"
-    params = {"post_url": post, "budget_usd": usd, "days": days, "name": name, "budget_mode": "total", "countries": ["IQ"], "activate_now": True}
+    allowed_c = [c for c in ((opts or {}).get("countries") or ["IQ"]) if re.fullmatch(r"[A-Z]{2}", str(c))] or ["IQ"]      # الدول المسموحة للعميل (الافتراضي العراق فقط)
+    rawc = form.get("countries") or []; rawc = [rawc] if isinstance(rawc, str) else list(rawc)
+    cs = list(dict.fromkeys(str(c).upper() for c in rawc if str(c).strip())) or (["IQ"] if "IQ" in allowed_c else [allowed_c[0]])
+    badc = [c for c in cs if c not in allowed_c]
+    if badc: return None, "الدولة (%s) غير مسموحة لحسابك. المسموح: %s." % ("، ".join(badc)[:30], "، ".join(COUNTRY_AR.get(c, c) for c in allowed_c))
+    if len(cs) > 12: return None, "الحد الأقصى 12 دولة بالحملة."
+    params = {"post_url": post, "budget_usd": usd, "days": days, "name": name, "budget_mode": "total", "countries": cs, "activate_now": True}
     extra = ""; page_name = ""; provs = []
     pgs = (opts or {}).get("pages")
     if pgs is not None:                                                    # نموذج الموقع: الصفحة إلزامية ومن صفحات العميل المربوطة فقط (المنشور لازم يكون منها)
@@ -304,6 +310,7 @@ def build_meta_plan(form, acct, opts=None):
             raw = form.get("provinces") or []; raw = [raw] if isinstance(raw, str) else list(raw)
             provs = [x for x in dict.fromkeys(str(r).strip() for r in raw) if x]
             if any(x not in IQ_PROVINCES for x in provs): return None, "محافظة غير صالحة."
+            if provs and cs != ["IQ"]: return None, "المحافظات تنطبق فقط لما تختار العراق وحده (بدون دول ثانية)."
             if provs: params["provinces"] = provs
     else:
         params["objective_key"] = obj
@@ -324,7 +331,7 @@ def build_meta_plan(form, acct, opts=None):
             ("الميزانية الإجمالية", "%s %s ≈ %.2f$ (إجمالي، مو يومي)" % (("{:,}".format(int(round(v))) if ucur == "IQD" else "%.2f" % v), "دينار" if ucur == "IQD" else "دولار", usd)),
             ("المدة", "%d يوم" % days), ("المنشور", post[:80]), ("الاسم", name)]
     if extra: card.append(("التفاصيل", extra))
-    card.append(("الدول", "العراق" + ((" — " + "، ".join(provs)) if provs else "")))
+    card.append(("الدول", "، ".join(COUNTRY_AR.get(c, c) for c in cs) + ((" — " + "، ".join(provs)) if provs else "")))
     if place: card.append(("أماكن العرض", META_PLACE_AR[place]))
     if mpick:
         shown = [mnames[i] for i in mpick if mnames.get(i) and mnames[i] != i][:6]
@@ -349,7 +356,9 @@ def validate_meta_params(params, usd, acct_currency):
     if not isinstance(d, int) or isinstance(d, bool) or not 1 <= d <= 30: return "days"
     if not POST_RE.fullmatch(str(params.get("post_url") or "")): return "post_url"
     if not isinstance(params.get("name"), str) or not 1 <= len(params["name"]) <= 120 or CTRL.search(params["name"]): return "name"
-    if params.get("countries") != ["IQ"]: return "countries"
+    cc = params.get("countries")
+    if not isinstance(cc, list) or not 1 <= len(cc) <= 12 or len(set(cc)) != len(cc) or any(not isinstance(c, str) or not re.fullmatch(r"[A-Z]{2}", c) for c in cc): return "countries"
+    if "provinces" in params and cc != ["IQ"]: return "provinces"
     if "page_id" in params and not re.fullmatch(r"[0-9]{5,25}", str(params["page_id"])): return "page_id"
     if "provinces" in params:
         pv = params["provinces"]

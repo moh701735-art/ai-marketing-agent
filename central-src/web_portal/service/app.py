@@ -547,7 +547,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                     pgs = store.fb_pages(uid) if enabled else []
                 except Exception as e:
                     log("account_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
-                csrf, ck = self.csrf_cookie(); return self.send(200, pages.meta_account_page(csrf, who, acct, enabled, recent, "", self.pre_obj("meta"), self.chat_of(uid) if enabled else None, pgs), cookies=ck)
+                csrf, ck = self.csrf_cookie(); return self.send(200, pages.meta_account_page(csrf, who, acct, enabled, recent, "", self.pre_obj("meta"), self.chat_of(uid) if enabled else None, pgs, self.opts_of(uid).get("countries")), cookies=ck)
             m = re.fullmatch(r"/account/snapchat/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", path)
             if m:
                 try:
@@ -632,7 +632,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if plan and ou: objectives.apply_to_plan(plan, plat, ou)
             if err:
                 csrf, ck = self.csrf_cookie()
-                return self.send(400, pages.snap_account_page(csrf, who, acct, True, [], err, f, None, tgt, med) if snap else pages.meta_account_page(csrf, who, acct, True, [], err, f, None, opts.get("pages")) if meta else pages.account_page(csrf, who, acct, True, [], err, f, opts), cookies=ck)
+                return self.send(400, pages.snap_account_page(csrf, who, acct, True, [], err, f, None, tgt, med) if snap else pages.meta_account_page(csrf, who, acct, True, [], err, f, None, opts.get("pages"), opts.get("countries")) if meta else pages.account_page(csrf, who, acct, True, [], err, f, opts), cookies=ck)
             token = secrets.token_hex(16); idem = "wa-" + secrets.token_hex(15)
             try: r = store.action_create(uid, acct_id, plan["params"], plan["card"], plan["usd"], plan["currency"], idem, sec.token_hash(token), plan.get("kind", "tiktok_launch"))
             except Exception as e: return self.act_error(e)

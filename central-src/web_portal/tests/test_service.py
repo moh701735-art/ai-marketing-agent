@@ -701,6 +701,18 @@ class T(unittest.TestCase):
     MACCT = {"platform": "meta", "external_id": "act_1419858500253406", "name": "سيمو <i>x</i>", "currency": "USD", "enabled": True}
     MFORM = {"platform": "meta", "account": "act_1419858500253406", "objective": "whatsapp", "post": "https://fb.watch/abcDEF123/", "budget": "5", "currency": "USD", "days": "1", "name": "تجربة", "whatsapp": "07701234567"}
 
+    def test_11g2_facebook_countries_boxes_provinces_only_with_iraq_and_server_enforces_allowed(self):
+        self.st.extra_accts = [self.MACCT]; self.st.launch_on = True; self.login(); pth = "/account/meta/act_1419858500253406"
+        s, b, _ = self.cl.req("GET", pth); self.assertIn('name="countries"', b); self.assertIn('id="k-IQ" value="IQ" checked', b); self.assertNotIn('id="k-SA"', b); self.assertIn("حسابك مفعّل للعراق", b)
+        self.assertIn("f-prov", b); self.assertIn("form:not(:has(#k-IQ:checked)) .f-prov", b); self.assertIn("وين تظهر الحملة؟", b); self.assertIn('id="pl-fb"', b); self.assertIn("حملة يدوية", b)
+        self.st.opts = {"countries": ["IQ", "SA", "KW"], "audiences": []}; s, b, _ = self.cl.req("GET", pth)
+        for c in ("IQ", "SA", "KW"): self.assertIn('id="k-%s"' % c, b, c)
+        tok = self.cl.csrf(pth)
+        s, b, _ = self.cl.req("POST", "/launch/preview", {**self.MFORM, "countries": ["SA", "KW"], "csrf": tok}); self.assertEqual(s, 200); self.assertIn("السعودية، الكويت", b)
+        self.assertEqual(list(self.st.actions.values())[-1]["params"]["countries"], ["SA", "KW"])
+        s, b, _ = self.cl.req("POST", "/launch/preview", {**self.MFORM, "countries": ["EG"], "csrf": tok}); self.assertEqual(s, 400); self.assertIn("غير مسموحة", b)          # تزوير النموذج: دولة غير مفعّلة
+        s, b, _ = self.cl.req("POST", "/launch/preview", {**self.MFORM, "countries": ["IQ", "SA"], "provinces": ["بغداد"], "csrf": tok}); self.assertEqual(s, 400); self.assertIn("العراق وحده", b)
+
     def test_11g_facebook_account_page_preview_confirm_and_isolation(self):
         self.st.extra_accts = [self.MACCT, {**self.MACCT, "external_id": "act_2222222", "enabled": False}]; self.login()
         s, b, _ = self.cl.req("GET", "/"); self.assertIn('href="/account/meta/act_1419858500253406"', b); self.assertNotIn("/account/meta/act_2222222", b)

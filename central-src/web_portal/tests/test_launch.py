@@ -101,9 +101,21 @@ class T(unittest.TestCase):
         for acct in (None, {**self.FB, "id": "123456"}, {**self.FB, "currency": "EUR"}): self.assertIsNone(L.build_meta_plan(self.FM(), acct)[0])
         self.assertIsNone(L.build_meta_plan(self.FM(), {"id": "act_1143673748321865", "name": "x", "currency": "IQD"})[1])
 
+    def test_14b_meta_countries_by_tenant_allowed_list_and_provinces_only_with_iraq_alone(self):
+        OPT = {"countries": ["IQ", "SA", "KW"]}
+        p, e = L.build_meta_plan(self.FM(), self.FB); self.assertEqual(p["params"]["countries"], ["IQ"])                                                  # الافتراضي العراق
+        p, e = L.build_meta_plan(self.FM(countries=["SA", "kw"]), self.FB, OPT); self.assertIsNone(e); self.assertEqual(p["params"]["countries"], ["SA", "KW"]); self.assertIsNone(L.validate_meta_params(p["params"], p["usd"], "USD"))
+        self.assertIn("السعودية، الكويت", dict(p["card"])["الدول"])
+        for bad_opts, cs in ((None, ["SA"]), ({"countries": ["IQ"]}, ["IQ", "SA"]), (OPT, ["EG"])):
+            p, e = L.build_meta_plan(self.FM(countries=cs), self.FB, bad_opts); self.assertIsNone(p, cs); self.assertIn("غير مسموحة", e)                      # دولة غير مفعّلة لحسابه ترفض بالخادم مهما كان النموذج
+        p, e = L.build_meta_plan(self.FM(countries=["IQ"]), self.FB, OPT); self.assertIsNone(e)
+        pr = dict(p["params"], provinces=["بغداد"]); self.assertIsNone(L.validate_meta_params(pr, p["usd"], "USD"))
+        self.assertEqual(L.validate_meta_params(dict(pr, countries=["IQ", "SA"]), p["usd"], "USD"), "provinces")                                           # المحافظات مع العراق وحده فقط
+        p, e = L.build_meta_plan(self.FM(countries=["IQ", "SA"]), self.FB, OPT); self.assertIsNone(e); self.assertNotIn("provinces", p["params"])
+
     def test_14_meta_validate_params_tamper(self):
         p, _ = L.build_meta_plan(self.FM(), self.FB); pr, usd = p["params"], p["usd"]
-        for k, v in (("budget_usd", 500.0), ("budget_mode", "daily"), ("activate_now", False), ("days", 40), ("post_url", "https://x.com/y"), ("countries", ["SA"]), ("whatsapp", "1"), ("genders", ["1"]), ("link_url", "https://a.com"), ("objective_key", "dm"), ("extra", 1)):
+        for k, v in (("budget_usd", 500.0), ("budget_mode", "daily"), ("activate_now", False), ("days", 40), ("post_url", "https://x.com/y"), ("countries", ["saudi"]), ("countries", []), ("countries", ["SA", "SA"]), ("whatsapp", "1"), ("genders", ["1"]), ("link_url", "https://a.com"), ("objective_key", "dm"), ("extra", 1)):
             q = dict(pr); q[k] = v; self.assertTrue(L.validate_meta_params(q, usd, "USD"), k)
         self.assertTrue(L.validate_meta_params(pr, 301, "USD")); self.assertTrue(L.validate_meta_params(pr, usd, "EUR")); self.assertTrue(L.validate_meta_params([], usd, "USD"))
 

@@ -13,7 +13,7 @@ const CHECK = () => { const vw = innerWidth, r = {};
   r.bigsvg = [...document.querySelectorAll('.w svg')].filter(e => { const b = e.getBoundingClientRect(); return b.width > 130 || b.height > 130; }).length;
   r.dir = document.documentElement.dir; return r; };
 const VIEWS = [['android-360', 360, 740, 2, true], ['iphone-390', 390, 844, 3, true], ['tablet-768', 768, 1024, 2, false], ['desktop-1440', 1440, 900, 1, false]];
-const STATES = [['dashboard', ''], ['dashboard', '#assistant'], ['dashboard_nolink', ''], ['preview', ''], ['menu', '#menu'], ['wa_numbers', ''], ['wa_picker', '']];
+const STATES = [['dashboard', ''], ['dashboard', '#assistant'], ['dashboard_nolink', ''], ['preview', ''], ['menu', '#menu'], ['wa_numbers', ''], ['wa_picker', ''], ['meta_form', '']];
 (async () => {
   const br = await chromium.launch(), problems = [];
   for (const [vn, w, h, sc, mob] of VIEWS) {

@@ -32,6 +32,7 @@ def build():
             for i, (n, st, d, en, c) in enumerate((("خدمة العملاء", "linked", "مربوط بتيك توك (مصدر رسائل موجود لهذا الرقم)", True, 3), ("المبيعات", "not_linked", "ما لقينا مصدر رسائل لهذا الرقم بهذا الحساب الإعلاني. اربطه من تيك توك.", True, 0), ("رقم قديم", "unsupported", "تيك توك ما يسمح بقراءة مصادر الرسائل لهذا الحساب.", False, 0), ("جديد", "checking", "", True, 0)), 1)]
     pages["wa_numbers"] = WP.wa_numbers_page(TOK, {"enabled": True, "max": 30, "used": 4}, NUMS, ACC[:2])
     pages["wa_picker"] = P.account_page(TOK, WHO, ACC[0], True, [], opts={"countries": ["IQ"], "audiences": [], "wa_numbers": [{"id": NUMS[0]["id"], "name": NUMS[0]["name"], "phone": NUMS[0]["phone"]}]})
+    pages["meta_form"] = P.meta_account_page(TOK, WHO, ACC[2], True, [], pgs=[{"id": "12345678901", "name": "صفحة المتجر", "ig": True}], countries=["IQ", "SA", "KW", "AE", "QA"])
     P.CTX.path = "/campaigns"; pages["menu"] = pages["dashboard"]
     for k, h in pages.items(): open(os.path.join(OUT, k + ".html"), "w", encoding="utf-8").write(h)
     return pages

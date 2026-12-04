@@ -154,7 +154,7 @@ class TM(unittest.TestCase):
         (st, msg, res), = d.finished(); self.assertEqual(st, "done"); self.assertIn("بقت متوقفة", msg); self.assertIn("مجموعة 2", msg)
 
     def test_02_meta_second_validation_and_kind_checks(self):
-        for bad in ({"budget_usd": 500.0}, {"countries": ["SA"]}, {"post_url": "https://evil.com/x"}, {"whatsapp": "123"}, {"extra": 1}, {"activate_now": False}):
+        for bad in ({"budget_usd": 500.0}, {"countries": ["saudi"]}, {"countries": []}, {"provinces": ["بغداد"], "countries": ["IQ", "SA"]}, {"post_url": "https://evil.com/x"}, {"whatsapp": "123"}, {"extra": 1}, {"activate_now": False}):
             p = dict(MP["params"]); p.update(bad); d = self.run1(p); self.assertEqual(d.jobs, [], bad); self.assertEqual(d.finished()[0][0], "failed")
         d = self.run1(ad_account="1234567"); self.assertEqual(d.jobs, [])                          # حساب تيك توك بنوع فيسبوك
         d = Deps(); d.k["claim"] = d.row(kind="x"); wa.process_one(d, lambda m: None); self.assertEqual(d.jobs, []); self.assertEqual(d.finished()[0][0], "failed")

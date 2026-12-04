@@ -75,6 +75,7 @@ select option{color:#111}textarea:focus,select:focus{border-color:var(--pink);bo
 #cs-on:focus-visible~.seg label[for=cs-on],#cs-off:focus-visible~.seg label[for=cs-off]{outline:3px solid #fff}
 #o-traffic:checked~.f-nw,#o-awareness:checked~.f-nw,#o-engagement:checked~.f-nw{display:block}
 #o-whatsapp:checked~.f-wa,#o-whatsapp:checked~.f-sm,#o-traffic:checked~.f-url,#o-sales:checked~.f-pg,#o-leads:checked~.f-pg{display:block}
+form:not(:has(#k-IQ:checked)) .f-prov{display:none!important}
 #o-whatsapp:checked~.seg label[for=o-whatsapp],#o-traffic:checked~.seg label[for=o-traffic],#o-leads:checked~.seg label[for=o-leads],#o-sales:checked~.seg label[for=o-sales],#o-views:checked~.seg label[for=o-views]{background:linear-gradient(90deg,#ff3d8b66,#7c3aed66);border-color:var(--pink2);box-shadow:0 8px 22px -10px var(--pink)}
 #o-video:checked~.seg label[for=o-video]{background:linear-gradient(90deg,#ff3d8b66,#7c3aed66);border-color:var(--pink2);box-shadow:0 8px 22px -10px var(--pink)}
 #o-video:focus-visible~.seg label[for=o-video]{outline:3px solid #fff}
@@ -732,7 +733,12 @@ def account_page(csrf, who, acct, enabled, recent, note="", v=None, opts=None, c
 IQ_PROVINCES_UI = ("بغداد", "البصرة", "نينوى", "أربيل", "السليمانية", "دهوك", "كركوك", "الأنبار", "ديالى", "صلاح الدين", "بابل", "كربلاء", "النجف", "القادسية", "ذي قار", "ميسان", "المثنى", "واسط")
 
 
-def meta_account_page(csrf, who, acct, enabled, recent, note="", v=None, chat=None, pgs=None):
+WHERE_META = ("<details class=\"c\" style=\"margin:8px 0\"><summary>وين تظهر الحملة؟</summary><p class=\"m\">حسب اختيارك: <b>فيسبوك</b> (الفيد، الريلز، الستوري) و/أو <b>إنستغرام</b> (الفيد، الريلز، الستوري). "
+              "إنستغرام يحتاج حساب إنستغرام مربوط بنفس الصفحة. تتابعها بصفحة «حملاتي» بالموقع وبـ Meta Ads Manager (نفس المعرّف). "
+              "ميتا هي اللي توزّع الصرف على الأماكن؛ ما نضمن نتائج. الحملة تنفّعل بعد تأكيدك.</p></details>")
+
+
+def meta_account_page(csrf, who, acct, enabled, recent, note="", v=None, chat=None, pgs=None, countries=None):
     """صفحة حساب فيسبوك/إنستغرام: نموذج رفع حملة من منشور فيديو/ريل (نفس شكل صفحة تيك توك) ← بطاقة مراجعة ← تأكيد. نفس build_meta_plan اللي يستعمله الموظف الذكي."""
     v = v or {}; g = lambda k, d="": esc(v.get(k, d)); sel = v.get("objective") or "whatsapp"
     head = ("<div class=\"c top\"><div class=\"who\">%s<div><b>%s</b><div class=\"m\" dir=\"ltr\">%s</div></div></div><div><span class=\"chip\">%s</span> <a href=\"/\">‹ رجوع</a></div></div>" % (
@@ -762,8 +768,12 @@ def meta_account_page(csrf, who, acct, enabled, recent, note="", v=None, chat=No
         ibox = ("<label>الاستهداف التفصيلي (اهتمامات فيسبوك)</label><div id=\"itg\"><div class=\"srch\"><input id=\"iq\" data-plat=\"meta\" type=\"search\" maxlength=\"40\" placeholder=\"اكتب اسم المنتج اللي تروّج له: كوزمتيك، تبييض، عطور، ملابس…\" autocomplete=\"off\"><button type=\"button\" id=\"ib\" class=\"g\">ابحث</button></div>"
                 "<div class=\"cap\" id=\"imsg\">اكتب اسم منتجك ويطلع لك اهتمامات فيسبوك القريبة منه مع حجم الجمهور. اضغط على اللي تريده (حتى 50)؛ بدون اختيار = استهداف عام.</div>"
                 "<div id=\"ires\" class=\"chips\"></div><div class=\"cap\" id=\"icnt\"></div><div id=\"isel\" class=\"chips sel\"></div></div>")
+        cs_ok = [c for c in (countries or ["IQ"]) if re.fullmatch(r"[A-Z]{2}", str(c))] or ["IQ"]; cpk = v.get("countries") or []; cpk = [cpk] if isinstance(cpk, str) else list(cpk)
+        cpk = [c for c in cpk if c in cs_ok] or (["IQ"] if "IQ" in cs_ok else cs_ok[:1])
+        cbx = ("<label>الدول (اختار دولة أو أكثر)</label><div class=\"seg\">%s</div><div class=\"cap\">%s</div>" % ("".join("<input type=\"checkbox\" name=\"countries\" id=\"k-%s\" value=\"%s\"%s><label for=\"k-%s\">%s</label>" % (esc(c), esc(c), " checked" if c in cpk else "", esc(c), esc(COUNTRY_NAMES.get(c, c))) for c in cs_ok),
+               "الدول المتاحة هي المسموحة لحسابك. المحافظات تظهر لما تختار العراق وحده." if len(cs_ok) > 1 else "حسابك مفعّل للعراق. اختيار دول ثانية يحتاج تفعيلها لحسابك من الإدارة."))
         picked = v.get("provinces") or []; picked = [picked] if isinstance(picked, str) else picked
-        prov = ("<div class=\"fld only f-wa\"><label>المحافظات (إذا ما اخترت شي: كل العراق)</label><div class=\"seg\">%s</div></div>" % "".join("<input type=\"checkbox\" name=\"provinces\" id=\"pv-%d\" value=\"%s\"%s><label for=\"pv-%d\">%s</label>" % (i, esc(n), " checked" if n in picked else "", i, esc(n)) for i, n in enumerate(IQ_PROVINCES_UI)))
+        prov = ("<div class=\"fld only f-wa f-prov\"><label>المحافظات (إذا ما اخترت شي: كل العراق)</label><div class=\"seg\">%s</div></div>" % "".join("<input type=\"checkbox\" name=\"provinces\" id=\"pv-%d\" value=\"%s\"%s><label for=\"pv-%d\">%s</label>" % (i, esc(n), " checked" if n in picked else "", i, esc(n)) for i, n in enumerate(IQ_PROVINCES_UI)))
         form = ("<div class=\"c\"><h2>رفع حملة جديدة (فيسبوك/إنستغرام)</h2>%s<form method=\"post\" action=\"/launch/preview\" autocomplete=\"off\">%s<input type=\"hidden\" name=\"csrf\" value=\"%s\"><input type=\"hidden\" name=\"platform\" value=\"meta\"><input type=\"hidden\" name=\"account\" value=\"%s\">"
                 "<label>الهدف</label>%s%s"
                 "<label>رابط منشور الفيديو/الريل من صفحتك (فيسبوك)</label><input name=\"post\" inputmode=\"url\" dir=\"ltr\" required maxlength=\"800\" value=\"%s\" placeholder=\"https://fb.watch/xxxx أو https://www.facebook.com/...\"><div class=\"cap\">لازم المنشور من صفحة مربوطة بهذا الحساب. إنستغرام يشتغل تلقائياً بنفس الحملة.</div>"
@@ -772,8 +782,8 @@ def meta_account_page(csrf, who, acct, enabled, recent, note="", v=None, chat=No
                 "<div class=\"fld only f-wa\"><label>رقم واتساب (للرسائل)</label><input name=\"whatsapp\" inputmode=\"tel\" dir=\"ltr\" value=\"%s\" placeholder=\"0770XXXXXXX\"></div>%s"
                 "<div class=\"fld only f-url\"><label>رابط الموقع (للزيارات)</label><input name=\"url\" inputmode=\"url\" dir=\"ltr\" value=\"%s\" placeholder=\"https://...\"><div class=\"cap\">عندك صفحة هبوط من «صفحات الهبوط»؟ حط رابطها هنا ونضيف مصدر الحملة تلقائياً لتعرف من وين جت الطلبات.</div></div>"
                 "<div class=\"fld only f-nw\"><div class=\"two\"><div><label>العمر من</label>%s</div><div><label>إلى</label>%s</div></div><label>الجنس</label>%s</div>%s%s"
-                "<p class=\"cap\">الميزانية إجمالية للحملة كلها (مو يومية). حد الموقع 300$ للرفعة. الدولة: العراق. العمر والجنس يطبّقون على الزيارات والوعي والتفاعل (مو رسائل واتساب). 🛡️ بعد التأكيد تنفعّل الحملة مباشرة وتصرف، وحارس الصرف يراقبها كل 5 دقايق: تنبيه عند سعر رسالة 0.30$ ثم 0.40$، وإيقاف تلقائي عند 0.50$ أو صرف 0.50$ بدون نتائج، ويوصلك إشعار هنا (وتقدر تتابعها من Ads Manager). راح تشوف بطاقة مراجعة قبل أي صرف.</p>"
-                "<button>مراجعة الحملة</button></form></div>" % (msg("e", note), radios, esc(csrf), esc(acct.get("external_id")), seg, psel, g("post"), g("budget"), curseg, g("days", "1"), g("name"), g("whatsapp"), prov, g("url"), ages("age_min"), ages("age_max"), gseg, plh, ibox))
+                "<p class=\"cap\">الميزانية إجمالية للحملة كلها (مو يومية). حد الموقع 300$ للرفعة. حملة يدوية: الاستهداف اللي تختاره أنت (دول/محافظات/عمر/جنس/اهتمامات) بدون توسّع تلقائي. العمر والجنس يطبّقون على الزيارات والوعي والتفاعل (مو رسائل واتساب). 🛡️ بعد التأكيد تنفعّل الحملة مباشرة وتصرف، وحارس الصرف يراقبها كل 5 دقايق: تنبيه عند سعر رسالة 0.30$ ثم 0.40$، وإيقاف تلقائي عند 0.50$ أو صرف 0.50$ بدون نتائج، ويوصلك إشعار هنا (وتقدر تتابعها من Ads Manager). راح تشوف بطاقة مراجعة قبل أي صرف.</p>"
+                "<button>مراجعة الحملة</button></form></div>" % (msg("e", note), radios, esc(csrf), esc(acct.get("external_id")), seg, psel, g("post"), g("budget"), curseg, g("days", "1"), g("name"), g("whatsapp"), cbx + prov, g("url"), ages("age_min"), ages("age_max"), gseg, plh + WHERE_META, ibox))
     body = head + form + "<div class=\"c\"><h2>آخر رفعات الموقع على هذا الحساب</h2>%s</div>" % _recent_rows(recent)
     out = page("حساب فيسبوك", body + assistant_widget(csrf, chat) + "<script src=\"/static/chat.js\" defer></script><script src=\"/static/acct.js\" defer></script>")
     return out.replace("<title>", "<noscript><meta http-equiv=\"refresh\" content=\"3\"></noscript>" + "<title>", 1) if chat and chat.get("pending") else out
