@@ -1498,6 +1498,9 @@ class T84(B.WebDB):
             ex = json.loads(q("SELECT web.order_export('%s'::uuid, NULL, NULL)" % A)); self.assertIn("فستان سهرة — القياس M · اللون أحمر", [e["title"] for e in ex]); self.assertEqual(len(ex), 2)
             self.assertEqual(q("SELECT web.order_set_status('%s'::uuid, '%s'::uuid, 'confirmed')" % (A, o1)), "t"); self.assertEqual(q("SELECT web.order_set_status('%s'::uuid, '%s'::uuid, 'confirmed')" % (Bu, o1)), "f")
             self.assertEqual(get()["new_orders"], 0)
+            self.assertEqual(q("SELECT web.plan_shops('%s'::uuid)" % A), "10")                                                             # p3 = 10
+            self.sql("UPDATE web.users SET is_admin = true WHERE user_id = '%s'" % A); self.assertEqual(q("SELECT web.plan_shops('%s'::uuid)" % A), "1000"); self.assertNotEqual(q("SELECT web.plan_shops('%s'::uuid)" % Bu), "1000")
+            self.sql("UPDATE web.users SET is_admin = false WHERE user_id = '%s'" % A)
             pp = importlib.util.spec_from_file_location("pp_v75", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "actions", "pages_pub.py")); ppm = importlib.util.module_from_spec(pp); pp.loader.exec_module(ppm)
             self.sql("UPDATE web.orders SET notified_at = NULL"); claim = json.loads(self.sql(ppm.ORD_CLAIM_SQL)); self.assertEqual(len(claim), 1); self.assertEqual(claim[0]["n"], 2)           # طلب محل + طلب صفحة هبوط: إشعار واحد للمالك
             self.assertIn(claim[0]["title"], ("فستان سهرة", "منتج الصفحة"))

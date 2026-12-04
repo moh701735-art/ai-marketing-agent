@@ -27,6 +27,11 @@ ALTER TABLE web.orders ADD CONSTRAINT orders_variant_check CHECK (variant IS NUL
 CREATE INDEX IF NOT EXISTS web_orders_shop_idx ON web.orders (shop_id, created_at DESC) WHERE shop_id IS NOT NULL;
 
 -- قائمة نظيفة (قياسات/ألوان): عناصر 1..p_len حرف، بدون محارف تحكم، فريدة، حتى p_max
+-- المالك (الأدمن) بلا حد محلات: باقي المستخدمين حسب الباقة (1 / 3 / 10)
+CREATE OR REPLACE FUNCTION web.plan_shops(p_user uuid) RETURNS int LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, web AS $$
+  SELECT CASE WHEN EXISTS (SELECT 1 FROM web.users u WHERE u.user_id = p_user AND u.status = 'active' AND u.is_admin) THEN 1000
+              ELSE CASE web.plan_tier(p_user) WHEN 'p2' THEN 3 WHEN 'p3' THEN 10 ELSE 1 END END $$;
+
 CREATE OR REPLACE FUNCTION web.shop_list_clean(p text[], p_max int, p_len int) RETURNS text[] LANGUAGE plpgsql IMMUTABLE SET search_path = pg_catalog AS $$
 DECLARE r text[] := '{}'; e text; v text;
 BEGIN
@@ -93,7 +98,7 @@ BEGIN
   IF p_old IS NOT NULL AND (p_old NOT BETWEEN 1 AND 999999999 OR p_old <= p_price) THEN RAISE EXCEPTION 'bad_content' USING ERRCODE = '22023'; END IF;
   IF p_section IS NOT NULL AND NOT EXISTS (SELECT 1 FROM web.shop_sections WHERE section_id = p_section AND shop_id = p_shop) THEN RAISE EXCEPTION 'bad_content' USING ERRCODE = '22023'; END IF;
   IF p_item IS NULL THEN
-    IF (SELECT count(*) FROM web.shop_items WHERE shop_id = p_shop) >= 80 THEN RAISE EXCEPTION 'limit_reached' USING ERRCODE = '54000'; END IF;
+    IF (SELECT count(*) FROM web.shop_items WHERE shop_id = p_shop) >= (CASE WHEN EXISTS (SELECT 1 FROM web.users u WHERE u.user_id = p_user AND u.is_admin) THEN 1000 ELSE 80 END) THEN RAISE EXCEPTION 'limit_reached' USING ERRCODE = '54000'; END IF;
     INSERT INTO web.shop_items (shop_id, section_id, name, price, descr, available, pos, old_price, details, sizes, colors) VALUES (p_shop, p_section, v_name, p_price, v_descr, coalesce(p_available, true),
       coalesce((SELECT max(pos) + 1 FROM web.shop_items WHERE shop_id = p_shop), 0), p_old, v_details, v_sizes, v_colors) RETURNING item_id INTO v_id;
   ELSE
