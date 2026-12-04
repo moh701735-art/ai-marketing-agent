@@ -95,4 +95,14 @@ class T(unittest.TestCase):
         self.assertNotIn("الإيقاف", ui.sched_card("n", "p", "t", "", "done")); self.assertIn("s-cancel", ui.sched_card("n", "p", "t", "", "weird"))
 
 
+class TMsgLabel(unittest.TestCase):
+    def test_campaign_card_labels_whatsapp_messages_and_keeps_results_for_others(self):
+        from service import pages
+        st = {"status": "done", "result": {"updated": "2026-12-04T10:00:00Z", "currency": "IQD", "total": 2, "on": 2, "off": 0, "other": 0, "metrics": True, "truncated": False, "gone": [], "items": [
+            {"id": "1000001", "name": "حسن", "code": "on", "label": "شغّالة", "spend": 28811.0, "results": 166.0, "results_kind": "messages", "cpr": 173.56},
+            {"id": "1000002", "name": "زيارات", "code": "on", "label": "شغّالة", "spend": 900.0, "results": 0.0, "results_kind": "results", "cpr": None}]}}
+        h = pages.campaigns_card(st, "IQD", "7593807340588253185")
+        self.assertIn("رسائل واتساب 166", h); self.assertIn("سعر الرسالة 174", h); self.assertIn("النتائج 0", h)
+
+
 if __name__ == "__main__": unittest.main()

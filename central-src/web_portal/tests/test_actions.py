@@ -506,6 +506,24 @@ class TR(unittest.TestCase):
         calls.clear(); d.fail_today = True; r = wa.read_campaigns(d, "c", "7593807340588253185", "IQD", now=now, today=True); self.assertEqual((r["items"][0]["spend"], r["items"][0]["spend_today"]), (40000.0, None))   # فشل اليوم ما يكسر الباقي
         calls.clear(); wa.read_campaigns(d, "c", "7593807340588253185", "IQD", now=now); self.assertEqual([1 for o, p in calls if o == "tiktok.read_report" and "query_lifetime" not in p], [])    # بدون today: ما نضيف نداء
 
+    def test_read_campaigns_whatsapp_messages_come_from_conversion_when_result_is_zero(self):
+        mk = lambda i, obj: {"campaign_id": str(i), "campaign_name": "c%d" % i, "operation_status": "ENABLE", "secondary_status": "CAMPAIGN_STATUS_DELIVERY_OK", "objective_type": obj}
+        seen = []
+        class D:
+            reject_conv = False
+            def psql(s, sql, v=None): return ""
+            def broker(s, job):
+                if job["op"] == "tiktok.read_campaigns": return {"ok": True, "data": {"data": {"list": [mk(1000001, "LEAD_GENERATION"), mk(1000002, "TRAFFIC")], "page_info": {"total_page": 1}}}}
+                seen.append(list(job["params"]["metrics"]))
+                if "conversion" in job["params"]["metrics"] and s.reject_conv: return {"ok": False, "error": {"message": "bad metric"}}
+                row = lambda c, m: {"dimensions": {"campaign_id": c}, "metrics": {k: v for k, v in m.items() if k in job["params"]["metrics"]}}
+                return {"ok": True, "data": {"data": {"list": [row("1000001", {"spend": "25000", "result": "0", "conversion": "166"}), row("1000002", {"spend": "9000", "result": "0", "conversion": "5"})]}}}
+        d = D(); r = wa.read_campaigns(d, "c", "7593807340588253185", "IQD"); a, b = r["items"][0], r["items"][1]
+        self.assertEqual((a["id"], a["results"], a["results_kind"], round(a["cpr"])), ("1000001", 166.0, "messages", 151))              # رسائل واتساب من conversion
+        self.assertEqual((b["results"], b["results_kind"]), (0.0, "results"))                                                           # غير LEAD_GENERATION يبقى result (لا نخمّن)
+        d.reject_conv = True; seen.clear(); r = wa.read_campaigns(d, "c", "7593807340588253185", "IQD"); self.assertTrue(r["metrics"]); self.assertEqual(seen[-1], ["spend", "impressions", "clicks", "result"])   # رفض المقياس ← تراجع بدون كسر
+        self.assertEqual(r["items"][0]["results_kind"], "results")
+
     def test_read_campaigns_counts_order_and_honest_missing_numbers(self):
         c = lambda i, n, op, sec="CAMPAIGN_STATUS_DELIVERY_OK": {"campaign_id": str(i), "campaign_name": n, "operation_status": op, "secondary_status": sec, "objective_type": "LEAD_GENERATION"}
         pages = [[c(1000001, "A", "ENABLE"), c(1000002, "B", "DISABLE", "CAMPAIGN_STATUS_DISABLE"), c(1000003, "C", "ENABLE"), c(1000004, "محذوفة", "DISABLE", "CAMPAIGN_STATUS_DELETE"), {"campaign_id": "bad", "campaign_name": "x"}]]
@@ -519,7 +537,7 @@ class TR(unittest.TestCase):
     def test_pagination_and_report_fallback_and_total_failure(self):
         pg = [[{"campaign_id": str(2000000 + i), "campaign_name": "n", "operation_status": "ENABLE"} for i in range(100)], [{"campaign_id": "2000100", "campaign_name": "m", "operation_status": "ENABLE"}]]
         d, calls = self.mk(pg, {"2000000": {"spend": "1"}}, report_fail=True); r = wa.read_campaigns(d, "c", "7593807340588253185", "USD")
-        self.assertEqual((r["total"], r["metrics"]), (101, True)); self.assertEqual(len([1 for op, _ in calls if op == "tiktok.read_campaigns"]), 2); self.assertEqual([p["metrics"] for op, p in calls if op == "tiktok.read_report"], [["spend", "impressions", "clicks", "result"], ["spend"]])
+        self.assertEqual((r["total"], r["metrics"]), (101, True)); self.assertEqual(len([1 for op, _ in calls if op == "tiktok.read_campaigns"]), 2); self.assertEqual([p["metrics"] for op, p in calls if op == "tiktok.read_report"], [["spend", "impressions", "clicks", "result", "conversion"], ["spend", "impressions", "clicks", "result"], ["spend"]])
         self.assertEqual((len(r["items"]), r["truncated"]), (100, True))
         d, _ = self.mk([[{"campaign_id": "3000000", "campaign_name": "n", "operation_status": "ENABLE"}]], None); r = wa.read_campaigns(d, "c", "7593807340588253185", "USD"); self.assertEqual((r["total"], r["metrics"], r["items"][0]["spend"]), (1, False, None))
         d, _ = self.mk([], camp_err="Access token expired"); 

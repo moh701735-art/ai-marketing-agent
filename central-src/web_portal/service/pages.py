@@ -669,7 +669,7 @@ def campaigns_card(st, cur, acct_id):
     head = "<p class=\"m\"><b>%d حملة</b> · <span class=\"chip ok\">%d شغّالة</span> <span class=\"chip off\">%d متوقفة/منتهية</span>%s</p>" % (
         int(r.get("total") or 0), int(r.get("on") or 0), int(r.get("off") or 0), (" <span class=\"chip\">%d غير ذلك</span>" % int(r.get("other") or 0)) if r.get("other") else "")
     rows = "".join("<div class=\"row\" style=\"--i:%d\">%s<div class=\"nm\"><b>%s</b><small>%s</small></div><span class=\"chip %s\">%s</span></div>" % (
-        min(i, 14), LOGO["camp"], esc(x.get("name")), esc("الصرف %s · النتائج %s%s" % (_money(x.get("spend"), cur), "—" if x.get("results") is None else int(x["results"]), (" · سعر النتيجة %s" % _money(x.get("cpr"), cur)) if x.get("cpr") is not None else "")),
+        min(i, 14), LOGO["camp"], esc(x.get("name")), esc("الصرف %s · %s %s%s" % (_money(x.get("spend"), cur), "رسائل واتساب" if x.get("results_kind") == "messages" else "النتائج", "—" if x.get("results") is None else int(x["results"]), (" · سعر %s %s" % ("الرسالة" if x.get("results_kind") == "messages" else "النتيجة", _money(x.get("cpr"), cur))) if x.get("cpr") is not None else "")),
         "ok" if x.get("code") == "on" else "off" if x.get("code") in ("off", "done") else "", esc(x.get("label"))) for i, x in enumerate(items))
     note = "" if r.get("metrics") else "<p class=\"m\">أرقام الصرف والنتائج غير متوفرة حالياً من تيك توك.</p>"
     more = "<p class=\"m\">عرضت أول 100 حملة.</p>" if r.get("truncated") else ""

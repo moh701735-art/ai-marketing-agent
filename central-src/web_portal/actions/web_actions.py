@@ -494,13 +494,13 @@ def read_campaigns(deps, ctx, acct, currency, now=None, today=False):
         if len(lst) < 100 or page >= int(tp or 1): break
         page += 1
     day = (now or datetime.datetime.now(datetime.timezone.utc)).strftime("%Y-%m-%d"); rep, metrics_ok = {}, False
-    for metrics in (["spend", "impressions", "clicks", "result"], ["spend"]):
+    for metrics in (["spend", "impressions", "clicks", "result", "conversion"], ["spend", "impressions", "clicks", "result"], ["spend"]):      # conversion = رسائل واتساب لحملات LEAD_GENERATION (result يطلع 0 لها)
         try: body = _call(deps, ctx, "tiktok.read_report", acct, {"report_type": "BASIC", "data_level": "AUCTION_CAMPAIGN", "dimensions": ["campaign_id"], "metrics": metrics, "query_lifetime": "true", "start_date": day, "end_date": day, "page_size": 1000})
         except Exception: continue
         for x in body.get("list") or []:
             if not isinstance(x, dict): continue
             cid = str((x.get("dimensions") or {}).get("campaign_id") or ""); m = x.get("metrics") or {}
-            if cid: rep[cid] = {k: _num(m.get(k)) for k in ("spend", "impressions", "clicks", "result")}
+            if cid: rep[cid] = {k: _num(m.get(k)) for k in ("spend", "impressions", "clicks", "result", "conversion")}
         metrics_ok = True; break
     tdy = {}
     if today and metrics_ok:                                                                                  # صرف اليوم (ببغداد = UTC+3) للبطاقات؛ فشلها ما يكسر شي (يبقى «غير متوفر»)
@@ -518,9 +518,10 @@ def read_campaigns(deps, ctx, acct, currency, now=None, today=False):
         if not re.fullmatch(r"[0-9]{4,25}", cid): continue
         code, label = tt_status(c.get("operation_status"), c.get("secondary_status"))
         if code == "gone": gone_ids.append(cid); continue
-        m = rep.get(cid) or {}; sp, rs = m.get("spend"), m.get("result")
+        m = rep.get(cid) or {}; sp, rs = m.get("spend"), m.get("result"); kind = "results"
+        if str(c.get("objective_type") or "") == "LEAD_GENERATION" and m.get("conversion") is not None and not rs: rs, kind = m.get("conversion"), "messages"      # محادثات واتساب: result=0 عند تيك توك والرسائل بـconversion
         out.append({"id": cid, "name": scrub(c.get("campaign_name") or "بدون اسم", 80), "code": code, "label": label, "objective": scrub(c.get("objective_type") or "", 30),
-                    "spend": sp, "results": rs, "impressions": m.get("impressions"), "clicks": m.get("clicks"), "cpr": (round(sp / rs, 2) if sp is not None and rs and rs > 0 else None), "spend_today": tdy.get(cid)})
+                    "spend": sp, "results": rs, "results_kind": kind, "impressions": m.get("impressions"), "clicks": m.get("clicks"), "cpr": (round(sp / rs, 2) if sp is not None and rs and rs > 0 else None), "spend_today": tdy.get(cid)})
     rank = {"on": 0, "warn": 1, "wait": 2, "off": 3, "done": 4}
     out.sort(key=lambda x: (rank.get(x["code"], 5), -(x["spend"] or 0)))
     cnt = lambda k: len([x for x in out if x["code"] == k])
