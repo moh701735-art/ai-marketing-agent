@@ -162,3 +162,9 @@ class Store:
     def shop_public_image(self, slug, ref): return self._img("SELECT mime, data FROM web.shop_public_image(%s, %s)", (slug, ref))
     def shop_admin_list(self, uid): return self._js(self._one("SELECT web.shop_admin_list(%s::uuid)", (uid,)))      # يرفع forbidden لغير المدير
     def shop_admin_off(self, uid, shop, off): return bool(self._one("SELECT web.shop_admin_off(%s::uuid, %s::uuid, %s)", (uid, shop, bool(off))))
+
+    # ---- نسيت كلمة السر (هجرة 115، v74): الدوال تتحقق وتحدّ كل شي بالقاعدة، وترجع رد محايد
+    def pwd_reset_request(self, email, code, code_hash, ip_hash): return self._js(self._one("SELECT web.pwd_reset_request(%s, %s, %s, %s)", (email, code, code_hash, ip_hash)))
+    def pwd_reset_verify(self, email, code_hash, token_hash): return bool(self._one("SELECT web.pwd_reset_verify(%s, %s, %s)", (email, code_hash, token_hash)))
+    def pwd_reset_apply(self, token_hash, pwd): return bool(self._one("SELECT web.pwd_reset_apply(%s, %s)", (token_hash, pwd)))
+    def pwd_reset_token_ok(self, token_hash): return bool(self._one("SELECT web.pwd_reset_token_ok(%s)", (token_hash,)))

@@ -255,6 +255,7 @@ def cmd_install(a, out=print):
     if os.path.exists(os.path.join(ROOT, "db/112_web_free_quota.sql")): psql(open(os.path.join(ROOT, "db/112_web_free_quota.sql"), encoding="utf-8").read())      # أول 3 حملات + أول صفحة هبوط مجاناً (v65)
     if os.path.exists(os.path.join(ROOT, "db/113_web_page_videos.sql")): psql(open(os.path.join(ROOT, "db/113_web_page_videos.sql"), encoding="utf-8").read())      # فيديوهات الصفحة للاختيار (v67)
     if os.path.exists(os.path.join(ROOT, "db/114_web_shops.sql")): psql(open(os.path.join(ROOT, "db/114_web_shops.sql"), encoding="utf-8").read())      # المحل الرقمي: منيو + عروض + QR (v73)
+    if os.path.exists(os.path.join(ROOT, "db/115_web_pwd_reset.sql")): psql(open(os.path.join(ROOT, "db/115_web_pwd_reset.sql"), encoding="utf-8").read())      # نسيت كلمة السر (v74)
     env = read_env()
     if not env.get("WEB_DB_DSN"):
         pw = secrets.token_urlsafe(32)
@@ -300,6 +301,67 @@ def cmd_invite(a, out=print):
     rc, o, e = psql("SELECT web.invite_create(:'slug', :'email', :'h', :hours);", {"slug": a.slug, "email": a.email, "h": h, "hours": str(a.hours)}, check=False)
     if rc: raise Fail("FAIL: " + (e or o).strip()[-250:])
     out("✅ الدعوة جاهزة لمدة %d ساعة، لمرة وحدة. ابعثها للزبون (واتساب) ولا تنشرها:" % a.hours); out("رمز الدعوة (اكتبه بالصفحة): %s" % "-".join(tok[i:i + 4] for i in range(0, 12, 4))); out("الصفحة: https://%s/invite" % HOST); out("أو الرابط المباشر: https://%s/invite/%s" % (HOST, tok)); out("مرجع الدعوة (للتشخيص فقط، مو سر): %s" % h[:8])
+
+
+MAIL_ENV = lambda: os.path.join(ROOT, "mail.env")
+
+
+def _mailer():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("mailer", os.path.join(ROOT, "actions", "mailer.py")); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); return m
+
+
+def cmd_install_mail(a, out=print, hidden=getpass.getpass, ask=input):
+    """يفعّل إرسال الإيميل (v74) لاستعادة كلمة السر. أي مزوّد SMTP. كلمة السر مخفية ← mail.env (600) فقط؛ ما تنطبع ولا تدخل السجلات. مثال Gmail: smtp.gmail.com / 587 / بريدك / كلمة سر تطبيق."""
+    m = _mailer()
+    c = {"SMTP_HOST": str(getattr(a, "host", "") or ask("SMTP host (مثل smtp.gmail.com): ")).strip().lower(),
+         "SMTP_PORT": str(getattr(a, "port", "") or ask("SMTP port (587 أو 465): ") or "587").strip()}
+    c["SMTP_USER"] = str(getattr(a, "user", "") or ask("SMTP username (غالباً نفس الإيميل): ")).strip()
+    c["SMTP_FROM"] = str(getattr(a, "sender", "") or ask("عنوان المرسِل From (إيميل، افتراضي = username): ") or c["SMTP_USER"]).strip()
+    name = str(getattr(a, "name", "") or "").strip()
+    if name: c["SMTP_FROM_NAME"] = name
+    pw = (hidden("SMTP password / App password (مخفي، الصقه ثم Enter): ") or "").strip()
+    if c["SMTP_USER"] and not pw: raise Fail("FAIL: كلمة السر فاضية. ما انكتب شي.")
+    if pw: c["SMTP_PASS"] = pw
+    if re.search(r"[\r\n]", "".join(c.values())): raise Fail("FAIL: قيمة فيها سطر جديد. ما انكتب شي.")
+    ok, why = m.valid(c)
+    if not ok: raise Fail("FAIL: %s. ما انكتب شي." % why)
+    write_secret_file(MAIL_ENV(), "".join("%s=%s\n" % kv for kv in c.items()))
+    sysctl("restart", "web-actions.service", check=False); time.sleep(2)
+    rc, o, _ = sysctl("is-active", "web-actions.service", check=False)
+    out("✅ الإيميل: الإعدادات بملف 600 (كلمة السر ما انطبعت). web-actions: %s." % (o.strip() or "?"))
+    out("جرّب الإرسال: python3 ops/web-portal.py mail-test --to إيميلك")
+
+
+def cmd_mail_test(a, out=print, send=None):
+    """يرسل رسالة تجربة لإيميل محدد (للتأكد أن SMTP يشتغل قبل العملاء)."""
+    to = str(a.to or "").strip()
+    if not EMAIL_RE.fullmatch(to): raise Fail("FAIL: اكتب إيميل صالح.")
+    if send is None:
+        m = _mailer(); send = lambda t, subj, body: m.send_mail(t, subj, body, path=MAIL_ENV())
+    try: send(to, "رسالة تجربة من الموقع", "إذا وصلتك هذي الرسالة فإرسال الإيميل شغّال ✅")
+    except Exception as e: raise Fail("FAIL: " + str(e)[:220])
+    out("✅ انرسلت رسالة تجربة إلى %s***%s. تأكد وصلت (شوف Spam كمان)." % (to[:2], to[to.index("@"):]))
+
+
+def cmd_mail_status(a, out=print):
+    m = _mailer(); c = m.load(MAIL_ENV()); ok, why = m.valid(c)
+    out("الإيميل: %s | host=%s port=%s from=%s | كلمة السر: %s" % ("مضبوط ✅" if ok else "غير مكتمل (%s) — install-mail" % why, c.get("SMTP_HOST", "-"), c.get("SMTP_PORT", "-"), c.get("SMTP_FROM", "-"), "موجودة" if c.get("SMTP_PASS") else "غير موجودة"))
+    rc, o, e = psql("SELECT 'طلبات استعادة آخر 24 ساعة: ' || count(*) || ' | أُرسل=' || count(*) FILTER (WHERE status IN ('sent','verified','done')) || ' | فشل=' || count(*) FILTER (WHERE status = 'failed') || ' | معلّق=' || count(*) FILTER (WHERE status = 'pending') FROM web.pwd_resets WHERE updated_at > now() - interval '24 hours';", check=False)
+    out((o.strip() if not rc else "تعذّر قراءة الطلبات: " + (e or o).strip()[-150:]))
+
+
+def cmd_reset_link(a, out=print):
+    """رابط استعادة كلمة سر لمرة وحدة لعميل (طوارئ، بدون إيميل): يطبعه المالك ويرسله للعميل بالواتساب. صالح 60 دقيقة (قابل للتعديل)."""
+    email = str(a.email or "").strip().lower()
+    if not EMAIL_RE.fullmatch(email): raise Fail("FAIL: bad email")
+    if not 5 <= a.minutes <= 1440: raise Fail("FAIL: minutes must be 5..1440")
+    tok = secrets.token_urlsafe(32); h = hashlib.sha256(tok.encode()).hexdigest()
+    rc, o, e = psql("SELECT web.pwd_reset_admin(:'email', :'h', :mins);", {"email": email, "h": h, "mins": str(a.minutes)}, check=False)
+    if rc: raise Fail("FAIL: " + (e or o).strip()[-250:])
+    if o.strip().splitlines()[-1:] != ["t"]: raise Fail("FAIL: ما لقيت مستخدماً فعّالاً بهذا الإيميل. تأكد من الإيميل المسجّل (فحص: users).")
+    base = (read_env().get("WEB_BASE_URL") or "https://app.mohammedai.tech").rstrip("/")
+    out("✅ رابط الاستعادة لـ%s (لمرة وحدة، %d دقيقة). ابعثه للعميل بالواتساب ولا تنشره:" % (email, a.minutes)); out("%s/forgot/reset?t=%s" % (base, tok))
 
 
 def cmd_down(a, out=print):
@@ -1405,6 +1467,8 @@ def main(argv=None):
     sc = s.add_parser("set-countries"); sc.add_argument("--slug", required=True); sc.add_argument("--all", action="store_true"); sc.add_argument("--list")
     iw = s.add_parser("install-wa"); iw.add_argument("--provider", choices=("waha", "whapi"), default="waha"); iw.add_argument("--base", default=""); iw.add_argument("--session", default="default"); s.add_parser("wa-status"); wt = s.add_parser("wa-test"); wt.add_argument("--phone", required=True)
     iwh = s.add_parser("install-waha"); iwh.add_argument("--host", default=""); iwh.add_argument("--engine", default="WEBJS"); iwh.add_argument("--rotate", action="store_true"); iwh.add_argument("--remove", action="store_true"); s.add_parser("waha-status")
+    im = s.add_parser("install-mail"); im.add_argument("--host", default=""); im.add_argument("--port", default=""); im.add_argument("--user", default=""); im.add_argument("--sender", default=""); im.add_argument("--name", default=""); s.add_parser("mail-status"); mt = s.add_parser("mail-test"); mt.add_argument("--to", required=True)
+    rl = s.add_parser("reset-link"); rl.add_argument("--email", required=True); rl.add_argument("--minutes", type=int, default=60)
     isn = s.add_parser("install-snap"); isn.add_argument("--client-id", default="")
     imt = s.add_parser("install-meta"); imt.add_argument("--app-id", default="")
     ex = s.add_parser("extend"); ex.add_argument("--email", required=True); ex.add_argument("--days", type=int, default=30); ex.add_argument("--plan", default="standard"); ex.add_argument("--launch", action="store_true"); ex.add_argument("--no-launch", dest="no_launch", action="store_true")
@@ -1431,7 +1495,7 @@ def main(argv=None):
     ct = s.add_parser("create-tenant"); ct.add_argument("--slug", required=True); ct.add_argument("--name", required=True); ct.add_argument("--currency", default="IQD"); ct.add_argument("--days", type=int, default=30)
     ct.add_argument("--tz", default="Asia/Baghdad"); ct.add_argument("--plan", default="standard")
     i = s.add_parser("invite"); i.add_argument("--slug", required=True); i.add_argument("--email", required=True); i.add_argument("--hours", type=int, default=72)
-    a = p.parse_args(argv); {"install-waha": cmd_install_waha, "waha-status": cmd_waha_status, "install-wa": cmd_install_wa, "wa-test": cmd_wa_test, "wa-status": cmd_wa_status, "install": cmd_install, "objectives-enable": cmd_objectives_enable, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "reviews": cmd_reviews, "self-check": cmd_self_check, "fb-agency-business": cmd_fb_agency_business, "fb-help-video": cmd_fb_help_video, "install-pages": cmd_install_pages, "pages-status": cmd_pages_status, "pages-retry": cmd_pages_retry, "set-plan": cmd_set_plan, "pages-review": cmd_pages_review, "wa-numbers": cmd_wa_numbers, "set-phone": cmd_set_phone, "delete-users": cmd_delete_users, "assistant-notes-import": cmd_notes_import, "readiness-why": cmd_readiness_why, "pages-publish-drafts": cmd_pages_publish_drafts, "client-memory": cmd_client_memory, "account-owner": cmd_account_owner, "attach-user": cmd_attach_user, "make-admin": cmd_make_admin, "users": cmd_users, "install-fb-agency": cmd_install_fb_agency, "fb-agency-email": cmd_fb_agency_email, "fb-agency-probe": cmd_fb_agency_probe, "fb-agency-status": cmd_fb_agency_status, "fb-shares": cmd_fb_shares, "fb-approve": cmd_fb_approve, "fb-reject": cmd_fb_reject, "fb-auto": cmd_fb_auto, "testimonial-add": cmd_testimonial_add, "testimonial-list": cmd_testimonial_list, "testimonial-hide": cmd_testimonial_hide, "review-approve": cmd_review_approve, "review-hide": cmd_review_hide, "set-countries": cmd_set_countries}[a.cmd](a)
+    a = p.parse_args(argv); {"install-mail": cmd_install_mail, "mail-test": cmd_mail_test, "mail-status": cmd_mail_status, "reset-link": cmd_reset_link, "install-waha": cmd_install_waha, "waha-status": cmd_waha_status, "install-wa": cmd_install_wa, "wa-test": cmd_wa_test, "wa-status": cmd_wa_status, "install": cmd_install, "objectives-enable": cmd_objectives_enable, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "reviews": cmd_reviews, "self-check": cmd_self_check, "fb-agency-business": cmd_fb_agency_business, "fb-help-video": cmd_fb_help_video, "install-pages": cmd_install_pages, "pages-status": cmd_pages_status, "pages-retry": cmd_pages_retry, "set-plan": cmd_set_plan, "pages-review": cmd_pages_review, "wa-numbers": cmd_wa_numbers, "set-phone": cmd_set_phone, "delete-users": cmd_delete_users, "assistant-notes-import": cmd_notes_import, "readiness-why": cmd_readiness_why, "pages-publish-drafts": cmd_pages_publish_drafts, "client-memory": cmd_client_memory, "account-owner": cmd_account_owner, "attach-user": cmd_attach_user, "make-admin": cmd_make_admin, "users": cmd_users, "install-fb-agency": cmd_install_fb_agency, "fb-agency-email": cmd_fb_agency_email, "fb-agency-probe": cmd_fb_agency_probe, "fb-agency-status": cmd_fb_agency_status, "fb-shares": cmd_fb_shares, "fb-approve": cmd_fb_approve, "fb-reject": cmd_fb_reject, "fb-auto": cmd_fb_auto, "testimonial-add": cmd_testimonial_add, "testimonial-list": cmd_testimonial_list, "testimonial-hide": cmd_testimonial_hide, "review-approve": cmd_review_approve, "review-hide": cmd_review_hide, "set-countries": cmd_set_countries}[a.cmd](a)
 
 
 if __name__ == "__main__":

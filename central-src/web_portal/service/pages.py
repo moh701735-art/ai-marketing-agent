@@ -397,7 +397,7 @@ def login_page(csrf, error="", ok="", rev=None):
     return page("تسجيل الدخول", "<div class=\"c\"><a class=\"b\" style=\"%s\" href=\"/signup\">✨ إنشاء حساب مجاني (أول 3 حملات + صفحة هبوط)</a></div><div class=\"c\"><h1>تسجيل الدخول</h1>%s%s<form method=\"post\" action=\"/login\" autocomplete=\"on\">"
                 "<input type=\"hidden\" name=\"csrf\" value=\"%s\"><label>البريد الإلكتروني</label><input name=\"email\" type=\"email\" required autocomplete=\"username\">"
                 "<label>كلمة السر</label><input name=\"password\" type=\"password\" required autocomplete=\"current-password\"><button>دخول</button></form>"
-                "</div>" % (BIG, msg("e", error), msg("o", ok), esc(csrf)) + how_block() + site_blocks(rev, csrf, False), public=True)
+                "<p style=\"text-align:center;margin:.8rem 0 0\"><a href=\"/forgot\">نسيت كلمة السر؟</a></p></div>" % (BIG, msg("e", error), msg("o", ok), esc(csrf)) + how_block() + site_blocks(rev, csrf, False), public=True)
 
 
 def signup_page(csrf, error="", name="", email="", rev=None, phone=""):

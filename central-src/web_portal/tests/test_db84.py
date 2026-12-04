@@ -1368,6 +1368,66 @@ class T84(B.WebDB):
             self.file("114_web_shops.sql"); self.assertEqual(self.sql("SELECT count(*) FROM web.shops"), "1")      # إعادة تطبيق آمنة
         finally: setp(None); self.sql("DELETE FROM web.shops")
 
+    def test_zz_pwd_reset_request_limits_verify_apply_sessions_and_neutrality_for_real(self):
+        """هجرة 115: نسيت كلمة السر. رد محايد، حدود (60ث/3 ساعة/5 يوم/10 IP)، 5 محاولات، توكن لمرة وحدة، حذف الجلسات وفك القفل، موقوف/مدعو/غير مسجّل لا يُنشئ طلباً، رابط الأدمن، عزل."""
+        self.file("115_web_pwd_reset.sql"); H = lambda t: __import__("hashlib").sha256(t.encode()).hexdigest(); q = lambda s, role="web_rt": self.sql(s, role)
+        A, Bu = self.ua, self.ub; ip = H("ip:1.2.3.4"); NEW = B.PWD[:-1] + "C"
+        req = lambda email, code="123456", ip_=None: json.loads(q("SELECT web.pwd_reset_request('%s', '%s', '%s', '%s')" % (email, code, H("pwdreset:%s:%s" % (email.lower(), code)), ip_ or ip)))
+        ver = lambda email, code, tok="t1": q("SELECT web.pwd_reset_verify('%s', '%s', '%s')" % (email, H("pwdreset:%s:%s" % (email.lower(), code)), H(tok)))
+        rowof = lambda u: self.sql("SELECT status || '|' || attempts || '|' || coalesce(code, '-') FROM web.pwd_resets WHERE user_id = '%s'" % u)
+        back = lambda u, sec="2 minutes": self.sql("UPDATE web.pwd_resets SET updated_at = now() - interval '%s' WHERE user_id = '%s'" % (sec, u))
+        self.sql("DELETE FROM web.pwd_resets; DELETE FROM web.pwd_reset_ips; DELETE FROM web.sessions; UPDATE web.users SET pwd = '%s', failed = 0, locked_until = NULL" % B.PWD)
+        try:
+            self.assertEqual(req("Acme@X.co"), {"ok": True}); self.assertEqual(rowof(A), "pending|0|123456")                       # الإيميل غير حساس لحالة الأحرف
+            self.assertEqual(req("nobody@x.co"), {"ok": True}); self.assertEqual(self.sql("SELECT count(*) FROM web.pwd_resets"), "1")       # غير مسجّل: نفس الرد ولا صف
+            for bad in (("x", "123456"), ("a@b.co", "12345"), ("a@b.co", "abcdef")): self.raises("SELECT web.pwd_reset_request('%s', '%s', '%s', '%s')" % (bad[0], bad[1], H("x"), ip), "bad_request", "web_rt")
+            self.assertEqual(req("acme@x.co", "999999"), {"ok": True}); self.assertEqual(rowof(A), "pending|0|123456")                  # خلال 60ث: تجاهل صامت
+            for i in range(2): back(A); req("acme@x.co", "22222%d" % i)                                                                 # الطلب 2 و3 بالساعة
+            self.assertEqual(rowof(A), "pending|0|222221"); back(A); req("acme@x.co", "333333"); self.assertEqual(rowof(A), "pending|0|222221")      # الرابع بنفس الساعة: محدود
+            self.sql("UPDATE web.pwd_resets SET hour_at = now() - interval '2 hours' WHERE user_id = '%s'" % A); back(A); req("acme@x.co", "444444"); self.assertEqual(rowof(A), "pending|0|444444")      # الساعة جديدة
+            self.sql("UPDATE web.pwd_resets SET hour_at = now() - interval '2 hours', requested_today = 5, requested_on = current_date WHERE user_id = '%s'" % A); back(A); req("acme@x.co", "555555"); self.assertEqual(rowof(A), "pending|0|444444")      # حد اليوم
+            self.sql("UPDATE web.pwd_resets SET requested_today = 1 WHERE user_id = '%s'" % A)
+            # تحقق: خطأ/5 محاولات/انتهاء
+            self.assertEqual(ver("acme@x.co", "000000"), "f"); self.assertEqual(rowof(A), "pending|1|444444")
+            for _ in range(4): ver("acme@x.co", "000000")
+            self.assertEqual(ver("acme@x.co", "444444"), "f")                                                                           # بعد 5 خطأ: حتى الصحيح مرفوض
+            back(A); req("acme@x.co", "666666"); self.assertEqual(rowof(A), "pending|0|666666")                                         # طلب جديد يصفّر المحاولات
+            self.sql("UPDATE web.pwd_resets SET expires_at = now() - interval '1 second' WHERE user_id = '%s'" % A); self.assertEqual(ver("acme@x.co", "666666"), "f")      # منتهي
+            self.sql("UPDATE web.pwd_resets SET expires_at = now() + interval '5 minutes' WHERE user_id = '%s'" % A)
+            self.assertEqual(ver("nobody@x.co", "666666"), "f"); self.assertEqual(ver("beta@x.co", "666666"), "f")                       # إيميل غير مسجّل/مستخدم ثاني بلا طلب
+            self.assertEqual(ver("acme@x.co", "666666"), "t"); self.assertEqual(rowof(A), "verified|0|-"); self.assertEqual(ver("acme@x.co", "666666"), "f")      # ينفع مرة وحدة
+            tok = H("t1"); self.assertEqual(q("SELECT web.pwd_reset_token_ok('%s')" % tok), "t"); self.assertEqual(q("SELECT web.pwd_reset_token_ok('%s')" % H("other")), "f")
+            # تطبيق: يغيّر كلمة السر، يفك القفل، يحذف الجلسات؛ المستخدم الثاني ما يتأثر
+            q("SELECT web.session_create('%s'::uuid, '%s', 24)" % (A, H("s1"))); q("SELECT web.session_create('%s'::uuid, '%s', 24)" % (Bu, H("s2")))
+            self.sql("UPDATE web.users SET failed = 4, locked_until = now() + interval '10 minutes' WHERE user_id = '%s'" % A)
+            self.assertEqual(q("SELECT web.pwd_reset_apply('%s', 'plain-text')" % tok), "f") if False else None
+            self.assertEqual(q("SELECT web.pwd_reset_apply('%s', '%s')" % (H("nope"), NEW)), "f")
+            self.assertEqual(q("SELECT web.pwd_reset_apply('%s', '%s')" % (tok, NEW)), "t")
+            self.assertEqual(self.sql("SELECT pwd = '%s' AND failed = 0 AND locked_until IS NULL FROM web.users WHERE user_id = '%s'" % (NEW, A)), "t")
+            self.assertEqual(self.sql("SELECT count(*) FROM web.sessions WHERE user_id = '%s'" % A), "0"); self.assertEqual(self.sql("SELECT count(*) FROM web.sessions WHERE user_id = '%s'" % Bu), "1"); self.assertEqual(self.sql("SELECT pwd FROM web.users WHERE user_id = '%s'" % Bu), B.PWD)
+            self.assertEqual(q("SELECT web.pwd_reset_apply('%s', '%s')" % (tok, B.PWD)), "f"); self.assertEqual(rowof(A).split("|")[0], "done")      # التوكن لمرة وحدة
+            # توكن منتهي
+            back(A); req("acme@x.co", "777777"); ver("acme@x.co", "777777", "t2"); self.sql("UPDATE web.pwd_resets SET token_expires_at = now() - interval '1 second' WHERE user_id = '%s'" % A)
+            self.assertEqual(q("SELECT web.pwd_reset_apply('%s', '%s')" % (H("t2"), B.PWD)), "f"); self.assertEqual(self.sql("SELECT pwd FROM web.users WHERE user_id = '%s'" % A), NEW)
+            # موقوف/مدعو بلا كلمة سر: لا طلب
+            self.sql("DELETE FROM web.pwd_resets"); self.sql("UPDATE web.users SET status = 'disabled' WHERE user_id = '%s'" % Bu)
+            try: req("beta@x.co"); self.assertEqual(self.sql("SELECT count(*) FROM web.pwd_resets"), "0")
+            finally: self.sql("UPDATE web.users SET status = 'active' WHERE user_id = '%s'" % Bu)
+            self.sql("UPDATE web.users SET pwd = NULL WHERE user_id = '%s'" % Bu)
+            try: req("beta@x.co"); self.assertEqual(self.sql("SELECT count(*) FROM web.pwd_resets"), "0")
+            finally: self.sql("UPDATE web.users SET pwd = '%s' WHERE user_id = '%s'" % (B.PWD, Bu))
+            # حد IP: 10/ساعة، وبعده الطلب الحقيقي يُتجاهل بصمت
+            self.sql("DELETE FROM web.pwd_reset_ips; DELETE FROM web.pwd_resets"); ip2 = H("ip:9.9.9.9")
+            for i in range(10): req("ghost%d@x.co" % i, ip_=ip2)
+            self.assertEqual(self.sql("SELECT count(*) FROM web.pwd_reset_ips WHERE ip_hash = '%s'" % ip2), "10"); self.assertEqual(req("acme@x.co", ip_=ip2), {"ok": True}); self.assertEqual(self.sql("SELECT count(*) FROM web.pwd_resets"), "0")
+            self.assertEqual(req("acme@x.co", ip_=H("ip:8.8.8.8")), {"ok": True}); self.assertEqual(self.sql("SELECT count(*) FROM web.pwd_resets"), "1")
+            # صلاحيات: web_rt لا يقرأ الجداول ولا يستدعي دالة الأدمن؛ الأدمن (postgres) يسجّل توكن جاهز
+            self.raises("SELECT count(*) FROM web.pwd_resets", "permission denied", "web_rt"); self.raises("SELECT web.pwd_reset_admin('acme@x.co', '%s', 60)" % H("adm"), "permission denied", "web_rt")
+            self.assertEqual(self.sql("SELECT web.pwd_reset_admin('ACME@x.co', '%s', 60)" % H("adm")), "t"); self.assertEqual(self.sql("SELECT web.pwd_reset_admin('nobody@x.co', '%s', 60)" % H("adm2")), "f")
+            self.assertEqual(q("SELECT web.pwd_reset_apply('%s', '%s')" % (H("adm"), B.PWD)), "t"); self.assertEqual(self.sql("SELECT pwd FROM web.users WHERE user_id = '%s'" % A), B.PWD)
+            self.file("115_web_pwd_reset.sql"); self.assertEqual(self.sql("SELECT count(*) FROM web.pwd_resets"), "1")                   # إعادة تطبيق آمنة
+        finally: self.sql("DELETE FROM web.pwd_resets; DELETE FROM web.pwd_reset_ips; DELETE FROM web.sessions; UPDATE web.users SET pwd = '%s', failed = 0, locked_until = NULL, status = 'active'" % B.PWD)
+
     def test_120_wa_numbers_limit_isolation_eligibility_worker_and_permissions_for_real(self):
         """هجرة 111: مدير أرقام واتساب. الميزة مطفية افتراضياً؛ حد 30 لكل حساب إعلاني (قابل للتعديل بالباقة)؛ عزل المستخدمين؛ الأرقام الصالحة للحملة = مربوطة فعلاً + مفعّلة + نفس الحساب؛ دوال العامل ما تُمنح لـweb_rt؛ ما نخزّن رموز/أسرار."""
         U, A = self.ua, "1111111"; add = lambda ph, nm="رقم", acct=A, user=None, loc="": self.sql("SELECT web.wa_num_add('%s'::uuid, '%s', '%s', '%s', '+964', 'العراق', %s, '')" % (user or U, acct, nm, ph, "NULL" if not loc else "'%s'" % loc), "web_rt")

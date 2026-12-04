@@ -5,7 +5,7 @@ import hashlib, json, os, re, secrets, sys, time, urllib.parse
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import launch, lp_pages, lp_render, objectives, pages, security as sec, shop_routes, wa_pages
+from . import launch, lp_pages, lp_render, objectives, pages, pwd_routes, security as sec, shop_routes, wa_pages
 
 MAX_BODY = 16384
 LP_ID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"; LP_IMG_RE = re.compile("/pages/(" + LP_ID + ")/image"); LP_ID_RE = re.compile(LP_ID)
@@ -259,6 +259,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/static/ord.js": return self.send(200 if ORD_JS else 404, ORD_JS, "application/javascript; charset=utf-8")
             if path == "/static/lp.js": return self.send(200 if LP_JS else 404, LP_JS, "application/javascript; charset=utf-8")
             if path == "/static/shop.js": return self.send(200 if SHOP_JS else 404, SHOP_JS, "application/javascript; charset=utf-8")
+            if path in ("/forgot", "/forgot/reset"): return pwd_routes.get(self, store, path)      # v74: نسيت كلمة السر (عامة بلا دخول)
             if path.startswith("/m/"): return shop_routes.pub_get(self, store, cfg, path)      # v73: صفحة المحل العامة (بلا دخول)
             if path == "/static/menu.js": return self.send(200 if MENU_JS else 404, MENU_JS, "application/javascript; charset=utf-8")
             if path == "/static/fb.js": return self.send(200 if FB_JS else 404, FB_JS, "application/javascript; charset=utf-8")
@@ -344,6 +345,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                     try: store.session_delete(sec.token_hash(sid))
                     except Exception: pass
                 return self.send(302, "", location="/login", cookies=["sid=; Max-Age=0" + flags])
+            if path in ("/forgot", "/forgot/verify", "/forgot/reset"): return pwd_routes.post(self, store, path, f)
             if path == "/signup": return self.signup(f)
             if path == "/assistant/send": return self.assistant_send(f)
             if path == "/link/facebook-share": return self.share_post(f)

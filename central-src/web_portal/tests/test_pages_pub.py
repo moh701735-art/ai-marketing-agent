@@ -92,7 +92,7 @@ class T(unittest.TestCase):
         d = Deps(); d.fail = {"SELECT jsonb_build_object('page_id'", "SELECT coalesce(jsonb_agg(jsonb_build_object('page_id'", "UPDATE web.orders"}
         d.res = {"SELECT jsonb_build_object('page_id'": "", "SELECT coalesce(jsonb_agg(jsonb_build_object('page_id'": "", "UPDATE web.orders": ""}
         self.assertFalse(P.process(d, self.log, request=lambda *a, **k: (200, "")))
-        src = open(os.path.join(ROOT, "actions", "web_actions.py"), encoding="utf-8").read(); self.assertIn("pages_pub.process", src); self.assertIn("from actions import assistant, pages_pub", src)
+        src = open(os.path.join(ROOT, "actions", "web_actions.py"), encoding="utf-8").read(); self.assertIn("pages_pub.process", src); self.assertRegex(src, r"from actions import assistant,[^\n]*pages_pub")
 
 
 if __name__ == "__main__": unittest.main()

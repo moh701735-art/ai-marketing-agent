@@ -11,7 +11,7 @@ ROOT = os.environ.get("WEB_ACTIONS_ROOT", "/opt/central")
 sys.path.insert(0, os.path.join(ROOT, "web_portal"))
 ALLOWED_OPS = {"meta.list_page_videos": "meta", "tiktok.read_bc_balance": "tiktok", "meta.read_account": "meta", "tiktok.read_advertiser": "tiktok", "tiktok.launch_spark": "tiktok", "tiktok.pause_by_name": "tiktok", "meta.launch_whatsapp": "meta", "llm.assist": "llm", "tiktok.read_campaigns": "tiktok", "tiktok.read_report": "tiktok", "tiktok.read_instant_pages": "tiktok", "tiktok.recommend_interests": "tiktok", "meta.read_insights": "meta", "meta.suggest_interests": "meta", "meta.read_campaigns": "meta", "meta.get_object": "meta", "meta.set_status": "meta", "snapchat.launch_draft": "snapchat", "snapchat.t_regions": "snapchat", "snapchat.t_interests": "snapchat", "snapchat.media_list": "snapchat", "snapchat.set_status": "snapchat", "snapchat.stats": "snapchat", "tiktok.set_campaign_status": "tiktok", "tiktok.read_message_event_set": "tiktok"}   # العملية → المنصة (قائمة بيضاء بالكود فقط)
 from service import launch, objectives   # noqa: E402  (وحدات نقية بدون شبكة)
-from actions import assistant, pages_pub, review, wa_gateway, wa_numbers   # noqa: E402
+from actions import assistant, mailer, pages_pub, review, wa_gateway, wa_numbers   # noqa: E402
 
 PG = os.environ.get("PG_CONTAINER", "central-stg-pg")
 NET = os.environ.get("BROKER_NETWORK", "central-stg_backend")
@@ -1182,6 +1182,49 @@ def process_wa(deps, out=print, send=None):
     return busy
 
 
+# ---- «نسيت كلمة السر» (هجرة 115، v74): الموقع يكتب طلب الرمز؛ هذا العامل يرسل الإيميل (المرسِل actions/mailer.py، mail.env). فشل الإرسال لا يُكشف للمستخدم (رد محايد) ويُسجَّل بدون أسرار.
+PWD_SWEEP_SQL = "UPDATE web.pwd_resets SET code = NULL, status = CASE WHEN status = 'pending' THEN 'failed' ELSE status END WHERE code IS NOT NULL AND expires_at <= now();"
+PWD_CLAIM_SQL = ("SELECT jsonb_build_object('uid', r.user_id, 'email', u.email, 'code', r.code)::text FROM web.pwd_resets r JOIN web.users u ON u.user_id = r.user_id AND u.status = 'active' "
+                 "WHERE r.status = 'pending' AND r.code IS NOT NULL AND r.expires_at > now() ORDER BY r.updated_at LIMIT 1;")
+PWD_DONE_SQL = "UPDATE web.pwd_resets SET status = CASE WHEN :'st' = 'sent' THEN 'sent' ELSE 'failed' END, code = NULL, updated_at = now() WHERE user_id = :'uid'::uuid AND status = 'pending';"
+PWD_NOTICE_CLAIM_SQL = ("SELECT coalesce(jsonb_agg(jsonb_build_object('uid', r.user_id, 'email', u.email)), '[]'::jsonb)::text FROM (SELECT user_id FROM web.pwd_resets WHERE status = 'done' ORDER BY updated_at LIMIT 5) r "
+                        "JOIN web.users u ON u.user_id = r.user_id;")
+PWD_NOTICE_DONE_SQL = "DELETE FROM web.pwd_resets WHERE user_id = :'uid'::uuid AND status = 'done';"
+_PWD_WARNED = []
+
+
+def process_pwd(deps, out=print, send=None):
+    """يرسل رموز الاستعادة المعلّقة (واحد بكل دورة سريعة)، ثم إشعار «تم تغيير كلمة السر». يرجع True لو أرسل شي."""
+    send = send or mailer.send_mail; busy = False
+    if not mailer.configured():
+        if not _PWD_WARNED: _PWD_WARNED.append(1); out("pwd: إعدادات الإيميل غير مكتملة (mail.env) — استعادة كلمة السر معطّلة (شغّل install-mail)")
+        return False
+    try: deps.psql(PWD_SWEEP_SQL)
+    except Exception as e: out("pwd sweep failed: %s" % scrub(e, 120))
+    for _ in range(5):
+        try: row = deps.psql(PWD_CLAIM_SQL)
+        except Exception as e: out("pwd claim failed: %s" % scrub(e, 120)); break
+        if not row: break
+        try: j = json.loads(row.splitlines()[0])
+        except Exception: break
+        uid = str(j.get("uid") or "")
+        if not UUID_RE.fullmatch(uid) or not re.fullmatch(r"[0-9]{6}", str(j.get("code") or "")): break
+        try: send(j.get("email"), mailer.RESET_SUBJECT, mailer.reset_text(j["code"])); st = "sent"; busy = True
+        except Exception as e: st = "failed"; out("pwd mail failed %s: %s" % (uid[:8], scrub(e, 140)))
+        try: deps.psql(PWD_DONE_SQL, {"st": st, "uid": uid})
+        except Exception as e: out("pwd mark failed: %s" % scrub(e, 120)); break
+    try: rows = json.loads(deps.psql(PWD_NOTICE_CLAIM_SQL) or "[]")
+    except Exception as e: out("pwd notice read failed: %s" % scrub(e, 120)); return busy
+    for r in rows:
+        uid = str(r.get("uid") or "")
+        if not UUID_RE.fullmatch(uid): continue
+        try: send(r.get("email"), mailer.NOTICE_SUBJECT, mailer.NOTICE_TEXT); busy = True
+        except Exception as e: out("pwd notice mail failed %s: %s" % (uid[:8], scrub(e, 140)))
+        try: deps.psql(PWD_NOTICE_DONE_SQL, {"uid": uid})      # الإشعار مرة وحدة (حتى لو فشل ما نكرره)
+        except Exception as e: out("pwd notice mark failed: %s" % scrub(e, 120))
+    return busy
+
+
 # ---- إدارة الاشتراكات من /admin (هجرة 108، v56c): الموقع يكتب أمراً، وهذا العامل ينفّذه (set_subscription + features + حالة المستخدم). الأوامر لا تُنفَّذ مرتين (claim ثم done/failed).
 ADMIN_CMD_SWEEP_SQL = "UPDATE web.admin_cmds SET status = 'failed', message = 'انقطع التنفيذ (أعد المحاولة)', done_at = now() WHERE status = 'processing' AND created_at < now() - interval '10 minutes';"
 ADMIN_CMD_CLAIM_SQL = ("UPDATE web.admin_cmds c SET status = 'processing' WHERE c.cmd_id = (SELECT q.cmd_id FROM web.admin_cmds q WHERE q.status = 'pending' ORDER BY q.cmd_id LIMIT 1 FOR UPDATE SKIP LOCKED) "
@@ -1532,6 +1575,7 @@ def main():
     threading.Thread(target=loop, args=(process_review, "review", 60, 10), daemon=True).start()      # تقرير الحملات الساعي والاقتراحات (v51)
     threading.Thread(target=loop, args=(pages_pub.process, "pages", 20, 5), daemon=True).start()      # نشر صفحات الهبوط للسيرفر الثاني + إشعار الطلبات (v55)
     threading.Thread(target=loop, args=(process_admin_cmds, "admin", 10, 1), daemon=True).start()      # أوامر اشتراكات المالك من /admin (v56c)
+    threading.Thread(target=loop, args=(process_pwd, "pwd", 4, 1), daemon=True).start()      # إيميل رموز «نسيت كلمة السر» (v74)
     threading.Thread(target=loop, args=(process_wa, "wa", 20, 5), daemon=True).start()      # رموز تحقق واتساب + التقرير اليومي (v54)
     threading.Thread(target=loop, args=(process_guard, "guard", 60, 15), daemon=True).start()      # حارس الصرف لحملات فيسبوك من الموقع
     threading.Thread(target=loop, args=(process_backfill, "backfill", 120, 20), daemon=True).start()      # تعبئة اسم/عملة الحسابات الناقصة
