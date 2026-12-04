@@ -95,6 +95,9 @@ form:not(:has(#k-IQ:checked)) .f-prov{display:none!important}
 .about{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-top:10px}.about div{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12);border-radius:14px;padding:12px}.about b{display:block;margin-bottom:4px}.about span{font-size:.85rem;color:var(--mut)}
 .st{color:#ffc933;letter-spacing:2px;white-space:nowrap}.avg{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin:6px 0 12px}.avg b{font-size:2.2rem}
 .rvs{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}.rv{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12);border-radius:14px;padding:12px;overflow-wrap:anywhere}.rv p{margin:6px 0}
+@supports (padding:max(0px)){body{padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}}
+.pwa-bar{position:fixed;inset-inline:12px;bottom:calc(12px + env(safe-area-inset-bottom,0px));z-index:60;display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:14px;background:rgba(17,27,69,.96);border:1px solid rgba(255,255,255,.2);box-shadow:0 12px 32px rgba(0,0,0,.45);font-size:.92rem}
+.pwa-bar span{flex:1}.pwa-bar button{margin:0;padding:8px 16px}.pwa-bar .pwa-x{background:transparent;box-shadow:none;border:0;padding:6px 8px;opacity:.7}
 .vl{display:flex;flex-direction:column;gap:6px;margin:6px 0}.vl button.vi{margin:0;text-align:start;font-weight:500;padding:10px 14px}.vl button.vi.on{outline:2px solid var(--pink)}
 .srch{display:flex;gap:8px}.srch input{flex:1}.srch button{margin:0;padding:10px 18px}.chips{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
 .chips label.ck{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:99px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.2);cursor:pointer;font-size:.88rem;margin:0}.chips label.ck input{margin:0}.chips .chip{cursor:pointer;user-select:none}.chips.sel .chip{background:#ff3d8b33;border-color:var(--pink2)}.chips:not(.sel) .chip:hover{background:#22c55e33;border-color:#22c55e99}
@@ -360,8 +363,10 @@ def page(title, body, nav="", public=False):
     """public=True: صفحات عامة (دخول/تسجيل/قانونية): قابلة للفهرسة مع وصف وOpen Graph. بقية الصفحات (لوحة العميل) noindex."""
     meta = ("<meta name=\"robots\" content=\"index,follow\"><meta name=\"description\" content=\"%s\"><meta property=\"og:type\" content=\"website\"><meta property=\"og:locale\" content=\"ar_AR\"><meta property=\"og:title\" content=\"%s\"><meta property=\"og:description\" content=\"%s\">"
             % (esc(PUBLIC_DESC), esc(title), esc(PUBLIC_DESC))) if public else "<meta name=\"robots\" content=\"noindex,nofollow\">"
-    return ("<!doctype html><html lang=\"ar\" dir=\"rtl\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
-            "%s<title>%s</title><style>%s</style></head><body><div class=\"bg\"><span></span><span></span><span></span></div>%s<div class=\"w\">%s%s</div>%s</body></html>"
+    return ("<!doctype html><html lang=\"ar\" dir=\"rtl\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\">"
+            "<meta name=\"theme-color\" content=\"#111B45\"><link rel=\"manifest\" href=\"/manifest.webmanifest\"><link rel=\"apple-touch-icon\" href=\"/icons/apple-touch-icon.png\"><meta name=\"apple-mobile-web-app-capable\" content=\"yes\"><meta name=\"mobile-web-app-capable\" content=\"yes\">"
+            "<meta name=\"apple-mobile-web-app-title\" content=\"الإعلانات\"><meta name=\"apple-mobile-web-app-status-bar-style\" content=\"black-translucent\">"
+            "%s<title>%s</title><style>%s</style></head><body><div class=\"bg\"><span></span><span></span><span></span></div>%s<div class=\"w\">%s%s</div>%s<script src=\"/static/pwa.js\" defer></script></body></html>"
             % (meta, esc(title), CSS + ui.UI_CSS, SUPPORT, nav, body, menu_html()))
 
 

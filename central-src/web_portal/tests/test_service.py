@@ -784,6 +784,27 @@ class T(unittest.TestCase):
         b = self.cl.req("GET", "/action/00000001-0000-0000-0000-000000000001")[1]; self.assertIn("وصلت الحد الأقصى للحساب المجاني", b)
         u["trial"] = False; b = self.cl.req("GET", "/action/00000001-0000-0000-0000-000000000001")[1]; self.assertNotIn("وصلت الحد الأقصى للحساب المجاني", b)
 
+    def test_11n_v71_pwa_manifest_icons_service_worker_offline_head_and_csp(self):
+        import json as _j, struct
+        s, b, h = self.cl.req("GET", "/manifest.webmanifest"); self.assertEqual(s, 200); self.assertIn("manifest+json", h["content-type"]); m = _j.loads(b)      # عامة بلا جلسة
+        self.assertEqual((m["display"], m["start_url"], m["scope"], m["dir"], m["lang"]), ("standalone", "/", "/", "rtl", "ar")); self.assertTrue(m["name"] and m["short_name"] and m["theme_color"].startswith("#") and m["background_color"].startswith("#"))
+        self.assertEqual({(i["sizes"], i["purpose"]) for i in m["icons"]}, {("192x192", "any"), ("512x512", "any"), ("512x512", "maskable")})
+        for i in m["icons"]:
+            s, png, h = self.cl.req("GET", i["src"]); self.assertEqual(s, 200); self.assertEqual(h["content-type"], "image/png")
+        raw = {}
+        for name, wh in (("icon-192.png", 192), ("icon-512.png", 512), ("icon-maskable-512.png", 512), ("apple-touch-icon.png", 180)):
+            r = __import__("urllib.request").request.Request("http://127.0.0.1:%d/icons/%s" % (self.srv.server_address[1], name)); data = __import__("urllib.request").request.urlopen(r).read()
+            self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n"); self.assertEqual(struct.unpack(">II", data[16:24]), (wh, wh), name)      # PNG حقيقي بالحجم الصح
+        self.assertEqual(self.cl.req("GET", "/icons/evil.png")[0], 404); self.assertEqual(self.cl.req("GET", "/icons/../app.py")[0] in (404, 302), True)
+        s, sw, h = self.cl.req("GET", "/sw.js"); self.assertEqual(s, 200); self.assertIn("javascript", h["content-type"]); self.assertEqual(h.get("service-worker-allowed"), "/")
+        self.assertIn("mode !== 'navigate'", sw); self.assertNotIn("cache.put", sw); self.assertNotIn("addAll", sw); self.assertIn("'/offline'", sw)      # ما يخزّن صفحات المستخدم: فقط صفحة الانقطاع
+        s, off, _ = self.cl.req("GET", "/offline"); self.assertEqual(s, 200); self.assertIn("لا يوجد اتصال", off); self.assertNotIn("<script", off)
+        s, js, _ = self.cl.req("GET", "/static/pwa.js"); self.assertEqual(s, 200); self.assertNotIn("innerHTML", js); self.assertIn("serviceWorker", js)
+        for path in ("/login", "/signup", "/"):
+            b = self.cl.req("GET", path)[1]; self.assertIn('rel="manifest" href="/manifest.webmanifest"', b); self.assertIn('rel="apple-touch-icon"', b); self.assertIn('name="theme-color"', b); self.assertIn('viewport-fit=cover', b); self.assertIn('src="/static/pwa.js"', b)
+            self.assertEqual(len(re.findall(r"<script(?![^>]*\bsrc=)", b)), 0, path)            # بلا سكربت inline
+        csp = self.cl.req("GET", "/login")[2]["content-security-policy"]; self.assertIn("manifest-src 'self'", csp); self.assertIn("worker-src 'self'", csp); self.assertIn("default-src 'none'", csp); self.assertIn("script-src 'self'", csp); self.assertNotIn("unsafe-eval", csp)
+
     def test_11m_v67_page_videos_picker_button_search_route_and_status_json(self):
         import json as _j
         self.st.extra_accts = [self.MACCT]; self.st.launch_on = True; self.login(); path = "/account/meta/act_1419858500253406"

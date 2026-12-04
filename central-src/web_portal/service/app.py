@@ -46,8 +46,23 @@ try: LP_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "stat
 except OSError: LP_JS = ""
 try: CHAT_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "chat.js"), encoding="utf-8").read()
 except OSError: CHAT_JS = ""      # بدون الملف: المحادثة تشتغل بالنموذج العادي (بدون رد فوري)
+try: PWA_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "pwa.js"), encoding="utf-8").read()
+except OSError: PWA_JS = ""
+try: SW_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "sw.js"), encoding="utf-8").read()
+except OSError: SW_JS = ""
+import base64 as _b64
+try: from .pwa_assets import ICONS_B64
+except Exception: ICONS_B64 = {}
+MANIFEST = json.dumps({"name": "المنصة الإعلانية الذكية", "short_name": "الإعلانات", "description": "ارفع وتابع حملاتك الإعلانية على تيك توك وفيسبوك وإنستغرام وسناب شات من مكان واحد.", "lang": "ar", "dir": "rtl",
+                       "start_url": "/", "scope": "/", "display": "standalone", "orientation": "portrait", "background_color": "#111B45", "theme_color": "#111B45",
+                       "icons": [{"src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"}, {"src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+                                 {"src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}]}, ensure_ascii=False)
+OFFLINE_HTML = ("<!doctype html><html lang=\"ar\" dir=\"rtl\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"robots\" content=\"noindex\"><title>لا يوجد اتصال</title>"
+                "<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#111B45;color:#fff;font-family:system-ui,sans-serif;text-align:center;padding:24px}"
+                "h1{font-size:1.4rem}p{opacity:.8}a{display:inline-block;margin-top:14px;padding:12px 24px;border-radius:12px;background:linear-gradient(90deg,#E83EAA,#7438C8);color:#fff;text-decoration:none}</style></head>"
+                "<body><div><h1>📡 لا يوجد اتصال بالإنترنت</h1><p>تأكد من الشبكة وحاول من جديد.</p><a href=\"/\">إعادة المحاولة</a></div></body></html>")
 HEADERS = {
-    "Content-Security-Policy": "default-src 'none'; script-src 'self'; img-src 'self' blob:; connect-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; img-src 'self' blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
     "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store", "X-Frame-Options": "DENY",
     "Strict-Transport-Security": "max-age=31536000",
 }
@@ -231,6 +246,11 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 try: ok = store.ping()
                 except Exception: ok = False
                 return self.send(200 if ok else 503, "ok" if ok else "db", "text/plain")
+            if path == "/manifest.webmanifest": return self.send(200, MANIFEST, "application/manifest+json; charset=utf-8")      # v71: PWA (عامة بلا دخول)
+            if path == "/sw.js": return self.send(200 if SW_JS else 404, SW_JS, "application/javascript; charset=utf-8", extra={"Service-Worker-Allowed": "/"})
+            if path == "/offline": return self.send(200, OFFLINE_HTML)
+            if path == "/static/pwa.js": return self.send(200 if PWA_JS else 404, PWA_JS, "application/javascript; charset=utf-8")
+            if path.startswith("/icons/") and path[7:] in ICONS_B64: return self.send(200, _b64.b64decode(ICONS_B64[path[7:]]), "image/png")
             if path == "/static/chat.js": return self.send(200 if CHAT_JS else 404, CHAT_JS, "application/javascript; charset=utf-8")
             if path == "/static/ord.js": return self.send(200 if ORD_JS else 404, ORD_JS, "application/javascript; charset=utf-8")
             if path == "/static/lp.js": return self.send(200 if LP_JS else 404, LP_JS, "application/javascript; charset=utf-8")

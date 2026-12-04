@@ -1,3 +1,6 @@
+## v71 — الموقع كتطبيق (PWA)
+- manifest + أيقونات (محايدة، تُولَّد بـ`tools/make_pwa_icons.py` وتنحفظ base64 بـ`service/pwa_assets.py`) + service worker آمن (ما يخزّن صفحات المستخدم؛ فقط صفحة «لا يوجد اتصال») + شريط «ثبّت التطبيق» (أندرويد: زر، آيفون: خطوات Safari) + CSP يسمح `manifest-src`/`worker-src` فقط.
+
 ## v70b — قاعدة «إضافات تفاعلية» أول قاعدة (كلمة «واتساب» بعنوان الصفحة بنتيجة الرفعة كانت تضلل التصنيف لـ«مشكلة بواتساب»)
 
 ## v70 — تشخيص «Optimization location doesn't support interactive add-ons»
