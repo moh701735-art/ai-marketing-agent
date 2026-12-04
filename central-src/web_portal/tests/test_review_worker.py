@@ -71,7 +71,7 @@ class TReview(unittest.TestCase):
 
     def test_03_tiktok_read_failure_is_honest_not_silent_and_not_fake(self):
         d = FD(self.acts()[:1], fail_tt=True); wa.process_review(d, lambda m: None); body = "\n".join(m["body"] for m in d.msgs)
-        self.assertIn("ما قدرت أقرأها", body); self.assertIn("ما كدرت أقرأ بعض حسابات تيك توك", body); self.assertEqual(d.new_props, [])
+        self.assertNotIn("ما قدرت أقرأها", body); self.assertEqual(body.count("ما كدرت أقرأ بعض حسابات تيك توك"), 1); self.assertEqual(len(d.msgs), 1); self.assertEqual(d.new_props, [])      # سطر وحد بدل بطاقة لكل حملة
 
     def test_04_stopped_by_guard_shown_without_proposal_and_old_dropped(self):
         a = self.acts()[1:2]; a[0].update({"g_stopped": True, "g_why": "سعر الرسالة وصل 0.50$"}); d = FD(a); wa.process_review(d, lambda m: None)
@@ -82,7 +82,7 @@ class TReview(unittest.TestCase):
         wa.read_campaigns = lambda d, c, a, cur, **kw: {"items": self.camps, "gone": ["1883000000000009"]}
         a = [self.acts()[0], act(SRC2, "tiktok_launch", TP_PLAN["params"], TT["id"], "IQD", "1883000000000009"), act(SRC3, "tiktok_launch", TP_PLAN["params"], TT["id"], "IQD", "1883000000000008")]
         d = FD(a); wa.process_review(d, lambda m: None); body = "\n".join(m["body"] for m in d.msgs)
-        self.assertIn("ظهور 2000 · نقرات 50 · CTR 2.50%", body); self.assertIn("ما لقيتها بحساب تيك توك", body); self.assertEqual(body.count("ما قدرت أقرأها"), 1); self.assertIn("رقم الحملة 1883000000000008", body)   # المحذوفة (…09) ما تظهر، المفقودة (…08) تظهر بسببها
+        self.assertIn("ظهور 2000 · نقرات 50 · CTR 2.50%", body); self.assertNotIn("ما لقيتها بحساب تيك توك", body); self.assertNotIn("1883000000000008", body); self.assertNotIn("ما قدرت أقرأها", body)      # المنقولة/غير الموجودة ما تظهر: بطاقات للنشطة فقط
 
     def test_05_no_campaigns_no_message_and_still_marked(self):
         d = FD([]); self.assertTrue(wa.process_review(d, lambda m: None)); self.assertEqual(d.msgs, []); self.assertEqual(d.marked, [UID])

@@ -1345,8 +1345,8 @@ def collect_review_items(deps, tid, acts, now_ts):
                 base.update({"spend_raw": m.get("spend"), "spend_today_raw": m.get("spend_today"), "spend_today_usd": review.usd(m.get("spend_today"), a.get("currency")) if m.get("spend_today") is not None else None})
                 base.update({"impressions": m.get("impressions"), "clicks": m.get("clicks"), "ts_label": m.get("label")})
                 if sp is None: base["why_nodata"] = "تيك توك ما رجّع لها صرف بعد (غالباً ما صرفت)"
-            elif tt.get(acct) is not None: base["why_nodata"] = "ما لقيتها بحساب تيك توك (انحذفت أو انتقلت)"
-            else: base["why_nodata"] = "فشلت قراءة الحساب هالمرة"
+            elif tt.get(acct) is not None: continue                                                     # ما انلقت بحساب تيك توك (محذوفة/منقولة): مو نشطة، ما نعمل لها بطاقة
+            else: continue                                                                               # فشلت قراءة الحساب: ما نسوي بطاقة لكل حملة؛ التقرير يذكر العطل بسطر وحد (last_review_err)
         else:
             try: sp = float(a["g_spend"]) if a.get("g_spend") is not None else None; rs = float(a["g_results"]) if a.get("g_results") is not None else None
             except Exception: sp = rs = None
@@ -1373,7 +1373,11 @@ def process_review(deps, out=print, now=time.time):
     except Exception as e: out("review actions failed: %s" % scrub(e, 100)); return True
     deps.last_review_err = ""
     items = collect_review_items(deps, tid, acts, now())
-    if not items: return True
+    if not items:
+        if deps.last_review_err:                                                                            # ما نسكت عن عطل القراءة: سطر وحد
+            try: deps.psql(REVIEW_MSG_SQL, {"u": uid, "body": "ℹ️ ما كدرت أقرأ بعض حسابات تيك توك الحين (%s). أحاول بالساعة الجاية." % deps.last_review_err, "payload": json.dumps({"kind": "report"}, ensure_ascii=False)})
+            except Exception as e: out("review send failed: %s" % scrub(e, 100))
+        return True
     for it in items:
         a = it["action"]; it["seq"] = a.get("seq") if it["v"] in ("weak", "strong") else None
         if it["v"] not in ("weak", "strong") or it["seq"] or a.get("recent") or not UUID_RE.fullmatch(str(a.get("action_id") or "")): continue
