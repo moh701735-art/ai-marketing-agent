@@ -179,6 +179,10 @@ class T(unittest.TestCase):
         self.assertIn("حسابات تحتاج مراجعة", h); self.assertIn(A1, h); self.assertIn("&lt;i&gt;تعذّر", h); self.assertIn("Starter لا", h); self.assertNotIn("+964", h)
         self.assertTrue(wa_pages.PICK_ERR["plan_campaigns"].startswith("استخدام"))
 
+    def test_20_howto_card_only_for_unlinked_numbers(self):
+        self.add(); self.run_checks(); s, b = self.page(); self.assertIn("كيف أربط هذا الرقم بتيك توك؟", b); self.assertIn("Events Manager", b); self.assertIn('rel="noopener noreferrer"', b)
+        self.tt.link(A1, "+9647701234567"); self.st.nums[self.nid()]["checking"] = True; self.run_checks(); s, b = self.page(); self.assertNotIn("كيف أربط هذا الرقم", b)
+
     def test_18_normalize_table(self):
         N = wa_pages.normalize
         self.assertEqual(N("+964", "٠٧٧٠١٢٣٤٥٦٧")[:2], ("+9647701234567", "07701234567")); self.assertEqual(N("+966", "0551234567"), ("+966551234567", None, "السعودية", ""))

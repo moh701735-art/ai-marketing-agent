@@ -1313,6 +1313,11 @@ class T84(B.WebDB):
             self.assertEqual(self.sql("SELECT web.wa_num_recheck('%s'::uuid, '%s'::uuid)" % (U, i1), "web_rt"), "f")                                                    # قبل 30 ثانية: ما يتكرر
             self.sql("UPDATE web.wa_numbers SET checked_at = now() - interval '1 minute'"); self.assertEqual(self.sql("SELECT web.wa_num_recheck('%s'::uuid, '%s'::uuid)" % (U, i1), "web_rt"), "t")
             self.assertEqual(self.sql("SELECT web.wa_num_recheck('%s'::uuid, '%s'::uuid)" % (U, i1), "web_rt"), "f"); self.assertEqual(lst()[0]["status"], "linked")        # الربط المثبت ما ينمسح أثناء الفحص
+            # إعادة فحص تلقائية للأرقام «غير مربوطة» الجديدة فقط (كل 15 دقيقة، أول ساعتين)
+            self.sql("UPDATE web.wa_numbers SET status = 'not_linked', check_state = 'idle', checked_at = now() WHERE num_id = '%s'" % i1); self.assertEqual(self.sql("SELECT web.wa_checks_claim(5)"), "[]")
+            self.sql("UPDATE web.wa_numbers SET checked_at = now() - interval '20 minutes' WHERE num_id = '%s'" % i1); self.assertEqual([c["num_id"] for c in json.loads(self.sql("SELECT web.wa_checks_claim(5)"))], [i1])
+            self.sql("UPDATE web.wa_numbers SET status = 'not_linked', check_state = 'idle', checked_at = now() - interval '20 minutes', created_at = now() - interval '3 hours' WHERE num_id = '%s'" % i1); self.assertEqual(self.sql("SELECT web.wa_checks_claim(5)"), "[]")   # قديم: ما نكرر للأبد
+            self.sql("UPDATE web.wa_numbers SET status = 'linked', check_state = 'idle', created_at = now(), checked_at = now() WHERE num_id = '%s'" % i1)
             # حملات تستعمل الرقم (done + نفس الحساب + نفس الرقم المحلي)
             self.sql("INSERT INTO web.actions (user_id, tenant_id, kind, ad_account, currency, params, card, usd_total, idem, confirm_hash, expires_at, status) SELECT '%s'::uuid, tenant_id, 'tiktok_launch', '%s', 'IQD', '{\"whatsapp_number\": \"07701234567\"}'::jsonb, '[]'::jsonb, 5, 'wa-%030x', '%s', now() + interval '1 hour', 'done' FROM web.users WHERE user_id = '%s'::uuid" % (U, A, 0xee001, "1" * 64, U))
             self.assertEqual(lst()[0]["campaigns"], 1)

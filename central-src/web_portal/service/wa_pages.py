@@ -64,6 +64,11 @@ def filter_rows(rows, q="", st="", acct=""):
     return out
 
 
+HOWTO = ("<details open><summary>كيف أربط هذا الرقم بتيك توك؟</summary><ol class=\"m\"><li>افتح <a href=\"https://ads.tiktok.com/\" target=\"_blank\" rel=\"noopener noreferrer\">TikTok Ads Manager</a> بنفس حسابك الإعلاني.</li>"
+         "<li>Events Manager ← Data sources ← Messaging ← أضف مصدراً ← WhatsApp.</li><li>اختر رقم <b>WhatsApp Business API</b> (لازم رقم فريد غير مستعمل بتطبيق واتساب عادي) وأكمل التحقق من تيك توك أو من شريك المراسلة.</li>"
+         "<li>ارجع هنا: نعيد الفحص تلقائياً كل 15 دقيقة (أول ساعتين)، أو اضغط «إعادة فحص».</li></ol><p class=\"cap\">الربط يتم عند تيك توك مو عندنا؛ نقرأ النتيجة فقط.</p></details>")
+
+
 def off_page():
     return page("أرقام واتساب", "<div class=\"c\"><h1>📱 أرقام واتساب</h1><span class=\"soon-tag\">قيد التحديث · سيتم إضافته قريباً</span><p class=\"m\">تدير هنا أرقام واتساب لكل حساب إعلاني وتختار الرقم عند رفع حملة تيك توك.</p><p><a href=\"/\">‹ رجوع</a></p></div>")
 
@@ -98,11 +103,11 @@ def wa_numbers_page(csrf, info, rows, accounts, q="", st="", acct="", note=""):
             "<div class=\"c\"><h2>%s%s</h2><p dir=\"ltr\" class=\"m\">%s · %s</p><p class=\"%s\">%s</p>%s<p class=\"m\">أُضيف: %s</p>%s%s%s"
             "<div class=\"btns\"><form method=\"post\" action=\"/wa-numbers/%s/recheck\" class=\"inl\">%s<button class=\"g\">إعادة فحص</button></form>"
             "<form method=\"post\" action=\"/wa-numbers/%s/toggle\" class=\"inl\">%s<input type=\"hidden\" name=\"on\" value=\"%s\"><button class=\"g\">%s</button></form></div>"
-            "<details><summary>إعادة تسمية / ملاحظة</summary><form method=\"post\" action=\"/wa-numbers/%s/edit\">%s<input name=\"name\" maxlength=\"60\" value=\"%s\" required><input name=\"note\" maxlength=\"200\" value=\"%s\" placeholder=\"ملاحظة\"><button>حفظ</button></form></details>"
+            "%s<details><summary>إعادة تسمية / ملاحظة</summary><form method=\"post\" action=\"/wa-numbers/%s/edit\">%s<input name=\"name\" maxlength=\"60\" value=\"%s\" required><input name=\"note\" maxlength=\"200\" value=\"%s\" placeholder=\"ملاحظة\"><button>حفظ</button></form></details>"
             "<details><summary>حذف الرقم</summary><form method=\"post\" action=\"/wa-numbers/%s/delete\">%s<p class=\"m\">الحملات القديمة ما تتأثر. تحذف الرقم من الموقع فقط.</p><button class=\"no\">تأكيد الحذف</button></form></details></div>"
             % (esc(r.get("name")), dis, esc(r.get("phone")), esc(r.get("country") or ""), cls, esc(label), ("<p class=\"m\">%s</p>" % esc(r.get("detail"))) if r.get("detail") else "", esc(str(r.get("created_at") or "")[:10]), chk,
                ("<p class=\"m\">الحساب الإعلاني: <span dir=\"ltr\">%s</span></p>" % esc(r.get("ad_account"))), (("<p class=\"m\">%s</p>" % esc(r.get("note"))) if r.get("note") else "") + camp,
-               nid, _hidden(csrf), nid, _hidden(csrf), "0" if on else "1", "تعطيل" if on else "تفعيل", nid, _hidden(csrf), esc(r.get("name")), esc(r.get("note") or ""), nid, _hidden(csrf)))
+               nid, _hidden(csrf), nid, _hidden(csrf), "0" if on else "1", "تعطيل" if on else "تفعيل", HOWTO if r.get("status") in ("not_linked", "check_failed") else "", nid, _hidden(csrf), esc(r.get("name")), esc(r.get("note") or ""), nid, _hidden(csrf)))
     empty = "" if shown else "<div class=\"c\"><p class=\"m\">%s</p></div>" % ("ما في أرقام مطابقة." if rows else "ما أضفت أي رقم بعد.")
     legend = ("<div class=\"c\"><h2>شنو تعني الحالات؟</h2><p class=\"m\"><b>محفوظ بالموقع</b>: مسجّل عندنا فقط. <b>مربوط بتيك توك</b>: تيك توك رجّع مصدر رسائل لهذا الرقم بنفس الحساب الإعلاني، ويظهر باختيار الحملة. "
               "<b>غير مربوط/غير مدعوم</b>: ما نقدر نستعمله بحملة. العدد الأقصى %d رقم لكل حساب إعلاني هو حد إدارة داخلي بالموقع، مو حد من تيك توك.</p></div>" % mx)

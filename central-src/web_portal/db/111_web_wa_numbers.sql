@@ -138,6 +138,9 @@ CREATE OR REPLACE FUNCTION web.wa_checks_claim(p_n int) RETURNS jsonb LANGUAGE p
 DECLARE v jsonb;
 BEGIN
   UPDATE web.wa_numbers SET check_state = 'requested' WHERE check_state = 'running' AND check_requested_at < now() - interval '10 minutes';
+  -- إعادة فحص تلقائية للأرقام «غير مربوطة» (مفعّلة، أضيفت قبل أقل من ساعتين) كل 15 دقيقة: تصير «مربوط» لحالها بعد ما يربطها المالك بتيك توك
+  UPDATE web.wa_numbers SET check_state = 'requested', check_requested_at = now() WHERE status = 'not_linked' AND check_state = 'idle' AND deleted_at IS NULL AND enabled
+     AND created_at > now() - interval '2 hours' AND (checked_at IS NULL OR checked_at < now() - interval '15 minutes');
   WITH c AS (SELECT num_id FROM web.wa_numbers WHERE check_state = 'requested' AND deleted_at IS NULL ORDER BY check_requested_at LIMIT greatest(1, least(p_n, 20)) FOR UPDATE SKIP LOCKED),
        u AS (UPDATE web.wa_numbers n SET check_state = 'running' FROM c WHERE n.num_id = c.num_id RETURNING n.num_id, n.user_id, n.tenant_id, n.ad_account, n.phone)
   SELECT coalesce(jsonb_agg(jsonb_build_object('num_id', u.num_id, 'user_id', u.user_id, 'tenant_id', u.tenant_id, 'ad_account', u.ad_account, 'phone', u.phone)), '[]'::jsonb) INTO v FROM u;
