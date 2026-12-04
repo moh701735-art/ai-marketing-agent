@@ -293,10 +293,11 @@ def build_meta_plan(form, acct, opts=None):
         params["page_id"] = pid; page_name = clean_text(known[pid], 60)
         page_ig = any(str(p.get("id")) == pid and p.get("ig") is True for p in pgs if isinstance(p, dict))
     else: page_ig = False
+    ig_unverified = False
     place = str(form.get("placement") or "").strip()
     if place:      # v53: فيسبوك فقط / إنستغرام فقط / الاثنين (إنستغرام يتطلب حساب إنستغرام مربوط بالصفحة المختارة)
         if place not in META_PLACE: return None, "اختيار أماكن العرض غير صالح."
-        if place in ("ig", "both") and not page_ig: return None, "هذي الصفحة ما إلها حساب إنستغرام مربوط. اختار «فيسبوك فقط» أو اربط إنستغرام بالصفحة من فيسبوك."
+        ig_unverified = place in ("ig", "both") and not page_ig      # v66: ما كشفنا إنستغرام: ما نرفض؛ تنبيه بالبطاقة وميتا تقرر (رفضها يظهر حرفياً)
         params["placements"] = list(META_PLACE[place])
     mpick = form.get("interest_pick") or []
     mpick = [mpick] if isinstance(mpick, str) else list(mpick)
@@ -338,6 +339,7 @@ def build_meta_plan(form, acct, opts=None):
     card.append(("الدول", "، ".join(COUNTRY_AR.get(c, c) for c in cs) + ((" — " + "، ".join(provs)) if provs else "")))
     if PLAIN_POST_RE.search(post): card.append(("⚠️ تنبيه", PLAIN_POST_NOTE))
     if place: card.append(("أماكن العرض", META_PLACE_AR[place]))
+    if ig_unverified: card.append(("⚠️ إنستغرام غير مؤكد", "ما كشفنا حساب إنستغرام مربوط بهذي الصفحة. إذا ما كان مربوط، ميتا ترفض الحملة وتظهر لك السبب؛ ما ينصرف شي."))
     if mpick:
         shown = [mnames[i] for i in mpick if mnames.get(i) and mnames[i] != i][:6]
         card.append(("الاستهداف التفصيلي", "%d اهتمام%s" % (len(mpick), (": " + "، ".join(shown) + (" …" if len(mpick) > len(shown) else "")) if shown else "")))

@@ -101,6 +101,14 @@ class T(unittest.TestCase):
         for acct in (None, {**self.FB, "id": "123456"}, {**self.FB, "currency": "EUR"}): self.assertIsNone(L.build_meta_plan(self.FM(), acct)[0])
         self.assertIsNone(L.build_meta_plan(self.FM(), {"id": "act_1143673748321865", "name": "x", "currency": "IQD"})[1])
 
+    def test_14d_instagram_placement_without_detection_is_a_warning_not_a_refusal(self):
+        pgs = [{"id": "109876543210", "name": "ص", "ig": False}, {"id": "209876543210", "name": "ص2", "ig": True}]
+        for pl in ("ig", "both"):
+            p, e = L.build_meta_plan(self.FM(placement=pl, page_id="109876543210"), self.FB, {"pages": pgs}); self.assertIsNone(e, pl); self.assertEqual(p["params"]["placements"], list(L.META_PLACE[pl])); self.assertIn("⚠️ إنستغرام غير مؤكد", dict(p["card"]))
+            p, e = L.build_meta_plan(self.FM(placement=pl, page_id="209876543210"), self.FB, {"pages": pgs}); self.assertIsNone(e); self.assertNotIn("⚠️ إنستغرام غير مؤكد", dict(p["card"]))        # مكتشف: بلا تحذير
+        p, e = L.build_meta_plan(self.FM(placement="fb", page_id="109876543210"), self.FB, {"pages": pgs}); self.assertNotIn("⚠️ إنستغرام غير مؤكد", dict(p["card"]))
+        self.assertIsNone(L.validate_meta_params(p["params"], p["usd"], "USD"))
+
     def test_14c_plain_post_link_warns_but_video_link_does_not(self):
         for u in ("https://www.facebook.com/share/p/158jnHov6ws/", "https://www.facebook.com/page/posts/123", "https://www.facebook.com/photo?fbid=1"):
             p, e = L.build_meta_plan(self.FM(post=u), self.FB); self.assertIsNone(e, u); self.assertIn("رابط منشور عادي", dict(p["card"])["⚠️ تنبيه"], u)      # تنبيه فقط، ما يرفض
@@ -333,9 +341,9 @@ class TV53(unittest.TestCase):
 
     def test_02_instagram_needs_linked_instagram_and_bad_values(self):
         for pl in ("ig", "both"):
-            p, e = self.build(self.F(placement=pl, page_id="109876543210")); self.assertIsNone(p); self.assertIn("إنستغرام", e)
+            p, e = self.build(self.F(placement=pl, page_id="109876543210")); self.assertIsNone(e); self.assertIn("⚠️ إنستغرام غير مؤكد", dict(p["card"]))      # v66: تحذير مو رفض
         p, e = self.build(self.F(placement="messenger")); self.assertIsNone(p); self.assertIn("أماكن العرض", e)
-        p, e = L.build_meta_plan(self.F(placement="ig"), self.FB); self.assertIsNone(p)             # بدون قائمة صفحات ما نقدر نتحقق ← رفض (ما نخمّن)
+        p, e = L.build_meta_plan(self.F(placement="ig"), self.FB); self.assertIsNone(e); self.assertIn("⚠️ إنستغرام غير مؤكد", dict(p["card"]))      # بدون قائمة صفحات: تحذير (ميتا تقرر)
 
     def test_03_placements_validation_tamper(self):
         p, _ = self.build(self.F(placement="both")); pr, usd = p["params"], p["usd"]

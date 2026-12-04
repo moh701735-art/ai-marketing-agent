@@ -168,6 +168,18 @@ def _ig_id(p):
     return ""
 
 
+def _ig_fallback(call, tok, pid):
+    """v66: لما الصفحة ما رجّعت إنستغرام بحقولها: نجرب حساب إنستغرام المدعوم بالصفحة (page_backed) ثم المربوط بها. الفشل = فاضي بدون كسر الربط."""
+    for edge in ("instagram_accounts", "page_backed_instagram_accounts"):
+        try:
+            sd, d = call("/%s/%s" % (pid, edge), {"fields": "id", "limit": 1, "access_token": tok})
+            rows = (d or {}).get("data") if sd == 200 and isinstance(d, dict) else None
+            i = str(((rows or [None])[0] or {}).get("id") or "") if rows else ""
+            if re.fullmatch(r"[0-9]{5,25}", i): return i
+        except Exception: pass
+    return ""
+
+
 def _paged(call, path, params, tok, cap=150):
     out, after = [], None
     for _ in range(10):
@@ -489,6 +501,8 @@ def share_check(deps, cfg, row, call=graph_get, now=time.time):
             if pid in ptaken: notes.append("الصفحة %s مربوطة بحساب ثاني" % pid[-6:]); continue
             pages.append({"id": pid, "name": scrub((p or {}).get("name") or pid, tok)[:80], "ig": _ig_id(p or {})}); have.add(pid)
     except Exception: pass
+    for pg in pages:      # v66: صفحة بدون إنستغرام مكتشف: محاولة احتياط (page_backed)
+        if not pg.get("ig"): pg["ig"] = _ig_fallback(call, tok, pg["id"])
     return {"id": acct, "name": name, "cur": cur}, pages, notes, tok, uid
 
 

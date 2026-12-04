@@ -77,12 +77,12 @@
   seg.addEventListener('click', function (e) { if (e.target && e.target.name === 'placement') touched = true; });
   var cap = document.getElementById('plcap');
   function apply() {
-    var o = sel.options[sel.selectedIndex], plan = cap && cap.getAttribute('data-plan') === '1', ig = !!o && o.getAttribute('data-ig') === '1' && !plan;
+    var o = sel.options[sel.selectedIndex], plan = cap && cap.getAttribute('data-plan') === '1', ig = !!o && o.getAttribute('data-ig') === '1' && !plan, can = !plan;      /* v66: يتعطّل فقط إذا الباقة ما تشمل إنستغرام؛ عدم الاكتشاف = تحذير */
     ['ig', 'both'].forEach(function (k) {
       var r = document.getElementById('pl-' + k), l = seg.querySelector('label[for="pl-' + k + '"]');
-      if (r) r.disabled = !ig;
-      if (l) l.style.opacity = ig ? '' : '.45';
-      if (r && !ig && r.checked) { var f = document.getElementById('pl-fb'); if (f) f.checked = true; }
+      if (r) r.disabled = !can;
+      if (l) l.style.opacity = can ? '' : '.45';
+      if (r && !can && r.checked) { var f = document.getElementById('pl-fb'); if (f) f.checked = true; }
     });
     if (cap && !plan) cap.textContent = ig ? cap.getAttribute('data-ok') : cap.getAttribute('data-noig');
     if (ig && !touched) { var b = document.getElementById('pl-both'); if (b) b.checked = true; }      /* صفحة بإنستغرام ولسا ما اخترت: الافتراضي «الاثنين» */

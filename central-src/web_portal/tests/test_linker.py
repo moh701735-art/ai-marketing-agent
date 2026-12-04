@@ -420,4 +420,18 @@ class TIgField(unittest.TestCase):
         for bad in ({}, {"instagram_business_account": None}, {"connected_instagram_account": "x"}, None): self.assertEqual(wl._ig_id(bad), "")
 
 
+    def test_ig_fallback_edges_first_hit_wins_errors_ignored(self):
+        calls = []
+        def mk(res):
+            def call(path, params):
+                calls.append(path); r = res.get(path.split("/")[-1]); return r if r is not None else (400, {})
+            return call
+        self.assertEqual(wl._ig_fallback(mk({"instagram_accounts": (200, {"data": [{"id": "17841400000000001"}]})}), "T", "123456"), "17841400000000001")
+        self.assertEqual(wl._ig_fallback(mk({"page_backed_instagram_accounts": (200, {"data": [{"id": "17841400000000002"}]})}), "T", "123456"), "17841400000000002")      # ثاني حافة
+        self.assertEqual(wl._ig_fallback(mk({}), "T", "123456"), "")                                                                                                       # لا شي = فاضي
+        self.assertEqual(wl._ig_fallback(mk({"instagram_accounts": (200, {"data": [{"id": "x<script>"}]})}), "T", "123456"), "")                                          # معرّف غير رقمي مرفوض
+        def boom(path, params): raise RuntimeError("net")
+        self.assertEqual(wl._ig_fallback(boom, "T", "123456"), "")                                                                                                         # الاستثناء ما يكسر الربط
+
+
 if __name__ == "__main__": unittest.main()

@@ -775,14 +775,14 @@ def meta_account_page(csrf, who, acct, enabled, recent, note="", v=None, chat=No
         no_ig_plan = plan_of().get("instagram") is False      # باقة 1: فيسبوك فقط (الحارس الحقيقي بالقاعدة 107)
         any_ig = any(p.get("ig") is True for p in pgs) and not no_ig_plan; ig0 = cur_pg.get("ig") is True and not no_ig_plan
         plsel = v.get("placement") if v.get("placement") in ("fb", "ig", "both") else ("both" if ig0 else "fb")
-        if plsel != "fb" and not ig0: plsel = "fb"
+        if plsel != "fb" and no_ig_plan: plsel = "fb"      # v66: بدون اكتشاف إنستغرام الخيار يبقى متاح (ميتا تقرر)؛ يُقفل فقط إذا الباقة ما تشمله
         MSG_OK = "إنستغرام شغّال لهذي الصفحة: تقدر تروّج على إنستغرام فقط (الموجز، الريلز، الستوري) بدون فيسبوك."
-        MSG_NOIG = "الصفحة المختارة ما إلها حساب إنستغرام مربوط عندنا. اربط إنستغرام بالصفحة من إعدادات الصفحة بفيسبوك، وبعدها أعد ربط الصفحة من «ربط فيسبوك بالمشاركة»."
+        MSG_NOIG = "⚠️ ما كشفنا حساب إنستغرام مربوط بهذي الصفحة. تقدر تختار إنستغرام: إذا الصفحة مربوطة بإنستغرام فعلاً يشتغل، وإلا ميتا ترفض الحملة وتشوف السبب. (للتأكد: اربط إنستغرام بالصفحة من إعدادات الصفحة بفيسبوك ثم أعد «ربط فيسبوك بالمشاركة».)"
         MSG_PLAN = "إنستغرام غير مشمول بباقتك: الإعلان يطلع على فيسبوك فقط. افتح «الباقات» للترقية."
         cap0 = MSG_PLAN if no_ig_plan else (MSG_OK if ig0 else MSG_NOIG)
         PL = (("fb", "فيسبوك فقط", "الموجز والريلز والستوري على فيسبوك"), ("ig", "إنستغرام فقط", "الموجز والريلز والستوري على إنستغرام فقط، ما يطلع على فيسبوك"), ("both", "الاثنين (فيسبوك + إنستغرام)", "كل الأماكن بالمنصتين"))
         plh = ("<label>أماكن العرض (وين يطلع الإعلان)</label><div class=\"seg\" id=\"plseg\">%s</div><div class=\"cap\" id=\"plcap\" data-ok=\"%s\" data-noig=\"%s\" data-plan=\"%d\">%s</div><ul class=\"cap\">%s</ul>" % (
-            "".join("<input type=\"radio\" name=\"placement\" id=\"pl-%s\" value=\"%s\"%s%s><label for=\"pl-%s\">%s</label>" % (k, k, " checked" if k == plsel else "", "" if k == "fb" or ig0 else " disabled", k, l) for k, l, _ in PL),
+            "".join("<input type=\"radio\" name=\"placement\" id=\"pl-%s\" value=\"%s\"%s%s><label for=\"pl-%s\">%s</label>" % (k, k, " checked" if k == plsel else "", "" if k == "fb" or not no_ig_plan else " disabled", k, l) for k, l, _ in PL),
             esc(MSG_OK), esc(MSG_NOIG), 1 if no_ig_plan else 0, esc(cap0), "".join("<li><b>%s:</b> %s</li>" % (esc(l), esc(d)) for _, l, d in PL)))
         ibox = ("<label>الاستهداف التفصيلي (اهتمامات فيسبوك)</label><div id=\"itg\"><div class=\"srch\"><input id=\"iq\" data-plat=\"meta\" type=\"search\" maxlength=\"40\" placeholder=\"اكتب اسم المنتج اللي تروّج له: كوزمتيك، تبييض، عطور، ملابس…\" autocomplete=\"off\"><button type=\"button\" id=\"ib\" class=\"g\">ابحث</button></div>"
                 "<div class=\"cap\" id=\"imsg\">اكتب اسم منتجك ويطلع لك اهتمامات فيسبوك القريبة منه مع حجم الجمهور. اضغط على اللي تريده (حتى 50)؛ بدون اختيار = استهداف عام.</div>"

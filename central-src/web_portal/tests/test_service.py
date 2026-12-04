@@ -741,12 +741,12 @@ class T(unittest.TestCase):
         import json as _j
         self.st.extra_accts = [self.MACCT]; self.st.launch_on = True; self.login(); path = "/account/meta/act_1419858500253406"
         self.st.pages_list = [{"id": "109876543210", "name": "بدون", "ig": False}]
-        b = self.cl.req("GET", path)[1]; self.assertIn('name="placement"', b); self.assertIn('id="pl-fb"', b); self.assertIn('id="pl-ig" value="ig" disabled', b); self.assertIn('id="pl-both" value="both" disabled', b); self.assertIn("فيسبوك فقط", b); self.assertIn("ما إلها حساب إنستغرام مربوط", b); self.assertIn("إنستغرام فقط:", b)      # v64: الخيارات تظهر دائماً ومعطّلة بسببها
+        b = self.cl.req("GET", path)[1]; self.assertIn('name="placement"', b); self.assertIn('id="pl-fb"', b); self.assertNotIn('id="pl-ig" value="ig" disabled', b); self.assertNotIn('id="pl-both" value="both" disabled', b); self.assertIn("فيسبوك فقط", b); self.assertIn("ما كشفنا حساب إنستغرام", b); self.assertIn("إنستغرام فقط:", b)      # v66: الخيارات قابلة للضغط دائماً (تحذير بدل قفل)؛ تتعطّل فقط بباقة بلا إنستغرام
         self.assertIn('data-plat="meta"', b); self.assertIn('id="iq"', b); self.assertIn("اهتمامات فيسبوك", b); self.assertIn('/static/acct.js', b)
         self.st.pages_list = [{"id": "109876543210", "name": "بدون", "ig": False}, {"id": "209876543210", "name": "مع", "ig": True}]
         b = self.cl.req("GET", path)[1]
         for frag in ('id="pl-fb"', 'id="pl-ig"', 'id="pl-both"', 'data-ig="1"', 'data-ig="0"', "الاثنين"): self.assertIn(frag, b, frag)
-        self.assertIn('id="pl-ig" value="ig" disabled', b)                                                                                                  # الصفحة الأولى بلا إنستغرام: معطّل لحد ما تتغيّر الصفحة بالـJS
+        self.assertNotIn('id="pl-ig" value="ig" disabled', b)                                                                                               # v66: حتى بلا إنستغرام مكتشف يبقى قابل للاختيار
         self.st.pages_list = [{"id": "209876543210", "name": "مع", "ig": True}]; b = self.cl.req("GET", path)[1]; self.assertNotIn('id="pl-ig" value="ig" disabled', b); self.assertIn("بدون فيسبوك", b)
         self.st.plan_info = lambda uid: {"instagram": False, "tier": "p1", "pages": 0, "snapchat": True, "chat": False, "wa": False}; self.login()
         b = self.cl.req("GET", path)[1]; self.assertIn('id="pl-ig" value="ig" disabled', b); self.assertIn("غير مشمول بباقتك", b)
@@ -755,8 +755,8 @@ class T(unittest.TestCase):
         tok = self.cl.csrf(path); base = {**self.MFORM, "csrf": tok, "page_id": "209876543210"}
         s, b, _ = self.cl.req("POST", "/launch/preview", {**base, "placement": "both"}); self.assertEqual(s, 200); self.assertIn("أماكن العرض", b)
         (aid, a), = self.st.actions.items(); self.assertEqual(a["params"]["placements"], L_PL_BOTH); self.st.actions.clear()
-        s, b, _ = self.cl.req("POST", "/launch/preview", {**base, "placement": "ig", "page_id": "109876543210"}); self.assertEqual(s, 400); self.assertIn("إنستغرام", b); self.assertEqual(len(self.st.actions), 0)    # صفحة بلا إنستغرام
-        s, b, _ = self.cl.req("POST", "/launch/preview", {**base, "placement": "evil"}); self.assertEqual(s, 400); self.assertEqual(len(self.st.actions), 0)
+        s, b, _ = self.cl.req("POST", "/launch/preview", {**base, "placement": "ig", "page_id": "109876543210"}); self.assertEqual(s, 200); self.assertIn("إنستغرام غير مؤكد", b)    # v66: صفحة بلا إنستغرام مكتشف: تحذير بالبطاقة مو رفض
+        s, b, _ = self.cl.req("POST", "/launch/preview", {**base, "placement": "evil"}); self.assertEqual(s, 400); self.assertEqual(len(self.st.actions), 1); self.st.actions.clear()      # مسودة البطاقة السابقة فقط؛ القيمة الغلط ما أنشأت شي
         # بحث الاهتمامات
         s, r, _ = self.cl.req("GET", "/interests/search?q=cosmetic&p=meta"); self.assertEqual((s, _j.loads(r)["id"]), (200, "aaaaaaaa-2222-3333-4444-555555555555")); self.assertEqual(self.st.read_calls[-1][1:], ("meta_interests", "cosmetic", 86400))
         s, r, _ = self.cl.req("GET", "/interests/search?q=fashion"); self.assertEqual(self.st.read_calls[-1][1], "interests")                                                                  # بدون p = تيك توك كما كان
