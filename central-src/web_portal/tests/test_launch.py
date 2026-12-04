@@ -101,6 +101,12 @@ class T(unittest.TestCase):
         for acct in (None, {**self.FB, "id": "123456"}, {**self.FB, "currency": "EUR"}): self.assertIsNone(L.build_meta_plan(self.FM(), acct)[0])
         self.assertIsNone(L.build_meta_plan(self.FM(), {"id": "act_1143673748321865", "name": "x", "currency": "IQD"})[1])
 
+    def test_14c_plain_post_link_warns_but_video_link_does_not(self):
+        for u in ("https://www.facebook.com/share/p/158jnHov6ws/", "https://www.facebook.com/page/posts/123", "https://www.facebook.com/photo?fbid=1"):
+            p, e = L.build_meta_plan(self.FM(post=u), self.FB); self.assertIsNone(e, u); self.assertIn("رابط منشور عادي", dict(p["card"])["⚠️ تنبيه"], u)      # تنبيه فقط، ما يرفض
+        for u in ("https://fb.watch/L9MP0g4T2x/", "https://www.facebook.com/reel/123456", "https://www.facebook.com/share/r/abc123/", "https://www.facebook.com/share/v/abc123/", "https://www.facebook.com/page/videos/123"):
+            p, e = L.build_meta_plan(self.FM(post=u), self.FB); self.assertIsNone(e, u); self.assertNotIn("⚠️ تنبيه", dict(p["card"]), u)
+
     def test_14b_meta_countries_by_tenant_allowed_list_and_provinces_only_with_iraq_alone(self):
         OPT = {"countries": ["IQ", "SA", "KW"]}
         p, e = L.build_meta_plan(self.FM(), self.FB); self.assertEqual(p["params"]["countries"], ["IQ"])                                                  # الافتراضي العراق

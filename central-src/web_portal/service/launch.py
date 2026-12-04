@@ -242,6 +242,10 @@ def validate_params(params, usd, acct_currency):
 META_OBJECTIVES = {"whatsapp": "رسائل واتساب", "traffic": "زيارات للموقع", "awareness": "وعي (وصول)", "engagement": "تفاعل مع المنشور"}
 ACT_RE = re.compile(r"^act_[0-9]{5,25}$")
 POST_RE = re.compile(r"^https://(?:www\.|m\.|web\.|mbasic\.)?(?:facebook\.com|fb\.watch|fb\.com)/\S{3,800}$")
+PLAIN_POST_RE = re.compile(r"facebook\.com/(?:share/p/|[^/?#]+/posts/|permalink|photo|story\.php)", re.I)
+PLAIN_POST_NOTE = "هذا رابط منشور عادي (مو فيديو/ريل). فيسبوك يرفض الحملة إذا المنشور بدون فيديو: انسخ رابط الريل/الفيديو نفسه (/reel أو /videos أو /share/r أو /share/v أو fb.watch)."
+
+
 META_ALLOWED = {"objective_key", "post_url", "budget_usd", "days", "name", "budget_mode", "countries", "activate_now", "whatsapp", "link_url", "age_min", "age_max", "genders", "page_id", "provinces", "placements", "interests"}
 IQ_PROVINCES = ("بغداد", "البصرة", "نينوى", "أربيل", "السليمانية", "دهوك", "كركوك", "الأنبار", "ديالى", "صلاح الدين", "بابل", "كربلاء", "النجف", "القادسية", "ذي قار", "ميسان", "المثنى", "واسط")
 GENDER_META = {"male": ["1"], "female": ["2"]}
@@ -332,6 +336,7 @@ def build_meta_plan(form, acct, opts=None):
             ("المدة", "%d يوم" % days), ("المنشور", post[:80]), ("الاسم", name)]
     if extra: card.append(("التفاصيل", extra))
     card.append(("الدول", "، ".join(COUNTRY_AR.get(c, c) for c in cs) + ((" — " + "، ".join(provs)) if provs else "")))
+    if PLAIN_POST_RE.search(post): card.append(("⚠️ تنبيه", PLAIN_POST_NOTE))
     if place: card.append(("أماكن العرض", META_PLACE_AR[place]))
     if mpick:
         shown = [mnames[i] for i in mpick if mnames.get(i) and mnames[i] != i][:6]

@@ -52,5 +52,8 @@ class T(unittest.TestCase):
         self.assertNotIn("شنو تسوي", ok)
         st = P.action_page({"status": "failed", "kind": "campaign_status", "message": "رفض: x", "result": {}, "card": []}, "csrf"); self.assertNotIn("شنو تسوي", st)
 
+    def test_page_hint_mentions_plain_share_links(self):
+        d = E.diagnose("رفض: post_has_no_video_or_not_on_your_pages [invalid_params]", {}); self.assertEqual(d["cat"], "page"); self.assertIn("/share/p/", d["fix"])
+
 
 if __name__ == "__main__": unittest.main()
