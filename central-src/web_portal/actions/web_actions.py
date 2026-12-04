@@ -9,7 +9,7 @@ import hashlib, json, os, re, secrets, subprocess, sys, threading, time
 
 ROOT = os.environ.get("WEB_ACTIONS_ROOT", "/opt/central")
 sys.path.insert(0, os.path.join(ROOT, "web_portal"))
-ALLOWED_OPS = {"tiktok.read_bc_balance": "tiktok", "meta.read_account": "meta", "tiktok.read_advertiser": "tiktok", "tiktok.launch_spark": "tiktok", "tiktok.pause_by_name": "tiktok", "meta.launch_whatsapp": "meta", "llm.assist": "llm", "tiktok.read_campaigns": "tiktok", "tiktok.read_report": "tiktok", "tiktok.read_instant_pages": "tiktok", "tiktok.recommend_interests": "tiktok", "meta.read_insights": "meta", "meta.suggest_interests": "meta", "meta.read_campaigns": "meta", "meta.get_object": "meta", "meta.set_status": "meta", "snapchat.launch_draft": "snapchat", "snapchat.t_regions": "snapchat", "snapchat.t_interests": "snapchat", "snapchat.media_list": "snapchat", "snapchat.set_status": "snapchat", "snapchat.stats": "snapchat", "tiktok.set_campaign_status": "tiktok", "tiktok.read_message_event_set": "tiktok"}   # العملية → المنصة (قائمة بيضاء بالكود فقط)
+ALLOWED_OPS = {"meta.list_page_videos": "meta", "tiktok.read_bc_balance": "tiktok", "meta.read_account": "meta", "tiktok.read_advertiser": "tiktok", "tiktok.launch_spark": "tiktok", "tiktok.pause_by_name": "tiktok", "meta.launch_whatsapp": "meta", "llm.assist": "llm", "tiktok.read_campaigns": "tiktok", "tiktok.read_report": "tiktok", "tiktok.read_instant_pages": "tiktok", "tiktok.recommend_interests": "tiktok", "meta.read_insights": "meta", "meta.suggest_interests": "meta", "meta.read_campaigns": "meta", "meta.get_object": "meta", "meta.set_status": "meta", "snapchat.launch_draft": "snapchat", "snapchat.t_regions": "snapchat", "snapchat.t_interests": "snapchat", "snapchat.media_list": "snapchat", "snapchat.set_status": "snapchat", "snapchat.stats": "snapchat", "tiktok.set_campaign_status": "tiktok", "tiktok.read_message_event_set": "tiktok"}   # العملية → المنصة (قائمة بيضاء بالكود فقط)
 from service import launch, objectives   # noqa: E402  (وحدات نقية بدون شبكة)
 from actions import assistant, pages_pub, review, wa_gateway, wa_numbers   # noqa: E402
 
@@ -437,7 +437,8 @@ READ_SWEEP_SQL = ("UPDATE web.reads SET status = 'failed', message = 'انقطع
 READ_CLAIM_SQL = ("UPDATE web.reads r SET status = 'processing', updated_at = now() WHERE r.read_id = (SELECT q.read_id FROM web.reads q WHERE q.status = 'pending' ORDER BY q.created_at LIMIT 1 FOR UPDATE SKIP LOCKED) "
                   "RETURNING jsonb_build_object('read_id', r.read_id, 'user_id', r.user_id, 'tenant_id', r.tenant_id, 'kind', r.kind, 'key', r.key, "
                   "'currency', (SELECT a.currency FROM core.ad_accounts a WHERE r.kind IN ('campaigns','pages') AND a.tenant_id = r.tenant_id AND a.platform::text = 'tiktok' AND a.external_id = r.key LIMIT 1), "
-                  "'acct', (SELECT a.external_id FROM core.ad_accounts a WHERE r.kind IN ('interests','meta_interests') AND a.tenant_id = r.tenant_id AND a.platform::text = CASE r.kind WHEN 'meta_interests' THEN 'meta' ELSE 'tiktok' END AND a.enabled AND a.unlinked_at IS NULL ORDER BY a.external_id LIMIT 1))::text;")
+                  "'acct', (SELECT a.external_id FROM core.ad_accounts a WHERE r.kind IN ('interests','meta_interests','page_videos') AND a.tenant_id = r.tenant_id AND a.platform::text = CASE WHEN r.kind IN ('meta_interests','page_videos') THEN 'meta' ELSE 'tiktok' END AND a.enabled AND a.unlinked_at IS NULL "
+                  "ORDER BY (r.kind = 'page_videos' AND EXISTS (SELECT 1 FROM core.pages p WHERE p.tenant_id = r.tenant_id AND p.page_id::text = r.key AND p.unlinked_at IS NULL AND p.connection_id = a.connection_id)) DESC, a.external_id LIMIT 1))::text;")
 READ_FINISH_SQL = "UPDATE web.reads SET status = :'st', message = :'msg', result = nullif(:'res', '')::jsonb, updated_at = now() WHERE read_id = :'rid'::uuid AND status = 'processing';"
 OFF_RE = re.compile(r"DISABLE|PAUSE|DELETE|BUDGET_EXCEED|TIME_DONE|NOT_START|NOT_ENOUGH|AUDIT|BALANCE|REJECT|DENY", re.I)
 
@@ -932,6 +933,23 @@ def read_meta_interests(deps, ctx, acct, q):
     return {"query": q[:40], "market": label, "items": items[:60], "total": len(items)}
 
 
+def read_page_videos(deps, ctx, acct, page_id):
+    """v67: آخر فيديوهات الصفحة (meta.list_page_videos، قراءة فقط) ليختار العميل الفيديو بدل لصق رابط. الرابط من permalink_url (نفس اللي يرجّعه Broker)، وإلا /<page>/videos/<id>. معرّفات رقمية فقط."""
+    body = _call(deps, ctx, "meta.list_page_videos", acct, {"oid": page_id, "fields": "id,description,created_time,permalink_url", "limit": 10})
+    lst = body.get("data") if isinstance(body.get("data"), list) else (body.get("items") if isinstance(body.get("items"), list) else [])
+    items, seen = [], set()
+    for x in lst:
+        if not isinstance(x, dict): continue
+        i = str(x.get("id") or "")
+        if not re.fullmatch(r"[0-9]{5,25}", i) or i in seen: continue
+        u = str(x.get("permalink_url") or "").strip()
+        if u.startswith("/"): u = "https://www.facebook.com" + u
+        if not launch.POST_RE.fullmatch(u): u = "https://www.facebook.com/%s/videos/%s/" % (page_id, i)
+        t = scrub(x.get("description") or "", 90).strip(); t = " ".join(t.split())[:60]
+        seen.add(i); items.append({"id": i, "url": u[:300], "title": t, "created": str(x.get("created_time") or "")[:10]})
+    return {"page": page_id, "items": items[:10], "total": len(items)}
+
+
 # ---- سناب (هجرة 99): قوائم الاستهداف (محافظات العراق + فئات الاهتمام) ومكتبة فيديوات الحساب. قراءة فقط؛ كل الأسماء/المعرّفات من رد سناب نفسه.
 SNAP_GOV = (("baghdad", "بغداد"), ("basra", "البصرة"), ("basrah", "البصرة"), ("ninev", "نينوى"), ("ninaw", "نينوى"), ("nainaw", "نينوى"), ("mosul", "نينوى"), ("erbil", "أربيل"), ("arbil", "أربيل"), ("irbil", "أربيل"), ("sulaym", "السليمانية"), ("sulaim", "السليمانية"),
             ("dohuk", "دهوك"), ("duhok", "دهوك"), ("dahuk", "دهوك"), ("kirkuk", "كركوك"), ("tamim", "كركوك"), ("anbar", "الأنبار"), ("babil", "بابل"), ("babylon", "بابل"), ("karbala", "كربلاء"), ("najaf", "النجف"), ("diyala", "ديالى"), ("wasit", "واسط"), ("maysan", "ميسان"),
@@ -1008,6 +1026,8 @@ def process_reads(deps, out=print):
             res = read_interests(deps, ctx, str(j["acct"]), key); fin("done", "", res); out("read interests %s n=%d" % (rid[:8], res["total"]))
         elif kind == "meta_interests" and re.fullmatch(r"act_[0-9]{5,25}", str(j.get("acct") or "")) and 2 <= len(key) <= 40:
             res = read_meta_interests(deps, ctx, str(j["acct"]), key); fin("done", "", res); out("read meta interests %s n=%d" % (rid[:8], res["total"]))
+        elif kind == "page_videos" and re.fullmatch(r"[0-9]{5,25}", key) and re.fullmatch(r"act_[0-9]{5,25}", str(j.get("acct") or "")):
+            res = read_page_videos(deps, ctx, str(j["acct"]), key); fin("done", "", res); out("read page videos %s n=%d" % (rid[:8], res["total"]))
         elif kind == "snaptarget" and launch.UUID_RE.fullmatch(key):
             res = read_snap_target(deps, ctx); fin("done", "", res); out("read snaptarget %s regions=%d interests=%d" % (rid[:8], len(res["regions"]), len(res["interests"])))
         elif kind == "snapmedia" and launch.UUID_RE.fullmatch(key):

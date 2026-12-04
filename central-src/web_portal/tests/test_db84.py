@@ -23,7 +23,7 @@ class T84(B.WebDB):
     @classmethod
     def setUpClass(cls):
         B.WebDB.setUpClass.__func__(cls)
-        cls.sql(STUB2); cls.base2 = cls.sql(B.SNAP); cls.file("83_web_links.sql"); cls.file("84_web_actions.sql"); cls.file("85_web_chat.sql"); cls.file("86_web_signup.sql"); cls.file("87_web_platform_links.sql"); cls.file("88_web_notify.sql"); cls.file("89_web_reviews.sql"); cls.file("90_web_testimonials.sql"); cls.file("91_web_reads.sql"); cls.file("92_web_interests.sql"); cls.file("93_web_fb_shares.sql"); cls.file("94_web_fb_pages.sql"); cls.file("95_web_read_balance.sql"); cls.file("96_web_read_balance_meta.sql"); cls.file("97_web_bc_balance.sql"); cls.file("98_web_menu_balances.sql"); cls.file("99_web_snap_reads.sql"); cls.file("100_web_guard.sql"); cls.file("101_web_objectives.sql"); cls.file("101_web_objectives.sql"); cls.file("102_web_review.sql"); cls.file("102_web_review.sql"); cls.file("103_web_first_launch_limit.sql"); cls.file("103_web_first_launch_limit.sql"); cls.file("104_web_admin_message.sql"); cls.file("104_web_admin_message.sql"); cls.file("105_web_wa.sql"); cls.file("105_web_wa.sql"); cls.file("106_web_landing.sql"); cls.file("106_web_landing.sql"); cls.file("107_web_plans.sql"); cls.file("108_web_admin_subs.sql"); cls.file("109_web_admin_links.sql"); cls.file("110_web_client_memory.sql"); cls.file("111_web_wa_numbers.sql"); cls.file("112_web_free_quota.sql")
+        cls.sql(STUB2); cls.base2 = cls.sql(B.SNAP); cls.file("83_web_links.sql"); cls.file("84_web_actions.sql"); cls.file("85_web_chat.sql"); cls.file("86_web_signup.sql"); cls.file("87_web_platform_links.sql"); cls.file("88_web_notify.sql"); cls.file("89_web_reviews.sql"); cls.file("90_web_testimonials.sql"); cls.file("91_web_reads.sql"); cls.file("92_web_interests.sql"); cls.file("93_web_fb_shares.sql"); cls.file("94_web_fb_pages.sql"); cls.file("95_web_read_balance.sql"); cls.file("96_web_read_balance_meta.sql"); cls.file("97_web_bc_balance.sql"); cls.file("98_web_menu_balances.sql"); cls.file("99_web_snap_reads.sql"); cls.file("100_web_guard.sql"); cls.file("101_web_objectives.sql"); cls.file("101_web_objectives.sql"); cls.file("102_web_review.sql"); cls.file("102_web_review.sql"); cls.file("103_web_first_launch_limit.sql"); cls.file("103_web_first_launch_limit.sql"); cls.file("104_web_admin_message.sql"); cls.file("104_web_admin_message.sql"); cls.file("105_web_wa.sql"); cls.file("105_web_wa.sql"); cls.file("106_web_landing.sql"); cls.file("106_web_landing.sql"); cls.file("107_web_plans.sql"); cls.file("108_web_admin_subs.sql"); cls.file("109_web_admin_links.sql"); cls.file("110_web_client_memory.sql"); cls.file("111_web_wa_numbers.sql"); cls.file("112_web_free_quota.sql"); cls.file("113_web_page_videos.sql")
         for slug, tag in (("acme", "a1"), ("beta", "b1")):
             h = tag * 32; cls.sql("SELECT web.invite_create('%s','%s@x.co','%s',24)" % (slug, slug, h)); cls.sql("SELECT web.invite_accept('%s','%s')" % (h, B.PWD), "web_rt")
         cls.ua = cls.sql("SELECT user_id FROM web.users WHERE email = 'acme@x.co'"); cls.ub = cls.sql("SELECT user_id FROM web.users WHERE email = 'beta@x.co'")
@@ -1281,6 +1281,22 @@ class T84(B.WebDB):
             feat('{"trial": true, "plan_tier": "p2"}'); self.assertEqual(plan_pages(), 3)                      # الباقة تغلب التجربة
             self.file("112_web_free_quota.sql"); feat('{"trial": true}'); self.assertEqual(plan_pages(), 1)      # إعادة تطبيق آمنة
         finally: feat('{}'); self.sql("DELETE FROM web.landing_images; DELETE FROM web.landing_pages")
+
+    def test_zz_page_videos_read_only_for_own_linked_pages_for_real(self):
+        self.file("113_web_page_videos.sql")
+        self.sql("DROP FUNCTION IF EXISTS api.list_pages(text); CREATE TABLE IF NOT EXISTS core.pages_stub (tenant_id uuid, page_id text, name text); DELETE FROM core.pages_stub;"
+                 "CREATE FUNCTION api.list_pages(p_ctx text) RETURNS TABLE (page_id text, name text) LANGUAGE plpgsql SECURITY DEFINER AS $f$ BEGIN PERFORM private.enter_ctx(p_ctx, 'viewer'); RETURN QUERY SELECT s.page_id, s.name FROM core.pages_stub s WHERE s.tenant_id = current_setting('t.tenant')::uuid; END $f$;"
+                 "GRANT EXECUTE ON FUNCTION api.list_pages(text) TO app_owner; GRANT SELECT ON core.pages_stub TO app_owner")
+        self.sql("INSERT INTO core.pages_stub VALUES ('%s','109876543210','Mine'), ('%s','309876543210','Other tenant')" % (B.TA, B.TB))
+        self.enable(); rq = lambda key, u=None: "SELECT web.read_request('%s'::uuid, 'page_videos', '%s', 3600)" % (u or self.ua, key)
+        try:
+            r = json.loads(self.sql(rq("109876543210"), "web_rt")); self.assertEqual(r["status"], "pending")
+            self.assertEqual(self.sql("SELECT count(*) FROM web.reads WHERE kind = 'page_videos' AND key = '109876543210' AND user_id = '%s'" % self.ua), "1")
+            self.assertTrue(json.loads(self.sql(rq("109876543210"), "web_rt"))["reused"])                           # نفس الطلب يُعاد استعماله
+            for bad in ("309876543210", "abc", "12", "109876543210 OR 1=1"): self.raises(rq(bad), "page_invalid", "web_rt")      # صفحة مستأجر ثاني/صيغة غلط
+            self.raises(rq("109876543210", self.ub), "page_invalid", "web_rt")         # ومستخدم ثاني ما يطلب صفحة غيره
+            self.file("113_web_page_videos.sql"); self.assertEqual(self.sql("SELECT count(*) FROM web.reads WHERE kind = 'page_videos'"), "1")   # إعادة تطبيق آمنة
+        finally: self.sql("DELETE FROM web.reads WHERE kind = 'page_videos'; DELETE FROM core.pages_stub")
 
     def test_120_wa_numbers_limit_isolation_eligibility_worker_and_permissions_for_real(self):
         """هجرة 111: مدير أرقام واتساب. الميزة مطفية افتراضياً؛ حد 30 لكل حساب إعلاني (قابل للتعديل بالباقة)؛ عزل المستخدمين؛ الأرقام الصالحة للحملة = مربوطة فعلاً + مفعّلة + نفس الحساب؛ دوال العامل ما تُمنح لـweb_rt؛ ما نخزّن رموز/أسرار."""

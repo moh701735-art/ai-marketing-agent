@@ -239,6 +239,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/static/acct.js": return self.send(200 if ACCT_JS else 404, ACCT_JS, "application/javascript; charset=utf-8")
             if path == "/read/status": return self.read_status()
             if path == "/interests/search": return self.interests_search()
+            if path == "/videos/search": return self.videos_search()
             if path == "/assistant/poll": return self.assistant_poll()
             if path == "/login":
                 csrf, ck = self.csrf_cookie(); return self.send(200, pages.login_page(csrf, rev=self.rev_of()), cookies=ck)
@@ -505,6 +506,22 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 return self.send(429 if "rate_limited" in m else 503, json.dumps({"error": "طلبات كثيرة، انتظر شوي." if "rate_limited" in m else "خطأ مؤقت، حاول بعد قليل."}, ensure_ascii=False), "application/json; charset=utf-8")
             return self.send(200, json.dumps({"id": str((r or {}).get("read_id") or "")}), "application/json; charset=utf-8")
 
+        def videos_search(self):
+            """v67: فيديوهات صفحة العميل لاختيار الفيديو بدل لصق رابط (JSON). يطلب قراءة بالطابور (meta.list_page_videos) ويتابعها JS عبر /read/status."""
+            who = self.session()
+            if not who: return self.send(401, "{}", "application/json; charset=utf-8")
+            qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query); page = (qs.get("page") or [""])[0].strip()
+            J = "application/json; charset=utf-8"
+            if not re.fullmatch(r"[0-9]{5,25}", page): return self.send(400, json.dumps({"error": "اختار الصفحة أول."}, ensure_ascii=False), J)
+            try:
+                if not store.launch_enabled(who["user_id"]): return self.send(403, json.dumps({"error": "الرفع من الموقع غير مفعّل لحسابك."}, ensure_ascii=False), J)
+                r = store.read_request(who["user_id"], "page_videos", page, 600)
+            except Exception as e:
+                m = str(e); log("videos_search_error %s" % ("rate" if "rate_limited" in m else "page" if "page_invalid" in m else type(e).__name__))
+                if "page_invalid" in m: return self.send(400, json.dumps({"error": "هذي الصفحة مو مربوطة بحسابك."}, ensure_ascii=False), J)
+                return self.send(429 if "rate_limited" in m else 503, json.dumps({"error": "طلبات كثيرة، انتظر شوي." if "rate_limited" in m else "خطأ مؤقت، حاول بعد قليل."}, ensure_ascii=False), J)
+            return self.send(200, json.dumps({"id": str((r or {}).get("read_id") or "")}), J)
+
         def read_status(self):
             who = self.session()
             if not who: return self.send(401, "{}", "application/json; charset=utf-8")
@@ -523,6 +540,10 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 items = [{"id": str(x.get("id")), "name": str(x.get("name") or "")[:80], **({"size": int(x["size"])} if isinstance(x.get("size"), (int, float)) and not isinstance(x.get("size"), bool) and x["size"] > 0 else {})}
                          for x in ((res or {}).get("items") or []) if isinstance(x, dict) and re.fullmatch(r"[0-9]{3,25}", str(x.get("id")))][:60] if isinstance(res, dict) else []
                 return self.send(200, json.dumps({"status": g.get("status"), "items": items, "market": str((res or {}).get("market") or "")[:80] if isinstance(res, dict) else "", "message": str(g.get("message") or "")[:200]}, ensure_ascii=False), "application/json; charset=utf-8")
+            if g.get("kind") == "page_videos":      # JSON بلا HTML: JS يرسمها بـtextContent؛ الرابط يتحقق منه الخادم بنفس قاعدة رابط المنشور
+                items = [{"id": str(x.get("id")), "url": str(x.get("url") or "")[:300], "title": str(x.get("title") or "")[:60], "created": str(x.get("created") or "")[:10]}
+                         for x in ((res or {}).get("items") or []) if isinstance(x, dict) and re.fullmatch(r"[0-9]{5,25}", str(x.get("id"))) and launch.POST_RE.fullmatch(str(x.get("url") or ""))][:10] if isinstance(res, dict) else []
+                return self.send(200, json.dumps({"status": g.get("status"), "items": items, "message": str(g.get("message") or "")[:200]}, ensure_ascii=False), "application/json; charset=utf-8")
             if g.get("kind") in ("snaptarget", "snapmedia"):      # حقول نموذج سناب (HTML جاهز: اختيارات من قراءة سناب فقط)
                 fld = pages.snap_target_field if g.get("kind") == "snaptarget" else pages.snap_media_field
                 return self.send(200, json.dumps({"status": g.get("status"), "html": fld({**g, "read_id": rid}, a)}, ensure_ascii=False), "application/json; charset=utf-8")

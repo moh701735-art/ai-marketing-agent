@@ -749,6 +749,26 @@ class TI(unittest.TestCase):
                 return {"ok": True, "data": {"items": by.get(pr, [])}}
         return D(), calls
 
+    def test_read_page_videos_parses_graph_list_builds_urls_filters_and_surfaces_errors(self):
+        seen = []
+        def mkb(resp):
+            class D:
+                def psql(s, sql, v=None): return ""
+                def broker(s, job): seen.append((job["platform"], job["op"], job["acct"], dict(job["params"]))); return resp
+            return D()
+        data = {"data": [{"id": "111111111111", "description": "ريل <b>جديد</b>\nسطرين", "created_time": "2026-12-01T10:00:00+0000", "permalink_url": "/reel/111111111111/"},
+                         {"id": "222222222222", "permalink_url": "https://www.facebook.com/page/videos/222222222222/"}, {"id": "333333333333"},
+                         {"id": "bad"}, {"id": "111111111111"}, "x", {"id": "444444444444", "permalink_url": "https://evil.com/x"}], "paging": {}}
+        r = wa.read_page_videos(mkb({"ok": True, "data": data}), "ctx", "act_1419858500253406", "109876543210")
+        self.assertEqual(seen, [("meta", "meta.list_page_videos", "act_1419858500253406", {"oid": "109876543210", "fields": "id,description,created_time,permalink_url", "limit": 10})])
+        urls = {x["id"]: x["url"] for x in r["items"]}
+        self.assertEqual(urls["111111111111"], "https://www.facebook.com/reel/111111111111/"); self.assertEqual(urls["222222222222"], "https://www.facebook.com/page/videos/222222222222/")
+        self.assertEqual(urls["333333333333"], "https://www.facebook.com/109876543210/videos/333333333333/"); self.assertEqual(urls["444444444444"], "https://www.facebook.com/109876543210/videos/444444444444/")   # رابط غريب ← يُستبدل
+        self.assertEqual(r["total"], 4); self.assertEqual(r["items"][0]["created"], "2026-12-01"); self.assertNotIn("\n", r["items"][0]["title"])
+        self.assertEqual(wa.read_page_videos(mkb({"ok": True, "data": {"data": []}}), "c", "act_1419858500253406", "109876543210")["items"], [])        # صفحة بلا فيديوهات
+        with self.assertRaises(RuntimeError) as e: wa.read_page_videos(mkb({"ok": False, "error": {"message": "(#10) permission"}}), "c", "act_1419858500253406", "109876543210")
+        self.assertIn("permission", str(e.exception)); self.assertEqual(wa.ALLOWED_OPS["meta.list_page_videos"], "meta")
+
     def test_read_meta_interests_two_calls_merge_dedupe_validate_and_partial_failure(self):
         it = lambda i, n, sz=0: {"id": i, "name": n, "size": sz}
         label, seeds = wa.expand_seeds("كوزمتيك"); extra = ", ".join(seeds[:3])
@@ -774,7 +794,7 @@ class TI(unittest.TestCase):
         for bad in ("7593807340588253185", "", None, "act_1;x"):                                                                                    # حساب تيك توك أو ناقص ← ما ننده Broker
             state["claim"] = json.dumps({"read_id": TR.RID, "tenant_id": TR.TID, "kind": "meta_interests", "key": "tabyeed", "acct": bad}); sq.clear(); seen.clear(); wa.process_reads(D(), lambda m: None)
             self.assertEqual(seen, []); self.assertEqual([v for q, v in sq if q == wa.READ_FINISH_SQL][0]["st"], "failed")
-        self.assertEqual(wa.ALLOWED_OPS["meta.suggest_interests"], "meta"); self.assertIn("'meta_interests'", wa.READ_CLAIM_SQL); self.assertIn("WHEN 'meta_interests' THEN 'meta'", wa.READ_CLAIM_SQL)
+        self.assertEqual(wa.ALLOWED_OPS["meta.suggest_interests"], "meta"); self.assertIn("'meta_interests'", wa.READ_CLAIM_SQL); self.assertIn("IN ('meta_interests','page_videos') THEN 'meta'", wa.READ_CLAIM_SQL); self.assertIn("p.connection_id = a.connection_id", wa.READ_CLAIM_SQL)
 
     # ---- v54: واتساب (بوابة Whapi + رموز التحقق + التقرير اليومي)
     WTOK = "WHAPI_secret_token_0123456789"

@@ -89,3 +89,41 @@
   }
   sel.addEventListener('change', apply); apply();
 })();
+
+
+/* v67: «اختر الفيديو من صفحتك» بنموذج فيسبوك: يقرأ آخر فيديوهات الصفحة المختارة (قراءة فقط عبر الطابور) وكل فيديو يعبّي حقل الرابط برابطه الصريح، بدل لصق رابط منشور عادي. textContent فقط. */
+(function () {
+  var vb = document.getElementById('vb'), vres = document.getElementById('vres'), vmsg = document.getElementById('vmsg'), post = document.querySelector('input[name="post"]'), sel = document.querySelector('select[name="page_id"]');
+  if (!vb || !vres || !vmsg || !post || !window.fetch) return;
+  var busy = false;
+  function done() { busy = false; vb.disabled = false; }
+  function draw(items) {
+    vres.textContent = '';
+    items.forEach(function (it) {
+      var b = document.createElement('button'); b.type = 'button'; b.className = 'g vi'; b.textContent = '🎬 ' + (it.title || ('فيديو ' + it.id.slice(-6))) + (it.created ? ('  · ' + it.created) : '');
+      b.addEventListener('click', function () { post.value = it.url; Array.prototype.forEach.call(vres.children, function (c) { c.classList.remove('on'); }); b.classList.add('on'); vmsg.textContent = 'تم اختيار الفيديو. كمّل باقي الحقول.'; });
+      vres.appendChild(b);
+    });
+  }
+  function poll(id, n, t0) {
+    if (Date.now() - t0 > 90000) { vmsg.textContent = 'تأخرت القراءة. جرّب من جديد.'; done(); return; }
+    fetch('/read/status?id=' + encodeURIComponent(id), { credentials: 'same-origin', headers: { 'X-Chat': '1' } }).then(function (r) { if (r.status === 401) { location.href = '/login'; return null; } return r.ok ? r.json() : null; }).then(function (j) {
+      if (j && (j.status === 'done' || j.status === 'failed')) {
+        done();
+        if (j.status === 'failed') { vmsg.textContent = 'ما قدرت أقرأ فيديوهات الصفحة: ' + (j.message || 'خطأ') + '. تقدر تلصق رابط الريل يدوياً.'; return; }
+        var items = j.items || []; draw(items);
+        vmsg.textContent = items.length ? ('لقيت ' + items.length + ' فيديو. اضغط على الفيديو اللي تريد تروّجه:') : 'ما لقيت فيديوهات بهذي الصفحة (الريلز تنحسب فيديوهات؛ إذا ما بيها شي انشر فيديو أول أو الصق رابطه يدوياً).';
+        return;
+      }
+      setTimeout(function () { poll(id, n + 1, t0); }, n < 5 ? 700 : 1300);
+    }).catch(function () { setTimeout(function () { poll(id, n + 1, t0); }, 1500); });
+  }
+  vb.addEventListener('click', function () {
+    if (busy) return; var pg = sel ? sel.value : ''; if (!pg) { vmsg.textContent = 'اختار الصفحة أول.'; return; }
+    busy = true; vb.disabled = true; vmsg.textContent = 'جاري قراءة فيديوهات الصفحة (ياخذ بحدود 10 ثواني)…'; vres.textContent = '';
+    fetch('/videos/search?page=' + encodeURIComponent(pg), { credentials: 'same-origin', headers: { 'X-Chat': '1' } }).then(function (r) { if (r.status === 401) { location.href = '/login'; return null; } return r.json().then(function (j) { return { s: r.status, j: j }; }); }).then(function (x) {
+      if (!x) return; if (x.s === 200 && x.j.id) { poll(x.j.id, 0, Date.now()); return; }
+      vmsg.textContent = x.j.error || 'ما تم الطلب. حاول بعد شوي.'; done();
+    }).catch(function () { vmsg.textContent = 'تعذّر الاتصال بالموقع.'; done(); });
+  });
+})();

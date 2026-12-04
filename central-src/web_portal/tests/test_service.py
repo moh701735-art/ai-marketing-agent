@@ -61,10 +61,10 @@ class FakeStore:
     def read_request(self, uid, kind, key, ttl=120):
         self.read_calls = getattr(self, "read_calls", []) + [(uid, kind, key, ttl)]
         if getattr(self, "read_err", None): raise RuntimeError(self.read_err)
-        return {"read_id": {"campaigns": "11111111-2222-3333-4444-555555555555", "pages": "22222222-2222-3333-4444-555555555555", "interests": "33333333-2222-3333-4444-555555555555", "balance": "44444444-2222-3333-4444-555555555555", "bcbalance": "55555555-2222-3333-4444-555555555555", "menubal": "66666666-2222-3333-4444-555555555555", "snaptarget": "77777777-2222-3333-4444-555555555555", "snapmedia": "88888888-2222-3333-4444-555555555555", "meta_interests": "aaaaaaaa-2222-3333-4444-555555555555"}[kind], "status": "pending", "reused": False}
+        return {"read_id": {"campaigns": "11111111-2222-3333-4444-555555555555", "pages": "22222222-2222-3333-4444-555555555555", "interests": "33333333-2222-3333-4444-555555555555", "balance": "44444444-2222-3333-4444-555555555555", "bcbalance": "55555555-2222-3333-4444-555555555555", "page_videos": "bbbbbbbb-2222-3333-4444-555555555555", "menubal": "66666666-2222-3333-4444-555555555555", "snaptarget": "77777777-2222-3333-4444-555555555555", "snapmedia": "88888888-2222-3333-4444-555555555555", "meta_interests": "aaaaaaaa-2222-3333-4444-555555555555"}[kind], "status": "pending", "reused": False}
     def read_get(self, uid, rid):
         if getattr(self, "read_down", False): raise RuntimeError("read down")
-        kind = {"11111111-2222-3333-4444-555555555555": "campaigns", "22222222-2222-3333-4444-555555555555": "pages", "33333333-2222-3333-4444-555555555555": "interests", "44444444-2222-3333-4444-555555555555": "balance", "55555555-2222-3333-4444-555555555555": "bcbalance", "66666666-2222-3333-4444-555555555555": "menubal", "77777777-2222-3333-4444-555555555555": "snaptarget", "88888888-2222-3333-4444-555555555555": "snapmedia", "aaaaaaaa-2222-3333-4444-555555555555": "meta_interests"}.get(rid)
+        kind = {"11111111-2222-3333-4444-555555555555": "campaigns", "22222222-2222-3333-4444-555555555555": "pages", "33333333-2222-3333-4444-555555555555": "interests", "44444444-2222-3333-4444-555555555555": "balance", "55555555-2222-3333-4444-555555555555": "bcbalance", "bbbbbbbb-2222-3333-4444-555555555555": "page_videos", "66666666-2222-3333-4444-555555555555": "menubal", "77777777-2222-3333-4444-555555555555": "snaptarget", "88888888-2222-3333-4444-555555555555": "snapmedia", "aaaaaaaa-2222-3333-4444-555555555555": "meta_interests"}.get(rid)
         if not kind: return None
         return {**getattr(self, "reads", {}).get((uid, rid), {"status": "pending", "message": None, "result": None}), "kind": kind}
     def meta_interest_valid(self, uid, ids):
@@ -783,6 +783,19 @@ class T(unittest.TestCase):
         self.st.act_err = None; self.st.actions = {"00000001-0000-0000-0000-000000000001": {"kind": "tiktok_launch", "user": u["user_id"], "acct": self.ACCT["external_id"], "params": {}, "card": [["a", "b"]], "usd": 5, "cur": "IQD", "idem": "wa-" + "0" * 30, "hash": "h", "status": "done", "message": "تم", "result": {"campaign_id": "123456"}}}
         b = self.cl.req("GET", "/action/00000001-0000-0000-0000-000000000001")[1]; self.assertIn("وصلت الحد الأقصى للحساب المجاني", b)
         u["trial"] = False; b = self.cl.req("GET", "/action/00000001-0000-0000-0000-000000000001")[1]; self.assertNotIn("وصلت الحد الأقصى للحساب المجاني", b)
+
+    def test_11m_v67_page_videos_picker_button_search_route_and_status_json(self):
+        import json as _j
+        self.st.extra_accts = [self.MACCT]; self.st.launch_on = True; self.login(); path = "/account/meta/act_1419858500253406"
+        self.st.pages_list = [{"id": "109876543210", "name": "صفحة", "ig": False}]
+        b = self.cl.req("GET", path)[1]; self.assertIn('id="vb"', b); self.assertIn('id="vres"', b); self.assertIn("/share/p/", b); self.assertIn("/static/acct.js", b)
+        s, r, _ = self.cl.req("GET", "/videos/search?page=109876543210"); j = _j.loads(r); self.assertEqual((s, j["id"]), (200, "bbbbbbbb-2222-3333-4444-555555555555")); self.assertEqual(self.st.read_calls[-1][1:], ("page_videos", "109876543210", 600))
+        for bad in ("", "abc", "12", "10987654321098765432101098"): s, r, _ = self.cl.req("GET", "/videos/search?page=" + bad); self.assertEqual(s, 400, bad)
+        self.st.read_err = "page_invalid"; s, r, _ = self.cl.req("GET", "/videos/search?page=109876543210"); self.assertEqual(s, 400); self.assertIn("مو مربوطة", r); self.st.read_err = None
+        R = "bbbbbbbb-2222-3333-4444-555555555555"; uid = self.st.users["client@acme.com"]["user_id"]
+        self.st.reads = {(uid, R): {"status": "done", "message": None, "result": {"items": [{"id": "111111111111", "url": "https://www.facebook.com/reel/111111111111/", "title": "ريل <b>x</b>", "created": "2026-12-01"}, {"id": "bad", "url": "https://www.facebook.com/x/y"}, {"id": "222222222222", "url": "https://evil.com/x"}]}}}
+        d = _j.loads(self.cl.req("GET", "/read/status?id=" + R)[1]); self.assertEqual(d["status"], "done"); self.assertEqual(d["items"], [{"id": "111111111111", "url": "https://www.facebook.com/reel/111111111111/", "title": "ريل <b>x</b>", "created": "2026-12-01"}])      # JSON خام (JS يرسمها textContent)، رابط غريب/معرّف غلط يُسقط
+        self.cl.jar.pop("sid", None); self.assertEqual(self.cl.req("GET", "/videos/search?page=109876543210")[0], 401)
 
     def test_11h_facebook_form_page_choice_provinces_and_server_side_validation(self):
         self.st.extra_accts = [self.MACCT]; self.st.launch_on = True; self.login(); path = "/account/meta/act_1419858500253406"
