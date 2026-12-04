@@ -93,6 +93,21 @@ class Store:
     def plan_info(self, uid):
         v = self._js(self._one("SELECT web.plan_info(%s::uuid)", (uid,)))
         return v if isinstance(v, dict) else {}      # باقة المستخدم: tier/pages/snapchat/instagram/chat/wa
+    # ---- مدير أرقام واتساب (v62): كل الدوال تتحقق من المستخدم/الحساب/الباقة بالقاعدة
+    def wa_info(self, uid):
+        v = self._js(self._one("SELECT web.wa_info(%s::uuid)", (uid,)))
+        return v if isinstance(v, dict) else {"enabled": False, "max": 0, "used": 0}
+    def wa_list(self, uid): return self._js(self._one("SELECT web.wa_num_list(%s::uuid)", (uid,))) or []
+    def wa_add(self, uid, acct, name, phone, cc, country, local, note): return str(self._one("SELECT web.wa_num_add(%s::uuid, %s, %s, %s, %s, %s, %s, %s)", (uid, acct, name, phone, cc, country, local, note)))
+    def wa_edit(self, uid, num, name, note): return bool(self._one("SELECT web.wa_num_edit(%s::uuid, %s::uuid, %s, %s)", (uid, num, name, note)))
+    def wa_enable(self, uid, num, on): return bool(self._one("SELECT web.wa_num_enable(%s::uuid, %s::uuid, %s)", (uid, num, bool(on))))
+    def wa_delete(self, uid, num): return bool(self._one("SELECT web.wa_num_delete(%s::uuid, %s::uuid)", (uid, num)))
+    def wa_recheck(self, uid, num): return bool(self._one("SELECT web.wa_num_recheck(%s::uuid, %s::uuid)", (uid, num)))
+    def wa_eligible(self, uid, acct): return self._js(self._one("SELECT web.wa_eligible(%s::uuid, %s)", (uid, acct))) or []
+    def wa_pick(self, uid, num, acct):
+        v = self._js(self._one("SELECT web.wa_pick(%s::uuid, %s::uuid, %s)", (uid, num, acct)))
+        return v if isinstance(v, dict) else {"ok": False, "reason": "error"}
+    def wa_admin_overview(self, uid): return self._js(self._one("SELECT web.wa_admin_overview(%s::uuid)", (uid,)))      # None = مو مدير
     def order_new_count(self, uid): return int(self._one("SELECT web.order_new_count(%s::uuid)", (uid,)) or 0)      # شعار أيقونة الطلبات
     def order_export(self, uid, status="", source=""): return self._js(self._one("SELECT web.order_export(%s::uuid, %s, %s)", (uid, status or None, source or None))) or []
     def order_set_status(self, uid, order, status): return bool(self._one("SELECT web.order_set_status(%s::uuid, %s::uuid, %s)", (uid, order, status)))

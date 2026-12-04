@@ -4,6 +4,7 @@
 import os, sys, json
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from service import pages as P
+from service import wa_pages as WP
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else "/tmp/ui"; os.makedirs(OUT, exist_ok=True)
 UID = "11111111-2222-3333-4444-555555555555"; TOK = "b" * 32
@@ -26,6 +27,11 @@ def build():
     pages = {"dashboard": P.dashboard_page(TOK, WHO, ACC, CAMP, chat={"pending": False, "messages": MSGS, "unread": 2}, links=LINKS),
              "dashboard_nolink": P.dashboard_page(TOK, {**WHO, "status": "TESTING"}, [], [], chat={"pending": True, "messages": MSGS[:1]}, links=LINKS),
              "preview": P.preview_page(TOK, {"external_id": "7593807340588253185"}, {"card": CARD, "kind": "tiktok_launch"}, UID, TOK)}
+    P.CTX.path = "/wa-numbers"
+    NUMS = [{"id": "11111111-0000-0000-0000-00000000000%d" % i, "name": n, "phone": "+96477012345%02d" % i, "country_code": "+964", "country": "العراق", "ad_account": "7593807340588253185", "status": st, "detail": d, "enabled": en, "note": "", "created_at": "2026-12-03T10:00:00", "checked_at": "2026-12-03T10:05:00", "checking": False, "campaigns": c}
+            for i, (n, st, d, en, c) in enumerate((("خدمة العملاء", "linked", "مربوط بتيك توك (مصدر رسائل موجود لهذا الرقم)", True, 3), ("المبيعات", "not_linked", "ما لقينا مصدر رسائل لهذا الرقم بهذا الحساب الإعلاني. اربطه من تيك توك.", True, 0), ("رقم قديم", "unsupported", "تيك توك ما يسمح بقراءة مصادر الرسائل لهذا الحساب.", False, 0), ("جديد", "checking", "", True, 0)), 1)]
+    pages["wa_numbers"] = WP.wa_numbers_page(TOK, {"enabled": True, "max": 30, "used": 4}, NUMS, ACC[:2])
+    pages["wa_picker"] = P.account_page(TOK, WHO, ACC[0], True, [], opts={"countries": ["IQ"], "audiences": [], "wa_numbers": [{"id": NUMS[0]["id"], "name": NUMS[0]["name"], "phone": NUMS[0]["phone"]}]})
     P.CTX.path = "/campaigns"; pages["menu"] = pages["dashboard"]
     for k, h in pages.items(): open(os.path.join(OUT, k + ".html"), "w", encoding="utf-8").write(h)
     return pages

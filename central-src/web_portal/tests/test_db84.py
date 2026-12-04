@@ -23,7 +23,7 @@ class T84(B.WebDB):
     @classmethod
     def setUpClass(cls):
         B.WebDB.setUpClass.__func__(cls)
-        cls.sql(STUB2); cls.base2 = cls.sql(B.SNAP); cls.file("83_web_links.sql"); cls.file("84_web_actions.sql"); cls.file("85_web_chat.sql"); cls.file("86_web_signup.sql"); cls.file("87_web_platform_links.sql"); cls.file("88_web_notify.sql"); cls.file("89_web_reviews.sql"); cls.file("90_web_testimonials.sql"); cls.file("91_web_reads.sql"); cls.file("92_web_interests.sql"); cls.file("93_web_fb_shares.sql"); cls.file("94_web_fb_pages.sql"); cls.file("95_web_read_balance.sql"); cls.file("96_web_read_balance_meta.sql"); cls.file("97_web_bc_balance.sql"); cls.file("98_web_menu_balances.sql"); cls.file("99_web_snap_reads.sql"); cls.file("100_web_guard.sql"); cls.file("101_web_objectives.sql"); cls.file("101_web_objectives.sql"); cls.file("102_web_review.sql"); cls.file("102_web_review.sql"); cls.file("103_web_first_launch_limit.sql"); cls.file("103_web_first_launch_limit.sql"); cls.file("104_web_admin_message.sql"); cls.file("104_web_admin_message.sql"); cls.file("105_web_wa.sql"); cls.file("105_web_wa.sql"); cls.file("106_web_landing.sql"); cls.file("106_web_landing.sql"); cls.file("107_web_plans.sql"); cls.file("108_web_admin_subs.sql"); cls.file("109_web_admin_links.sql"); cls.file("110_web_client_memory.sql")
+        cls.sql(STUB2); cls.base2 = cls.sql(B.SNAP); cls.file("83_web_links.sql"); cls.file("84_web_actions.sql"); cls.file("85_web_chat.sql"); cls.file("86_web_signup.sql"); cls.file("87_web_platform_links.sql"); cls.file("88_web_notify.sql"); cls.file("89_web_reviews.sql"); cls.file("90_web_testimonials.sql"); cls.file("91_web_reads.sql"); cls.file("92_web_interests.sql"); cls.file("93_web_fb_shares.sql"); cls.file("94_web_fb_pages.sql"); cls.file("95_web_read_balance.sql"); cls.file("96_web_read_balance_meta.sql"); cls.file("97_web_bc_balance.sql"); cls.file("98_web_menu_balances.sql"); cls.file("99_web_snap_reads.sql"); cls.file("100_web_guard.sql"); cls.file("101_web_objectives.sql"); cls.file("101_web_objectives.sql"); cls.file("102_web_review.sql"); cls.file("102_web_review.sql"); cls.file("103_web_first_launch_limit.sql"); cls.file("103_web_first_launch_limit.sql"); cls.file("104_web_admin_message.sql"); cls.file("104_web_admin_message.sql"); cls.file("105_web_wa.sql"); cls.file("105_web_wa.sql"); cls.file("106_web_landing.sql"); cls.file("106_web_landing.sql"); cls.file("107_web_plans.sql"); cls.file("108_web_admin_subs.sql"); cls.file("109_web_admin_links.sql"); cls.file("110_web_client_memory.sql"); cls.file("111_web_wa_numbers.sql")
         for slug, tag in (("acme", "a1"), ("beta", "b1")):
             h = tag * 32; cls.sql("SELECT web.invite_create('%s','%s@x.co','%s',24)" % (slug, slug, h)); cls.sql("SELECT web.invite_accept('%s','%s')" % (h, B.PWD), "web_rt")
         cls.ua = cls.sql("SELECT user_id FROM web.users WHERE email = 'acme@x.co'"); cls.ub = cls.sql("SELECT user_id FROM web.users WHERE email = 'beta@x.co'")
@@ -1266,6 +1266,75 @@ class T84(B.WebDB):
                 if not h: self.sql("DROP TABLE core.%s" % t)
             if not had_enum: self.sql("DROP TYPE core.check_status")
             if had["readiness_check_defs"]: pass
+
+    def test_120_wa_numbers_limit_isolation_eligibility_worker_and_permissions_for_real(self):
+        """هجرة 111: مدير أرقام واتساب. الميزة مطفية افتراضياً؛ حد 30 لكل حساب إعلاني (قابل للتعديل بالباقة)؛ عزل المستخدمين؛ الأرقام الصالحة للحملة = مربوطة فعلاً + مفعّلة + نفس الحساب؛ دوال العامل ما تُمنح لـweb_rt؛ ما نخزّن رموز/أسرار."""
+        U, A = self.ua, "1111111"; add = lambda ph, nm="رقم", acct=A, user=None, loc="": self.sql("SELECT web.wa_num_add('%s'::uuid, '%s', '%s', '%s', '+964', 'العراق', %s, '')" % (user or U, acct, nm, ph, "NULL" if not loc else "'%s'" % loc), "web_rt")
+        lst = lambda user=None: json.loads(self.sql("SELECT web.wa_num_list('%s'::uuid)" % (user or U), "web_rt"))
+        cfg = lambda **k: self.sql("UPDATE web.wa_cfg SET " + ", ".join("%s = %s" % (a, ("true" if b is True else "false" if b is False else b)) for a, b in k.items()))
+        setp = lambda t: self.sql("UPDATE core.tenants SET features = %s WHERE slug = 'acme'" % ("'{}'::jsonb" if t is None else "'{\"plan_tier\": \"%s\"}'::jsonb" % t))
+        self.sql("DELETE FROM web.wa_numbers; DELETE FROM web.actions"); cfg(enabled=False, max_p1=30, max_p2=30, max_p3=30, max_none=30, camp_none=True, acc_none=50); setp(None)
+        try:
+            self.raises("SELECT web.wa_num_add('%s'::uuid, '%s', 'x', '+9647701234567', '+964', 'العراق', '07701234567', '')" % (U, A), "feature_off")                  # مطفية افتراضياً
+            self.assertEqual(json.loads(self.sql("SELECT web.wa_info('%s'::uuid)" % U, "web_rt")), {"enabled": False, "max": 30, "campaigns": True, "accounts": 50, "used": 0})
+            self.assertEqual(self.sql("SELECT web.wa_eligible('%s'::uuid, '%s')" % (U, A), "web_rt"), "[]")
+            cfg(enabled=True)
+            cfg(acc_none=0); self.raises("SELECT web.wa_num_add('%s'::uuid, '%s', 'x', '+9647701234567', '+964', 'العراق', '07701234567', '')" % (U, A), "accounts_limit"); cfg(acc_none=50)      # حد الحسابات الإعلانية بالباقة
+            i1 = add("+9647701234567", "الخدمة", loc="07701234567"); self.assertTrue(i1)
+            r = lst()[0]; self.assertEqual((r["status"], r["checking"], r["enabled"], r["ad_account"], r["campaigns"]), ("checking", True, True, A, 0))
+            self.raises("SELECT web.wa_num_add('%s'::uuid, '%s', 'x', '+9647701234567', '+964', 'العراق', NULL, '')" % (U, A), "duplicate")
+            for bad in ("07701234567", "+0123", "+96477", "abc", "+964770123456789012"): self.raises("SELECT web.wa_num_add('%s'::uuid, '%s', 'x', '%s', '+964', 'x', NULL, '')" % (U, A, bad), "bad_phone")
+            self.raises("SELECT web.wa_num_add('%s'::uuid, '%s', '', '+9647709999999', '+964', 'x', NULL, '')" % (U, A), "bad_name")
+            self.raises("SELECT web.wa_num_add('%s'::uuid, '2222222', 'x', '+9647709999999', '+964', 'x', NULL, '')" % U, "bad_account")                                  # حساب مستخدم ثاني
+            self.raises("SELECT web.wa_num_add('%s'::uuid, '1111112', 'x', '+9647709999999', '+964', 'x', NULL, '')" % U, "bad_account")                                  # حساب معطّل
+            self.raises("SELECT web.wa_num_add('%s'::uuid, '1111111', 'x', '+9647709999999', '+964', 'x', NULL, '')" % self.ub, "bad_account")                              # الحساب لـA ما يضيفه B
+            self.assertEqual(self.sql("SELECT web.wa_pick('%s'::uuid, '%s'::uuid, '%s')" % (U, i1, A), "web_rt"), '{"ok": false, "reason": "not_linked"}')            # محفوظ ≠ مربوط
+            self.assertEqual(self.sql("SELECT web.wa_eligible('%s'::uuid, '%s')" % (U, A), "web_rt"), "[]")
+            self.raises("SELECT web.wa_claim_x()", "does not exist"); self.raises("SELECT web.wa_checks_claim(5)", "permission denied"); self.raises("SELECT web.wa_check_apply('%s'::uuid, 'linked', '')" % i1, "permission denied")
+            self.raises("SELECT * FROM web.wa_numbers", "permission denied"); self.raises("UPDATE web.wa_cfg SET enabled = false", "permission denied")
+            claimed = json.loads(self.sql("SELECT web.wa_checks_claim(5)")); self.assertEqual([(c["num_id"], c["ad_account"], c["phone"]) for c in claimed], [(i1, A, "+9647701234567")])
+            self.assertEqual(self.sql("SELECT web.wa_checks_claim(5)"), "[]")                                                                                              # ما تتكرر وهي شغالة
+            self.raises("SELECT web.wa_check_apply('%s'::uuid, 'weird', '')" % i1, "bad_status", "postgres")
+            self.assertEqual(self.sql("SELECT web.wa_check_apply('%s'::uuid, 'linked', 'WhatsApp_xxx')" % i1), "t")
+            r = lst()[0]; self.assertEqual((r["status"], r["checking"], r["detail"]), ("linked", False, "WhatsApp_xxx")); self.assertTrue(r["checked_at"])
+            self.assertEqual(json.loads(self.sql("SELECT web.wa_eligible('%s'::uuid, '%s')" % (U, A), "web_rt"))[0]["id"], i1)
+            self.assertEqual(json.loads(self.sql("SELECT web.wa_pick('%s'::uuid, '%s'::uuid, '%s')" % (U, i1, A), "web_rt")), {"ok": True, "phone_local": "07701234567"})
+            cfg(camp_none=False); self.assertEqual(self.sql("SELECT web.wa_eligible('%s'::uuid, '%s')" % (U, A), "web_rt"), "[]"); self.assertEqual(json.loads(self.sql("SELECT web.wa_pick('%s'::uuid, '%s'::uuid, '%s')" % (U, i1, A), "web_rt"))["reason"], "plan_campaigns")
+            self.assertEqual(json.loads(self.sql("SELECT web.wa_info('%s'::uuid)" % U, "web_rt"))["campaigns"], False); cfg(camp_none=True)                                       # صلاحية الحملات حسب الباقة
+            self.assertEqual(json.loads(self.sql("SELECT web.wa_pick('%s'::uuid, '%s'::uuid, '1111112')" % (U, i1), "web_rt"))["reason"], "account_mismatch")
+            self.assertEqual(json.loads(self.sql("SELECT web.wa_pick('%s'::uuid, '%s'::uuid, '%s')" % (self.ub, i1, A), "web_rt"))["reason"], "not_found")               # عزل: B ما يختار رقم A
+            self.assertEqual(lst(self.ub), []); self.assertEqual(self.sql("SELECT web.wa_num_edit('%s'::uuid, '%s'::uuid, 'سرقة', '')" % (self.ub, i1), "web_rt"), "f")
+            self.assertEqual(self.sql("SELECT web.wa_num_delete('%s'::uuid, '%s'::uuid)" % (self.ub, i1), "web_rt"), "f"); self.assertEqual(self.sql("SELECT web.wa_num_enable('%s'::uuid, '%s'::uuid, false)" % (self.ub, i1), "web_rt"), "f")
+            self.assertEqual(self.sql("SELECT web.wa_num_recheck('%s'::uuid, '%s'::uuid)" % (self.ub, i1), "web_rt"), "f")
+            self.assertEqual(self.sql("SELECT web.wa_num_edit('%s'::uuid, '%s'::uuid, 'اسم جديد', 'ملاحظة')" % (U, i1), "web_rt"), "t"); self.assertEqual((lst()[0]["name"], lst()[0]["note"]), ("اسم جديد", "ملاحظة"))
+            self.assertEqual(self.sql("SELECT web.wa_num_enable('%s'::uuid, '%s'::uuid, false)" % (U, i1), "web_rt"), "t")
+            self.assertEqual(self.sql("SELECT web.wa_eligible('%s'::uuid, '%s')" % (U, A), "web_rt"), "[]"); self.assertEqual(json.loads(self.sql("SELECT web.wa_pick('%s'::uuid, '%s'::uuid, '%s')" % (U, i1, A), "web_rt"))["reason"], "disabled")
+            self.sql("SELECT web.wa_num_enable('%s'::uuid, '%s'::uuid, true)" % (U, i1))
+            self.assertEqual(self.sql("SELECT web.wa_num_recheck('%s'::uuid, '%s'::uuid)" % (U, i1), "web_rt"), "f")                                                    # قبل 30 ثانية: ما يتكرر
+            self.sql("UPDATE web.wa_numbers SET checked_at = now() - interval '1 minute'"); self.assertEqual(self.sql("SELECT web.wa_num_recheck('%s'::uuid, '%s'::uuid)" % (U, i1), "web_rt"), "t")
+            self.assertEqual(self.sql("SELECT web.wa_num_recheck('%s'::uuid, '%s'::uuid)" % (U, i1), "web_rt"), "f"); self.assertEqual(lst()[0]["status"], "linked")        # الربط المثبت ما ينمسح أثناء الفحص
+            # حملات تستعمل الرقم (done + نفس الحساب + نفس الرقم المحلي)
+            self.sql("INSERT INTO web.actions (user_id, tenant_id, kind, ad_account, currency, params, card, usd_total, idem, confirm_hash, expires_at, status) SELECT '%s'::uuid, tenant_id, 'tiktok_launch', '%s', 'IQD', '{\"whatsapp_number\": \"07701234567\"}'::jsonb, '[]'::jsonb, 5, 'wa-%030x', '%s', now() + interval '1 hour', 'done' FROM web.users WHERE user_id = '%s'::uuid" % (U, A, 0xee001, "1" * 64, U))
+            self.assertEqual(lst()[0]["campaigns"], 1)
+            # حد الباقة + حد 30
+            for k in range(2, 31): add("+96477%08d" % k, "ر%d" % k)
+            self.assertEqual(json.loads(self.sql("SELECT web.wa_info('%s'::uuid)" % U, "web_rt"))["used"], 30)
+            self.raises("SELECT web.wa_num_add('%s'::uuid, '%s', 'x', '+9647799999999', '+964', 'x', NULL, '')" % (U, A), "limit_reached")                                  # الواحد والثلاثين
+            self.assertEqual(self.sql("SELECT web.wa_num_delete('%s'::uuid, '%s'::uuid)" % (U, i1), "web_rt"), "t"); self.assertTrue(add("+9647799999999", "بعد الحذف"))   # الحذف يفرّغ مكان
+            self.sql("UPDATE web.wa_numbers SET deleted_at = NULL WHERE num_id = '%s'" % i1) if False else None
+            cfg(max_p2=2); setp("p2"); self.raises("SELECT web.wa_num_add('%s'::uuid, '%s', 'x', '+9647788888888', '+964', 'x', NULL, '')" % (U, A), "limit_reached")      # حد الباقة 2 < المستخدم 30
+            cfg(max_p1=0); setp("p1"); self.raises("SELECT web.wa_num_add('%s'::uuid, '%s', 'x', '+9647788888888', '+964', 'x', NULL, '')" % (U, A), "plan_locked"); self.assertEqual(self.sql("SELECT web.wa_eligible('%s'::uuid, '%s')" % (U, A), "web_rt"), "[]")
+            setp(None); cfg(max_p1=30, max_p2=30)
+            ov = self.sql("SELECT web.wa_admin_overview('%s'::uuid)" % U, "web_rt"); self.assertEqual(ov, ""); self.sql("UPDATE web.users SET is_admin = true WHERE user_id = '%s'" % U)    # غير المدير = NULL
+            try:
+                self.sql("UPDATE web.wa_numbers SET status = 'check_failed', status_detail = 'خطأ تجريبي' WHERE num_id = (SELECT num_id FROM web.wa_numbers WHERE deleted_at IS NULL AND num_id <> '%s' LIMIT 1)" % i1)
+                ov = json.loads(self.sql("SELECT web.wa_admin_overview('%s'::uuid)" % U, "web_rt")); self.assertEqual((ov["enabled"], ov["total"], ov["campaigns_wa"], ov["max"]["none"]), (True, 30, 1, 30))
+                self.assertEqual((ov["review_list"][0]["acct"], ov["review_list"][0]["failed"], ov["errors"][0]["detail"], ov["camp"]["none"], ov["acc"]["none"]), (A, 1, "خطأ تجريبي", True, 50)); self.assertTrue(ov["per_account"][0]["acct"] == A)
+                self.assertNotIn("+96477", json.dumps(ov)); self.assertNotIn("07701234567", json.dumps(ov))                                                                      # الأدمن يشوف عدّادات فقط، مو أرقام
+            finally: self.sql("UPDATE web.users SET is_admin = false WHERE user_id = '%s'" % U)
+            self.assertEqual(self.sql("SELECT count(*) FROM information_schema.role_table_grants WHERE table_schema = 'web' AND table_name IN ('wa_numbers', 'wa_cfg') AND grantee IN ('web_rt', 'PUBLIC')"), "0")
+            self.file("111_web_wa_numbers.sql"); self.assertEqual(self.sql("SELECT count(*) FROM web.wa_numbers WHERE deleted_at IS NULL"), "30"); self.assertEqual(self.sql("SELECT enabled FROM web.wa_cfg"), "t")   # إعادة التطبيق ما تمسح ولا ترجّع الإعدادات
+        finally: self.sql("DELETE FROM web.wa_numbers; DELETE FROM web.actions; UPDATE web.wa_cfg SET enabled = false, max_p1 = 30, max_p2 = 30, max_p3 = 30, max_none = 30, camp_none = true, acc_none = 50; UPDATE core.tenants SET features = '{}'::jsonb WHERE slug = 'acme'")
 
 for _n in [n for n in dir(B.WebDB) if n.startswith("test_")]: setattr(T84, _n, None)
 if __name__ == "__main__": unittest.main()

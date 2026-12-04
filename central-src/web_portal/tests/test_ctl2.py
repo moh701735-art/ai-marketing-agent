@@ -1,4 +1,4 @@
-import importlib.util, os, shutil, tempfile, unittest
+import re, importlib.util, os, shutil, tempfile, unittest
 H = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.join(H, "..")
 spec = importlib.util.spec_from_file_location("ctl2", os.path.join(ROOT, "deploy", "web_portal_ctl.py")); ctl = importlib.util.module_from_spec(spec); spec.loader.exec_module(ctl)
 
@@ -809,6 +809,34 @@ class TFB(unittest.TestCase):
         src = open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read()
         for c in ("install-fb-agency", "fb-agency-email", "fb-agency-probe", "fb-agency-status", "fb-shares", "fb-approve", "fb-reject", "fb-auto"): self.assertIn('"%s": cmd_' % c, src, c)
         self.assertIn("93_web_fb_shares.sql", src)
+
+
+    def test_100_wa_numbers_toggle_limits_validate_and_show(self):
+        calls = []; st = {"row": "f|30|30|30|30|t|t|t|t|50|50|50|50\n"}
+        def ps(sql, v=None, check=True):
+            calls.append(sql)
+            if sql.startswith("UPDATE"):
+                m = dict(re.findall(r"(enabled|max_\w+|camp_\w+|acc_\w+) = (\w+)", sql)); cols = ["enabled", "max_p1", "max_p2", "max_p3", "max_none", "camp_p1", "camp_p2", "camp_p3", "camp_none", "acc_p1", "acc_p2", "acc_p3", "acc_none"]; cur = st["row"].strip().split("|")
+                tf = lambda v: "t" if v == "true" else "f" if v == "false" else v
+                st["row"] = "|".join(tf(m[c]) if c in m else cur[i] for i, c in enumerate(cols)) + "\n"; return 0, "1\n", ""
+            return 0, st["row"], ""
+        old = ctl.psql; ctl.psql = ps
+        def A(**k):
+            a = self.A(); a.on = False; a.off = False; a.max_p1 = a.max_p2 = a.max_p3 = a.max_none = a.acc_p1 = a.acc_p2 = a.acc_p3 = a.acc_none = a.camp_p1 = a.camp_p2 = a.camp_p3 = a.camp_none = None
+            for kk, vv in k.items(): setattr(a, kk, vv)
+            return a
+        try:
+            ctl.cmd_wa_numbers(A(), self.p); self.assertIn("مطفي", "\n".join(self.out[-3:])); self.assertFalse(any(c.startswith("UPDATE") for c in calls))                    # بدون خيار: قراءة فقط
+            ctl.cmd_wa_numbers(A(on=True), self.p); self.assertIn("مفعّل", "\n".join(self.out[-3:])); ctl.cmd_wa_numbers(A(max_p1=0, max_p2=10, max_p3=50), self.p); self.assertIn("Starter 0 · Power 10 · Titan 50 · بدون باقة 30", "\n".join(self.out[-3:])); ctl.cmd_wa_numbers(A(camp_p1="off", acc_p2=3), self.p); self.assertIn("Starter لا · Power نعم", self.out[-1]); self.assertIn("50 / 3 / 50 / 50", self.out[-1])
+            self.assertIn("مو حد من تيك توك", "\n".join(self.out[-8:])); ctl.cmd_wa_numbers(A(off=True), self.p); self.assertIn("مطفي", "\n".join(self.out[-3:]))
+            for bad in (A(on=True, off=True), A(max_p1=201), A(max_p2=-1), A(max_none=True), A(acc_p1=201), A(camp_p1="maybe")):
+                with self.assertRaises(ctl.Fail): ctl.cmd_wa_numbers(bad, self.p)
+            ctl.psql = lambda sql, v=None, check=True: (1, "", "ERROR: relation web.wa_cfg does not exist")
+            with self.assertRaises(ctl.Fail): ctl.cmd_wa_numbers(A(), self.p)
+        finally: ctl.psql = old
+        src = open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read(); self.assertIn('"wa-numbers": cmd_wa_numbers', src); self.assertIn("111_web_wa_numbers.sql", src)
+        a = ctl.build_parser().parse_args(["wa-numbers", "--on", "--max-p1", "5"]) if hasattr(ctl, "build_parser") else None
+        if a: self.assertEqual((a.on, a.max_p1, a.max_p2), (True, 5, None))
 
 
 if __name__ == "__main__": unittest.main()

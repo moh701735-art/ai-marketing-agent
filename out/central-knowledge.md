@@ -647,3 +647,10 @@ Ingress intercepts the legacy callback `wz:ac:act_<digits>` (Meta account) and r
 **v55d (2026-12-01) — شعار الطلبات + تصدير:** شعار أحمر بعدد الطلبات الجديدة (burger + رابط الطلبات، بلا سقف، يختفي عند 0)؛ صفحة `/orders`: تحديد الكل + نسخ TSV (`/static/ord.js`) + تنزيل `/orders.csv` (BOM، وقت بغداد، حماية حقن صيغ). هجرة 106 += `order_new_count`/`order_export`. البناء: `p305s` changed=79 ثم `install`.
 - **v57 (02-12، معرفة الموظف الذكي من محادثات تيليجرام)**: المالك طلب يدخل كلام العملاء مع البوتات القديمة للموظف الذكي. القرار: تعلّم عام مجهّل بعد مراجعته + ذاكرة لكل عميل معزولة. **الحقيقة المهمة:** النظام المركزي ما يخزّن نصوص تيليجرام (n8n sqlite ما يحتفظ بالتنفيذات الناجحة)، وتصدير Telegram Desktop يشمل محادثات حساب المالك نفسه فقط؛ n8n القديم ممنوع. المبني: `actions/tg_knowledge.py` (تنقيح+مسودات+حقائق)، ctl `assistant-notes-import` و`client-memory`، هجرة 110 (`web.client_memory` بلا صلاحية لـweb_rt)، `review.memory_line` يُحقن بسياق الموظف. الاستعمال: المالك يصدّر المحادثة JSON ويرفعها بالجلسة ← أشغّل الأداة وأعرض المسودات ← يوافق ← أسلّمها `out/…` للإدخال.
 
+
+
+## 04-12 v62 — مدير أرقام واتساب (WhatsApp Number Manager) — مبني ومختبر محلياً، **غير منشور** (ينتظر موافقة المالك)
+- الميزة مطفية افتراضياً: `ops/web-portal.py wa-numbers --on` (+ `--max-p1/p2/p3/none N` رقم/حساب إعلاني، `--camp-p1 on|off` واتساب بالحملات، `--acc-p1 N` عدد الحسابات). الحد 30 حد إدارة داخلي، مو حد تيك توك.
+- الحالة «مربوط» = تيك توك رجّع message_event_set لنفس (الحساب، الرقم) عبر `tiktok.read_message_event_set` (قراءة فقط، بلا Broker جديد). ما نربط عبر API (تطبيقنا بلا Business Messaging API). الربط الفعلي يتم من Events Manager > Data sources > Messaging.
+- نموذج حملة تيك توك: قائمة «رقم واتساب من أرقام واتساب» (المربوطة فقط، يتحقق بالقاعدة `web.wa_pick`)؛ بدونها الرقم اليدوي القديم كما هو. أرقام خارج العراق تنحفظ لكن الرفع من الموقع يدعم 07… فقط.
+- هجرة 111 (`web.wa_cfg`, `web.wa_numbers`)، `actions/wa_numbers.py`، `service/wa_pages.py`. الاختبارات: test_db84::test_120، test_wa_numbers، test_wa_service، test_ctl2::test_100؛ run_all = ALL TESTS OK.

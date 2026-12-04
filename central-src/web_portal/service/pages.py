@@ -306,7 +306,7 @@ def wa_page(csrf, st, active=True, note="", ok=""):
 
 
 MENU_ITEMS = (("/", "اللوحة", "dashboard", "pink"), ("/campaigns", "حملاتي", "chart", "blue"), ("/launch", "ابدأ حملة", "rocket", "pink"), ("/whatsapp", "تقارير واتساب", "bell", "green"),
-              ("/plans", "الباقات", "gem", "violet"), ("/pages", "صفحات الهبوط", "panels", "blue"), ("/orders", "الطلبات", "package", "violet"))
+              ("/plans", "الباقات", "gem", "violet"), ("/pages", "صفحات الهبوط", "panels", "blue"), ("/orders", "الطلبات", "package", "violet"), ("/wa-numbers", "أرقام واتساب", "headset", "green"))
 
 
 def _menu_nav(nb=""):
@@ -676,6 +676,14 @@ def campaigns_card(st, cur, acct_id):
     return "<div class=\"c\" id=\"camps\" data-state=\"done\">%s%s%s%s%s<p class=\"m\">الصرف من بداية الحملة · آخر تحديث: %s · %s</p></div>" % (ttl, head, rows, note, more, esc(_ago(r.get("updated"))), refresh)
 
 
+def wa_picker(nums):
+    """حقل اختيار رقم واتساب لنموذج حملة تيك توك (الأرقام المربوطة فعلاً لهذا الحساب فقط). يرجع HTML أو ''."""
+    if not nums: return ""
+    opts = "<option value=\"\">اكتب رقماً يدوياً (الطريقة القديمة)</option>" + "".join("<option value=\"%s\">%s — %s</option>" % (esc(n.get("id")), esc(n.get("name")), esc(n.get("phone"))) for n in nums)
+    return ("<div class=\"fld only f-wa\"><label>رقم واتساب من «أرقام واتساب»</label><select name=\"wa_pick\">%s</select>"
+            "<div class=\"cap\">أرقامك المربوطة فعلاً بحساب الإعلان بتيك توك فقط. إذا اخترت رقم، نتجاهل الرقم المكتوب أدناه. <a href=\"/wa-numbers\">إدارة الأرقام</a></div></div>") % opts
+
+
 def account_page(csrf, who, acct, enabled, recent, note="", v=None, opts=None, chat=None, camps=None, acct_id="", pgs=None):
     v = v or {}; opts = opts or {"countries": ["IQ"], "audiences": []}
     g = lambda k, d="": esc(v.get(k, d))
@@ -702,6 +710,7 @@ def account_page(csrf, who, acct, enabled, recent, note="", v=None, opts=None, c
                 "<label>أكواد Spark (كود بكل سطر)</label><textarea name=\"codes\" rows=\"3\" dir=\"ltr\" required placeholder=\"AbCdEf123456\">%s</textarea>"
                 "<div class=\"two\"><div><label>الميزانية الإجمالية (أرقام فقط)</label><input name=\"budget\" inputmode=\"decimal\" required dir=\"ltr\" value=\"%s\" placeholder=\"25000\"></div><div><label>العملة</label>%s</div></div>"
                 "<div class=\"two\"><div><label>عدد الأيام (1 إلى 30)</label><input name=\"days\" inputmode=\"numeric\" required dir=\"ltr\" value=\"%s\" placeholder=\"1\"></div><div><label>اسم الحملة (اختياري)</label><input name=\"name\" maxlength=\"120\" value=\"%s\"></div></div>"
+                "<!--WAP-->"
                 "<div class=\"fld only f-wa\"><label>رقم واتساب (للمحادثات)</label><input name=\"whatsapp\" inputmode=\"tel\" dir=\"ltr\" value=\"%s\" placeholder=\"0770XXXXXXX\"><div class=\"cap\">لازم يكون مربوط بحساب الإعلان بتيك توك.</div></div>"
                 "<div class=\"fld only f-sm\"><label>نوع الحملة</label><div class=\"seg\"><input type=\"radio\" name=\"mode\" id=\"m-manual\" value=\"manual\" checked><label for=\"m-manual\">يدوية</label><input type=\"radio\" name=\"mode\" id=\"m-smart\" value=\"smart\"><label for=\"m-smart\">سمارت</label></div>"
                 "<div class=\"cap\">يدوية: استهدافك المختار بالضبط. سمارت (هجين): نصف الميزانية يدوي ونصفها حملة سمارت+ منفصلة، تيك توك يوسّع جمهورها تلقائياً (ما تحترم العمر/الجنس/الاهتمامات، والعراق فقط).</div></div>"
@@ -713,6 +722,7 @@ def account_page(csrf, who, acct, enabled, recent, note="", v=None, opts=None, c
                 "<div class=\"fld only f-url\"><label>رابط الوجهة (للزيارات)</label><input name=\"url\" inputmode=\"url\" dir=\"ltr\" value=\"%s\" placeholder=\"https://...\"><div class=\"cap\">عندك صفحة هبوط من «صفحات الهبوط»؟ حط رابطها هنا ونضيف مصدر الحملة تلقائياً لتعرف من وين جت الطلبات.</div></div>"
                 "<p class=\"cap\">الميزانية إجمالية للحملة كلها (مو يومية). حد الموقع 300$ للرفعة. اللغة: العربية. راح تشوف بطاقة مراجعة قبل أي صرف.</p>"
                 "<button>مراجعة الحملة</button></form></div>" % (msg("e", note), radios, esc(csrf), esc(acct.get("external_id")), seg, g("codes"), g("budget"), curseg, g("days", "1"), g("name"), g("whatsapp"), ages("age_min"), ages("age_max"), gseg, cseg, asel, g("url")))
+    form = form.replace("<!--WAP-->", wa_picker(opts.get("wa_numbers")))
     form = form.replace("<!--PG-->", "<div class=\"fld only f-pg\"><label>صفحة الهبوط (من صفحات هذا الحساب)</label>%s</div>" % pages_field(pgs, acct_id or acct.get("external_id"), v.get("page_name")))
     body = head + campaigns_card(camps, acct.get("currency"), acct_id or acct.get("external_id")) + form + "<div class=\"c\"><h2>آخر رفعات الموقع على هذا الحساب</h2>%s</div>" % _recent_rows(recent)
     out = page("حساب تيك توك", body + assistant_widget(csrf, chat) + "<script src=\"/static/acct.js\" defer></script>")
@@ -1034,7 +1044,7 @@ def admin_subs_section(subs, csrf="", flt=None, m="", now=None, links=None):
 
 
 
-def admin_page(ov, now=None, fb_business_set=True, usage=None, obj_enabled=frozenset(), review=None, notes=None, csrf="", sent="", biz_id="", subs=None, flt=None, subm="", links=None):
+def admin_page(ov, now=None, fb_business_set=True, usage=None, obj_enabled=frozenset(), review=None, notes=None, csrf="", sent="", biz_id="", subs=None, flt=None, subm="", links=None, extra=""):
     """نظرة المالك (مدير فقط): أرقام عامة + المستخدمون بثلاث فئات حسب آخر دخول: نشطين / خاملين / غير نشطين. كل القيم مهروبة. للقراءة فقط."""
     import datetime
     now = now or datetime.datetime.now(datetime.timezone.utc)
@@ -1068,7 +1078,7 @@ def admin_page(ov, now=None, fb_business_set=True, usage=None, obj_enabled=froze
     head = admin_subs_section(subs, csrf, flt, subm, now, links) + "<div class=\"c\"><a class=\"b\" href=\"/admin/pages\">📄 مراجعة صفحات الهبوط</a></div>" + nobid + fwb + "%s<div class=\"two\">%s%s</div>%s" % (cnt, box("تسجيلات آخر 7 أيام", t.get("signups_7d")), box("رفعات ناجحة آخر 7 أيام", t.get("launches_7d")), box("رفعات فاشلة آخر 7 أيام", t.get("failed_7d")))
     secs = (tbl(seg["act"], "🟢 نشطين", "دخلوا الموقع خلال آخر %d أيام (يستعملونه شبه يومياً)." % ACTIVE_DAYS, "act") + tbl(seg["dor"], "🟡 خاملين", "آخر دخول قبل %d إلى %d يوم (يفتحونه مرة بالأسبوع تقريباً): كلمهم قبل ما يبرد." % (ACTIVE_DAYS + 1, DORMANT_DAYS), "dor")
             + tbl(seg["ina"], "🔴 غير نشطين", "أكثر من %d يوم بدون دخول، أو ما دخلوا أبداً." % DORMANT_DAYS, "ina"))
-    return page("لوحة المالك", "<div class=\"c\"><h1>لوحة المالك</h1><p class=\"m\">التصنيف أدناه حسب آخر تسجيل دخول (مو حسب كل فتحة صفحة). الأرقام للتواصل والمتابعة، ما تظهر لأي عميل ثاني. <a href=\"/\">‹ رجوع</a></p></div>" + head + admin_message_form(users, csrf, sent, biz_id) + secs + objectives_admin(usage, obj_enabled) + employee_admin(review, notes, csrf))
+    return page("لوحة المالك", "<div class=\"c\"><h1>لوحة المالك</h1><p class=\"m\">التصنيف أدناه حسب آخر تسجيل دخول (مو حسب كل فتحة صفحة). الأرقام للتواصل والمتابعة، ما تظهر لأي عميل ثاني. <a href=\"/\">‹ رجوع</a></p></div>" + head + admin_message_form(users, csrf, sent, biz_id) + secs + extra + objectives_admin(usage, obj_enabled) + employee_admin(review, notes, csrf))
 
 
 def admin_templates(biz_id=""):

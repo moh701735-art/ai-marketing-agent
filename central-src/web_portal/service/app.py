@@ -5,7 +5,7 @@ import hashlib, json, os, re, secrets, sys, time, urllib.parse
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import launch, lp_pages, lp_render, objectives, pages, security as sec
+from . import launch, lp_pages, lp_render, objectives, pages, security as sec, wa_pages
 
 MAX_BODY = 16384
 LP_ID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"; LP_IMG_RE = re.compile("/pages/(" + LP_ID + ")/image"); LP_ID_RE = re.compile(LP_ID)
@@ -273,6 +273,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/campaigns": return self.campaigns_view()
             if path == "/whatsapp": return self.wa_view()
             if path == "/plans": return self.plans_view()
+            if path == "/wa-numbers": return self.wa_numbers_view()
             if path in ("/pages", "/pages/new", "/orders", "/orders.csv") or path.startswith("/pages/"): return self.lp_get(path)
             if path == "/admin/pages" or path.startswith("/admin/pages/"): return self.lp_admin_get(path)
             if path == "/topup" or path.startswith("/topup/"): return self.topup_view(path)
@@ -325,6 +326,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path in ("/whatsapp/code", "/whatsapp/verify", "/whatsapp/save"): return self.wa_post(path, f)
             if path in ("/pages/save", "/orders/status") or (path.startswith("/pages/") and path.count("/") in (3, 4)): return self.lp_post(path, f)
             if path == "/admin/pages/decide": return self.lp_admin_decide(f)
+            if path == "/wa-numbers/add" or re.fullmatch(r"/wa-numbers/" + LP_ID + r"/(edit|toggle|delete|recheck)", path): return self.wa_numbers_post(path, f)
             if path.startswith("/invite/"): return self.invite(path[len("/invite/"):], f)
             return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
 
@@ -566,7 +568,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 except Exception as e:
                     log("account_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
                 refresh = "refresh=1" in urllib.parse.urlsplit(self.path).query
-                csrf, ck = self.csrf_cookie(); return self.send(200, pages.account_page(csrf, who, acct, enabled, recent, "", self.pre_obj("tiktok"), self.opts_of(uid) if enabled else None, self.chat_of(uid) if enabled else None, self.camps_state(uid, m.group(1), refresh), m.group(1), self.camps_state(uid, m.group(1), False, "pages") if enabled else None), cookies=ck)
+                csrf, ck = self.csrf_cookie(); return self.send(200, pages.account_page(csrf, who, acct, enabled, recent, "", self.pre_obj("tiktok"), ({**self.opts_of(uid), "wa_numbers": self.wa_eligible(uid, m.group(1))}) if enabled else None, self.chat_of(uid) if enabled else None, self.camps_state(uid, m.group(1), refresh), m.group(1), self.camps_state(uid, m.group(1), False, "pages") if enabled else None), cookies=ck)
             m = re.fullmatch(r"/action/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", path)
             if m:
                 try: a = store.action_get(uid, m.group(1))
@@ -588,6 +590,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 if not store.launch_enabled(uid): return self.send(403, pages.message_page("غير مفعّل", "الرفع من الموقع غير مفعّل لحسابك بعد."))
             except Exception as e: return self.act_error(e)
             opts = self.opts_of(uid)
+            if not meta and not snap: opts = {**opts, "wa_numbers": self.wa_eligible(uid, acct_id)}      # يرجع نموذج الخطأ بنفس قائمة الأرقام
             if meta:
                 try: opts = {**opts, "pages": store.fb_pages(uid)}
                 except Exception as e: log("fb_pages_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "تعذّر قراءة صفحاتك. حاول بعد قليل."))
@@ -616,7 +619,15 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 if oerr: log("objective_unsupported plat=%s obj=%s" % (plat, re.sub(r"[^a-z_]", "", str(f.get("objective")).lower())[:20]))
                 elif oc: f = {**f, "objective": oc["key"]}               # مفتاح المنصة الداخلي اللي يقبله بناة الخطط
             if meta and (who.get("plan") or {}).get("instagram") is False: f = {**f, "placement": "fb"}      # باقة 1: فيسبوك فقط (قفل الحارس بالقاعدة)
+            pick_err = ""
+            wp = str(f.get("wa_pick") or "").strip()
+            if wp and plat == "tiktok" and not oerr and str(f.get("objective") or "") == "whatsapp":      # v62: رقم من «أرقام واتساب»: نتحقق بالقاعدة (ملكية/ربط فعلي/تفعيل/نفس الحساب) وما نصدّق النموذج
+                try: r = store.wa_pick(uid, wp, acct_id) if LP_ID_RE.fullmatch(wp) else {"ok": False, "reason": "not_found"}
+                except Exception as e: log("wa_pick_error %s" % type(e).__name__); r = {"ok": False, "reason": "error"}
+                if r.get("ok") and re.fullmatch(r"07[3-9][0-9]{8}", str(r.get("phone_local") or "")): f = {**f, "whatsapp": r["phone_local"]}
+                else: pick_err = wa_pages.PICK_ERR.get(str(r.get("reason")), wa_pages.PICK_ERR["error"])      # ما نرجع لرقم ثاني بصمت ولا نرفع بدون الرقم المختار
             if oerr: plan, err = None, oerr
+            elif pick_err: plan, err = None, pick_err
             else: plan, err = launch.build_snap_plan(f, acct_in, opts) if snap else launch.build_meta_plan(f, acct_in, opts) if meta else launch.build_plan(f, acct_in, opts)
             if plan and ou: objectives.apply_to_plan(plan, plat, ou)
             if err:
@@ -646,9 +657,11 @@ def make_handler(store, cookie_secure=True, cfg=None):
             except Exception as e: log("admin_subs_error %s" % type(e).__name__); subs = None
             try: links = store.admin_links(who["user_id"])
             except Exception as e: log("admin_links_error %s" % type(e).__name__); links = None
+            try: wan = store.wa_admin_overview(who["user_id"])
+            except Exception as e: log("admin_wa_error %s" % type(e).__name__); wan = None
             csrf, ck = self.csrf_cookie(); qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, max_num_fields=8)
             sent = (qs.get("sent") or [""])[0]; flt = {"q": (qs.get("q") or [""])[0][:60], "plan": (qs.get("plan") or [""])[0][:5], "st": (qs.get("st") or [""])[0][:12], "lk": (qs.get("lk") or [""])[0][:9]}
-            return self.send(200, pages.admin_page(ov, usage=usage, review=rv, notes=notes, csrf=csrf, subs=subs, links=links, flt=flt, subm=(qs.get("m") or [""])[0][:6], sent=sent if sent in ("ok", "bad", "err") else "", biz_id=str(cfg.get("fb_agency_business") or ""), obj_enabled=objectives.parse_enabled(cfg.get("obj_enabled")), fb_business_set=bool(re.fullmatch(r"[0-9]{5,25}", str(cfg.get("fb_agency_business") or "")))), cookies=ck)
+            return self.send(200, pages.admin_page(ov, usage=usage, review=rv, notes=notes, csrf=csrf, subs=subs, links=links, extra=wa_pages.wa_admin_block(wan), flt=flt, subm=(qs.get("m") or [""])[0][:6], sent=sent if sent in ("ok", "bad", "err") else "", biz_id=str(cfg.get("fb_agency_business") or ""), obj_enabled=objectives.parse_enabled(cfg.get("obj_enabled")), fb_business_set=bool(re.fullmatch(r"[0-9]{5,25}", str(cfg.get("fb_agency_business") or "")))), cookies=ck)
 
         def admin_note(self, path, f):
             """«تعليم الموظف»: المدير يضيف/يعطّل ملاحظة (نصيحة بصياغته). الأذونات بالقاعدة (is_admin)، وللمدير فقط."""
@@ -720,6 +733,51 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 if len(acc) == 1: return self.send(302, "", location=pages._LAUNCH_PATH[plat] % acc[0]["external_id"])
                 return self.send(200, pages.launch_accounts_page(plat, accts), cookies=ck)
             return self.send(200, pages.launch_platforms_page(accts), cookies=ck)
+
+        def wa_eligible(self, uid, acct):
+            """أرقام واتساب الصالحة للاختيار بنموذج حملة تيك توك (مربوطة فعلاً). أي فشل = قائمة فاضية والنموذج القديم يشتغل."""
+            try: return store.wa_eligible(uid, acct)
+            except Exception as e: log("wa_eligible_error %s" % type(e).__name__); return []
+
+        def wa_numbers_view(self):
+            who = self.session()
+            if not who: return self.send(302, "", location="/login")
+            uid = who["user_id"]; csrf, ck = self.csrf_cookie(); pages.CTX.who = who; pages.CTX.csrf = csrf
+            qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, max_num_fields=8); g = lambda k, n=40: (qs.get(k) or [""])[0][:n]
+            st, acct, m = g("st", 12), g("acct", 25), g("m", 15)
+            acct = acct if re.fullmatch(r"[0-9]{5,25}", acct) else ""; st = st if st in ("linked", "not_linked", "unsupported", "check_failed", "checking", "off") else ""
+            try:
+                info = store.wa_info(uid)
+                if not info.get("enabled") or int(info.get("max") or 0) <= 0: return self.send(200, wa_pages.wa_numbers_page(csrf, info, [], []), cookies=ck)
+                rows = store.wa_list(uid); dash = store.dashboard(uid) or {}
+                accounts = [a for a in (dash.get("accounts") or []) if a.get("platform") == "tiktok" and a.get("enabled")]
+            except Exception as e: log("wa_view_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
+            return self.send(200, wa_pages.wa_numbers_page(csrf, info, rows, accounts, g("q"), st, acct, m), cookies=ck)
+
+        WA_ERR = ("feature_off", "plan_locked", "bad_phone", "bad_name", "bad_account", "duplicate", "limit_reached", "accounts_limit")
+
+        def wa_numbers_post(self, path, f):
+            who = self.session()
+            if not who: return self.send(302, "", location="/login")
+            uid = who["user_id"]; back = lambda m: self.send(302, "", location="/wa-numbers?m=" + m)
+            try:
+                if path == "/wa-numbers/add":
+                    acct = str(f.get("account", ""))
+                    if not re.fullmatch(r"[0-9]{5,25}", acct): return back("bad_account")
+                    phone, local, country, err = wa_pages.normalize(f.get("cc"), f.get("phone"))
+                    if err: return back(err)
+                    try: store.wa_add(uid, acct, str(f.get("name", "")).strip()[:60], phone, str(f.get("cc")), country, local, str(f.get("note", ""))[:200])
+                    except Exception as e:
+                        msg = str(e); key = next((k for k in self.WA_ERR if k in msg), "err"); log("wa_add_error %s" % key); return back(key)
+                    return back("added")
+                parts = path.split("/"); nid, act = parts[2], parts[3]
+                if act == "edit": ok = store.wa_edit(uid, nid, str(f.get("name", "")).strip()[:60], str(f.get("note", ""))[:200]); return back("edited" if ok else "nf")
+                if act == "toggle": ok = store.wa_enable(uid, nid, f.get("on") == "1"); return back("toggled" if ok else "nf")
+                if act == "delete": ok = store.wa_delete(uid, nid); return back("deleted" if ok else "nf")
+                if act == "recheck": ok = store.wa_recheck(uid, nid); return back("recheck" if ok else "wait")
+            except Exception as e:
+                msg = str(e); log("wa_post_error %s" % type(e).__name__); return back("bad_name" if "bad_name" in msg else "err")
+            return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
 
         def plans_view(self):
             who = self.session()
