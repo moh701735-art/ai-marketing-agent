@@ -64,7 +64,7 @@ class T(unittest.TestCase):
 
     def test_interactive_addons_rejection_is_a_spark_video_problem_not_targeting(self):
         msg = "رفض: Optimization location doesn't support interactive add-ons [bad_request] — انخلق جزء من الحملة قبل الفشل"
-        d = E.diagnose(msg, {"stage": "ad", "interests": [], "campaign_id": "1883667747283010", "adgroup_id": "1883667729748066"})      # نتيجة المالك الحرفية
+        d = E.diagnose(msg, {"stage": "ad", "interests": [], "videos_ok": "1", "page_title": "بالواتساب +9647819560502", "campaign_id": "1883667747283010", "adgroup_id": "1883667729748066"})      # نتيجة المالك الحرفية
         self.assertEqual(d["cat"], "spark"); self.assertIn("إضافات تفاعلية", d["title"]); self.assertIn("كود Spark جديد", d["fix"]); self.assertTrue(d["partial"])
 
 
