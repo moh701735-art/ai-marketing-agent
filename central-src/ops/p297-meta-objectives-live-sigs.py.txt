@@ -1,0 +1,21 @@
+import json, os, re, shutil, sys
+BASE = os.environ.get('P297_BASE', '/opt/central/')
+MF = BASE + 'broker/app/metaflow.py'
+def die(m): sys.exit('PATCH FAIL (nothing written): ' + m)
+if not os.path.exists(MF): die(MF + ' not found')
+s = open(MF, encoding='utf-8').read()
+if '# p297' in s: print('APPLY297_OK changed=0 (already applied)'); sys.exit(0)
+R = json.loads('[["{\\"fields\\": \\"currency,account_status,name\\"})", "{\\"fields\\": \\"currency,account_status,name\\"}, None, \\"account\\", made)"], ["\\"special_ad_categories\\": [\\"NONE\\"]}, idem + \\"-c\\")", "\\"special_ad_categories\\": [\\"NONE\\"]}, idem + \\"-c\\", \\"campaign\\", made)"], ["ad_account, ap, idem + \\"-a\\")", "ad_account, ap, idem + \\"-a\\", \\"adset\\", made)"], ["ad_account, cp, idem + \\"-r\\")", "ad_account, cp, idem + \\"-r\\", \\"creative\\", made)"], ["\\"creative_id\\": crid}, idem + \\"-d\\")", "\\"creative_id\\": crid}, idem + \\"-d\\", \\"ad\\", made)"], ["\\"id,name,objective,effective_status,configured_status\\"})", "\\"id,name,objective,effective_status,configured_status\\"}, None, \\"readback\\", made)"], ["\\"%s-s%d\\" % (idem, n))", "\\"%s-s%d\\" % (idem, n), \\"activate\\", made)"], ["_fail(\\"account\\", \\"account_not_active\\")", "_fail(\\"account\\", \\"account_not_active\\", made)"], ["_fail(\\"account\\", \\"currency_not_supported:\\" + cur)", "_fail(\\"account\\", \\"currency_not_supported:\\" + cur, made)"], ["_fail(\\"campaign\\", \\"no_campaign_id_returned\\", \\"bad_response\\")", "_fail(\\"campaign\\", \\"no_campaign_id_returned\\", made, \\"bad_response\\")"], ["_fail(\\"adset\\", \\"no_adset_id_returned\\", \\"bad_response\\")", "_fail(\\"adset\\", \\"no_adset_id_returned\\", made, \\"bad_response\\")"], ["_fail(\\"creative\\", \\"no_creative_id_returned\\", \\"bad_response\\")", "_fail(\\"creative\\", \\"no_creative_id_returned\\", made, \\"bad_response\\")"], ["_fail(\\"ad\\", \\"no_ad_id_returned\\", \\"bad_response\\")", "_fail(\\"ad\\", \\"no_ad_id_returned\\", made, \\"bad_response\\")"], ["resolve_post(svc, ctx, p[\\"post_url\\"])", "resolve_post(svc, ctx, p[\\"post_url\\"], made, \\"post\\", p.get(\\"page_name\\"))"]]')
+i = [m.start() for m in re.finditer(r'(?m)^async def launch_objective\(', s)]
+if len(i) != 1: die('launch_objective count=%d (expected 1; p286 not applied?)' % len(i))
+a = i[0]; m = re.search(r'(?m)^(?:async )?def _partial\(', s[a:]); z = a + (m.start() if m else len(s) - a)
+body = s[a:z]
+for old, new in R:
+    if body.count(old) != 1: die('anchor count=%d (expected 1): %s | lines: %s' % (body.count(old), ascii(old[:90]), ' | '.join(ascii(l.strip()[:200]) for l in body.split('\n') if '_call(' in l or '_fail(' in l or 'resolve_post(' in l)[:900]))
+    body = body.replace(old, new)
+out = s[:a] + body + s[z:]
+out = out.rstrip('\n') + '\n# p297: launch_objective now uses the LIVE signatures _call(svc, ctx, op, acct, prm, key, stage, made), _fail(stage, msg, made, cls), resolve_post(svc, ctx, url, made, stage, page_name)\n'
+try: compile(out, 'metaflow.py', 'exec')
+except SyntaxError as e: die('syntax %s' % e)
+shutil.copy(MF, MF + '.pre297'); open(MF, 'w', encoding='utf-8').write(out)
+print('APPLY297_OK launch_objective fixed to the live helper signatures (%d call sites); Broker rebuild needed' % len(R))

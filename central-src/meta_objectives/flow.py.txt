@@ -54,20 +54,20 @@ async def launch_objective(svc, ctx, ad_account, params, idem=None):
     p, err = _obj_clean(params)
     if err: return _bad(err)
     spec = _OBJ_META[p["objective_key"]]; made = {"objective": p["objective_key"], "campaign_objective": spec["campaign"], "optimization_goal": spec["goal"], "result_metric": spec["metric"]}
-    acc, f = await _call(svc, ctx, "meta.read_account", ad_account, {"fields": "currency,account_status,name"})
+    acc, f = await _call(svc, ctx, "meta.read_account", ad_account, {"fields": "currency,account_status,name"}, None, "account", made)
     if f: return f
     cur = str(acc.get("currency") or "").upper()
-    if str(acc.get("account_status")) != "1": return _fail("account", "account_not_active")
-    if cur not in ("USD", "IQD"): return _fail("account", "currency_not_supported:" + cur)
+    if str(acc.get("account_status")) != "1": return _fail("account", "account_not_active", made)
+    if cur not in ("USD", "IQD"): return _fail("account", "currency_not_supported:" + cur, made)
     minor = round(p["budget_usd"] * 100) if cur == "USD" else round(p["budget_usd"] * _OBJ_FX)
     made["currency"], made["budget_minor"] = cur, minor
-    post, f = await resolve_post(svc, ctx, p["post_url"])
+    post, f = await resolve_post(svc, ctx, p["post_url"], made, "post", p.get("page_name"))
     if f: return f
     # 1) حملة (PAUSED بالكتالوج)
-    camp, f = await _call(svc, ctx, "meta.create_campaign", ad_account, {"name": p["name"], "objective": spec["campaign"], "special_ad_categories": ["NONE"]}, idem + "-c")
+    camp, f = await _call(svc, ctx, "meta.create_campaign", ad_account, {"name": p["name"], "objective": spec["campaign"], "special_ad_categories": ["NONE"]}, idem + "-c", "campaign", made)
     if f: return f
     cid = str(camp.get("id") or "")
-    if not cid: return _fail("campaign", "no_campaign_id_returned", "bad_response")
+    if not cid: return _fail("campaign", "no_campaign_id_returned", made, "bad_response")
     made["campaign_id"] = cid
     # 2) مجموعة إعلانية
     start = None
@@ -78,10 +78,10 @@ async def launch_objective(svc, ctx, ad_account, params, idem=None):
           "start_time": start, "end_time": end, ("daily_budget" if p["budget_mode"] == "daily" else "lifetime_budget"): minor}
     for k in ("countries", "regions", "interests", "genders", "placements", "age_min", "age_max"):
         if p.get(k) is not None: ap[k] = p[k]
-    adset, f = await _call(svc, ctx, "meta.create_adset_obj", ad_account, ap, idem + "-a")
+    adset, f = await _call(svc, ctx, "meta.create_adset_obj", ad_account, ap, idem + "-a", "adset", made)
     if f: return _partial(f, made)
     sid = str(adset.get("id") or "")
-    if not sid: return _fail("adset", "no_adset_id_returned", "bad_response")
+    if not sid: return _fail("adset", "no_adset_id_returned", made, "bad_response")
     made["adset_id"] = sid
     # 3) كريتيف
     cp = {"name": p["name"] + " - creative", "page_id": post["page_id"], "video_id": post["video_id"], "objective_key": p["objective_key"]}
@@ -89,24 +89,24 @@ async def launch_objective(svc, ctx, ad_account, params, idem=None):
     if msg: cp["message"] = _re.sub(r"[\x00-\x1f\x7f]+", " ", str(msg)).strip()[:2000]
     if str(post.get("picture") or "").startswith("https://"): cp["image_url"] = post["picture"][:2000]
     if p["objective_key"] == "traffic": cp["link_url"] = p["link_url"]; cp["cta"] = p.get("cta") or "LEARN_MORE"
-    cre, f = await _call(svc, ctx, "meta.create_adcreative_obj", ad_account, cp, idem + "-r")
+    cre, f = await _call(svc, ctx, "meta.create_adcreative_obj", ad_account, cp, idem + "-r", "creative", made)
     if f: return _partial(f, made)
     crid = str(cre.get("id") or "")
-    if not crid: return _fail("creative", "no_creative_id_returned", "bad_response")
+    if not crid: return _fail("creative", "no_creative_id_returned", made, "bad_response")
     made["creative_id"] = crid
     # 4) إعلان (PAUSED بالكتالوج)
-    ad, f = await _call(svc, ctx, "meta.create_ad", ad_account, {"name": p["name"] + " - ad", "adset_id": sid, "creative_id": crid}, idem + "-d")
+    ad, f = await _call(svc, ctx, "meta.create_ad", ad_account, {"name": p["name"] + " - ad", "adset_id": sid, "creative_id": crid}, idem + "-d", "ad", made)
     if f: return _partial(f, made)
     adid = str(ad.get("id") or "")
-    if not adid: return _fail("ad", "no_ad_id_returned", "bad_response")
+    if not adid: return _fail("ad", "no_ad_id_returned", made, "bad_response")
     made["ad_id"] = adid
     # 5) قراءة راجعة: الحالة الحقيقية
-    back, f = await _call(svc, ctx, "meta.get_object", ad_account, {"oid": cid, "fields": "id,name,objective,effective_status,configured_status"})
+    back, f = await _call(svc, ctx, "meta.get_object", ad_account, {"oid": cid, "fields": "id,name,objective,effective_status,configured_status"}, None, "readback", made)
     if not f and isinstance(back, dict): made["readback"] = {k: back.get(k) for k in ("objective", "effective_status", "configured_status")}
     made["status"] = "PAUSED"
     if p["activate_now"]:
         for n, oid in enumerate((adid, sid, cid)):
-            _, f = await _call(svc, ctx, "meta.set_status", ad_account, {"oid": oid, "status": "ACTIVE"}, "%s-s%d" % (idem, n))
+            _, f = await _call(svc, ctx, "meta.set_status", ad_account, {"oid": oid, "status": "ACTIVE"}, "%s-s%d" % (idem, n), "activate", made)
             if f: made["activation_error"] = f[1]["error"].get("message", "")[:200]; break
         else: made["status"] = "ACTIVE"
     return 200, {"ok": True, "data": made}

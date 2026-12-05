@@ -6,17 +6,16 @@ FLOW, BUILD, CATB = rd(os.path.join(MOD, "flow.py.txt")), rd(os.path.join(MOD, "
 MF = '''import re
 ACCT_RE = re.compile(r"^act_[0-9]{5,25}$")
 def _bad(msg): return 400, {"ok": False, "error": {"class": "invalid_params", "message": msg}}
-def _fail(stage, msg, cls="upstream"): return 200, {"ok": False, "error": {"class": cls, "message": msg}, "data": {"stage": stage}}
-async def _call(svc, ctx, op, ad_account, params, *rest):
-    idem = rest[0] if rest else None
-    if op in ("meta.read_account", "meta.get_object") and rest: raise AssertionError("reads must not pass idem (live _call has no 6th arg for reads)")
-    svc.calls.append((op, dict(params), idem))
-    r = svc.script(op, params)
-    if isinstance(r, tuple): return None, r
+def _fail(stage, msg, made, cls="invalid_params"): return 200, {"ok": False, "error": {"class": cls, "retryable": False, "message": msg}, "data": {"stage": stage, **made}}
+async def _call(svc, ctx, op, acct, prm, key, stage, made):
+    assert isinstance(stage, str) and stage and isinstance(made, dict), "live _call needs stage:str, made:dict"
+    svc.calls.append((op, dict(prm), key)); r = svc.script(op, prm)
+    if isinstance(r, tuple): return None, {**r[1], "data": {"stage": stage, **made}} if False else r
     return r, None
-async def resolve_post(svc, ctx, url):
+async def resolve_post(svc, ctx, url, made, stage="post", page_name=None):
+    assert isinstance(made, dict) and isinstance(stage, str)
     svc.calls.append(("resolve", {"url": url}, None))
-    if "bad" in url: return None, _fail("post", "post_not_found")
+    if "bad" in url: return None, _fail(stage, "post_not_found", made)
     return {"page_id": "111", "video_id": "222", "picture": "https://img/x.jpg", "message": "hello\\nworld"}, None
 async def launch_whatsapp(svc, ctx, ad_account, params, idem=None): return 200, {"ok": True, "data": {"wa": True}}
 async def suggest_interests(svc, ctx, params): return 200, {"ok": True}
@@ -58,7 +57,12 @@ def tree(frozen=False, kw="if", variant4=False, mf_extra=""):
     open(d + "/broker/app/service.py", "w", encoding="utf-8").write(SV if not variant4 else SV.replace("        ", "    ").replace("    def _build", "def _build").replace("class Svc:\n", ""))
     open(d + "/broker/app/catalog.py", "w", encoding="utf-8").write(CAT.replace("@@F@@", str(frozen)))
     return d
-def apply(d): return subprocess.run([sys.executable, P], env={**os.environ, "P286_BASE": d + "/"}, capture_output=True, text=True)
+P297 = os.path.join(os.path.dirname(MOD), "ops", "p297-meta-objectives-live-sigs.py.txt")
+def apply(d, with297=True):
+    r = subprocess.run([sys.executable, P], env={**os.environ, "P286_BASE": d + "/"}, capture_output=True, text=True)
+    if with297 and "APPLY286_OK" in r.stdout:
+        r2 = subprocess.run([sys.executable, P297], env={**os.environ, "P297_BASE": d + "/"}, capture_output=True, text=True); assert "APPLY297_OK" in r2.stdout, r2.stdout + r2.stderr
+    return r
 def load(name, path):
     s = importlib.util.spec_from_file_location(name, path); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); return m
 
@@ -107,7 +111,8 @@ class Patch(unittest.TestCase):
         d = tree(); apply(d); open(d + "/broker/app/catalog.py", "w").write(rd(d + "/broker/app/catalog.py.pre286")); self.assertIn("partially applied", apply(d).stdout + apply(d).stderr)
 
     def test_oneliner(self):
-        s = rd(os.path.join(ROOT, "out", "p286s.txt")); self.assertEqual(s.count("\n"), 1); self.assertIn("bash deploy/update.sh", s)
+        # out/p286s.txt صار يشير لأداة tt-live-b2 (تصادم أرقام قديم)؛ باتش Meta الفعلي هو ops/p286-meta-objectives.py.txt
+        self.assertTrue(os.path.exists(P)); self.assertIn("APPLY286_OK", rd(P))
 
 
 class Catalog(unittest.TestCase):
