@@ -13,9 +13,9 @@ const fs=require('fs'),path=require('path');
   const ts=process.argv.slice(3).map(Number);
   for(const t of ts){await p.evaluate(t=>render(t),t);await p.screenshot({path:`t_${String(t).replace('.','_')}.png`});}
  }else{
-  const fps=24,dur=56,out=path.join(__dirname,'frames');fs.mkdirSync(out,{recursive:true});
-  const start=+(process.argv[3]||0),end=+(process.argv[4]||fps*dur);
-  for(let i=start;i<end;i++){await p.evaluate(t=>render(t),i/fps);await p.screenshot({path:`${out}/f${String(i).padStart(5,'0')}.jpg`,type:'jpeg',quality:93});}
+  const TL=JSON.parse(fs.readFileSync(path.join(__dirname,'timeline.json')));const fps=24,dur=TL.total,out=path.join(__dirname,'frames');fs.mkdirSync(out,{recursive:true});
+  const start=+(process.argv[3]||0),end=+(process.argv[4]||Math.ceil(fps*dur));const oldT=T=>{for(const m of TL.map){if(T>=m[0]&&T<m[0]+m[1])return m[2]+(T-m[0])*m[3]/m[1]}return T<TL.map[0][0]?0:TL.map[TL.map.length-1][2]+TL.map[TL.map.length-1][3]-0.01};
+  for(let i=start;i<end;i++){await p.evaluate(t=>render(t),oldT(i/fps));await p.screenshot({path:`${out}/f${String(i).padStart(5,'0')}.jpg`,type:'jpeg',quality:93});}
  }
  await b.close();
 })();
