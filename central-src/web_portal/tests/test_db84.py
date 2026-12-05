@@ -1010,6 +1010,15 @@ class T84(B.WebDB):
             self.sql("UPDATE web.users SET sub_ends_at = now() - interval '10 days' WHERE user_id = '%s'" % self.ua); cmd(self.ub, "acme@x.co", "renew", ""); wa.process_admin_cmds(D(), lambda m: None)
             dx = float(self.sql("SELECT extract(epoch FROM (sub_ends_at - now())) / 86400 FROM web.users WHERE user_id = '%s'" % self.ua)); self.assertTrue(29.9 < dx < 30.1, dx)     # منتهي: من الآن مو من التاريخ القديم
             cmd(self.ub, "acme@x.co", "set_plan", "3"); wa.process_admin_cmds(D(), lambda m: None); self.assertEqual(feats()["plan_tier"], "p3"); cmd(self.ub, "acme@x.co", "set_plan", "none"); wa.process_admin_cmds(D(), lambda m: None); self.assertNotIn("plan_tier", feats())
+            # v76: تغيير الباقة لحساب «تجربة» = يتحوّل لمشترك 30 يوم؛ ولمشترك ساري = الباقة فقط بدون تمديد
+            self.sql("UPDATE web.users SET free = true, trial_ends_at = now() + interval '2 days', sub_ends_at = NULL WHERE user_id = '%s'" % self.ua)
+            self.sql("UPDATE core.tenants SET features = (coalesce(features, '{}'::jsonb) - 'web_launch') || '{\"trial\": true}'::jsonb WHERE tenant_id = (SELECT tenant_id FROM web.users WHERE user_id = '%s')" % self.ua)
+            cmd(self.ub, "acme@x.co", "set_plan", "2"); self.assertTrue(wa.process_admin_cmds(D(), lambda m: None))
+            self.assertIn("انحوّل لمشترك 30 يوم بباقة 2", self.sql("SELECT message FROM web.admin_cmds ORDER BY cmd_id DESC LIMIT 1")); f = feats()
+            self.assertEqual((f.get("plan_tier"), f.get("web_launch"), "trial" in f), ("p2", True, False)); self.assertEqual(self.sql("SELECT (trial_ends_at IS NULL AND NOT free)::text FROM web.users WHERE user_id = '%s'" % self.ua), "true")
+            d30 = float(self.sql("SELECT extract(epoch FROM (sub_ends_at - now())) / 86400 FROM web.users WHERE user_id = '%s'" % self.ua)); self.assertTrue(29.9 < d30 < 30.1, d30)
+            end0 = self.sql("SELECT sub_ends_at FROM web.users WHERE user_id = '%s'" % self.ua); cmd(self.ub, "acme@x.co", "set_plan", "3"); wa.process_admin_cmds(D(), lambda m: None)
+            self.assertEqual((feats()["plan_tier"], self.sql("SELECT sub_ends_at FROM web.users WHERE user_id = '%s'" % self.ua)), ("p3", end0))             # مشترك: بدون تمديد
             cmd(self.ub, "acme@x.co", "suspend"); wa.process_admin_cmds(D(), lambda m: None); self.assertEqual(self.sql("SELECT status FROM web.users WHERE user_id = '%s'" % self.ua), "disabled")
             self.assertEqual(self.sql("SELECT count(*) FROM web.sessions WHERE user_id = '%s'" % self.ua), "0"); self.assertEqual(self.sql("SELECT message FROM web.admin_cmds ORDER BY cmd_id DESC LIMIT 1"), "انوقف الحساب (ما يقدر يدخل ولا يرفع)")
             cmd(self.ub, "acme@x.co", "suspend"); wa.process_admin_cmds(D(), lambda m: None); self.assertEqual(self.sql("SELECT status FROM web.admin_cmds ORDER BY cmd_id DESC LIMIT 1"), "failed")   # موقوف أصلاً

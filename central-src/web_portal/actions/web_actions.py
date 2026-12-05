@@ -1242,6 +1242,9 @@ ADMIN_PLAN_SQL = ("UPDATE core.tenants SET features = CASE WHEN :'pt' = 'none' T
 ADMIN_SUSPEND_SQL = ("WITH u AS (UPDATE web.users SET status = 'disabled' WHERE user_id = :'uid'::uuid AND NOT is_admin AND status <> 'disabled' RETURNING user_id), "
                      "d AS (DELETE FROM web.sessions WHERE user_id IN (SELECT user_id FROM u) RETURNING 1) SELECT count(*) FROM u;")
 ADMIN_RESUME_SQL = "UPDATE web.users SET status = 'active' WHERE user_id = :'uid'::uuid AND status = 'disabled' RETURNING 1;"
+# v76: حساب «تجربة» (free أو features.trial) ← تغيير الباقة يحوّله لمشترك 30 يوم (نفس التجديد)؛ المشترك الساري يتغيّر له الباقة فقط
+ADMIN_TRIAL_SQL = ("SELECT (EXISTS (SELECT 1 FROM web.users WHERE tenant_id = :'tid'::uuid AND (free OR trial_ends_at IS NOT NULL)) "
+                   "OR coalesce((SELECT features->>'trial' = 'true' FROM core.tenants WHERE tenant_id = :'tid'::uuid), false))::int;")
 PLAN_TIER_OF = {"1": "p1", "2": "p2", "3": "p3", "none": "none", "": ""}
 
 
@@ -1264,6 +1267,11 @@ def process_admin_cmds(deps, out=print):
             end, s_n, u_n, f_n = (r[0].split("|") + ["", "", "", ""])[:4]
             if s_n == "1" and u_n.isdigit() and int(u_n) >= 1 and f_n == "1": st, msg = "done", "تجدد الاشتراك حتى %s" % end
             else: msg = "ما اكتمل التجديد (اشتراك=%s مستخدم=%s ميزات=%s)" % (s_n or "؟", u_n or "؟", f_n or "؟")
+        elif kind == "set_plan" and arg != "none" and (deps.psql(ADMIN_TRIAL_SQL, {"tid": tid}) or "").strip().splitlines()[-1:] == ["1"]:
+            r = (deps.psql(ADMIN_RENEW_SQL, {"tid": tid, "pt": PLAN_TIER_OF[arg]}) or "").splitlines()[-1:] or [""]
+            end, s_n, u_n, f_n = (r[0].split("|") + ["", "", "", ""])[:4]
+            if s_n == "1" and u_n.isdigit() and int(u_n) >= 1 and f_n == "1": st, msg = "done", "انحوّل لمشترك 30 يوم بباقة %s حتى %s" % (arg, end)
+            else: msg = "ما اكتمل التحويل (اشتراك=%s مستخدم=%s ميزات=%s)" % (s_n or "؟", u_n or "؟", f_n or "؟")
         elif kind == "set_plan":
             n = (deps.psql(ADMIN_PLAN_SQL, {"tid": tid, "pt": PLAN_TIER_OF[arg]}) or "").strip()
             st, msg = ("done", "انضبطت الباقة: %s" % ("بدون باقة (كامل)" if arg == "none" else arg)) if n == "1" else ("failed", "ما لقيت العميل")

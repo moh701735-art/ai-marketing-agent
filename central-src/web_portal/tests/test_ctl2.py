@@ -592,6 +592,23 @@ class TS(unittest.TestCase):
         finally: ctl.psql = old
         src = open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read(); self.assertIn('"pages-retry": cmd_pages_retry', src); self.assertIn('s.add_parser("pages-retry")', src)
 
+    def test_12d_set_plan_converts_trial_to_subscriber_30_days(self):
+        calls = []
+        def ps(sql, v=None, check=True):
+            calls.append((sql, dict(v or {})))
+            if sql.startswith("SELECT tenant_id FROM web.users"): return 0, "11111111-2222-3333-4444-555555555555\n", ""
+            if sql.startswith("SELECT (EXISTS"): return 0, self.trial + "\n", ""
+            if sql.startswith("SELECT tenant_id || "): return 0, "11111111-2222-3333-4444-555555555555|acme\n", ""
+            if "RETURNING 1" in sql: return 0, "1\n", ""
+            return 0, "", ""
+        old = ctl.psql; ctl.psql = ps; out = []
+        try:
+            A = type("A", (), {"email": "c@x.co", "tier": "power", "days": 0})()
+            self.trial = "1"; ctl.cmd_set_plan(A, out.append); self.assertTrue(any("set_subscription" in c[0] for c in calls)); self.assertTrue(any("كان تجربة" in o for o in out))
+            calls.clear(); out.clear(); self.trial = "0"; ctl.cmd_set_plan(A, out.append); self.assertFalse(any("set_subscription" in c[0] for c in calls)); self.assertFalse(any("كان تجربة" in o for o in out))
+            calls.clear(); self.trial = "1"; A2 = type("A", (), {"email": "c@x.co", "tier": "none", "days": 0})(); ctl.cmd_set_plan(A2, out.append); self.assertFalse(any("set_subscription" in c[0] for c in calls))   # none لا يحوّل
+        finally: ctl.psql = old
+
     def test_12c_set_plan_validates_sets_tier_extends_and_none_removes(self):
         calls = []
         def ps(sql, v=None, check=True):

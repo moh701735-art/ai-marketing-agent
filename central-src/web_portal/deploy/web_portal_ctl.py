@@ -675,6 +675,9 @@ def cmd_set_plan(a, out=print):
     rc, o, e = psql("SELECT tenant_id FROM web.users WHERE lower(email) = :'em';", {"em": email}, check=False)
     tid = (o or "").strip().splitlines()[0] if (o or "").strip() else ""
     if rc or not re.fullmatch(r"[0-9a-f-]{36}", tid): raise Fail("FAIL: ما لقيت مستخدم بهذا الإيميل (%s)" % (e or o).strip()[-120:])
+    if not days and tier != "none":      # v76: حساب تجربة + تحديد باقة = يتحوّل لمشترك 30 يوم تلقائياً (ما يبقى «تجربة» بعد الاشتراك)
+        rc2, o2, e2 = psql("SELECT (EXISTS (SELECT 1 FROM web.users WHERE tenant_id = :'tid'::uuid AND (free OR trial_ends_at IS NOT NULL)) OR coalesce((SELECT features->>'trial' = 'true' FROM core.tenants WHERE tenant_id = :'tid'::uuid), false))::int;", {"tid": tid}, check=False)
+        if not rc2 and (o2 or "").strip().splitlines()[-1:] == ["1"]: days = 30; out("ℹ️ الحساب كان تجربة: يتحوّل لمشترك 30 يوم.")
     if days:
         class _A: pass
         x = _A(); x.email = email; x.days = days; x.plan = "standard"; x.no_launch = False; cmd_extend(x, out)
