@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<style>
+@font-face{font-family:T;font-weight:700;src:url(t700.woff2);unicode-range:U+0600-06FF,U+0750-077F,U+FB50-FDFF,U+FE70-FEFF,U+200C-200F,U+060C}
+@font-face{font-family:T;font-weight:800;src:url(t800.woff2);unicode-range:U+0600-06FF,U+0750-077F,U+FB50-FDFF,U+FE70-FEFF,U+200C-200F,U+060C}
+@font-face{font-family:T;font-weight:700;src:url(l700.woff2);unicode-range:U+0000-00FF,U+2000-206F}
+@font-face{font-family:T;font-weight:800;src:url(l800.woff2);unicode-range:U+0000-00FF,U+2000-206F}
+html,body{margin:0;background:#F4EDE1}
+#st{position:relative;width:576px;height:1024px;overflow:hidden;background:radial-gradient(ellipse at 50% 35%,#F8F2E8 0%,#F1E8D9 100%);font-family:T,sans-serif}
+svg{position:absolute;left:0;top:0}
+text{font-family:T,sans-serif;font-weight:800}
+#cap{position:absolute;top:196px;left:20px;width:536px;text-align:center;direction:rtl;font-weight:800;font-size:42px;line-height:62px;color:#3B2115}
+#cap .w{display:inline-block;margin:0 5px;white-space:nowrap}
+#cap .hl{background:#E0AE41;border-radius:14px;padding:0 13px;box-shadow:0 3px 0 #C99A2E}
+</style></head><body>
+<div id="st"><svg id="sv" width="576" height="1024" viewBox="0 0 576 1024"></svg><div id="cap"></div></div>
+<script>
+const C={halo:'#EBDDC5',gold:'#DDAA3B',goldD:'#B98A24',br:'#3B2115',wh:'#FFFDF8',red:'#D9534F',grn:'#3E9B5F',tan:'#E6D6BB',orn:'#E8892F'};
+const clamp=(x,a=0,b=1)=>Math.max(a,Math.min(b,x)),seg=(t,a,b)=>clamp((t-a)/(b-a)),
+ ease=t=>t<.5?2*t*t:1-Math.pow(-2*t+2,2)/2,eo=t=>1-Math.pow(1-t,3),back=t=>{const c=1.70158;return 1+(c+1)*Math.pow(t-1,3)+c*Math.pow(t-1,2)},
+ lerp=(a,b,t)=>a+(b-a)*t;
+const S=(w)=>`stroke="${C.br}" stroke-width="${w||5}" stroke-linecap="round" stroke-linejoin="round"`;
+const T=(x,y,s,txt,o={})=>`<text x="${x}" y="${y}" font-size="${s}" fill="${o.fill||C.br}" text-anchor="${o.a==='end'?'start':(o.a||'middle')}" direction="rtl" ${o.extra||''}>${txt}</text>`;
+const R=(x,y,w,h,r,fill,sw)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${fill}" ${sw===0?'':S(sw||4)}/>`;
+const op=(g,o)=>`<g opacity="${o}">${g}</g>`;
+const tr=(g,x,y,s=1,rot=0)=>`<g transform="translate(${x} ${y}) rotate(${rot}) scale(${s})">${g}</g>`;
+function ground(){return `<line x1="0" y1="790" x2="576" y2="790" ${S(4)}/><line x1="30" y1="822" x2="90" y2="822" stroke="#D9CCB6" stroke-width="4" stroke-linecap="round"/><line x1="180" y1="838" x2="230" y2="838" stroke="#D9CCB6" stroke-width="4" stroke-linecap="round"/><line x1="360" y1="818" x2="440" y2="818" stroke="#D9CCB6" stroke-width="4" stroke-linecap="round"/><line x1="480" y1="848" x2="530" y2="848" stroke="#D9CCB6" stroke-width="4" stroke-linecap="round"/>`}
+const halo=(x,y,r)=>`<circle cx="${x}" cy="${y}" r="${r}" fill="${C.halo}" opacity=".75"/>`;
+const arm=(sx,sy,hx,hy,b=0)=>`<path d="M${sx} ${sy} Q${(sx+hx)/2+b} ${(sy+hy)/2+20} ${hx} ${hy}" fill="none" ${S(5)}/>`;
+const phoneSmall=(x,y,r=0)=>tr(`<rect x="-9" y="-16" width="18" height="32" rx="4" fill="${C.gold}" ${S(3.5)}/>`,x,y,1,r);
+function person(x,y,o={}){
+ const s=o.s||1,f=o.flip?-1:1,w=o.walk||0,ls=Math.sin(w)*14,rs=-ls;
+ const hb=o.bob||0, hd=o.hd||0;
+ let g='';
+ g+=`<line x1="0" y1="-62" x2="${-14+ls}" y2="0" ${S()}/><line x1="0" y1="-62" x2="${14+rs}" y2="0" ${S()}/>`;
+ g+=`<line x1="0" y1="-125" x2="0" y2="-62" ${S()}/>`;
+ const aL=o.armL||[-34,-70],aR=o.armR||[34,-70];
+ g+=arm(0,-112,aL[0],aL[1],-8)+arm(0,-112,aR[0],aR[1],8);
+ if(o.phoneL)g+=phoneSmall(aL[0],aL[1]-8,-8);
+ if(o.phoneR)g+=phoneSmall(aR[0],aR[1]-8,8);
+ g+=`<g transform="translate(${hd} ${hb})"><circle cx="0" cy="-150" r="25" fill="${C.wh}" ${S()}/>`;
+ const m=o.mood||'smile';
+ g+=`<circle cx="-8" cy="-154" r="2.8" fill="${C.br}"/><circle cx="8" cy="-154" r="2.8" fill="${C.br}"/>`;
+ if(m==='smile')g+=`<path d="M-9 -143 Q0 -135 9 -143" fill="none" ${S(3)}/>`;
+ if(m==='happy')g+=`<path d="M-11 -145 Q0 -128 11 -145 Z" fill="${C.br}" ${S(2)}/>`;
+ if(m==='worry')g+=`<path d="M-8 -139 Q0 -147 8 -139" fill="none" ${S(3)}/><path d="M-13 -163 L-4 -160 M13 -163 L4 -160" ${S(2.5)}/>`;
+ if(o.cap)g+=`<path d="M-26 -158 Q0 -192 26 -158 Z" fill="${o.cap}" ${S(4)}/><path d="M-26 -158 L-42 -152" ${S(5)}/>`;
+ if(o.headset)g+=`<path d="M-27 -152 Q0 -196 27 -152" fill="none" ${S(5)}/><circle cx="-27" cy="-148" r="7" fill="${C.gold}" ${S(3)}/><path d="M-27 -141 Q-24 -128 -10 -128" fill="none" ${S(3)}/>`;
+ g+='</g>';
+ return `<g transform="translate(${x} ${y}) scale(${s*f} ${s})">${g}</g>`;
+}
+function shop(x,y,s=1){
+ let g=`<rect x="-62" y="-118" width="124" height="118" fill="${C.wh}" ${S()}/>`;
+ for(let i=0;i<6;i++)g+=`<path d="M${-68+i*22.7} -118 L${-68+(i+1)*22.7} -118 L${-64+(i+1)*21.3} -152 L${-64+i*21.3} -152 Z" fill="${i%2?C.wh:C.gold}" ${S(3.5)}/>`;
+ g+=`<rect x="-66" y="-122" width="132" height="10" rx="4" fill="${C.wh}" ${S(3.5)}/>`;
+ g+=`<rect x="-52" y="-96" width="46" height="46" fill="${C.wh}" ${S(3.5)}/><circle cx="-29" cy="-73" r="10" fill="${C.tan}" ${S(2.5)}/><rect x="14" y="-98" width="32" height="98" fill="${C.br}"/>`;
+ g+=`<circle cx="0" cy="-176" r="19" fill="${C.wh}" ${S(3.5)}/><path d="M-6 -184 h12 l-2 14 h-8 z" fill="${C.gold}" ${S(2.5)}/>`;
+ return tr(g,x,y,s);
+}
+function chip(x,y,label,dot,o={}){
+ const w=o.w||150,h=o.h||46;let g=R(-w/2,-h/2,w,h,h/2,o.fill||C.wh,3.5);
+ g+=`<circle cx="${w/2-24}" cy="0" r="9" fill="${dot}" ${S(2.5)}/>`+T(-8,7,o.fs||21,label);
+ if(o.badge)g+=`<circle cx="${-w/2+4}" cy="${-h/2+2}" r="13" fill="${C.red}" ${S(2.5)}/>`+T(-w/2+4,-h/2+8,18,o.badge,{fill:'#fff'});
+ return tr(g,x,y,o.sc||1);
+}
+const PL=[['TikTok','#FE2C55'],['Facebook','#1877F2'],['Instagram','#E1306C'],['Snapchat','#F2C200']];
+function phone(x,y,w,h,inner,o={}){
+ let g=R(x,y,w,h,34,C.br,0)+R(x+8,y+8,w-16,h-16,27,o.screen||C.wh,0)+R(x+w/2-30,y+14,60,14,7,C.br,0);
+ g+=`<g transform="translate(${x+8} ${y+8})" clip-path="url(#pc)">${inner}</g>`;
+ return `<defs><clipPath id="pc"><rect x="0" y="0" width="${w-16}" height="${h-16}" rx="27"/></clipPath></defs>`+g;
+}
+function qr(x,y,sz){
+ const n=9,c=sz/n;let g=R(x-6,y-6,sz+12,sz+12,6,C.wh,0),seed=7;
+ const fin=(a,b)=>`<rect x="${x+a*c}" y="${y+b*c}" width="${3*c}" height="${3*c}" fill="${C.br}"/><rect x="${x+a*c+c*.7}" y="${y+b*c+c*.7}" width="${1.6*c}" height="${1.6*c}" fill="${C.wh}"/><rect x="${x+a*c+c*1.1}" y="${y+b*c+c*1.1}" width="${.8*c}" height="${.8*c}" fill="${C.br}"/>`;
+ g+=fin(0,0)+fin(6,0)+fin(0,6);
+ for(let i=0;i<n;i++)for(let j=0;j<n;j++){if((i<3&&j<3)||(i>5&&j<3)||(i<3&&j>5))continue;seed=(seed*57+13)%101;if(seed%2)g+=`<rect x="${x+i*c}" y="${y+j*c}" width="${c*.92}" height="${c*.92}" fill="${C.br}"/>`;}
+ return g;
+}
+const check=(x,y,r=13)=>`<circle cx="${x}" cy="${y}" r="${r}" fill="${C.grn}" ${S(2.5)}/><path d="M${x-r*.45} ${y} l${r*.3} ${r*.35} l${r*.6} ${-r*.7}" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>`;
+const pause=(x,y,r=15,fill=C.orn)=>`<circle cx="${x}" cy="${y}" r="${r}" fill="${fill}" ${S(2.5)}/><rect x="${x-r*.38}" y="${y-r*.42}" width="${r*.24}" height="${r*.84}" fill="#fff"/><rect x="${x+r*.14}" y="${y-r*.42}" width="${r*.24}" height="${r*.84}" fill="#fff"/>`;
+const rings=(x,y,t,col)=>{let g='';for(let i=0;i<2;i++){const p=(t*1.2+i*.5)%1;g+=`<circle cx="${x}" cy="${y}" r="${12+p*34}" fill="none" stroke="${col||C.gold}" stroke-width="3" opacity="${1-p}"/>`}return g};
+
+/* ===== scenes: draw(s) -> svg string, s = local seconds ===== */
+function sc1(s){
+ let g=halo(288,560,215)+ground();
+ const cx=288,cy=430;let chips='';
+ PL.forEach((p,k)=>{const a=s*.9+k*Math.PI/2;const x=cx+Math.cos(a)*170,y=cy+Math.sin(a)*52-10;const pul=1+Math.sin(s*7+k)*.06;
+  chips+=chip(x,y,p[0],p[1],{badge:'!',sc:pul,w:150});});
+ let g2=person(288,790,{s:1.55,mood:'worry',armL:[-40,-132],armR:[40,-96],phoneL:true,bob:Math.sin(s*9)*1.5,hd:Math.sin(s*6)*2});
+ let sw='';for(let i=0;i<3;i++){const p=(s*.9+i*.33)%1;sw+=`<path d="M${255+i*26} ${560+p*40} q4 8 0 12 q-4 -4 0 -12z" fill="#7FB8E6" opacity="${1-p}" ${S(2)}/>`}
+ return g+g2+sw+chips;
+}
+function sc2(s){
+ let g=halo(330,570,205)+ground();
+ const px=190,py=335,pw=250,ph=450;
+ const rows=[...Array(4).keys()];let inner=R(0,0,pw-16,58,0,C.gold,0)+T((pw-16)/2,38,24,'المنصة الإعلانية',{fill:C.br});
+ let fly='';
+ rows.forEach(k=>{
+  const p=eo(seg(s,.3+k*.35,1.9+k*.35));const a=s*.9+k*Math.PI/2;
+  const ox=288+Math.cos(a)*170,oy=430+Math.sin(a)*52-10;
+  const tx=px+pw/2,ty=py+120+k*70;
+  const x=lerp(ox,tx,p),y=lerp(oy,ty,p);
+  const landed=p>=1;
+  fly+=chip(x,y,PL[k][0],PL[k][1],{w:180,h:50,sc:lerp(.9,1,p)});
+  if(landed)fly+=check(tx+104,ty,13);
+ });
+ const done=seg(s,3.6,4.4);
+ let ph2=phone(px,py,pw,ph,inner+'' );
+ let g2=person(88,790,{s:1.3,mood:s>3.4?'happy':'smile',armL:[-36,-146],armR:[38,-60],bob:Math.sin(s*7)*1.2});
+ let badge=op(tr(R(-92,-24,184,48,24,C.gold,3.5)+T(0,9,24,'من مكان واحد'),330,760,eo(done)),done);
+ return g+g2+ph2+fly+badge;
+}
+function sc3(s){
+ let g=halo(330,565,205)+ground();
+ const px=170,py=330,pw=270,ph=470;
+ const iw=pw-16;
+ let inner=R(0,0,iw,56,0,C.gold,0)+T(iw/2,37,23,'حملة جديدة');
+ inner+=T(iw-14,92,17,'المنصة',{a:'end'});
+ const sel=[0,1,2,3].map(k=>seg(s,.6+k*.5,.9+k*.5));
+ PL.forEach((p,k)=>{const col=k%2,row=Math.floor(k/2);const x=iw/2+(col?-62:62),y=122+row*46;
+  const on=sel[k]>0;
+  inner+=R(x-56,y-18,112,36,18,on?C.gold:C.wh,3)+T(x+2,y+6,16,p[0]);
+  inner+=`<circle cx="${x+40}" cy="${y}" r="6" fill="${p[1]}"/>`;});
+ inner+=T(iw-14,236,17,'الميزانية',{a:'end'})+R(14,246,iw-28,44,12,C.wh,3)+T(iw/2,277,24,'5 $');
+ inner+=T(iw-14,324,17,'المدة',{a:'end'})+R(14,334,iw-28,44,12,C.wh,3)+T(iw/2,365,22,'يوم واحد');
+ const press=seg(s,3.4,3.7);
+ inner+=`<g transform="translate(${iw/2} 410) scale(${1-.05*Math.sin(press*Math.PI)})">`+R(-96,-24,192,50,25,C.gold,3.5)+T(0,9,24,'ارفع الحملة')+'</g>';
+ const toast=eo(seg(s,4.1,4.6));
+ let ph2=phone(px,py,pw,ph,inner);
+ let tap=s>3.1&&s<3.9?rings(px+8+iw/2,py+8+410,s-3.1,C.goldD)+`<circle cx="${px+8+iw/2+14}" cy="${py+8+430}" r="9" fill="${C.wh}" ${S(3)}/>`:'';
+ let tst=op(tr(R(-110,-26,220,52,26,C.grn,3.5)+T(8,9,22,'انرفعت الحملة',{fill:'#fff'})+check(-84,0,14),px+pw/2,py+ph-70+(1-toast)*40,1),toast);
+ let g2=person(85,790,{s:1.35,cap:C.gold,mood:s>4.2?'happy':'smile',armL:[-30,-150],armR:[34,-60],bob:Math.sin(s*7)*1.2});
+ let rock='';if(s>4.4){const p=seg(s,4.4,6.2);rock=tr(`<path d="M0 -50 q18 22 12 62 h-24 q-6 -40 12 -62z" fill="${C.wh}" ${S(3.5)}/><circle cx="0" cy="-12" r="7" fill="${C.gold}" ${S(2.5)}/><path d="M-12 12 l-10 14 l12 -4z M12 12 l10 14 l-12 -4z" fill="${C.orn}" ${S(2.5)}/>`,480+p*20,720-p*480,1.3,18)}
+ return g+g2+ph2+tap+tst+rock;
+}
+function bubble(x,y,w,h,txt,mine,s0,s){
+ const p=back(seg(s,s0,s0+.35));if(s<s0)return '';
+ const fill=mine?C.wh:C.br,col=mine?C.br:'#fff';
+ return op(tr(R(-w/2,-h/2,w,h,22,fill,3.5)+T(0,8,22,txt,{fill:col}),x,y,.6+.4*p),clamp(p));
+}
+function typing(x,y,s,a,b){if(s<a||s>b)return '';let g=R(-44,-20,88,40,20,C.br,3);for(let i=0;i<3;i++)g+=`<circle cx="${-18+i*18}" cy="${Math.sin(s*9+i)*4}" r="5.5" fill="#fff"/>`;return tr(g,x,y)}
+function sc4(s){
+ let g=halo(288,560,230)+ground();
+ let panel=R(38,320,500,276,28,'#FBF6EC',4);
+ panel+=R(38,320,500,52,0,C.gold,0)+`<path d="M38 372 H538" ${S(3)}/>`+T(288,356,22,'الموظف الذكي');
+ panel+=bubble(380,414,300,46,'طفّي حملة العبايات',true,.5,s);
+ panel+=typing(110,462,s,1.5,2.3);
+ panel+=bubble(215,462,300,46,'تمّ، طفّيتها',false,2.3,s)+(s>2.45?pause(86,462,13):'');
+ panel+=bubble(390,510,290,46,'شنو أنجح حملة؟',true,3.7,s);
+ panel+=typing(110,558,s,4.6,5.4);
+ panel+=bubble(250,558,390,46,'العبايات: 0.08 دولار للرسالة',false,5.4,s)+(s>5.55?check(86,558,13):'');
+ const emp=person(110,790,{s:1.0,cap:C.gold,headset:true,mood:'smile',armL:[-34,-70],armR:[40,-86],bob:Math.sin(s*7)*1.2});
+ const cl=person(460,790,{s:1.0,flip:true,mood:'smile',armL:[-40,-100],phoneL:true,armR:[34,-70],bob:Math.sin(s*6)*1.2});
+ const tag=tr(R(-70,-20,140,40,20,C.gold,3.5)+T(0,8,20,'موظفك الذكي'),110,822,1);
+ return g+panel+emp+cl+tag;
+}
+function sc5(s){
+ let g=halo(288,560,235)+ground();
+ const v=clamp(seg(s,.6,4.2)),usd=lerp(.1,.5,v);
+ const stopped=s>4.4;
+ let card=R(40,310,496,120,26,C.wh,4)+T(510,358,25,'حملة العبايات',{a:'end'})+T(510,396,18,'رسائل واتساب',{a:'end',fill:'#7A5A3A'});
+ const tg=stopped?eo(seg(s,4.4,4.6)):0;
+ card+=R(64,336,92,46,23,stopped?'#CFC4B1':C.grn,3.5)+`<circle cx="${lerp(133,87,tg)}" cy="359" r="17" fill="#fff" ${S(3)}/>`;
+ const x0=70,x1=506,bx=(u)=>lerp(x0,x1,(u-.1)/.4);
+ let bar=R(x0,512,x1-x0,26,13,C.wh,3.5);
+ const col=usd<.3?C.gold:usd<.4?C.orn:C.red;
+ bar+=`<rect x="${x0+2}" y="514" width="${Math.max(0,bx(usd)-x0-2)}" height="22" rx="11" fill="${col}"/>`;
+ [[.3,'0.30$','تنبيه',C.goldD],[.4,'0.40$','تنبيه',C.orn],[.5,'0.50$','إيقاف',C.red]].forEach(t=>{const x=bx(t[0]);bar+=`<line x1="${x}" y1="500" x2="${x}" y2="550" ${S(3)}/>`+T(x,582,22,t[1])+T(x,612,18,t[2],{fill:t[3]})});
+ const lab=T(288,484,22,'سعر الرسالة: '+usd.toFixed(2)+' دولار',{fill:col===C.gold?C.br:col});
+ const ban=eo(seg(s,4.7,5.3));
+ const bn=op(tr(R(-190,-34,380,68,34,C.br,0)+pause(-150,0,19)+T(30,10,26,'طفّيت الحملة تلقائياً',{fill:'#fff'}),288,700+(1-ban)*50),ban);
+ const emp=person(90,790,{s:1.1,cap:C.gold,headset:true,mood:stopped?'happy':'worry',armL:[-34,-70],armR:stopped?[40,-140]:[40,-80],bob:Math.sin(s*6)*1});
+ return g+card+lab+bar+bn+emp;
+}
+function sc6(s){
+ let g=halo(300,565,215)+ground();
+ const px=160,py=325,pw=250,ph=460,iw=pw-16;
+ let inner=R(0,0,iw,40,0,C.br,0)+T(iw/2,27,17,'صفحة المنتج',{fill:'#fff'});
+ inner+=R(18,56,iw-36,150,16,C.tan,3)+`<path d="M${iw/2-24} 74 q24 -10 48 0 l22 112 h-92z" fill="${C.wh}" ${S(3.5)}/><path d="M${iw/2-14} 76 l14 22 l14 -22" fill="none" ${S(3)}/>`;
+ inner+=T(iw-22,238,24,'فستان سهرة',{a:'end'})+T(iw-22,272,22,'35,000 د.ع',{a:'end',fill:C.goldD});
+ const f=seg(s,1.6,2.2);
+ inner+=op(R(18,288,iw-36,40,12,C.wh,3)+T(iw/2,314,17,'الاسم و رقم الهاتف'),f)+op(R(18,336,iw-36,40,12,C.wh,3)+T(iw/2,362,17,'المحافظة'),f);
+ inner+=R(18,388,iw-36,50,25,C.gold,3.5)+T(iw/2,421,23,'اطلب الآن');
+ let ph2=phone(px,py,pw,ph,inner);
+ let cards='';
+ [[0,3.0],[1,4.0],[2,5.0]].forEach(([k,t0])=>{const p=back(seg(s,t0,t0+.4));if(s<t0)return;
+  const side=k%2?1:-1,x=side>0?476:96,y=470+k*86-(k===2?20:0);
+  const box=`<path d="M-16 -8 l16 -8 l16 8 v20 l-16 8 l-16 -8z M-16 -8 l16 8 l16 -8 M0 0 v20" fill="${C.tan}" ${S(3)}/>`;
+  cards+=op(tr(R(-80,-30,160,60,18,C.wh,3.5)+tr(box,-48,0,.9)+T(26,-2,19,'طلب جديد')+T(26,20,15,'قبل لحظات',{fill:'#7A5A3A'})+check(66,-22,9),x,y,.55+.45*p),clamp(p))});
+ const cnt=Math.min(3,Math.max(0,Math.floor((s-3.0)/1.0)+1));
+ const counter=s>3?tr(R(-62,-24,124,48,24,C.gold,3.5)+T(0,9,23,'+'+cnt+' طلبات'),288,300+0,1):'';
+ let g2=person(70,790,{s:1.15,mood:s>3.2?'happy':'smile',armL:[-30,-120],phoneL:true,armR:[34,-64],bob:Math.sin(s*7)*1.2});
+ return g+g2+ph2+cards+counter;
+}
+function sc7(s){
+ if(s<3.0){
+  let g=halo(288,575,225)+ground();
+  let sh=shop(300,790,1.55);
+  let board=R(120,558,58,78,6,C.br,0)+qr(129,568,40)+`<rect x="116" y="640" width="66" height="20" fill="${C.br}"/>`;
+  const ctr=R(60,640,150,150,0,C.wh,4)+`<rect x="62" y="700" width="146" height="24" fill="${C.gold}" stroke="${C.br}" stroke-width="3"/>`+R(52,630,166,16,0,C.br,0);
+  const ow=person(85,790,{s:1.0,cap:null,mood:'happy',armL:[-30,-130],armR:[34,-78],bob:Math.sin(s*7)*1.2});
+  const cx=lerp(520,360,eo(seg(s,0,1.3)));
+  const cu=person(cx,790,{s:1.25,flip:true,cap:C.br,mood:'smile',armL:[-44,-136],phoneL:true,armR:[34,-70],walk:s<1.3?s*8:0});
+  let beam='';if(s>1.4){const p=(s*1.6)%1;beam=`<path d="M${cx-60} 640 L158 600 L158 640 Z" fill="${C.gold}" opacity=".35"/><line x1="130" y1="${574+p*60}" x2="170" y2="${574+p*60}" stroke="${C.red}" stroke-width="3"/>`}
+  const ql=tr(R(-70,-20,140,40,20,C.gold,3.5)+T(0,8,20,'باركود المنيو'),150,520,1);
+  return g+sh+ctr+board+ow+cu+beam+(s>.9?ql:'');
+ }
+ const k=s-3.0;let g=halo(288,570,215)+ground();
+ const px=158,py=318,pw=260,ph=470,iw=pw-16;
+ const pp=eo(seg(k,0,.5));
+ let inner=R(0,0,iw,50,0,C.br,0)+T(iw/2,33,21,'منيو كوفي الحي',{fill:'#fff'});
+ [['قهوة تركية','2,000'],['كابتشينو','3,500'],['كيك شوكولاتة','4,000'],['عصير برتقال','2,500']].forEach((it,i)=>{
+  const a=eo(seg(k,.5+i*.35,.9+i*.35));const y=64+i*74;
+  inner+=op(R(14,y,iw-28,62,14,C.wh,3)+T(iw-30,y+27,20,it[0],{a:'end'})+T(iw-30,y+51,16,it[1]+' د.ع',{a:'end',fill:C.goldD})+R(26,y+14,34,34,10,C.tan,2.5),a)});
+ inner+=R(14,372,iw-28,42,21,C.gold,3.5)+T(iw/2,401,20,'اطلب من المنيو');
+ let ph2=op(tr(phone(px,py,pw,ph,inner),0,0,1),pp);
+ const fr=seg(k,2.6,3.2);
+ const free=op(tr(R(-86,-28,172,56,28,C.gold,3.5)+T(0,10,28,'مجاناً'),430,330,back(fr)),clamp(fr));
+ return g+ph2+free;
+}
+function sc8(s){
+ let g=halo(288,590,235)+ground();
+ let sh=shop(288,790,1.45);
+ const a=person(110,790,{s:1.2,mood:'happy',armL:[-30,-150],armR:[34,-70],bob:Math.sin(s*7)*2});
+ const b=person(470,790,{s:1.2,flip:true,cap:C.gold,mood:'happy',armL:[-30,-150],armR:[34,-70],bob:Math.sin(s*7+1)*2});
+ const p=back(seg(s,.4,1.0));
+ const card=op(tr(R(-224,-52,448,104,30,C.br,0)+T(0,-8,25,'سجّل الحين وجرّب',{fill:'#fff'})+T(0,34,29,'app.mohammedai.tech',{fill:C.gold,extra:'direction="ltr"'}),288,440,.7+.3*p),clamp(p));
+ return g+sh+a+b+card;
+}
+const SC=[
+ {a:0,b:6,f:sc1},{a:6,b:12,f:sc2},{a:12,b:19,f:sc3},{a:19,b:29.5,f:sc4},{a:29.5,b:35.5,f:sc5},{a:35.5,b:42.5,f:sc6},{a:42.5,b:50,f:sc7},{a:50,b:56,f:sc8}];
+/* captions: [start,end,[words], hlIndexes] */
+const CAP=[
+ [0,1.9,'عندك أكثر من منصة؟',[3]],[1.9,3.9,'تيك توك، فيسبوك، إنستغرام، سناب',[]],[3.9,6,'وكل وحدة تدخلها لحالها؟',[3]],
+ [6,8,'خلّيها كلّها',[]],[8,10,'من مكان واحد',[1,2]],[10,12,'تربط حساباتك بضغطة',[2]],
+ [12,14,'تختار المنصة والميزانية',[]],[14,16.5,'وتضغط ارفع الحملة',[2]],[16.5,19,'والحملة تطلع بدقايق',[2]],
+ [19,21.5,'وعندك موظف ذكي',[1,2]],[21.5,24.5,'يدير حملاتك عنّك',[1]],[24.5,27,'تكله: طفّي الحملة، يطفّيها',[2]],[27,29.5,'وتكله: شنو أنجح حملة؟ يجاوبك',[2,3]],
+ [29.5,32,'وإذا سعر الرسالة يغلى',[4]],[32,35.5,'يطفّي الحملة لحاله ويكلك',[3]],
+ [35.5,38,'وتسوّي صفحة هبوط',[2]],[38,40,'احترافية بدقيقتين',[0]],[40,42.5,'والطلبات توصلك جاهزة',[1]],
+ [42.5,45,'ومنيو محلّك كلّه',[1]],[45,47.5,'ويا باركود لزبائنك',[2]],[47.5,50,'مجاناً من نفس المكان',[0]],
+ [50,53,'سجّل وجرّب الحين',[]],[53,56,'مجاناً، بدون تعقيد',[0]]
+];
+function render(t){
+ let svg='';
+ for(const sc of SC){
+  if(t>=sc.a-.01&&t<sc.b){
+   const s=t-sc.a,dur=sc.b-sc.a;
+   const o=Math.min(1,seg(s,0,.3),1-seg(s,dur-.3,dur)*0)*1;
+   const outA=1-seg(s,dur-.25,dur);
+   svg+=`<g opacity="${Math.min(o,outA).toFixed(3)}">${sc.f(s)}</g>`;
+  }
+ }
+ document.getElementById('sv').innerHTML=svg;
+ const cap=document.getElementById('cap');let h='';
+ for(const c of CAP){if(t>=c[0]&&t<c[1]){
+  const ws=c[2].split(' ');const fade=Math.min(seg(t,c[0],c[0]+.2),1-seg(t,c[1]-.15,c[1]));
+  ws.forEach((w,i)=>{const p=clamp((t-c[0]-i*.22)/.18);h+=`<span class="w${c[3].includes(i)?' hl':''}" style="opacity:${(p*fade).toFixed(2)};transform:translateY(${((1-p)*10).toFixed(1)}px)">${w}</span>`});
+ }}
+ cap.innerHTML=h;
+}
+window.render=render;render(0);
+</script></body></html>
