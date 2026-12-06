@@ -559,6 +559,32 @@ class T84(B.WebDB):
             self.sql("DELETE FROM web.link_requests")
             if linked: self.sql("UPDATE core.ad_accounts SET unlinked_at = NULL WHERE tenant_id = '%s' AND external_id = ANY(string_to_array('%s', ','))" % (tid, linked))
 
+    def test_zz_funnel_sql_real_postgres_stages_dedupe_and_chat_gate(self):
+        """v83: استعلام المساعد التلقائي يشتغل على المخطط الحقيقي، يصنّف المراحل، والإدراج يتجاهل التكرار وعدم تفعيل المحادثة."""
+        import importlib.util as iu
+        sp = iu.spec_from_file_location("wl83", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "linker", "web_linker.py")); wl = iu.module_from_spec(sp); sp.loader.exec_module(wl)
+        tid = self.sql("SELECT tenant_id FROM core.tenants WHERE slug = 'acme'"); self.sql("ALTER TABLE core.tenants ADD COLUMN IF NOT EXISTS status text")
+        linked = self.sql("SELECT string_agg(external_id, ',') FROM core.ad_accounts WHERE tenant_id = '%s' AND unlinked_at IS NULL" % tid)
+        old = self.sql("SELECT created_at::text || '|' || coalesce(last_login_at::text, '') FROM web.users WHERE user_id = '%s'" % self.ua).split("|")
+        try:
+            self.sql("UPDATE core.ad_accounts SET unlinked_at = now() WHERE tenant_id = '%s' AND unlinked_at IS NULL" % tid); self.sql("DELETE FROM web.link_requests; DELETE FROM web.chat_messages")
+            self.sql("UPDATE web.users SET created_at = now() - interval '3 hours', last_login_at = now() WHERE user_id = '%s'" % self.ua)
+            rows = [json.loads(l) for l in self.run_sql(wl.FUNNEL_SQL).splitlines() if l.startswith("{")]; mine = [r for r in rows if r["uid"] == self.ua]; self.assertEqual([r["stage"] for r in mine], ["no_link_attempt"]); self.assertEqual(mine[0]["email"], "acme@x.co")
+            self.sql("INSERT INTO web.link_requests (user_id, tenant_id, status, message, updated_at) VALUES ('%s', '%s', 'failed', 'تيك توك ما رجّع أي حساب إعلاني. بصفحة', now() - interval '5 minutes')" % (self.ua, tid))
+            mine = [json.loads(l) for l in self.run_sql(wl.FUNNEL_SQL).splitlines() if l.startswith("{") and self.ua in l]; self.assertEqual((mine[0]["stage"], mine[0]["cls"]), ("link_failed", "no_accounts_granted"))
+            self.sql("UPDATE web.link_requests SET updated_at = now()"); self.assertEqual([l for l in self.run_sql(wl.FUNNEL_SQL).splitlines() if self.ua in l], [])      # فشل قبل دقيقتين: ننتظر
+            self.sql("UPDATE web.users SET last_login_at = NULL WHERE user_id = '%s'" % self.ua); mine = [json.loads(l) for l in self.run_sql(wl.FUNNEL_SQL).splitlines() if self.ua in l]; self.assertEqual(mine[0]["stage"], "never_logged_in")
+            self.sql("UPDATE web.users SET last_login_at = now() WHERE user_id = '%s'" % self.ua); self.sql("UPDATE web.users SET created_at = now() - interval '9 days' WHERE user_id = '%s'" % self.ua); self.assertEqual([l for l in self.run_sql(wl.FUNNEL_SQL).splitlines() if self.ua in l], [])      # أقدم من 7 أيام: ما نزعجه
+            key = self.ua + ":no_link_attempt:"; v = {"uid": self.ua, "body": "رسالة", "key": key}
+            self.run_sql(wl.FUNNEL_NUDGE_SQL, v); self.assertEqual(self.sql("SELECT count(*) FROM web.chat_messages WHERE payload->>'funnel' = '%s'" % key), "0")      # محادثة غير مفعّلة
+            self.enable(); self.run_sql(wl.FUNNEL_NUDGE_SQL, v); self.run_sql(wl.FUNNEL_NUDGE_SQL, v); self.assertEqual(self.sql("SELECT count(*) FROM web.chat_messages WHERE payload->>'funnel' = '%s' AND user_id = '%s' AND payload->>'kind' = 'alert'" % (key, self.ua)), "1")      # مرة وحدة فقط
+            self.run_sql(wl.FUNNEL_OWNER_SQL, {"slug": "acme", "body": "للمالك", "key": "o:" + key}); self.run_sql(wl.FUNNEL_OWNER_SQL, {"slug": "acme", "body": "للمالك", "key": "o:" + key}); self.assertEqual(self.sql("SELECT count(*) FROM web.chat_messages WHERE payload->>'funnel' = 'o:%s'" % key), "1")
+            self.run_sql(wl.FUNNEL_SIGNUP_SQL)
+        finally:
+            self.sql("DELETE FROM web.link_requests; DELETE FROM web.chat_messages; UPDATE core.tenants SET features = '{}'::jsonb")
+            self.sql("UPDATE web.users SET created_at = '%s'::timestamptz, last_login_at = %s WHERE user_id = '%s'" % (old[0], ("'%s'::timestamptz" % old[1]) if old[1] else "NULL", self.ua))
+            if linked: self.sql("UPDATE core.ad_accounts SET unlinked_at = NULL WHERE tenant_id = '%s' AND external_id = ANY(string_to_array('%s', ','))" % (tid, linked))
+
     def test_37_fb_pages_listing_isolated_filtered_and_privileged(self):
         """هجرة 94: web.fb_pages يرجع صفحات المستخدم نفسه فقط (من api.list_pages)، يصفّي الأرقام الغريبة، ما يعرض شي لمستخدم موقوف."""
         self.sql("DROP FUNCTION api.list_pages(text); CREATE TABLE IF NOT EXISTS core.pages_stub (tenant_id uuid, page_id text, name text); DELETE FROM core.pages_stub;"

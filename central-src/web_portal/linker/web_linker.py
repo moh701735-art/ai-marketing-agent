@@ -691,14 +691,96 @@ def process_share(deps, cfg, out=print, call=graph_get, now=time.time, post=grap
     return True
 
 
+FUNNEL_EVERY = 120
+FUNNEL_SQL = ("""WITH b AS (SELECT w.user_id, w.tenant_id, coalesce(w.tenant_name, '') AS tname, w.email, coalesce(w.phone, '') AS phone, w.status, w.last_login_at, w.created_at,
+  (SELECT count(*) FROM core.ad_accounts a WHERE a.tenant_id = w.tenant_id AND a.unlinked_at IS NULL AND a.enabled) AS accts,
+  (SELECT count(*) FROM web.link_requests l WHERE l.user_id = w.user_id) AS links,
+  (SELECT l.status FROM web.link_requests l WHERE l.user_id = w.user_id ORDER BY l.created_at DESC LIMIT 1) AS lstatus,
+  (SELECT l.updated_at FROM web.link_requests l WHERE l.user_id = w.user_id ORDER BY l.created_at DESC LIMIT 1) AS lupd,
+  (SELECT left(l.req_id::text, 8) FROM web.link_requests l WHERE l.user_id = w.user_id ORDER BY l.created_at DESC LIMIT 1) AS lreq,
+  (SELECT CASE WHEN l.message ILIKE '%ما رجّع أي حساب%' OR l.message ILIKE '%ما وصلنا أي حساب%' THEN 'no_accounts_granted' WHEN l.message ILIKE '%اتصال%' OR l.message ILIKE '%URLError%' THEN 'network' WHEN l.message ILIKE '%رفض الرمز%' THEN 'code_rejected'
+        WHEN l.message ILIKE '%مربوط بحساب ثاني%' THEN 'taken_by_other_tenant' WHEN l.message ILIKE '%عملته غير%' THEN 'currency_mismatch' WHEN l.message ILIKE '%مربوط أصلاً%' THEN 'already_linked' WHEN l.message ILIKE '%ما قدرنا نقرأه%' THEN 'unreadable' ELSE 'other' END
+   FROM web.link_requests l WHERE l.user_id = w.user_id ORDER BY l.created_at DESC LIMIT 1) AS cls,
+  coalesce((SELECT t.status::text FROM core.tenants t WHERE t.tenant_id = w.tenant_id), '?') AS tstatus
+  FROM web.users w WHERE NOT w.is_admin AND w.status IN ('invited', 'active') AND w.created_at > now() - interval '7 days')
+SELECT jsonb_build_object('uid', user_id, 'name', tname, 'email', email, 'phone', phone, 'stage', stage, 'age', round(extract(epoch FROM now() - created_at) / 60)::int, 'cls', coalesce(cls, ''), 'req', coalesce(lreq, ''))::text
+FROM (SELECT b.*, CASE WHEN status = 'invited' AND created_at < now() - interval '30 minutes' THEN 'invite_not_accepted'
+                       WHEN status = 'active' AND last_login_at IS NULL AND created_at < now() - interval '30 minutes' THEN 'never_logged_in'
+                       WHEN status <> 'active' THEN NULL
+                       WHEN accts = 0 AND links = 0 AND created_at < now() - interval '20 minutes' THEN 'no_link_attempt'
+                       WHEN accts = 0 AND lstatus = 'failed' AND lupd < now() - interval '2 minutes' THEN 'link_failed'
+                       WHEN accts > 0 AND tstatus <> 'READY' AND lstatus = 'done' AND lupd < now() - interval '10 minutes' THEN 'linked_not_ready' END AS stage FROM b) q
+WHERE stage IS NOT NULL ORDER BY created_at DESC LIMIT 20;""")
+FUNNEL_SIGNUP_SQL = "SELECT count(*) FROM web.signup_requests WHERE status IN ('pending', 'processing') AND created_at < now() - interval '5 minutes' AND created_at > now() - interval '1 day';"
+FUNNEL_NUDGE_SQL = ("INSERT INTO web.chat_messages (user_id, tenant_id, role, body, payload) SELECT u.user_id, u.tenant_id, 'assistant', :'body', jsonb_build_object('kind', 'alert', 'funnel', :'key') "
+                    "FROM web.users u WHERE u.user_id = :'uid'::uuid AND u.status = 'active' AND web.chat_enabled(u.user_id) "
+                    "AND NOT EXISTS (SELECT 1 FROM web.chat_messages m WHERE m.user_id = u.user_id AND m.payload->>'funnel' = :'key');")
+FUNNEL_OWNER_SQL = ("INSERT INTO web.chat_messages (user_id, tenant_id, role, body, payload) SELECT u.user_id, u.tenant_id, 'assistant', :'body', jsonb_build_object('kind', 'alert', 'funnel', :'key') "
+                    "FROM web.users u WHERE u.tenant_slug = :'slug' AND u.status = 'active' AND web.chat_enabled(u.user_id) "
+                    "AND NOT EXISTS (SELECT 1 FROM web.chat_messages m WHERE m.user_id = u.user_id AND m.payload->>'funnel' = :'key');")
+SUPPORT_PHONE = "07811317191"
+FUNNEL_FAIL_TXT = {
+    "no_accounts_granted": "ربطك ما كمل لأن تيك توك ما رجّع أي حساب إعلاني. اضغط «ربط تيك توك» من جديد وعلّم على حسابك الإعلاني بصفحة تيك توك. إذا القائمة فاضية فحسابك ما عنده حساب إعلاني: أنشئ واحد من ads.tiktok.com ثم اربطه.",
+    "network": "صار انقطاع اتصال مؤقت وقت الربط، وما انصرف شي. اضغط «ربط تيك توك» من جديد وكمّل بدون تأخير.",
+    "code_rejected": "رمز الربط انتهى بسرعة. اضغط «ربط تيك توك» من جديد وكمّل الخطوات بدون تأخير.",
+    "taken_by_other_tenant": "حسابك الإعلاني مربوط بحساب ثاني عندنا. اكتب لنا هنا ونرتّبه لك.",
+    "currency_mismatch": "عملة هذا الحساب تختلف عن عملة حسابك عندنا. اربط حساباً بنفس العملة أو اكتب لنا ونساعدك.",
+}
+
+
+def funnel_user_text(stage, cls, name):
+    """رسالة المساعد التلقائي للعميل حسب مرحلته (None = ما نراسل العميل بهالمرحلة)."""
+    who = ("أهلاً %s 👋 " % name) if name else "أهلاً 👋 "
+    if stage == "no_link_attempt": return who + "باقي خطوة وحدة وتبدأ: اربط حسابك الإعلاني. اضغط «ربط تيك توك» من لوحتك، وبصفحة تيك توك علّم على حسابك الإعلاني وفعّل كل الصلاحيات ثم تأكيد. الربط ياخذ دقيقة وبعده يتجهّز حسابك لحاله. إذا وقفت بأي خطوة اكتب لنا هنا أو واتساب الدعم %s." % SUPPORT_PHONE
+    if stage == "link_failed": return who + FUNNEL_FAIL_TXT.get(cls, "ما كمل ربط حسابك. اكتب لنا هنا ونكمله وياك، أو واتساب الدعم %s." % SUPPORT_PHONE)
+    if stage == "linked_not_ready": return who + "حسابك انربط ونكمل فحص الأمان قبل الرفع. إذا طوّل أكثر من 15 دقيقة اكتب لنا هنا أو واتساب الدعم %s." % SUPPORT_PHONE
+    return None
+
+
+FUNNEL_OWNER_AFTER = {"no_link_attempt": 60, "linked_not_ready": 15, "invite_not_accepted": 30, "never_logged_in": 30}
+FUNNEL_STAGE_AR = {"no_link_attempt": "دخل وما حاول يربط حساب إعلاني", "linked_not_ready": "انربط حسابه وما صار جاهز (فحص الجاهزية)", "invite_not_accepted": "الدعوة ما انقبلت", "never_logged_in": "سجّل وما دخل أبداً", "link_failed": "فشل ربط حسابه"}
+
+
+def funnel_owner_text(r):
+    ph = str(r.get("phone") or ""); wa = ("https://wa.me/964%s" % ph[1:]) if re.fullmatch(r"07[0-9]{9}", ph) else ""
+    why = FUNNEL_STAGE_AR.get(r.get("stage"), r.get("stage"))
+    return "🧭 العميل «%s» (%s) واقف عند: %s منذ %d دقيقة.%s%s" % (scrub(r.get("name") or "-")[:40], scrub(r.get("email") or "")[:60], why, int(r.get("age") or 0), (" واتساب: " + wa) if wa else "", " للتفاصيل: python3 ops/web-portal.py onboarding-report --email %s" % scrub(r.get("email") or "")[:60])
+
+
+def process_funnel(deps, out=print, now=time.time):
+    """v83: المساعد التلقائي لدخول العملاء: كل عميل جديد واقف بمرحلة (ما ربط/فشل ربطه/انربط وما صار جاهز) نراسله بالخطوة الباقية بالموقع، والمالك يوصله سبب وقوفه. مرة وحدة لكل (عميل، مرحلة) بدون هجرة (المفتاح بـpayload.funnel). ما يغيّر حالة أي حساب ولا يتجاوز فحص الأمان."""
+    admin = os.environ.get("FB_SHARE_ADMIN_SLUG", "mohm"); n = 0
+    for line in deps.psql(FUNNEL_SQL).splitlines():
+        if not line.startswith("{"): continue
+        try: r = json.loads(line)
+        except ValueError: continue
+        stage = str(r.get("stage") or ""); uid = str(r.get("uid") or "")
+        if not UUID_RE.fullmatch(uid) or stage not in FUNNEL_STAGE_AR: continue
+        key = "%s:%s:%s" % (uid, stage, r.get("req") or "")
+        body = funnel_user_text(stage, str(r.get("cls") or ""), scrub(r.get("name") or "")[:40])
+        try:
+            if body: deps.psql(FUNNEL_NUDGE_SQL, {"uid": uid, "body": body, "key": key}); n += 1
+            if stage in FUNNEL_OWNER_AFTER and int(r.get("age") or 0) >= FUNNEL_OWNER_AFTER[stage]: deps.psql(FUNNEL_OWNER_SQL, {"slug": admin, "body": funnel_owner_text(r), "key": "o:" + key}); n += 1
+        except Exception as e: out("funnel send failed: %s" % type(e).__name__)
+    try:
+        stuck = int((deps.psql(FUNNEL_SIGNUP_SQL).strip().splitlines() or ["0"])[0] or 0)
+        if stuck: deps.psql(FUNNEL_OWNER_SQL, {"slug": admin, "body": "⚠️ %d طلب تسجيل عالق أكثر من 5 دقايق (غالباً web-actions متوقف): systemctl status web-actions" % stuck, "key": "o:signup:%d" % int(now() // 3600)}); n += 1
+    except Exception as e: out("funnel signup check failed: %s" % type(e).__name__)
+    return n
+
+
 def main():
-    cfg = load_cfg(os.environ); deps = Live(); last_sweep = 0; warm = time.monotonic(); last_health = 0; started = time.time()
+    cfg = load_cfg(os.environ); deps = Live(); last_sweep = 0; warm = time.monotonic(); last_health = 0; last_funnel = 0; started = time.time()
     print("web-linker started", flush=True)
     while True:
         try:
             if time.time() - last_sweep > 60: deps.psql(SWEEP_SQL); last_sweep = time.time()
             busy = process_one(deps, cfg, out=lambda m: print(m, flush=True))
             if not busy: busy = process_share(deps, cfg, out=lambda m: print(m, flush=True))
+            if time.time() - last_funnel > FUNNEL_EVERY and time.time() - started > 90:      # v83: المساعد التلقائي لدخول العملاء (كل دقيقتين)
+                last_funnel = time.time()
+                try: process_funnel(deps, out=lambda m: print(m, flush=True))
+                except Exception as e: print("funnel error: %s" % type(e).__name__, flush=True)
             if time.time() - last_health > HEALTH_EVERY and time.time() - started > 60:      # v80b: فحص صلاحية الرفع كل 6 ساعات (يشتغل فقط لو META_PROBE>=1 بـlinker.env)
                 last_health = time.time()
                 try: process_health(deps, cfg, out=lambda m: print(m, flush=True))

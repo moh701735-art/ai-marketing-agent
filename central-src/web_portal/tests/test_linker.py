@@ -103,6 +103,49 @@ class TLinkMsgs(unittest.TestCase):
         d = D3(); r, out, ids = run(d, granted=(), info={}); self.assertTrue(r); self.assertEqual(d.finish()[0][0], "failed"); self.assertTrue([o for o in out if "link alert failed" in o])      # فشل التنبيه ما يكسر تسجيل الفشل
 
 
+class TFunnel(unittest.TestCase):
+    """v83: المساعد التلقائي: كل عميل واقف بمرحلة يوصله ما يلزم، والمالك يعرف السبب؛ بدون تكرار وبدون ما يكسر الحلقة."""
+    UID = "11111111-aaaa-bbbb-cccc-000000000001"
+    def mk(self, rows, stuck="0"):
+        class D:
+            log = []
+            def psql(s, sql, v=None):
+                s.log.append((sql, dict(v or {})))
+                if sql == wl.FUNNEL_SQL: return "\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n"
+                if sql == wl.FUNNEL_SIGNUP_SQL: return stuck + "\n"
+                return ""
+        d = D(); d.log = []; return d
+    def row(self, stage, age=100, cls="", **k): return {"uid": self.UID, "name": "يوسف", "email": "u@x.co", "phone": "07701234567", "stage": stage, "age": age, "cls": cls, "req": "ab12cd34", **k}
+    def sent(self, d, sql): return [v for s_, v in d.log if s_ == sql]
+    def test_no_link_attempt_nudges_user_and_alerts_owner_after_60_min(self):
+        d = self.mk([self.row("no_link_attempt", age=25)]); wl.process_funnel(d); n = self.sent(d, wl.FUNNEL_NUDGE_SQL); self.assertEqual(len(n), 1); self.assertIn("اربط حسابك الإعلاني", n[0]["body"]); self.assertIn("علّم على حسابك الإعلاني", n[0]["body"]); self.assertEqual(n[0]["key"], self.UID + ":no_link_attempt:ab12cd34"); self.assertEqual(self.sent(d, wl.FUNNEL_OWNER_SQL), [])   # بدري للمالك
+        d = self.mk([self.row("no_link_attempt", age=75)]); wl.process_funnel(d); o = self.sent(d, wl.FUNNEL_OWNER_SQL); self.assertEqual(len(o), 1); self.assertIn("https://wa.me/9647701234567", o[0]["body"]); self.assertIn("u@x.co", o[0]["body"]); self.assertIn("onboarding-report", o[0]["body"]); self.assertEqual(o[0]["key"], "o:" + self.UID + ":no_link_attempt:ab12cd34"); self.assertEqual(o[0]["slug"], "mohm")
+    def test_link_failed_text_per_class_and_no_duplicate_owner_alert(self):
+        for cls, frag in (("no_accounts_granted", "ads.tiktok.com"), ("network", "انقطاع اتصال"), ("code_rejected", "رمز الربط انتهى"), ("taken_by_other_tenant", "مربوط بحساب ثاني"), ("currency_mismatch", "عملة"), ("other", "اكتب لنا")):
+            d = self.mk([self.row("link_failed", age=30, cls=cls)]); wl.process_funnel(d); n = self.sent(d, wl.FUNNEL_NUDGE_SQL); self.assertEqual(len(n), 1, cls); self.assertIn(frag, n[0]["body"], cls); self.assertEqual(self.sent(d, wl.FUNNEL_OWNER_SQL), [], cls)      # المالك عنده تنبيه الفشل الأول
+    def test_linked_not_ready_and_owner_only_stages(self):
+        d = self.mk([self.row("linked_not_ready", age=40)]); wl.process_funnel(d); self.assertEqual(len(self.sent(d, wl.FUNNEL_NUDGE_SQL)), 1); self.assertEqual(len(self.sent(d, wl.FUNNEL_OWNER_SQL)), 1)
+        for st in ("invite_not_accepted", "never_logged_in"):
+            d = self.mk([self.row(st, age=45)]); wl.process_funnel(d); self.assertEqual(self.sent(d, wl.FUNNEL_NUDGE_SQL), [], st); self.assertEqual(len(self.sent(d, wl.FUNNEL_OWNER_SQL)), 1, st)      # ما نقدر نراسله بدون جلسة
+            d = self.mk([self.row(st, age=10)]); wl.process_funnel(d); self.assertEqual(self.sent(d, wl.FUNNEL_OWNER_SQL), [], st)
+    def test_bad_rows_ignored_and_failures_contained(self):
+        rows = [self.row("no_link_attempt", uid="not-a-uuid"), self.row("weird_stage"), {"stage": "no_link_attempt"}]
+        d = self.mk(rows); self.assertEqual(wl.process_funnel(d), 0)
+        class D2:
+            def psql(s, sql, v=None):
+                if sql == wl.FUNNEL_SQL: return json.dumps(TFunnel.row(TFunnel, "no_link_attempt")) + "\n"
+                if sql == wl.FUNNEL_NUDGE_SQL: raise RuntimeError("db down")
+                return "0\n"
+        out = []; wl.process_funnel(D2(), out=out.append); self.assertTrue([o for o in out if "funnel send failed" in o])
+    def test_stuck_signups_alert_once_per_hour_key(self):
+        d = self.mk([], stuck="3"); wl.process_funnel(d, now=lambda: 7200 * 5); o = self.sent(d, wl.FUNNEL_OWNER_SQL); self.assertEqual(len(o), 1); self.assertIn("3 طلب تسجيل عالق", o[0]["body"]); self.assertEqual(o[0]["key"], "o:signup:10")
+        d = self.mk([], stuck="0"); wl.process_funnel(d); self.assertEqual(self.sent(d, wl.FUNNEL_OWNER_SQL), [])
+    def test_no_state_change_sql_and_loop_wiring(self):
+        for sql in (wl.FUNNEL_SQL, wl.FUNNEL_SIGNUP_SQL): self.assertTrue(sql.lstrip().upper().startswith(("WITH", "SELECT"))); self.assertNotRegex(sql, r"(?i)\bUPDATE\b|\bDELETE\b|\bINSERT\b")
+        for sql in (wl.FUNNEL_NUDGE_SQL, wl.FUNNEL_OWNER_SQL): self.assertIn("web.chat_enabled", sql); self.assertIn("NOT EXISTS", sql); self.assertNotRegex(sql, r"(?i)\bUPDATE\b"); self.assertNotIn("core.tenants SET", sql)
+        src = open(os.path.join(ROOT, "linker", "web_linker.py"), encoding="utf-8").read(); self.assertIn("process_funnel(deps", src); self.assertNotIn("guard_ready", src.split("def process_funnel")[1].split("def main")[0])
+
+
 class T(unittest.TestCase):
     def test_01_success_links_all_matching_currency(self):
         d = Deps(); r, out, ids = run(d); self.assertTrue(r); st, msg, res = d.finish()[0]; self.assertEqual(st, "done"); self.assertEqual([a["id"] for a in res["linked"]], ids)
