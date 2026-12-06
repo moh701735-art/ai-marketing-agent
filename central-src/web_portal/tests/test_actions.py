@@ -801,6 +801,8 @@ class TI(unittest.TestCase):
         self.assertEqual(urls["333333333333"], "https://www.facebook.com/109876543210/videos/333333333333/"); self.assertEqual(urls["444444444444"], "https://www.facebook.com/109876543210/videos/444444444444/")   # رابط غريب ← يُستبدل
         self.assertEqual(r["total"], 4); self.assertEqual(r["items"][0]["created"], "2026-12-01"); self.assertNotIn("\n", r["items"][0]["title"])
         self.assertEqual(wa.read_page_videos(mkb({"ok": True, "data": {"data": []}}), "c", "act_1419858500253406", "109876543210")["items"], [])        # صفحة بلا فيديوهات
+        with self.assertRaises(RuntimeError) as e: wa.read_page_videos(mkb({"ok": False, "error": {"class": "unknown_op", "message": "operation not in allowlist"}}), "c", "act_1419858500253406", "109876543210")
+        self.assertIn("غير مفعّلة", str(e.exception)); self.assertNotIn("allowlist", str(e.exception))      # v81: رسالة مفهومة للعميل بدل النص التقني
         with self.assertRaises(RuntimeError) as e: wa.read_page_videos(mkb({"ok": False, "error": {"message": "(#10) permission"}}), "c", "act_1419858500253406", "109876543210")
         self.assertIn("permission", str(e.exception)); self.assertEqual(wa.ALLOWED_OPS["meta.list_page_videos"], "meta")
 

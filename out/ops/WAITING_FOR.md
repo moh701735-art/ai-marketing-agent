@@ -151,3 +151,6 @@
 - بعد الصلاحية: `python3 ops/platform-enable.py --slug t-dffe8c9a9e --platform meta --apply` + `bash deploy/run-readiness.sh` مرتين. صفحة 100063929725365: يربطها علي من «ربط فيسبوك بالمشاركة» (الزر الجديد بالبطاقة) أو يختار فيديو من الصفحة المربوطة.
 - v80b (جاهز للتسليم): نتيجة الفحص الحي لعلي: الحساب 3007113012883132 **غير مشارك أصلاً** مع بزنسنا (GET يرجّع #200، مو بقائمة client_ad_accounts). بانتظار علي يشاركه (Business ID 902995544761908، تحكم كامل) + الصفحة. بعد الحزمة: `install` ثم `fb-perm-check --account <id>` (يعطي «جاهز» بعد المشاركة) ثم تفعيل الفحص الدوري `fb-perm-level --level 1` (قراءة فقط) وبعدها `--level 2` لما نجرّب validate_only على حساب مشارك صح.
 
+## 2026-12-06 — v81 / p332 (زر «اعرض فيديوهات الصفحة»)
+- السبب: `meta.list_page_videos` داخلية فقط بالـBroker (INTERNAL_OPS). الحل بموافقة المالك: `out/p332s.txt` (Broker، update.sh) ثم `out/p305s.txt` (رسالة أوضح بالموقع). التحقق: سطر `p332 verify: external=True write=False method=GET posts_still_internal=True` ثم اختبار الزر بصفحة مربوطة. إذا ميتا رفضت القراءة (#10/#200) تظهر بنصها (صفحة غير مشاركة).
+

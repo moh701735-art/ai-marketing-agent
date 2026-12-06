@@ -480,6 +480,7 @@ def _call(deps, ctx, op, acct, params):
     resp = deps.broker({"ctx": ctx, "host": HOST, "acct": acct, "params": params, "idem": "wr-" + secrets.token_hex(15), "platform": "meta" if op.startswith("meta.") else "snapchat" if op.startswith("snapchat.") else "tiktok", "op": op})
     if not isinstance(resp, dict) or resp.get("ok") is not True:
         e = (resp or {}).get("error") if isinstance(resp, dict) else None
+        if isinstance((e or {}).get("class"), str) and e["class"] == "unknown_op": raise RuntimeError("هالعملية غير مفعّلة بالنظام بعد (بلّغ الدعم)")      # v81: «operation not in allowlist» من الـBroker: رسالة مفهومة بدل النص التقني
         raise RuntimeError(scrub((e or {}).get("message") or (e or {}).get("class") or "رد غير مفهوم من Broker", 160))
     return tt_body(resp)
 
