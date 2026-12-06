@@ -284,6 +284,7 @@ class T(unittest.TestCase):
             b = PG.dashboard_page("c", {"name": "علي", "email": "a@x.co", "status": st}, [], [], links=links)
             self.assertIn("ابدأ بربط حساباتك", b); self.assertIn('href="/link"', b); self.assertIn("/link/facebook-share", b); self.assertIn("/link/snapchat", b)             # الأزرار الثلاثة بأعلى الصفحة لكل حالة
             self.assertLess(b.index("ابدأ بربط حساباتك"), b.index('<div class="tiles">'))
+            self.assertIn("اربط حسابك الإعلاني الآن (الخطوة 1)", b); self.assertLess(b.index("اربط حسابك الإعلاني الآن"), b.index("المحل الرقمي")); self.assertLess(b.index("ابدأ بربط حساباتك"), b.index("المحل الرقمي")); self.assertNotIn("ابدأ حملة", b)      # v83: الربط أول شي للعميل الجديد (قبل بطاقة المحل)
         t = PG.dashboard_page("c", {"name": "علي", "email": "a@x.co", "status": "TESTING"}, [], [], links=links)
         self.assertIn("بانتظار ربط حسابك", t); self.assertNotIn("حالة الحساب: قيد الإعداد", t); self.assertNotIn('content="15"', t)                                          # ما في حساب: الناقص الربط مو الفحص
         w = PG.dashboard_page("c", {"name": "علي", "email": "a@x.co", "status": "TESTING"}, [{"platform": "tiktok", "external_id": "111", "name": "x", "currency": "USD", "enabled": True}], [], links=links)

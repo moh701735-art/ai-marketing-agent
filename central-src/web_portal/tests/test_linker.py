@@ -128,6 +128,7 @@ class TFunnel(unittest.TestCase):
         for st in ("invite_not_accepted", "never_logged_in"):
             d = self.mk([self.row(st, age=45)]); wl.process_funnel(d); self.assertEqual(self.sent(d, wl.FUNNEL_NUDGE_SQL), [], st); self.assertEqual(len(self.sent(d, wl.FUNNEL_OWNER_SQL)), 1, st)      # ما نقدر نراسله بدون جلسة
             d = self.mk([self.row(st, age=10)]); wl.process_funnel(d); self.assertEqual(self.sent(d, wl.FUNNEL_OWNER_SQL), [], st)
+        d = self.mk([self.row("no_link_attempt", age=3000)]); wl.process_funnel(d); self.assertEqual(len(self.sent(d, wl.FUNNEL_NUDGE_SQL)), 1); self.assertEqual(self.sent(d, wl.FUNNEL_OWNER_SQL), [])      # قديم (>24 ساعة): للعميل فقط، المالك يشوفه بالتقرير
     def test_bad_rows_ignored_and_failures_contained(self):
         rows = [self.row("no_link_attempt", uid="not-a-uuid"), self.row("weird_stage"), {"stage": "no_link_attempt"}]
         d = self.mk(rows); self.assertEqual(wl.process_funnel(d), 0)

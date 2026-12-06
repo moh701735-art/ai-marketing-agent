@@ -737,6 +737,7 @@ def funnel_user_text(stage, cls, name):
     return None
 
 
+FUNNEL_OWNER_MAX_AGE = 1440      # تنبيه المالك فقط للعملاء الجدد (أول 24 ساعة)؛ القدامى الواقفين يطلعون بـonboarding-report بدل ما تنفجر عليك التنبيهات
 FUNNEL_OWNER_AFTER = {"no_link_attempt": 60, "linked_not_ready": 15, "invite_not_accepted": 30, "never_logged_in": 30}
 FUNNEL_STAGE_AR = {"no_link_attempt": "دخل وما حاول يربط حساب إعلاني", "linked_not_ready": "انربط حسابه وما صار جاهز (فحص الجاهزية)", "invite_not_accepted": "الدعوة ما انقبلت", "never_logged_in": "سجّل وما دخل أبداً", "link_failed": "فشل ربط حسابه"}
 
@@ -760,7 +761,7 @@ def process_funnel(deps, out=print, now=time.time):
         body = funnel_user_text(stage, str(r.get("cls") or ""), scrub(r.get("name") or "")[:40])
         try:
             if body: deps.psql(FUNNEL_NUDGE_SQL, {"uid": uid, "body": body, "key": key}); n += 1
-            if stage in FUNNEL_OWNER_AFTER and int(r.get("age") or 0) >= FUNNEL_OWNER_AFTER[stage]: deps.psql(FUNNEL_OWNER_SQL, {"slug": admin, "body": funnel_owner_text(r), "key": "o:" + key}); n += 1
+            if stage in FUNNEL_OWNER_AFTER and FUNNEL_OWNER_AFTER[stage] <= int(r.get("age") or 0) <= FUNNEL_OWNER_MAX_AGE: deps.psql(FUNNEL_OWNER_SQL, {"slug": admin, "body": funnel_owner_text(r), "key": "o:" + key}); n += 1
         except Exception as e: out("funnel send failed: %s" % type(e).__name__)
     try:
         stuck = int((deps.psql(FUNNEL_SIGNUP_SQL).strip().splitlines() or ["0"])[0] or 0)

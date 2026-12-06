@@ -589,7 +589,9 @@ def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None, links=Non
     if st and st != "READY":
         hint = "<div class=\"c\"><p class=\"m\" style=\"margin:0\">%s</p></div>" % (
             ("ربطت حساباتك: نفحصها الحين فحص الأمان قبل الرفع (دقيقتين تقريباً). الصفحة تتحدّث لحالها." if accounts else "حسابك قيد الإعداد: اربط حسابك الإعلاني (تيك توك أو فيسبوك أو سناب) ويصير جاهزاً للرفع تلقائياً خلال دقائق.") if st in ("TESTING", "CONFIGURATION_REQUIRED") else "حسابك يتجهّز؛ حدّث الصفحة بعد شوي.")
-    hero = "<div class=\"hero\"><h1>أهلاً، <span>%s</span></h1><div>%s</div></div><p><a class=\"b\" href=\"/launch\">%s ابدأ حملة</a> <a class=\"b yes\" href=\"/campaigns\">%s حملاتي: متابعة وإيقاف وتشغيل</a></p>" % (esc(name), chip, ui.icon("rocket"), ui.icon("chart"))
+    cta = ("<p><a class=\"b\" href=\"/link\">🔗 اربط حسابك الإعلاني الآن (الخطوة 1)</a></p>" if not accounts            # v83: العميل الجديد زره الأول الربط (قبل كان «ابدأ حملة» والربط بآخر الصفحة فأغلبهم ما يربطون)
+           else "<p><a class=\"b\" href=\"/launch\">%s ابدأ حملة</a> <a class=\"b yes\" href=\"/campaigns\">%s حملاتي: متابعة وإيقاف وتشغيل</a></p>" % (ui.icon("rocket"), ui.icon("chart")))
+    hero = "<div class=\"hero\"><h1>أهلاً، <span>%s</span></h1><div>%s</div></div>%s" % (esc(name), chip, cta)
     hint = onboarding_card(accounts, st, campaigns) + hint
     hint = employee_card(report) + hint
     fb = [a for a in accounts if a.get("platform") == "meta"]; tt = [a for a in accounts if a.get("platform") == "tiktok"]; sn = [a for a in accounts if a.get("platform") == "snapchat"]
@@ -630,7 +632,7 @@ def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None, links=Non
                                        LOGO["tiktok"], LOGO["meta"], (("<a class=\"b fb\" href=\"%s\">%s</a>" % (esc(links.get("meta_share") or links["meta"]), "ربط فيسبوك بالمشاركة" if links.get("meta_share") else "سجّل بفيسبوك")) if (links.get("meta") or links.get("meta_share")) else soon("ربط فيسبوك")), LOGO["snapchat"],
                                        (("<a class=\"b snap\" href=\"%s\">اربط سناب شات</a>" % esc(links["snapchat"])) if links.get("snapchat") else soon("ربط سناب شات"))))
     shopc = ("<a class=\"c shopcard\" href=\"/shops\" style=\"display:block;text-decoration:none;color:inherit;background:linear-gradient(135deg,#7438C8,#E83EAA);border:0\"><div style=\"display:flex;gap:12px;align-items:center\"><span style=\"font-size:2rem\">🏪</span><div><b style=\"font-size:1.15rem\">المحل الرقمي</b><div class=\"m\" style=\"color:#ffffffd9\">منيو بالصور + عروض + QR لمطعمك أو محلك، وتعدّله بنفسك بأي وقت ‹</div></div></div></a>")      # v73
-    body = (nav + hero + shopc + (trial_banner(who.get("trial_ends_at")) or quota_banner(who)) + (("<div class=\"c\">%s</div>" % msg("e", note)) if note else "") + (start if not accounts else "") + hint + ("" if not accounts else lcard) + radios + "<div class=\"tiles\">" + tiles + "</div>" + panels + site_blocks(rev, csrf, True))
+    body = (nav + hero + (start if not accounts else "") + shopc + (trial_banner(who.get("trial_ends_at")) or quota_banner(who)) + (("<div class=\"c\">%s</div>" % msg("e", note)) if note else "") + hint + ("" if not accounts else lcard) + radios + "<div class=\"tiles\">" + tiles + "</div>" + panels + site_blocks(rev, csrf, True))
     out = page("لوحة التحكم", body + assistant_widget(csrf, chat))
     if accounts and st in ("TESTING", "CONFIGURATION_REQUIRED") and not (chat and chat.get("pending")):      # ربط وينتظر الفحص التلقائي: تحديث كل 15 ثانية بدل «حدّث الصفحة»
         out = out.replace("<title>", "<meta http-equiv=\"refresh\" content=\"15\"><title>", 1)
