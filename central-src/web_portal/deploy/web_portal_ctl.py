@@ -852,6 +852,32 @@ def cmd_fb_agency_probe(a, out=print, graph=None, now=time.time):
         out("قراءة %s: http %s %s" % (acct, st, ("OK " + safe(d.get("name") or "")) if st == 200 else "code=%s sub=%s msg=%s" % (er.get("code"), er.get("error_subcode"), safe(er.get("message") or ""))))
 
 
+def _load_linker():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("web_linker", os.path.join(ROOT, "linker", "web_linker.py")); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); return m
+
+
+PERM_STATE_AR = {"ok": "✅ جاهز: ميتا تقبل إنشاء حملة بهذا الحساب", "perm": "⚠️ صلاحية ناقصة: وكالتنا ما عندها إنشاء حملات بهذا الحساب (#200)", "account": "⚠️ مشكلة بالحساب نفسه (دفع/تقييد)، مو صلاحية", "token": "⚠️ توكن الوكالة نفسه فيه مشكلة (يتأثر كل العملاء): جدّده", "created": "🚨 ميتا أنشأت حملة فعلياً! validate_only ما انحترم: لا تشغّل الفحص الدوري", "unknown": "❔ غير محسوم (الرد غير معروف/مؤقت)"}
+
+
+def cmd_fb_perm_check(a, out=print, probe=None):
+    """v80 (قراءة/تحقق فقط): هل وكالتنا تقدر تنشئ حملة بحساب العميل؟ يطلب من ميتا validate_only (ما تنشئ شي). يطبع التصنيف + رد ميتا الحرفي (بدون التوكن)."""
+    cur = {}
+    if os.path.exists(LINKER_ENV()):
+        for l in open(LINKER_ENV(), encoding="utf-8").read().splitlines():
+            if "=" in l and not l.startswith("#"): k, v = l.split("=", 1); cur[k] = v
+    tok = cur.get("FB_AGENCY_TOKEN", "")
+    if not tok: raise Fail("FAIL: الربط بالمشاركة غير مفعّل (install-fb-agency).")
+    acct = str(getattr(a, "account", "") or "").strip(); acct = acct if acct.startswith("act_") else "act_" + acct
+    if not re.fullmatch(r"act_[0-9]{5,25}", acct): raise Fail("FAIL: رقم الحساب غير صالح (act_ثم أرقام).")
+    if probe is None: probe = _load_linker().meta_probe
+    state, det = probe(acct, tok)
+    out("الحساب: %s" % acct); out("النتيجة: %s" % PERM_STATE_AR.get(state, state)); out("رد ميتا: %s" % str(det).replace(tok, "***")[:300])
+    if state == "created": out("احذف الحملة zz-permission-check من مدير الإعلانات، ولا تفعّل الفحص الدوري.")
+    if state == "perm": out("العلاج عند العميل: إعدادات الأعمال ← الحسابات الإعلانية ← الحساب ← الشركاء ← شريكنا ← فعّل «إدارة الحملات/تحكم كامل»، ونفس الشي للصفحة.")
+    return state
+
+
 def cmd_fb_agency_email(a, out=print):
     """يضبط/يمسح إيميلك الظاهر للعملاء بصفحة «الربط بالمشاركة» (إدارة الأعمال بميتا تطلب إيميل). عام (web.env)، مو سر. يعيد تشغيل الموقع فقط."""
     if bool(getattr(a, "clear", False)) == bool(getattr(a, "email", None)): raise Fail("FAIL: استعمل --email <الإيميل> أو --clear (واحد منهما).")
@@ -1477,7 +1503,7 @@ def main(argv=None):
     isn = s.add_parser("install-snap"); isn.add_argument("--client-id", default="")
     imt = s.add_parser("install-meta"); imt.add_argument("--app-id", default="")
     ex = s.add_parser("extend"); ex.add_argument("--email", required=True); ex.add_argument("--days", type=int, default=30); ex.add_argument("--plan", default="standard"); ex.add_argument("--launch", action="store_true"); ex.add_argument("--no-launch", dest="no_launch", action="store_true")
-    s.add_parser("self-check"); oe = s.add_parser("objectives-enable"); oe.add_argument("--platform"); oe.add_argument("--objective"); oe.add_argument("--off", action="store_true"); fbb = s.add_parser("fb-agency-business"); fbb.add_argument("--id"); fbb.add_argument("--clear", action="store_true"); hv = s.add_parser("fb-help-video"); hv.add_argument("--url"); hv.add_argument("--clear", action="store_true")
+    pc = s.add_parser("fb-perm-check"); pc.add_argument("--account", required=True); s.add_parser("self-check"); oe = s.add_parser("objectives-enable"); oe.add_argument("--platform"); oe.add_argument("--objective"); oe.add_argument("--off", action="store_true"); fbb = s.add_parser("fb-agency-business"); fbb.add_argument("--id"); fbb.add_argument("--clear", action="store_true"); hv = s.add_parser("fb-help-video"); hv.add_argument("--url"); hv.add_argument("--clear", action="store_true")
     ma = s.add_parser("make-admin"); ma.add_argument("--email", required=True); ma.add_argument("--off", action="store_true")
     wnp = s.add_parser("wa-numbers"); wnp.add_argument("--on", action="store_true"); wnp.add_argument("--off", action="store_true"); [(wnp.add_argument("--max-" + k, dest="max_" + k, type=int, default=None), wnp.add_argument("--acc-" + k, dest="acc_" + k, type=int, default=None), wnp.add_argument("--camp-" + k, dest="camp_" + k, choices=("on", "off"), default=None)) for k in ("p1", "p2", "p3", "none")]
     ipg = s.add_parser("install-pages"); ipg.add_argument("--relay-url", default=""); ipg.add_argument("--off", action="store_true"); ipg.add_argument("--visible", action="store_true"); s.add_parser("pages-status"); s.add_parser("pages-retry"); sp = s.add_parser("set-plan"); sp.add_argument("--email", required=True); sp.add_argument("--tier", required=True); sp.add_argument("--days", type=int, default=0); pr = s.add_parser("pages-review"); pr.add_argument("--on", action="store_true"); pr.add_argument("--off", action="store_true")
@@ -1500,7 +1526,7 @@ def main(argv=None):
     ct = s.add_parser("create-tenant"); ct.add_argument("--slug", required=True); ct.add_argument("--name", required=True); ct.add_argument("--currency", default="IQD"); ct.add_argument("--days", type=int, default=30)
     ct.add_argument("--tz", default="Asia/Baghdad"); ct.add_argument("--plan", default="standard")
     i = s.add_parser("invite"); i.add_argument("--slug", required=True); i.add_argument("--email", required=True); i.add_argument("--hours", type=int, default=72)
-    a = p.parse_args(argv); {"install-mail": cmd_install_mail, "mail-test": cmd_mail_test, "mail-status": cmd_mail_status, "reset-link": cmd_reset_link, "install-waha": cmd_install_waha, "waha-status": cmd_waha_status, "install-wa": cmd_install_wa, "wa-test": cmd_wa_test, "wa-status": cmd_wa_status, "install": cmd_install, "objectives-enable": cmd_objectives_enable, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "reviews": cmd_reviews, "self-check": cmd_self_check, "fb-agency-business": cmd_fb_agency_business, "fb-help-video": cmd_fb_help_video, "install-pages": cmd_install_pages, "pages-status": cmd_pages_status, "pages-retry": cmd_pages_retry, "set-plan": cmd_set_plan, "pages-review": cmd_pages_review, "wa-numbers": cmd_wa_numbers, "set-phone": cmd_set_phone, "delete-users": cmd_delete_users, "assistant-notes-import": cmd_notes_import, "readiness-why": cmd_readiness_why, "pages-publish-drafts": cmd_pages_publish_drafts, "client-memory": cmd_client_memory, "account-owner": cmd_account_owner, "attach-user": cmd_attach_user, "make-admin": cmd_make_admin, "users": cmd_users, "install-fb-agency": cmd_install_fb_agency, "fb-agency-email": cmd_fb_agency_email, "fb-agency-probe": cmd_fb_agency_probe, "fb-agency-status": cmd_fb_agency_status, "fb-shares": cmd_fb_shares, "fb-approve": cmd_fb_approve, "fb-reject": cmd_fb_reject, "fb-auto": cmd_fb_auto, "testimonial-add": cmd_testimonial_add, "testimonial-list": cmd_testimonial_list, "testimonial-hide": cmd_testimonial_hide, "review-approve": cmd_review_approve, "review-hide": cmd_review_hide, "set-countries": cmd_set_countries}[a.cmd](a)
+    a = p.parse_args(argv); {"fb-perm-check": cmd_fb_perm_check, "install-mail": cmd_install_mail, "mail-test": cmd_mail_test, "mail-status": cmd_mail_status, "reset-link": cmd_reset_link, "install-waha": cmd_install_waha, "waha-status": cmd_waha_status, "install-wa": cmd_install_wa, "wa-test": cmd_wa_test, "wa-status": cmd_wa_status, "install": cmd_install, "objectives-enable": cmd_objectives_enable, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "reviews": cmd_reviews, "self-check": cmd_self_check, "fb-agency-business": cmd_fb_agency_business, "fb-help-video": cmd_fb_help_video, "install-pages": cmd_install_pages, "pages-status": cmd_pages_status, "pages-retry": cmd_pages_retry, "set-plan": cmd_set_plan, "pages-review": cmd_pages_review, "wa-numbers": cmd_wa_numbers, "set-phone": cmd_set_phone, "delete-users": cmd_delete_users, "assistant-notes-import": cmd_notes_import, "readiness-why": cmd_readiness_why, "pages-publish-drafts": cmd_pages_publish_drafts, "client-memory": cmd_client_memory, "account-owner": cmd_account_owner, "attach-user": cmd_attach_user, "make-admin": cmd_make_admin, "users": cmd_users, "install-fb-agency": cmd_install_fb_agency, "fb-agency-email": cmd_fb_agency_email, "fb-agency-probe": cmd_fb_agency_probe, "fb-agency-status": cmd_fb_agency_status, "fb-shares": cmd_fb_shares, "fb-approve": cmd_fb_approve, "fb-reject": cmd_fb_reject, "fb-auto": cmd_fb_auto, "testimonial-add": cmd_testimonial_add, "testimonial-list": cmd_testimonial_list, "testimonial-hide": cmd_testimonial_hide, "review-approve": cmd_review_approve, "review-hide": cmd_review_hide, "set-countries": cmd_set_countries}[a.cmd](a)
 
 
 if __name__ == "__main__":

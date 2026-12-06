@@ -138,6 +138,55 @@ def graph_get(path, params, timeout=30):
         return -1, {}
 
 
+def graph_post(path, params, timeout=30):
+    """POST على Graph (التوكن بجسم الطلب مو بالرابط؛ ما ينطبع). يرجّع (status, json)."""
+    try:
+        with urllib.request.urlopen(urllib.request.Request(GRAPH + path, data=urllib.parse.urlencode(params).encode("utf-8"), method="POST"), timeout=timeout) as r: return r.status, json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        try: return e.code, json.loads(e.read() or b"{}")
+        except Exception: return e.code, {}
+    except Exception:
+        return -1, {}
+
+
+# ---------- v80: فحص صلاحية «إنشاء حملة» قبل الرفع (validate_only: ميتا تتحقق وما تنشئ شي) ----------
+PERM_MSG_RE = re.compile(r"ads_management|NOT grant|has not granted|permissions? error|لا تملك|صلاحية", re.I)
+ACCT_MSG_RE = re.compile(r"unsettled|disabled|payment|funding|billing|account.{0,20}(closed|restricted)", re.I)
+PROBE_TRANSIENT = (1, 2, 4, 17, 32, 341, 368, 613, 80004)
+PROBE_TOKEN = (102, 104, 190)
+
+
+def classify_probe(st, j):
+    """نتيجة فحص الإنشاء -> (state, detail). state: ok | perm | account | token | created | unknown.
+    perm = صلاحية الحساب الإعلاني ناقصة (#200 وأخواته) فقط؛ أي شي غامض = unknown (ما نمنع عميل بسببه أبداً)."""
+    j = j if isinstance(j, dict) else {}
+    er = j.get("error") if isinstance(j.get("error"), dict) else None
+    if st == 200 and not er:
+        if j.get("success") is True: return "ok", "validate_only ok"
+        if j.get("id"): return "created", "ميتا أنشأت حملة فعلياً (id=%s): validate_only ما انحترم" % str(j.get("id"))[:30]
+        return "unknown", "http 200 بشكل غير متوقع"
+    if not er: return "unknown", "http %s" % st
+    code, sub, msg = er.get("code"), er.get("error_subcode"), str(er.get("message") or "")
+    det = "code=%s sub=%s msg=%s" % (code, sub, msg[:160])
+    if code in PROBE_TOKEN: return "token", det
+    if code in PROBE_TRANSIENT or st >= 500 or st == 429 or st < 0: return "unknown", det
+    if str(sub) == "1885316" or ACCT_MSG_RE.search(msg): return "account", det
+    if code in (200, 10, 294) or PERM_MSG_RE.search(msg): return "perm", det
+    return "unknown", det
+
+
+def meta_probe(acct, tok, post=graph_post):
+    """قراءة/تحقق فقط: يطلب من ميتا تتحقق (validate_only) من إنشاء حملة PAUSED بالحساب. ما ينشئ شي. يرجّع (state, detail)."""
+    if not ACCT_RE.fullmatch(str(acct or "")) or len(str(tok or "")) < 20: return "unknown", "مدخلات غير صالحة"
+    base = {"name": "zz-permission-check", "objective": "OUTCOME_TRAFFIC", "status": "PAUSED", "special_ad_categories": "[\"NONE\"]", "execution_options": "[\"validate_only\"]", "access_token": tok}
+    st, j = post("/%s/campaigns" % acct, base)
+    er = (j or {}).get("error") if isinstance(j, dict) else None
+    if isinstance(er, dict) and er.get("code") == 100 and "is_adset_budget_sharing_enabled" in str(er.get("message") or ""):
+        st, j = post("/%s/campaigns" % acct, {**base, "is_adset_budget_sharing_enabled": "false"})
+    state, det = classify_probe(st, j)
+    return state, scrub(det, tok)
+
+
 def meta_exchange(cfg, code, call=graph_get, now=time.time):
     """رمز التفويض → توكن قصير → توكن طويل (60 يوم) → تحقق (debug_token): صالح، ينتهي بعد 30 يوم أو أكثر، وفيه الصلاحيات الخمس. يرجّع (token, user_id, expires_at, scopes)."""
     aid, sec = cfg.get("META_APP_ID", ""), cfg.get("META_APP_SECRET", "")

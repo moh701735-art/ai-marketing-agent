@@ -822,9 +822,22 @@ class TFB(unittest.TestCase):
         self.assertNotIn(FBTOK, txt); self.assertIn("pending_client_ad_accounts: http 200، 1 صف", txt); self.assertIn("pending_users: http 400 code=100 sub=33", txt); self.assertIn("pending_client_pages: http 0", txt); self.assertIn("client_ad_accounts: http 0", txt)
         self.assertTrue(all(c[0] == "/debug_token" or c[0].startswith("/me/") or "/902995544761908/" in c[0] for c in calls))      # قراءات GET فقط على البزنس؛ ما في نداء كتابة
 
+    def test_05e_perm_check_prints_state_without_token_and_validates_account(self):
+        open(ctl.LINKER_ENV(), "a").write("FB_AGENCY_TOKEN=%s\nFB_AGENCY_UID=10000123456789\n" % FBTOK); seen = []
+        def probe(acct, tok): seen.append((acct, tok)); return "perm", "code=200 sub=None msg=NOT grant ads_management " + FBTOK
+        a = self.A(); a.account = "3007113012883132"; self.assertEqual(ctl.cmd_fb_perm_check(a, self.p, probe=probe), "perm"); txt = "\n".join(self.out)
+        self.assertEqual(seen, [("act_3007113012883132", FBTOK)]); self.assertNotIn(FBTOK, txt); self.assertIn("صلاحية ناقصة", txt); self.assertIn("إدارة الحملات", txt)
+        self.out.clear(); self.assertEqual(ctl.cmd_fb_perm_check(a, self.p, probe=lambda *x: ("ok", "validate_only ok")), "ok"); self.assertIn("جاهز", "\n".join(self.out))
+        self.out.clear(); self.assertEqual(ctl.cmd_fb_perm_check(a, self.p, probe=lambda *x: ("created", "id=5")), "created"); self.assertIn("احذف الحملة", "\n".join(self.out))
+        for bad in ("bad;id", "12", "act_"): 
+            a.account = bad
+            with self.assertRaises(ctl.Fail, msg=bad): ctl.cmd_fb_perm_check(a, self.p, probe=probe)
+        open(ctl.LINKER_ENV(), "w").write(""); a.account = "3007113012883132"
+        with self.assertRaises(ctl.Fail): ctl.cmd_fb_perm_check(a, self.p, probe=probe)       # بدون توكن الوكالة
+
     def test_06_parser_has_new_commands(self):
         src = open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read()
-        for c in ("install-fb-agency", "fb-agency-email", "fb-agency-probe", "fb-agency-status", "fb-shares", "fb-approve", "fb-reject", "fb-auto"): self.assertIn('"%s": cmd_' % c, src, c)
+        for c in ("install-fb-agency", "fb-agency-email", "fb-agency-probe", "fb-perm-check", "fb-agency-status", "fb-shares", "fb-approve", "fb-reject", "fb-auto"): self.assertIn('"%s": cmd_' % c, src, c)
         self.assertIn("93_web_fb_shares.sql", src)
 
 

@@ -204,8 +204,9 @@ def make_handler(store, cookie_secure=True, cfg=None):
             except Exception as e:
                 log("share_status_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
             qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query); step = int((qs.get("s") or ["0"])[0]) if re.fullmatch(r"[0-9]{1,2}", (qs.get("s") or ["0"])[0]) else 0; mode = (qs.get("b") or [""])[0]
+            pg = (qs.get("page") or [""])[0]; pg = pg if re.fullmatch(r"[0-9]{5,25}", pg) else ""      # v80: رقم صفحة معبّى مسبقاً من بطاقة الخطأ
             csrf, ck = self.csrf_cookie()
-            return self.send(code, pages.fb_share_page(csrf, last, cfg.get("fb_agency_label"), cfg.get("fb_agency_profile"), note, cfg.get("fb_agency_email"), cfg.get("fb_help_video"), cfg.get("fb_agency_business"), step, mode), cookies=ck)
+            return self.send(code, pages.fb_share_page(csrf, last, cfg.get("fb_agency_label"), cfg.get("fb_agency_profile"), note, cfg.get("fb_agency_email"), cfg.get("fb_help_video"), cfg.get("fb_agency_business"), step, mode, pg), cookies=ck)
 
         def share_post(self, f):
             who = self.session()

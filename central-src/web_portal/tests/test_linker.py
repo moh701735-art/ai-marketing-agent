@@ -433,5 +433,49 @@ class TIgField(unittest.TestCase):
         def boom(path, params): raise RuntimeError("net")
         self.assertEqual(wl._ig_fallback(boom, "T", "123456"), "")                                                                                                         # الاستثناء ما يكسر الربط
 
+class TProbe(unittest.TestCase):
+    """v80: فحص «يقدر ينشئ حملة؟» (validate_only). perm فقط لنقص الصلاحية الصريح؛ غير هيك unknown/account/token وما يمنع عميل."""
+    ER = lambda c, m, sub=None, st=400: (st, {"error": {"code": c, "error_subcode": sub, "message": m}})
+
+    def test_01_classify_table(self):
+        C = wl.classify_probe
+        self.assertEqual(C(200, {"success": True})[0], "ok")
+        self.assertEqual(C(200, {"id": "123"})[0], "created"); self.assertIn("validate_only", C(200, {"id": "123"})[1])
+        self.assertEqual(C(200, {})[0], "unknown")
+        self.assertEqual(C(400, {"error": {"code": 200, "message": "(#200) Ad account owner has NOT grant ads_management or ads_read permission"}})[0], "perm")
+        self.assertEqual(C(403, {"error": {"code": 10, "message": "Application does not have permission for this action"}})[0], "perm")
+        self.assertEqual(C(400, {"error": {"code": 294, "message": "Managing advertisements requires the extended permission ads_management"}})[0], "perm")
+        self.assertEqual(C(400, {"error": {"code": 100, "message": "Permissions error: needs ads_management"}})[0], "perm")        # بالنص حتى لو الكود غير معروف
+        self.assertEqual(C(400, {"error": {"code": 100, "error_subcode": 1885316, "message": "x"}})[0], "account")
+        self.assertEqual(C(400, {"error": {"code": 100, "message": "Ad account is disabled: UNSETTLED"}})[0], "account")
+        self.assertEqual(C(400, {"error": {"code": 190, "message": "Error validating access token"}})[0], "token")
+        for st, j in ((400, {"error": {"code": 17, "message": "rate limit"}}), (500, {"error": {"code": 1, "message": "x"}}), (429, {}), (-1, {}), (400, {"error": {"code": 100, "message": "Invalid parameter foo"}}), (400, "junk"), (400, {})):
+            self.assertEqual(wl.classify_probe(st, j)[0], "unknown", (st, j))
+
+    def test_02_probe_sends_validate_only_with_token_in_body_and_never_leaks_it(self):
+        calls = []
+        def post(path, params, timeout=30):
+            calls.append((path, dict(params))); return 400, {"error": {"code": 200, "message": "(#200) NOT grant ads_management %s" % TOKEN}}
+        st, det = wl.meta_probe("act_3007113012883132", TOKEN, post)
+        self.assertEqual(st, "perm"); self.assertNotIn(TOKEN, det); self.assertEqual(len(calls), 1)
+        path, q = calls[0]; self.assertEqual(path, "/act_3007113012883132/campaigns")
+        self.assertEqual(q["execution_options"], '["validate_only"]'); self.assertEqual(q["status"], "PAUSED"); self.assertEqual(q["access_token"], TOKEN)
+
+    def test_03_probe_retries_once_when_budget_sharing_flag_required(self):
+        calls = []
+        def post(path, params, timeout=30):
+            calls.append(dict(params))
+            if "is_adset_budget_sharing_enabled" not in params: return 400, {"error": {"code": 100, "message": "Must specify True or False in is_adset_budget_sharing_enabled field"}}
+            return 200, {"success": True}
+        self.assertEqual(wl.meta_probe("act_30071130", TOKEN, post)[0], "ok"); self.assertEqual(len(calls), 2); self.assertTrue(all(c["execution_options"] == '["validate_only"]' for c in calls))
+
+    def test_04_probe_refuses_bad_inputs_without_calling_graph(self):
+        def post(*a, **k): raise AssertionError("must not call")
+        for acct, tok in (("act_1", TOKEN), ("bad", TOKEN), ("act_30071130", "short"), ("", ""), (None, None)): self.assertEqual(wl.meta_probe(acct, tok, post)[0], "unknown")
+
+    def test_05_created_response_is_reported_loudly(self):
+        self.assertEqual(wl.meta_probe("act_30071130", TOKEN, lambda p, q, timeout=30: (200, {"id": "555"}))[0], "created")
+
+
 
 if __name__ == "__main__": unittest.main()

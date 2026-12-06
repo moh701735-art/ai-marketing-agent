@@ -915,7 +915,8 @@ def action_page(a, csrf="", who=None):
     if st == "failed" and a.get("kind") in ("tiktok_launch", "meta_launch", "snap_launch"):
         d = errdiag.diagnose(a.get("message"), res, a.get("kind"))
         plat = {"tiktok_launch": "tiktok", "meta_launch": "meta", "snap_launch": "snapchat"}[a["kind"]]; acct = str(a.get("ad_account") or "")
-        again = {"edit": ("<a href=\"/account/%s/%s\">✏️ عدّل وحاول من جديد</a>" % (plat, esc(acct))) if re.fullmatch(r"[A-Za-z0-9_-]{5,40}", acct) else "", "plans": "<a href=\"/plans\">💎 الباقات</a>", "link": "<a href=\"/\">🔌 لوحة الحسابات</a>"}.get(d["action"], "")
+        pgb = ("<a href=\"/link/facebook-share?s=1&amp;page=%s\">🔗 اربط هذي الصفحة (%s)</a>" % (esc(d.get("page_id")), esc(d.get("page_id")))) if d.get("page_id") else ""
+        again = {"edit": ("<a href=\"/account/%s/%s\">✏️ عدّل وحاول من جديد</a>" % (plat, esc(acct))) if re.fullmatch(r"[A-Za-z0-9_-]{5,40}", acct) else "", "plans": "<a href=\"/plans\">💎 الباقات</a>", "link": "<a href=\"/\">🔌 لوحة الحسابات</a>"}.get(d["action"], "") + pgb
         aid = str(a.get("action_id") or "")[:8]
         wa = "https://wa.me/%s?text=%s" % (SUPPORT_WA, urllib.parse.quote("السلام عليكم، فشلت عندي رفعة حملة (%s - رقم الرفعة %s). أريد مساعدة." % (d["title"], aid), safe=""))
         part = "<p class=\"m\"><b>تنبيه:</b> انخلق جزء من الحملة قبل الفشل (متوقف). افتح «حملاتي» أو منصة الإعلانات وأكملها أو احذفها؛ ما نحذف شي تلقائياً.</p>" if d["partial"] else ""
@@ -1361,11 +1362,12 @@ FB_NUM_HINT = ("<svg viewBox=\"0 0 330 112\" role=\"img\" aria-label=\"مكان 
                "<text x=\"165\" y=\"98\" text-anchor=\"middle\" fill=\"#fff\" font-size=\"13\">هذا رقم حسابك، انسخه</text></svg>")
 
 
-def fb_share_page(csrf, last, label, profile, note="", email="", video="", business_id="", step=0, mode=""):
+def fb_share_page(csrf, last, label, profile, note="", email="", video="", business_id="", step=0, mode="", prefill_page=""):
     """«ربط فيسبوك» بمسار الشريك كخطوات: كل شاشة خطوة وحدة واضحة وزر «تابع». 1) رقم الحساب (نموذج) ← 2) هل عندك إدارة أعمال؟ ← خطوات الإنشاء/الإضافة (لمن ما عنده) ← خطوات المشاركة كشريك برقمنا ← تقدّم الربط. بدون كلمة سر ولا صداقة ولا موافقة إدارة."""
     bid = str(business_id or "").strip(); bid = bid if re.fullmatch(r"[0-9]{5,25}", bid) else ""
     vid = str(video or "").strip(); vid = vid if re.fullmatch(r"https://[^\s\"'<>]{4,300}", vid) else ""
     mode = mode if mode in ("yes", "no") else ""
+    pf = re.sub(r"\D", "", str(prefill_page or "")); pf = pf if re.fullmatch(r"[0-9]{5,25}", pf) else ""      # v80: صفحة معبّاة من بطاقة الخطأ (أرقام فقط)
     cp = lambda txt, what: "<button type=\"button\" class=\"g\" data-copy=\"%s\">نسخ %s</button>" % (esc(txt), esc(what))
     opn = lambda url, txt: "<a class=\"b\" href=\"%s\" target=\"_blank\" rel=\"noopener noreferrer\">%s ↗</a>" % (esc(url), esc(txt))
     last = last if isinstance(last, dict) else None; stt = (last or {}).get("status"); active = stt in ("pending", "checking", "awaiting", "approved", "linking")
@@ -1377,8 +1379,8 @@ def fb_share_page(csrf, last, label, profile, note="", email="", video="", busin
     form = ("<form method=\"post\" action=\"/link/facebook-share\" autocomplete=\"off\"><input type=\"hidden\" name=\"csrf\" value=\"%s\">%s"
             "<ol><li>اضغط الزر تحت يفتح <b>مدير الإعلانات</b>.</li><li>إذا عندك أكثر من حساب، اضغط على صندوق اسم الحساب فوق واختر حسابك.</li><li>انسخ الرقم الطويل اللي جنب الاسم، والصقه هنا (أو الصق رابط الصفحة كله، نستخرج الرقم).</li></ol>"
             "<div class=\"btns\">%s</div><label>رقم حسابك الإعلاني</label><input name=\"account\" dir=\"ltr\" maxlength=\"600\" required placeholder=\"860476659645365\">"
-            "<details><summary class=\"m\">أريد أحدد صفحة بنفسي (اختياري، نلقى صفحاتك لحالنا)</summary><label>رقم الصفحة (إذا أكثر من صفحة افصل بفاصلة)</label><input name=\"pages\" dir=\"ltr\" maxlength=\"400\" placeholder=\"109876543210987\">"
-            "<p class=\"m\">رقم الصفحة: إعدادات الصفحة ← <b>شفافية الصفحة</b> ← معرّف الصفحة.</p></details><button>تابع ←</button></form>" % (esc(csrf), "<p>" + FB_NUM_HINT + "</p>", opn("https://adsmanager.facebook.com/adsmanager/manage/accounts", "افتح مدير الإعلانات")))
+            "<details%s><summary class=\"m\">أريد أحدد صفحة بنفسي (اختياري، نلقى صفحاتك لحالنا)</summary><label>رقم الصفحة (إذا أكثر من صفحة افصل بفاصلة)</label><input name=\"pages\" dir=\"ltr\" maxlength=\"400\" placeholder=\"109876543210987\"%s>"
+            "<p class=\"m\">رقم الصفحة: إعدادات الصفحة ← <b>شفافية الصفحة</b> ← معرّف الصفحة.</p></details><button>تابع ←</button></form>" % (esc(csrf), "<p>" + FB_NUM_HINT + "</p>", opn("https://adsmanager.facebook.com/adsmanager/manage/accounts", "افتح مدير الإعلانات"), " open" if pf else "", (" value=\"%s\"" % esc(pf)) if pf else ""))
     s1 = ("رقم حسابك الإعلاني", form if not active else "<p class=\"o\">✅ سجّلنا رقم حسابك:</p><p dir=\"ltr\"><code>%s</code></p>" % esc(str((last or {}).get("account") or "")))
     choose = ("عندك إدارة أعمال (Business) بفيسبوك؟", "<p>إدارة الأعمال حساب مجاني من ميتا يجمع حساباتك الإعلانية وصفحاتك. إذا ما تدري، اختر «لا» وتخلّصها بدقيقتين.</p>"
               "<div class=\"btns\"><a class=\"b\" href=\"%s\">نعم، عندي</a><a class=\"b\" href=\"%s\">لا، ما عندي</a></div>" % (esc(q(3, "yes")), esc(q(3, "no"))))

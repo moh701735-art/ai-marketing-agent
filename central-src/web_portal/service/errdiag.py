@@ -54,6 +54,13 @@ def _page_text(result, why, fix):
     return why, fix
 
 
+def _page_id(result):
+    """v80: رقم صفحة المنشور (post_ids.page) لو الـBroker رجّعه وصيغته سليمة، وإلا فارغ (يُستعمل لزر «اربط هذي الصفحة»)."""
+    ids = result.get("post_ids") if isinstance(result, dict) else None
+    pg = str((ids or {}).get("page") or "") if isinstance(ids, dict) else ""
+    return pg if re.fullmatch(r"[0-9]{5,25}", pg) else ""
+
+
 def diagnose(message, result=None, kind=None):
     """-> {cat, icon, title, why, fix, action, partial}. partial: انخلق جزء من الحملة قبل الفشل."""
     result = result if isinstance(result, dict) else {}
@@ -62,9 +69,9 @@ def diagnose(message, result=None, kind=None):
         if re.search(rx, hay, re.I):
             if cat == "country": why, fix = _country_text(result)
             if cat == "page": why, fix = _page_text(result, why, fix)
-            return {"cat": cat, "icon": icon, "title": title, "why": why, "fix": fix, "action": action, "partial": _partial(message, result)}
+            return {"cat": cat, "icon": icon, "title": title, "why": why, "fix": fix, "action": action, "partial": _partial(message, result), "page_id": _page_id(result) if cat == "page" else ""}
     cat, icon, title, why, fix, action = OTHER
-    return {"cat": cat, "icon": icon, "title": title, "why": why, "fix": fix, "action": action, "partial": _partial(message, result)}
+    return {"cat": cat, "icon": icon, "title": title, "why": why, "fix": fix, "action": action, "partial": _partial(message, result), "page_id": ""}
 
 
 def _partial(message, result):

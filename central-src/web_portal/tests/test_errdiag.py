@@ -65,6 +65,16 @@ class T(unittest.TestCase):
         for bad in ({}, {"post_ids": {"page": "x<b>"}}, {"post_ids": "z"}): self.assertNotIn("تابع لصفحة رقمها", E.diagnose("رفض: post_has_no_video_or_not_on_your_pages", bad)["why"])      # بلا رقم صالح: النص العام
 
 
+    def test_page_card_carries_page_id_only_for_page_category_and_valid_ids(self):
+        res = {"post_ids": {"page": "100063929725365"}, "pages_n": "10"}
+        self.assertEqual(E.diagnose("رفض: post_has_no_video_or_not_on_your_pages", res)["page_id"], "100063929725365")
+        self.assertEqual(E.diagnose("رفض: post_has_no_video_or_not_on_your_pages", {"post_ids": {"page": "x<b>"}})["page_id"], "")
+        self.assertEqual(E.diagnose("(#200) Ad account owner has NOT grant ads_management", res)["page_id"], "")      # تصنيف ثاني = بلا زر
+        self.assertEqual(E.diagnose("خطأ مجهول تماماً")["page_id"], "")
+        act = {"status": "failed", "kind": "meta_launch", "message": "رفض: post_has_no_video_or_not_on_your_pages [invalid_params]", "result": res, "card": [], "ad_account": "act_3007113012883132", "action_id": "abcdef12-0000-0000-0000-000000000000"}
+        h = P.action_page(act, "csrf"); self.assertIn("/link/facebook-share?s=1&amp;page=100063929725365", h)
+        bad = dict(act, result={"post_ids": {"page": "1\"><script>"}}); self.assertNotIn("link/facebook-share?s=1", P.action_page(bad, "csrf"))
+
     def test_interactive_addons_rejection_is_a_spark_video_problem_not_targeting(self):
         msg = "رفض: Optimization location doesn't support interactive add-ons [bad_request] — انخلق جزء من الحملة قبل الفشل"
         d = E.diagnose(msg, {"stage": "ad", "interests": [], "videos_ok": "1", "page_title": "بالواتساب +9647819560502", "campaign_id": "1883667747283010", "adgroup_id": "1883667729748066"})      # نتيجة المالك الحرفية
