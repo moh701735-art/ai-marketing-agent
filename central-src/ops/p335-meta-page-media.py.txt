@@ -1,0 +1,92 @@
+import os, re, shutil, sys
+BASE = os.environ.get('P335_BASE', '/opt/central/')
+SV = 'broker/app/service.py'
+sv = open(BASE + SV, encoding='utf-8').read()
+if 'p335' in sv: print('APPLY335_OK changed=0 (already applied)'); sys.exit(0)
+METHOD = r'''    async def _page_media(self, ctx: str, ad_account, params: dict, idem) -> tuple:
+        """p335: قراءة فيديوهات/منشورات صفحة (قراءة فقط). ميتا ترد (#210) «لازم Page Access Token» على /published_posts وتعطي قائمة فاضية على /videos
+        إذا القراءة بتوكن المستخدم/الوكالة، فنجيب توكن الصفحة داخل الـBroker (GET /{page}?fields=access_token بتوكن العميل المخزّن) ونقرأ به.
+        التوكن ما يخرج من الـBroker (ما يرجع بالرد ولا بالسجل) ويُضاف لقائمة التنقيح. أي فشل يرجع بوضوح (لا نجاح مزيف، لا استبدال صامت)."""
+        import re as _re
+        def bad(msg):
+            return 400, {"ok": False, "error": {"class": "invalid_params", "retryable": False, "message": msg}}
+        def fail(cls, msg, code=None, retry=False):
+            return 200, {"ok": False, "error": {"class": cls, "retryable": retry, "platform_code": code, "message": str(msg)[:220]}}
+        if not isinstance(params, dict) or set(params) - {"oid", "kind", "fields", "limit"}:
+            return bad("params: oid, kind, fields, limit only")
+        oid, kind, fields, limit = params.get("oid"), params.get("kind"), params.get("fields"), params.get("limit", 10)
+        if not isinstance(oid, str) or not _re.fullmatch(r"[0-9]{5,25}", oid): return bad("oid (page id)")
+        if kind not in ("videos", "posts"): return bad("kind: videos | posts")
+        if not isinstance(fields, str) or not _re.fullmatch(r"[A-Za-z0-9_,{}.]{1,200}", fields): return bad("fields")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not (1 <= limit <= 50): return bad("limit 1..50")
+        if not isinstance(ad_account, str) or not _re.fullmatch(r"act_[0-9]{5,25}", ad_account): return bad("ad_account (act_...)")
+        t0 = time.monotonic(); tenant = None
+        op_obj = catalog.OPS.get("meta.get_object") or catalog.INTERNAL_OPS.get("meta.get_object")
+        op_list = catalog.OPS.get("meta.list_page_videos" if kind == "videos" else "meta.list_page_posts") or catalog.INTERNAL_OPS.get("meta.list_page_videos" if kind == "videos" else "meta.list_page_posts")
+        if op_obj is None or op_list is None or getattr(op_obj, "write", True) or getattr(op_list, "write", True):
+            return fail("internal", "page media ops unavailable")
+        try:
+            az = await self.central.authorize(ctx, "meta", ad_account, "read")
+            tenant = az["tenant_id"]
+            _, _, utok = await self.store.open_latest(tenant, az["secret_ref"])
+        except Exception as ex:
+            return 403, {"ok": False, "error": {"class": "forbidden", "retryable": False, "message": "authorization failed: " + type(ex).__name__}}
+        async def graph(op, prm, token):
+            st, raw, attempts, flag = await self._send(op, ad_account, prm, token)
+            if flag in ("pre_send_failure", "network_error", "unknown_after_send"):
+                return None, fail("transient", "could not reach platform", None, True)
+            err = classify.classify("meta", st, raw)
+            if err is not None:
+                return None, fail(str(getattr(err, "cls", "bad_request")), getattr(err, "message", "") or "meta error", getattr(err, "platform_code", None), bool(getattr(err, "retryable", False)))
+            return raw, None
+        raw, e = await graph(op_obj, {"oid": oid, "fields": "access_token"}, utok)
+        if e is not None:
+            return e[0], {**e[1], "error": {**e[1]["error"], "message": "page token: " + e[1]["error"]["message"]}}
+        try:
+            ptok = json.loads(raw).get("access_token")
+        except Exception:
+            ptok = None
+        if not isinstance(ptok, str) or not _re.fullmatch(r"[A-Za-z0-9_\-]{20,700}", ptok):
+            return fail("permission_denied", "Meta did not return a page access token for this page (the connected account has no role/task on this page)")
+        try:
+            redact.KNOWN.add(ptok)
+        except Exception:
+            pass
+        raw2, e2 = await graph(op_list, {"oid": oid, "fields": fields, "limit": limit}, ptok)
+        ms = int((time.monotonic() - t0) * 1000)
+        try:
+            await self.store.log_call(tenant, "meta", "meta.page_media", 200, ms, None if e2 is None else e2[1]["error"]["class"], idem)
+        except Exception:
+            pass
+        if e2 is not None:
+            return e2
+        return 200, {"ok": True, "data": scrub(classify.parse_body(raw2)), "meta": {"via": "page_token"}}
+
+'''
+if "'''" in METHOD: sys.exit('PATCH FAIL (nothing written): method contains triple single quotes')
+fails = []
+def lines_with(txt, kw): return ' | '.join(ascii(l.strip()[:200]) for l in txt.split('\n') if kw in l)[:500] or 'none'
+m_def = list(re.finditer(r'(?m)^    async def _find_campaign\(', sv))
+if len(m_def) != 1: fails.append('_find_campaign def anchor count=%d' % len(m_def))
+m_if = list(re.finditer(r'(?m)^([ \t]*)if (\w+) == "meta" and (\w+) in \("meta\.resolve_post"', sv))
+m_ret = list(re.finditer(r'(?m)^([ \t]*)return await metaflow\.run\(([^)\n]*)\)[ \t]*$', sv))
+if len(m_if) != 1 or len(m_ret) != 1: fails.append('dispatch anchors: meta-if=%d metaflow.run=%d; lines: %s' % (len(m_if), len(m_ret), lines_with(sv, 'metaflow')))
+for rx, label in ((r'(?m)^import[^\n]*\btime\b|^from time import', 'time import'), (r'(?m)^import[^\n]*\bjson\b', 'json import')):
+    if not re.search(rx, sv): fails.append('service.py lacks ' + label)
+for need in ('classify.classify(', 'redact.', 'scrub(', 'catalog.OPS', 'self.central.authorize', 'self.store.open_latest', 'async def _send('):
+    if need not in sv: fails.append('service.py lacks %s' % need)
+if not fails:
+    args = [a.strip() for a in m_ret[0].group(2).split(',')]
+    if len(args) != 6 or args[0] != 'self': fails.append('metaflow.run args shape unexpected: %s' % ascii(m_ret[0].group(2)))
+if fails: sys.exit('PATCH FAIL (nothing written): ' + ' || '.join(fails))
+plat, opn = m_if[0].group(2), m_if[0].group(3); I = m_if[0].group(1)
+ctx, acct, params, idem = args[2], args[3], args[4], args[5]
+disp = (I + 'if ' + plat + ' == "meta" and ' + opn + ' == "meta.page_media":   # p335\n'
+        + I + '    return await self._page_media(' + ctx + ', ' + acct + ', ' + params + ', ' + idem + ')\n')
+if m_if[0].start() > m_def[0].start(): sys.exit('PATCH FAIL (nothing written): dispatch is after _find_campaign (unexpected layout)')
+new = sv[:m_if[0].start()] + disp + sv[m_if[0].start():m_def[0].start()] + METHOD + sv[m_def[0].start():]
+try: compile(new, SV, 'exec')
+except SyntaxError as e: sys.exit('PATCH FAIL (nothing written): syntax %s' % e)
+shutil.copy(BASE + SV, BASE + SV + '.pre335')
+open(BASE + SV, 'w', encoding='utf-8').write(new)
+print('APPLY335_OK Broker composite op meta.page_media (page access token read inside Broker; read-only) p335')

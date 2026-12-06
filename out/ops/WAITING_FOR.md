@@ -155,3 +155,4 @@
 - السبب: `meta.list_page_videos` داخلية فقط بالـBroker (INTERNAL_OPS). الحل بموافقة المالك: `out/p332s.txt` (Broker، update.sh) ثم `out/p305s.txt` (رسالة أوضح بالموقع). التحقق: سطر `p332 verify: external=True write=False method=GET posts_still_internal=True` ثم اختبار الزر بصفحة مربوطة. إذا ميتا رفضت القراءة (#10/#200) تظهر بنصها (صفحة غير مشاركة).
 - v81b: p332 مطبّق ومتحقق (external=True). `/videos` رجّع n=0 لصفحة المالك. بانتظار: لصق `out/p333s.txt` (Broker، يعرض list_page_posts للقراءة) ثم `out/p305s.txt` + `install`، وتجربة الزر. التحقق: `p333 verify: external=True write=False method=GET videos_still_external=True` ثم الزر يعرض ريلز الصفحة.
 
+- 06-12: p335 (`out/p335s.txt`, Broker `meta.page_media`: page access token inside Broker, read-only) built; after it + p305s + install → owner retests «اعرض فيديوهات الصفحة». Cause proven by p334: published_posts → (#210) page access token required; videos → [] .

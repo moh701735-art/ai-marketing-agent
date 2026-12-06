@@ -9,7 +9,7 @@ import hashlib, json, os, re, secrets, subprocess, sys, threading, time
 
 ROOT = os.environ.get("WEB_ACTIONS_ROOT", "/opt/central")
 sys.path.insert(0, os.path.join(ROOT, "web_portal"))
-ALLOWED_OPS = {"tiktok.read_pixels": "tiktok", "meta.list_page_videos": "meta", "meta.list_page_posts": "meta", "tiktok.read_bc_balance": "tiktok", "meta.read_account": "meta", "tiktok.read_advertiser": "tiktok", "tiktok.launch_spark": "tiktok", "tiktok.pause_by_name": "tiktok", "meta.launch_whatsapp": "meta", "llm.assist": "llm", "tiktok.read_campaigns": "tiktok", "tiktok.read_report": "tiktok", "tiktok.read_instant_pages": "tiktok", "tiktok.recommend_interests": "tiktok", "meta.read_insights": "meta", "meta.suggest_interests": "meta", "meta.read_campaigns": "meta", "meta.get_object": "meta", "meta.set_status": "meta", "snapchat.launch_draft": "snapchat", "snapchat.t_regions": "snapchat", "snapchat.t_interests": "snapchat", "snapchat.media_list": "snapchat", "snapchat.set_status": "snapchat", "snapchat.stats": "snapchat", "tiktok.set_campaign_status": "tiktok", "tiktok.read_message_event_set": "tiktok"}   # العملية → المنصة (قائمة بيضاء بالكود فقط)
+ALLOWED_OPS = {"tiktok.read_pixels": "tiktok", "meta.list_page_videos": "meta", "meta.list_page_posts": "meta", "meta.page_media": "meta", "tiktok.read_bc_balance": "tiktok", "meta.read_account": "meta", "tiktok.read_advertiser": "tiktok", "tiktok.launch_spark": "tiktok", "tiktok.pause_by_name": "tiktok", "meta.launch_whatsapp": "meta", "llm.assist": "llm", "tiktok.read_campaigns": "tiktok", "tiktok.read_report": "tiktok", "tiktok.read_instant_pages": "tiktok", "tiktok.recommend_interests": "tiktok", "meta.read_insights": "meta", "meta.suggest_interests": "meta", "meta.read_campaigns": "meta", "meta.get_object": "meta", "meta.set_status": "meta", "snapchat.launch_draft": "snapchat", "snapchat.t_regions": "snapchat", "snapchat.t_interests": "snapchat", "snapchat.media_list": "snapchat", "snapchat.set_status": "snapchat", "snapchat.stats": "snapchat", "tiktok.set_campaign_status": "tiktok", "tiktok.read_message_event_set": "tiktok"}   # العملية → المنصة (قائمة بيضاء بالكود فقط)
 from service import launch, objectives   # noqa: E402  (وحدات نقية بدون شبكة)
 from actions import assistant, mailer, pages_pub, review, wa_gateway, wa_numbers   # noqa: E402
 
@@ -955,7 +955,7 @@ def read_page_videos(deps, ctx, acct, page_id):
         t = scrub(desc or "", 90).strip(); t = " ".join(t.split())[:60]
         seen_ids.add(i); seen_urls.add(u); items.append({"id": i, "url": u[:300], "title": t, "created": str(created or "")[:10]})
     try:
-        body = _call(deps, ctx, "meta.list_page_videos", acct, {"oid": page_id, "fields": "id,description,created_time,permalink_url", "limit": 10})
+        body = _call(deps, ctx, "meta.page_media", acct, {"oid": page_id, "kind": "videos", "fields": "id,description,created_time,permalink_url", "limit": 10})
         lst = body.get("data") if isinstance(body.get("data"), list) else (body.get("items") if isinstance(body.get("items"), list) else [])
         for x in lst:
             if not isinstance(x, dict): continue
@@ -967,7 +967,7 @@ def read_page_videos(deps, ctx, acct, page_id):
             add(i, u, x.get("description"), x.get("created_time"))
     except Exception as e: errs.append(e)
     try:
-        body = _call(deps, ctx, "meta.list_page_posts", acct, {"oid": page_id, "fields": "id,permalink_url,message,created_time,attachments", "limit": 25})
+        body = _call(deps, ctx, "meta.page_media", acct, {"oid": page_id, "kind": "posts", "fields": "id,permalink_url,message,created_time,attachments", "limit": 25})
         lst = body.get("data") if isinstance(body.get("data"), list) else (body.get("items") if isinstance(body.get("items"), list) else [])
         for x in lst:
             if not isinstance(x, dict) or not _has_video(x): continue
@@ -977,7 +977,7 @@ def read_page_videos(deps, ctx, acct, page_id):
             if not re.fullmatch(r"[0-9]{5,25}", i) or not launch.POST_RE.fullmatch(u) or launch.PHOTO_POST_RE.search(u): continue
             add(i, u, x.get("message"), x.get("created_time"))
     except Exception as e: errs.append(e)
-    if not items and len(errs) == 2: raise errs[0]
+    if not items and errs: raise errs[0]      # p335: بلا نتائج ومعها خطأ (مثلاً ميتا ما أعطت توكن صفحة) ← نعرض السبب الحقيقي بدل «ماطلع شي»
     items.sort(key=lambda it: it["created"], reverse=True)
     return {"page": page_id, "items": items[:10], "total": len(items[:10])}
 

@@ -1,0 +1,59 @@
+    async def _page_media(self, ctx: str, ad_account, params: dict, idem) -> tuple:
+        """p335: قراءة فيديوهات/منشورات صفحة (قراءة فقط). ميتا ترد (#210) «لازم Page Access Token» على /published_posts وتعطي قائمة فاضية على /videos
+        إذا القراءة بتوكن المستخدم/الوكالة، فنجيب توكن الصفحة داخل الـBroker (GET /{page}?fields=access_token بتوكن العميل المخزّن) ونقرأ به.
+        التوكن ما يخرج من الـBroker (ما يرجع بالرد ولا بالسجل) ويُضاف لقائمة التنقيح. أي فشل يرجع بوضوح (لا نجاح مزيف، لا استبدال صامت)."""
+        import re as _re
+        def bad(msg):
+            return 400, {"ok": False, "error": {"class": "invalid_params", "retryable": False, "message": msg}}
+        def fail(cls, msg, code=None, retry=False):
+            return 200, {"ok": False, "error": {"class": cls, "retryable": retry, "platform_code": code, "message": str(msg)[:220]}}
+        if not isinstance(params, dict) or set(params) - {"oid", "kind", "fields", "limit"}:
+            return bad("params: oid, kind, fields, limit only")
+        oid, kind, fields, limit = params.get("oid"), params.get("kind"), params.get("fields"), params.get("limit", 10)
+        if not isinstance(oid, str) or not _re.fullmatch(r"[0-9]{5,25}", oid): return bad("oid (page id)")
+        if kind not in ("videos", "posts"): return bad("kind: videos | posts")
+        if not isinstance(fields, str) or not _re.fullmatch(r"[A-Za-z0-9_,{}.]{1,200}", fields): return bad("fields")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not (1 <= limit <= 50): return bad("limit 1..50")
+        if not isinstance(ad_account, str) or not _re.fullmatch(r"act_[0-9]{5,25}", ad_account): return bad("ad_account (act_...)")
+        t0 = time.monotonic(); tenant = None
+        op_obj = catalog.OPS.get("meta.get_object") or catalog.INTERNAL_OPS.get("meta.get_object")
+        op_list = catalog.OPS.get("meta.list_page_videos" if kind == "videos" else "meta.list_page_posts") or catalog.INTERNAL_OPS.get("meta.list_page_videos" if kind == "videos" else "meta.list_page_posts")
+        if op_obj is None or op_list is None or getattr(op_obj, "write", True) or getattr(op_list, "write", True):
+            return fail("internal", "page media ops unavailable")
+        try:
+            az = await self.central.authorize(ctx, "meta", ad_account, "read")
+            tenant = az["tenant_id"]
+            _, _, utok = await self.store.open_latest(tenant, az["secret_ref"])
+        except Exception as ex:
+            return 403, {"ok": False, "error": {"class": "forbidden", "retryable": False, "message": "authorization failed: " + type(ex).__name__}}
+        async def graph(op, prm, token):
+            st, raw, attempts, flag = await self._send(op, ad_account, prm, token)
+            if flag in ("pre_send_failure", "network_error", "unknown_after_send"):
+                return None, fail("transient", "could not reach platform", None, True)
+            err = classify.classify("meta", st, raw)
+            if err is not None:
+                return None, fail(str(getattr(err, "cls", "bad_request")), getattr(err, "message", "") or "meta error", getattr(err, "platform_code", None), bool(getattr(err, "retryable", False)))
+            return raw, None
+        raw, e = await graph(op_obj, {"oid": oid, "fields": "access_token"}, utok)
+        if e is not None:
+            return e[0], {**e[1], "error": {**e[1]["error"], "message": "page token: " + e[1]["error"]["message"]}}
+        try:
+            ptok = json.loads(raw).get("access_token")
+        except Exception:
+            ptok = None
+        if not isinstance(ptok, str) or not _re.fullmatch(r"[A-Za-z0-9_\-]{20,700}", ptok):
+            return fail("permission_denied", "Meta did not return a page access token for this page (the connected account has no role/task on this page)")
+        try:
+            redact.KNOWN.add(ptok)
+        except Exception:
+            pass
+        raw2, e2 = await graph(op_list, {"oid": oid, "fields": fields, "limit": limit}, ptok)
+        ms = int((time.monotonic() - t0) * 1000)
+        try:
+            await self.store.log_call(tenant, "meta", "meta.page_media", 200, ms, None if e2 is None else e2[1]["error"]["class"], idem)
+        except Exception:
+            pass
+        if e2 is not None:
+            return e2
+        return 200, {"ok": True, "data": scrub(classify.parse_body(raw2)), "meta": {"via": "page_token"}}
+
