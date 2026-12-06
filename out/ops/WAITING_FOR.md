@@ -156,3 +156,4 @@
 - v81b: p332 مطبّق ومتحقق (external=True). `/videos` رجّع n=0 لصفحة المالك. بانتظار: لصق `out/p333s.txt` (Broker، يعرض list_page_posts للقراءة) ثم `out/p305s.txt` + `install`، وتجربة الزر. التحقق: `p333 verify: external=True write=False method=GET videos_still_external=True` ثم الزر يعرض ريلز الصفحة.
 
 - 06-12: p335 (`out/p335s.txt`, Broker `meta.page_media`: page access token inside Broker, read-only) built; after it + p305s + install → owner retests «اعرض فيديوهات الصفحة». Cause proven by p334: published_posts → (#210) page access token required; videos → [] .
+- 2026-12-06 v84a (منظومة النمو، المرحلة 1): مبنية ومختبرة محلياً (ALL TESTS OK) ومدفوعة للفرع، **غير منشورة**. بانتظار موافقة المالك على اللقطات (central-src/web_portal/tests/smoke_growth.*) قبل إرسال `out/p305s.txt` (changed=130) ← `install` ← `growth --on analyzer`. Step 0 على المضيف: `python3 -c "from PIL import features; print(features.check('raqm'))"` + وجود `fonts-dejavu-core` (لبطاقة الصورة فقط).

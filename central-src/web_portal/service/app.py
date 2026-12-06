@@ -5,7 +5,7 @@ import hashlib, json, os, re, secrets, sys, time, urllib.parse
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import launch, lp_pages, lp_render, objectives, pages, pwd_routes, security as sec, shop_routes, wa_pages
+from . import growth_routes, launch, lp_pages, lp_render, objectives, pages, pwd_routes, security as sec, shop_routes, wa_pages
 
 MAX_BODY = 16384
 LP_ID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"; LP_IMG_RE = re.compile("/pages/(" + LP_ID + ")/image"); LP_ID_RE = re.compile(LP_ID)
@@ -48,6 +48,8 @@ try: LPPX_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "st
 except OSError: LPPX_JS = ""
 try: SHOP_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "shop.js"), encoding="utf-8").read()
 except OSError: SHOP_JS = ""
+try: GROWTH_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "growth.js"), encoding="utf-8").read()
+except OSError: GROWTH_JS = ""
 try: CHAT_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "chat.js"), encoding="utf-8").read()
 except OSError: CHAT_JS = ""      # بدون الملف: المحادثة تشتغل بالنموذج العادي (بدون رد فوري)
 try: PWA_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "pwa.js"), encoding="utf-8").read()
@@ -79,6 +81,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
 
     class H(BaseHTTPRequestHandler):
         server_version = "portal"
+        cookie_flags = flags; growth_js = GROWTH_JS      # v84a: للمسارات المستقلة (growth_routes)
         sys_version = ""
         timeout = 10
 
@@ -265,6 +268,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/static/shop.js": return self.send(200 if SHOP_JS else 404, SHOP_JS, "application/javascript; charset=utf-8")
             if path in ("/forgot", "/forgot/reset"): return pwd_routes.get(self, store, path)      # v74: نسيت كلمة السر (عامة بلا دخول)
             if path.startswith("/m/"): return shop_routes.pub_get(self, store, cfg, path)      # v73: صفحة المحل العامة (بلا دخول)
+            if path == "/static/growth.js" or path == "/check" or path.startswith("/check/") or path.startswith("/r/"): return growth_routes.get(self, store, cfg, path)      # v84a: الفحص المجاني (مطفي افتراضياً)
             if path == "/static/menu.js": return self.send(200 if MENU_JS else 404, MENU_JS, "application/javascript; charset=utf-8")
             if path == "/static/fb.js": return self.send(200 if FB_JS else 404, FB_JS, "application/javascript; charset=utf-8")
             if path == "/static/acct.js": return self.send(200 if ACCT_JS else 404, ACCT_JS, "application/javascript; charset=utf-8")
@@ -309,6 +313,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/wa-numbers": return self.wa_numbers_view()
             if path in ("/pages", "/pages/new", "/orders", "/orders.csv") or path.startswith("/pages/"): return self.lp_get(path)
             if path == "/admin/shops": return shop_routes.admin_get(self, store, cfg)
+            if path == "/admin/growth": return growth_routes.admin_get(self, store)      # v84a: مركز النمو (أدمن)
             if path == "/shops" or path.startswith("/shops/"): return shop_routes.owner_get(self, store, cfg, path)
             if path == "/admin/pages" or path.startswith("/admin/pages/"): return self.lp_admin_get(path)
             if path == "/topup" or path.startswith("/topup/"): return self.topup_view(path)
@@ -317,7 +322,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/":
                 who = self.session()
                 if not who:
-                    csrf, ck = self.csrf_cookie(); return self.send(200, pages.welcome_page(csrf, rev=self.rev_of()), cookies=ck)      # v65: بوابة الضيف بزرّين
+                    csrf, ck = self.csrf_cookie(); gx, gck = growth_routes.landing_extra(self, store)      # v84a: زر الفحص المجاني (فاضي لو مطفي)
+                    return self.send(200, pages.welcome_page(csrf, rev=self.rev_of(), extra=gx), cookies=ck + gck)      # v65: بوابة الضيف بزرّين
                 csrf, ck = self.csrf_cookie()
                 try: dash = store.dashboard(who["user_id"])
                 except Exception as e:
@@ -344,6 +350,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if not sec.csrf_ok(self.cookies().get("csrf"), f.get("csrf")):
                 if self.headers.get("X-Chat") == "1": return self.send(403, json.dumps({"error": "انتهت الجلسة. حدّث الصفحة وحاول من جديد."}, ensure_ascii=False), "application/json; charset=utf-8")
                 return self.send(403, pages.message_page("انتهت الجلسة", "حدّث الصفحة وحاول من جديد."))
+            if path in ("/check", "/growth/ev") or re.fullmatch(r"/check/[A-Za-z0-9_-]{32,64}/share", path): return growth_routes.post(self, store, cfg, path, f)      # v84a (CSRF مطبّق أعلاه)
+            if path == "/admin/growth/set": return growth_routes.admin_post(self, store, f)
             if path == "/login": return self.login(f)
             if path == "/logout":
                 sid = self.cookies().get("sid")

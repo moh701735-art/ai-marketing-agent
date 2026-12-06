@@ -873,6 +873,39 @@ class TFB(unittest.TestCase):
         self.assertIn("93_web_fb_shares.sql", src)
 
 
+    def test_growth_ctl_toggles_limits_validate_audit_and_show(self):
+        calls = []; st = {"row": "f|f|t|f|f|3|500|100|20|0.0000\n"}
+        def ps(sql, v=None, check=True):
+            calls.append(sql)
+            if sql.startswith("UPDATE web.growth_cfg"):
+                m = dict(re.findall(r"(\w+) = (true|false|[0-9.]+)", sql)); cols = ["analyzer_on", "reports_on", "ai_on", "referrals_on", "digest_on", "free_per_day", "global_per_day", "ai_per_day", "ai_per_hour", "ai_cost_usd"]
+                cur = st["row"].strip().split("|"); tf = lambda x: "t" if x == "true" else "f" if x == "false" else x
+                st["row"] = "|".join(tf(m[c]) if c in m else cur[i] for i, c in enumerate(cols)) + "\n"; return 0, "1\n", ""
+            if sql.startswith("INSERT INTO web.growth_audit"): return 0, "", ""
+            return 0, st["row"], ""
+        old = ctl.psql; ctl.psql = ps
+        def A(**k):
+            a = self.A(); a.on = None; a.off = None; a.free_per_day = a.global_per_day = a.ai_per_day = a.ai_per_hour = a.ai_cost = None
+            for kk, vv in k.items(): setattr(a, kk, vv)
+            return a
+        try:
+            ctl.cmd_growth(A(), self.p); self.assertIn("الفحص المجاني مطفي", self.out[-3]); self.assertFalse(any(c.startswith("UPDATE") or c.startswith("INSERT") for c in calls)); self.assertIn("growth --on analyzer", "\n".join(self.out[-2:]))     # بدون خيار: قراءة فقط
+            ctl.cmd_growth(A(on=["analyzer", "reports"], off=["ai"], free_per_day=5, ai_cost=0.02), self.p); self.assertIn("الفحص المجاني شغّال", "\n".join(self.out)); self.assertIn("5 فحوصات/زائر/يوم", "\n".join(self.out)); self.assertIn("0.02", "\n".join(self.out))
+            aud = [c for c in calls if c.startswith("INSERT INTO web.growth_audit")]; self.assertEqual(len(aud), 1); self.assertIn("'ctl'", aud[0]); self.assertIn("analyzer=on", aud[0]); self.assertIn("free_per_day=5", aud[0])      # كل تغيير بسجل التدقيق
+            ctl.cmd_growth(A(off=["analyzer"]), self.p); self.assertIn("الفحص المجاني مطفي", "\n".join(self.out[-3:]))
+            for bad in (A(on=["x"]), A(on=["analyzer"], off=["analyzer"]), A(free_per_day=0), A(free_per_day=51), A(global_per_day=9), A(ai_per_day=5001), A(ai_per_hour=-1), A(ai_cost=11), A(ai_cost=-1), A(ai_cost=True), A(free_per_day=True)):
+                with self.assertRaises(ctl.Fail): ctl.cmd_growth(bad, self.p)
+            ctl.psql = lambda sql, v=None, check=True: (1, "", "ERROR: relation web.growth_cfg does not exist")
+            with self.assertRaises(ctl.Fail): ctl.cmd_growth(A(), self.p)
+            with self.assertRaises(ctl.Fail): ctl.cmd_growth(A(on=["analyzer"]), self.p)
+        finally: ctl.psql = old
+
+    def test_growth_install_registers_migration_119_and_restarts_worker_and_parser(self):
+        src = open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read()
+        self.assertIn("db/119_web_growth.sql", src); self.assertLess(src.index("db/118_web_meta_health.sql"), src.index("db/119_web_growth.sql")); self.assertIn('"web-growth.service"', src)
+        for c in ("growth", "install-growth", "growth-status", "growth-down"): self.assertIn('"%s"' % c, src.split("def main")[1] if "def main" in src else src)
+        self.assertTrue(os.path.exists(os.path.join(ROOT, "db", "119_web_growth_down.sql")))
+
     def test_100_wa_numbers_toggle_limits_validate_and_show(self):
         calls = []; st = {"row": "f|30|30|30|30|t|t|t|t|50|50|50|50\n"}
         def ps(sql, v=None, check=True):

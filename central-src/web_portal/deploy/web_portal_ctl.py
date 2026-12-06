@@ -11,6 +11,7 @@
   install-bridge     : جسر Caddy: يخلي رابط تيك توك المسجّل (agent…/tiktok-code) يحوّل طلبات البوابة (state يبدأ w-) لـ app…/tiktok/callback، وغيرها يبقى للصفحة القديمة. يجرّب صيغ Caddy بالترتيب ويتحقق بطلبين اختباريين وإلا يرجّع الملف. bridge-down يشيله
   install-snap [--client-id ID] : يفعّل زر «اربط سناب شات» (Client Secret مخفي بملف 600)؛ يطبع عنوان الرجوع اللي لازم تضيفه بتطبيق سناب
   install-meta [--app-id ID] : يفعّل زر «سجّل بفيسبوك» (App Secret مخفي بملف 600)؛ يطبع عنوان الرجوع والمتطلبات بتطبيق ميتا
+  growth / install-growth : منظومة النمو (الفحص المجاني + التقارير العامة): growth [--on|--off analyzer|reports|ai|referrals|digest] + عامل web-growth (growth-status | growth-down)
   install-actions    : عامل رفع الحملات (خدمة systemd) للإجراءات المؤكّدة من الموقع. actions-status | actions-down
   users : يعرض مستخدمي الموقع مع أرقام هواتفهم للتواصل (قراءة فقط)
   extend --email E [--days 30] [--plan standard] [--no-launch] : يحوّل حساب تجربة إلى مشترك (يلغي حد الـ3 أيام، يمدّد الاشتراك، ويفعّل الرفع تلقائياً إلا لو --no-launch)
@@ -259,6 +260,7 @@ def cmd_install(a, out=print):
     if os.path.exists(os.path.join(ROOT, "db/116_web_shop_store.sql")): psql(open(os.path.join(ROOT, "db/116_web_shop_store.sql"), encoding="utf-8").read())      # متجر الملابس/المنتجات + طلبات المحل (v75): آخر هجرة (يعيد تعريف order_list/order_export)
     if os.path.exists(os.path.join(ROOT, "db/117_web_pixels.sql")): psql(open(os.path.join(ROOT, "db/117_web_pixels.sql"), encoding="utf-8").read())      # بكسل تيك توك: قراءة البكسلات + حقل tt_pixel بصفحة الهبوط (v79c)
     if os.path.exists(os.path.join(ROOT, "db/118_web_meta_health.sql")): psql(open(os.path.join(ROOT, "db/118_web_meta_health.sql"), encoding="utf-8").read())      # حالة صلاحية الرفع بفيسبوك (v80b)
+    if os.path.exists(os.path.join(ROOT, "db/119_web_growth.sql")): psql(open(os.path.join(ROOT, "db/119_web_growth.sql"), encoding="utf-8").read())      # منظومة النمو: الفحص المجاني + التقارير العامة + القياس (v84a): كل شي مطفي افتراضياً
     env = read_env()
     if not env.get("WEB_DB_DSN"):
         pw = secrets.token_urlsafe(32)
@@ -274,7 +276,7 @@ def cmd_install(a, out=print):
         _, lo, le = run(["docker", "logs", "--tail", "6", NAME], check=False)
         raise Fail("FAIL: container not healthy (غالباً دخول قاعدة البيانات للدور web_rt مرفوض أو pg_hba). آخر السطور: " + (lo + le).strip()[-300:].replace("\n", " | "))
     out("✅ الحاوية سليمة (/healthz).")
-    for unit in ("web-linker.service", "web-actions.service"):      # العمال يقرؤون الكود عند التشغيل فقط: نعيد تشغيل الشغّال منهم حتى ما يتأخر عن الحزمة
+    for unit in ("web-linker.service", "web-actions.service", "web-growth.service"):      # العمال يقرؤون الكود عند التشغيل فقط: نعيد تشغيل الشغّال منهم حتى ما يتأخر عن الحزمة
         rc, o, _ = sysctl("is-active", unit, check=False)
         if rc == 0 and o.strip() == "active": sysctl("restart", unit, check=False); out("   (أعدت تشغيل %s ليقرأ الكود الجديد)" % unit)
     out("5) Caddy ..."); apply_caddy(False, out)
@@ -659,6 +661,71 @@ def cmd_actions_status(a, out=print):
 
 def cmd_actions_down(a, out=print):
     sysctl("disable", "--now", "web-actions.service", check=False); out("انوقف عامل الرفع (الإجراءات المؤكدة تبقى بالانتظار وتنتهي صلاحيتها).")
+
+
+GROWTH_FLAGS = {"analyzer": "analyzer_on", "reports": "reports_on", "ai": "ai_on", "referrals": "referrals_on", "digest": "digest_on"}
+GROWTH_NUMS = {"free_per_day": (1, 50), "global_per_day": (10, 20000), "ai_per_day": (0, 5000), "ai_per_hour": (0, 1000)}
+GROWTH_SHOW_SQL = "SELECT analyzer_on, reports_on, ai_on, referrals_on, digest_on, free_per_day, global_per_day, ai_per_day, ai_per_hour, ai_cost_usd FROM web.growth_cfg WHERE id;"
+GROWTH_UNIT = os.environ.get("WEB_GROWTH_UNIT", "/etc/systemd/system/web-growth.service")
+
+
+def cmd_growth(a, out=print):
+    """منظومة النمو (v84a): بدون خيارات = يعرض الحالة. --on/--off <analyzer|reports|ai|referrals|digest> (يتكرر)، --free-per-day/--global-per-day/--ai-per-day/--ai-per-hour N، --ai-cost دولار. كل التغييرات تُسجَّل بـweb.growth_audit. كل الميزات مطفية افتراضياً."""
+    sets, notes = [], []
+    on, off = list(getattr(a, "on", None) or []), list(getattr(a, "off", None) or [])
+    for f in on + off:
+        if f not in GROWTH_FLAGS: raise Fail("FAIL: ميزة غير معروفة (%s). المتاح: %s" % (f, " | ".join(GROWTH_FLAGS)))
+    if set(on) & set(off): raise Fail("FAIL: نفس الميزة بـ--on و--off")
+    for f in on: sets.append("%s = true" % GROWTH_FLAGS[f]); notes.append("%s=on" % f)
+    for f in off: sets.append("%s = false" % GROWTH_FLAGS[f]); notes.append("%s=off" % f)
+    for col, (lo, hi) in GROWTH_NUMS.items():
+        v = getattr(a, col, None)
+        if v is None: continue
+        if not isinstance(v, int) or isinstance(v, bool) or not lo <= v <= hi: raise Fail("FAIL: --%s لازم رقم من %d إلى %d" % (col.replace("_", "-"), lo, hi))
+        sets.append("%s = %d" % (col, v)); notes.append("%s=%d" % (col, v))
+    c = getattr(a, "ai_cost", None)
+    if c is not None:
+        if not isinstance(c, (int, float)) or isinstance(c, bool) or not 0 <= c <= 10: raise Fail("FAIL: --ai-cost لازم رقم من 0 إلى 10 (دولار للاستدعاء، تقديري)")
+        sets.append("ai_cost_usd = %.4f" % c); notes.append("ai_cost_usd=%.4f" % c)
+    if sets:
+        rc, o, e = psql("UPDATE web.growth_cfg SET %s, updated_at = now() WHERE id RETURNING 1;" % ", ".join(sets), check=False)
+        if rc or o.strip() != "1": raise Fail("FAIL: ما انغيّرت الإعدادات (هجرة 119 مطبّقة؟ شغّل install): %s" % (e or o).strip()[-120:])
+        psql("INSERT INTO web.growth_audit (actor, action, detail) VALUES ('ctl', 'cfg_set', jsonb_build_object('set', '%s'));" % ", ".join(notes), check=False)
+    rc, o, e = psql(GROWTH_SHOW_SQL, check=False)
+    if rc or not o.strip(): raise Fail("FAIL: هجرة 119 غير مطبّقة (شغّل install)")
+    an, rp, ai, rf, dg, fpd, gpd, apd, aph, cost = o.strip().split("|"); yn = lambda x: "شغّال ✅" if x == "t" else "مطفي"
+    out("منظومة النمو: الفحص المجاني %s · الروابط العامة %s · سردية الذكاء الاصطناعي %s · الإحالات %s · الملخص اليومي %s" % (yn(an), yn(rp), yn(ai), yn(rf), yn(dg)))
+    out("الحدود: %s فحوصات/زائر/يوم · %s كل الزوار/يوم · AI %s/يوم و%s/ساعة · تكلفة تقديرية %s$ للاستدعاء" % (fpd, gpd, apd, aph, cost))
+    if sets: out("✅ انحفظ (%s)." % ", ".join(notes))
+    elif an != "t": out("للتشغيل: python3 ops/web-portal.py growth --on analyzer --on reports (الصفحات العامة: /check). للإيقاف: --off analyzer.")
+
+
+def cmd_install_growth(a, out=print):
+    """عامل النمو (v84a): خدمة systemd مستقلة (سردية AI + بطاقة PNG). مستقل عن web-actions. يطبع جاهزية رسم البطاقة (Pillow/RAQM/خط عربي)."""
+    ops = os.path.join(os.path.dirname(ROOT), "ops", "web-growth.py")
+    if not os.path.exists(ops): raise Fail("FAIL: ops/web-growth.py مو موجود (ثبّت الحزمة أول)")
+    for need in ("service/growth_analyze.py", "actions/growth_worker.py", "actions/growth_card.py", "actions/web_actions.py"):
+        if not os.path.exists(os.path.join(ROOT, need)): raise Fail("FAIL: web_portal/%s مو موجود (ثبّت الحزمة أول)" % need)
+    py = shutil.which("python3") or "/usr/bin/python3"
+    rc, o, e = run([py, "-c", "import sys; sys.path.insert(0, %r); from actions import growth_card as g; g._imports(); g.find_font(False); g.find_font(True); print('ok')" % ROOT], check=False)
+    out("بطاقة الصورة: جاهزة ✅" if rc == 0 and "ok" in o else "⚠️ بطاقة الصورة مو جاهزة (%s). الفحص والرابط العام يشتغلون بدونها؛ لتفعيلها: apt install python3-pil fonts-dejavu-core" % ((e or o).strip().splitlines() or ["?"])[-1][:120])
+    unit = ("[Unit]\nDescription=Central web portal growth worker (free ad analyzer: AI narrative via Broker llm.assist only + report card PNG)\nAfter=docker.service network-online.target\n\n[Service]\nType=simple\n"
+            "WorkingDirectory=%s\nEnvironment=WEB_ACTIONS_ROOT=%s\nExecStart=%s %s\nRestart=always\nRestartSec=5\nNoNewPrivileges=true\n\n[Install]\nWantedBy=multi-user.target\n" % (os.path.dirname(ROOT), os.path.dirname(ROOT), py, ops))
+    open(GROWTH_UNIT, "w", encoding="utf-8").write(unit)
+    sysctl("daemon-reload"); sysctl("enable", "--now", "web-growth.service"); sysctl("restart", "web-growth.service"); time.sleep(2)
+    rc, o, _ = sysctl("is-active", "web-growth.service", check=False)
+    out("✅ عامل النمو: %s (يستدعي llm.assist فقط، ولا يلمس منصات الإعلانات)." % (o.strip() or "?") if rc == 0 else "❌ العامل ما اشتغل: شوف growth-status")
+
+
+def cmd_growth_status(a, out=print):
+    rc, o, _ = sysctl("is-active", "web-growth.service", check=False); out("web-growth: %s" % (o.strip() or "?"))
+    _, o, _ = run(["journalctl", "-u", "web-growth.service", "-n", "8", "--no-pager", "-o", "cat"], check=False); out(o.strip() or "(ما كو سجل)")
+    _, o, _ = psql("SELECT 'AI ' || ai_status || ' ' || count(*) FROM web.growth_analyses GROUP BY ai_status UNION ALL SELECT 'PNG ' || png_status || ' ' || count(*) FROM web.growth_analyses GROUP BY png_status ORDER BY 1;", check=False)
+    out("التحليلات: " + (o.strip().replace("\n", " | ") or "ما كو"))
+
+
+def cmd_growth_down(a, out=print):
+    sysctl("disable", "--now", "web-growth.service", check=False); out("انوقف عامل النمو (الفحص الحتمي والروابط تبقى تشتغل بدون AI/صورة جديدة؛ للإيقاف الكامل: growth --off analyzer).")
 
 
 PLAN_NAMES = {"1": "p1", "2": "p2", "3": "p3", "starter": "p1", "power": "p2", "titan": "p3"}
@@ -1566,6 +1633,8 @@ def main(argv=None):
     ma = s.add_parser("make-admin"); ma.add_argument("--email", required=True); ma.add_argument("--off", action="store_true")
     wnp = s.add_parser("wa-numbers"); wnp.add_argument("--on", action="store_true"); wnp.add_argument("--off", action="store_true"); [(wnp.add_argument("--max-" + k, dest="max_" + k, type=int, default=None), wnp.add_argument("--acc-" + k, dest="acc_" + k, type=int, default=None), wnp.add_argument("--camp-" + k, dest="camp_" + k, choices=("on", "off"), default=None)) for k in ("p1", "p2", "p3", "none")]
     ipg = s.add_parser("install-pages"); ipg.add_argument("--relay-url", default=""); ipg.add_argument("--off", action="store_true"); ipg.add_argument("--visible", action="store_true"); s.add_parser("pages-status"); s.add_parser("pages-retry"); sp = s.add_parser("set-plan"); sp.add_argument("--email", required=True); sp.add_argument("--tier", required=True); sp.add_argument("--days", type=int, default=0); pr = s.add_parser("pages-review"); pr.add_argument("--on", action="store_true"); pr.add_argument("--off", action="store_true")
+    gp = s.add_parser("growth"); gp.add_argument("--on", action="append", default=None); gp.add_argument("--off", action="append", default=None); [gp.add_argument("--" + k.replace("_", "-"), dest=k, type=int, default=None) for k in GROWTH_NUMS]; gp.add_argument("--ai-cost", dest="ai_cost", type=float, default=None)
+    s.add_parser("install-growth"); s.add_parser("growth-status"); s.add_parser("growth-down")
     cm = s.add_parser("client-memory"); cm.add_argument("--slug", required=True); cm.add_argument("--note", default=None); cm.add_argument("--facts-file", default=""); cm.add_argument("--show", action="store_true"); cm.add_argument("--clear", action="store_true"); cm.add_argument("--yes", action="store_true")
     rw = s.add_parser("readiness-why"); rw.add_argument("--slug", default=""); rw.add_argument("--email", default="")
     pd = s.add_parser("pages-publish-drafts"); pd.add_argument("--yes", action="store_true")
@@ -1585,7 +1654,7 @@ def main(argv=None):
     ct = s.add_parser("create-tenant"); ct.add_argument("--slug", required=True); ct.add_argument("--name", required=True); ct.add_argument("--currency", default="IQD"); ct.add_argument("--days", type=int, default=30)
     ct.add_argument("--tz", default="Asia/Baghdad"); ct.add_argument("--plan", default="standard")
     i = s.add_parser("invite"); i.add_argument("--slug", required=True); i.add_argument("--email", required=True); i.add_argument("--hours", type=int, default=72)
-    a = p.parse_args(argv); {"onboarding-report": cmd_onboarding_report, "fb-perm-check": cmd_fb_perm_check, "fb-perm-level": cmd_fb_perm_level, "install-mail": cmd_install_mail, "mail-test": cmd_mail_test, "mail-status": cmd_mail_status, "reset-link": cmd_reset_link, "install-waha": cmd_install_waha, "waha-status": cmd_waha_status, "install-wa": cmd_install_wa, "wa-test": cmd_wa_test, "wa-status": cmd_wa_status, "install": cmd_install, "objectives-enable": cmd_objectives_enable, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "reviews": cmd_reviews, "self-check": cmd_self_check, "fb-agency-business": cmd_fb_agency_business, "fb-help-video": cmd_fb_help_video, "install-pages": cmd_install_pages, "pages-status": cmd_pages_status, "pages-retry": cmd_pages_retry, "set-plan": cmd_set_plan, "pages-review": cmd_pages_review, "wa-numbers": cmd_wa_numbers, "set-phone": cmd_set_phone, "delete-users": cmd_delete_users, "assistant-notes-import": cmd_notes_import, "readiness-why": cmd_readiness_why, "pages-publish-drafts": cmd_pages_publish_drafts, "client-memory": cmd_client_memory, "account-owner": cmd_account_owner, "attach-user": cmd_attach_user, "make-admin": cmd_make_admin, "users": cmd_users, "install-fb-agency": cmd_install_fb_agency, "fb-agency-email": cmd_fb_agency_email, "fb-agency-probe": cmd_fb_agency_probe, "fb-agency-status": cmd_fb_agency_status, "fb-shares": cmd_fb_shares, "fb-approve": cmd_fb_approve, "fb-reject": cmd_fb_reject, "fb-auto": cmd_fb_auto, "testimonial-add": cmd_testimonial_add, "testimonial-list": cmd_testimonial_list, "testimonial-hide": cmd_testimonial_hide, "review-approve": cmd_review_approve, "review-hide": cmd_review_hide, "set-countries": cmd_set_countries}[a.cmd](a)
+    a = p.parse_args(argv); {"growth": cmd_growth, "install-growth": cmd_install_growth, "growth-status": cmd_growth_status, "growth-down": cmd_growth_down, "onboarding-report": cmd_onboarding_report, "fb-perm-check": cmd_fb_perm_check, "fb-perm-level": cmd_fb_perm_level, "install-mail": cmd_install_mail, "mail-test": cmd_mail_test, "mail-status": cmd_mail_status, "reset-link": cmd_reset_link, "install-waha": cmd_install_waha, "waha-status": cmd_waha_status, "install-wa": cmd_install_wa, "wa-test": cmd_wa_test, "wa-status": cmd_wa_status, "install": cmd_install, "objectives-enable": cmd_objectives_enable, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "reviews": cmd_reviews, "self-check": cmd_self_check, "fb-agency-business": cmd_fb_agency_business, "fb-help-video": cmd_fb_help_video, "install-pages": cmd_install_pages, "pages-status": cmd_pages_status, "pages-retry": cmd_pages_retry, "set-plan": cmd_set_plan, "pages-review": cmd_pages_review, "wa-numbers": cmd_wa_numbers, "set-phone": cmd_set_phone, "delete-users": cmd_delete_users, "assistant-notes-import": cmd_notes_import, "readiness-why": cmd_readiness_why, "pages-publish-drafts": cmd_pages_publish_drafts, "client-memory": cmd_client_memory, "account-owner": cmd_account_owner, "attach-user": cmd_attach_user, "make-admin": cmd_make_admin, "users": cmd_users, "install-fb-agency": cmd_install_fb_agency, "fb-agency-email": cmd_fb_agency_email, "fb-agency-probe": cmd_fb_agency_probe, "fb-agency-status": cmd_fb_agency_status, "fb-shares": cmd_fb_shares, "fb-approve": cmd_fb_approve, "fb-reject": cmd_fb_reject, "fb-auto": cmd_fb_auto, "testimonial-add": cmd_testimonial_add, "testimonial-list": cmd_testimonial_list, "testimonial-hide": cmd_testimonial_hide, "review-approve": cmd_review_approve, "review-hide": cmd_review_hide, "set-countries": cmd_set_countries}[a.cmd](a)
 
 
 if __name__ == "__main__":

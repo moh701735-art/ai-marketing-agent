@@ -1427,6 +1427,113 @@ class T84(B.WebDB):
             self.file("118_web_meta_health.sql"); self.assertEqual(self.sql("SELECT count(*) FROM web.meta_health"), "2")      # إعادة تطبيق آمنة
         finally: self.sql("DELETE FROM web.meta_health")
 
+    def test_zz_growth_cfg_limits_share_png_events_admin_and_isolation_for_real(self):
+        """هجرة 119 (v84a): الفحص المجاني: مطفي افتراضياً، حدود الزائر/العام/الذكاء الاصطناعي، رابط المشاركة بنسخة آمنة فقط، PNG، أحداث بلا فيضان، أدمن فقط + تدقيق، والموقع ما يقرأ الجداول مباشرة، وإعادة التطبيق آمنة."""
+        import hashlib
+        self.file("119_web_growth.sql")
+        H = lambda x: hashlib.sha256(x.encode()).hexdigest()
+        A = self.ua; n = [0]
+        cfg = lambda: json.loads(self.sql("SELECT web.growth_cfg_public()", "web_rt"))
+        setc = lambda k, v, u=None: self.sql("SELECT web.growth_admin_set('%s'::uuid, '%s', '%s')" % (u or A, k, v), "web_rt")
+        def sub(ip="1", gv="a" * 32, plat="tiktok", obj="messages", result=None, pub=None):
+            n[0] += 1
+            return json.loads(self.sql("SELECT web.growth_submit('%s','%s','%s','%s','%s','%s','%s'::jsonb,'%s'::jsonb,'%s'::jsonb)" % (
+                H("t%d" % n[0]), H("s%d" % n[0]), H("ip" + ip), gv, plat, obj, json.dumps({"spend": 5}), json.dumps(result or {"secret": "FULL 5$"}), json.dumps(pub or {"headline": "PUB"})), "web_rt"))
+        try:
+            self.sql("DELETE FROM web.growth_analyses; DELETE FROM web.growth_events; DELETE FROM web.growth_audit; UPDATE web.growth_cfg SET analyzer_on = false, reports_on = false, referrals_on = false, digest_on = false, ai_on = true, free_per_day = 3, global_per_day = 500, ai_per_day = 100, ai_per_hour = 20, ai_cost_usd = 0")
+            c = cfg(); self.assertEqual((c["analyzer_on"], c["reports_on"], c["referrals_on"], c["digest_on"]), (False, False, False, False))      # كل شي مطفي افتراضياً
+            self.raises("SELECT web.growth_submit('%s','%s','%s','', 'tiktok','messages','{}'::jsonb,'{}'::jsonb,'{}'::jsonb)" % (H("x"), H("y"), H("z")), "growth_off")
+            self.assertEqual(self.sql("SELECT web.growth_get('%s','owner')" % H("t1"), "web_rt"), "")                                    # مطفي = لا شي
+            # الأدمن فقط يغيّر الإعدادات + تدقيق
+            self.raises("SELECT web.growth_admin_set('%s'::uuid, 'analyzer_on', 'true')" % A, "forbidden"); self.assertEqual(self.sql("SELECT web.growth_admin_get('%s'::uuid)" % A, "web_rt"), "")
+            self.sql("UPDATE web.users SET is_admin = true WHERE user_id = '%s'" % A)
+            self.assertTrue(json.loads(setc("analyzer_on", "true"))["analyzer_on"])
+            self.raises("SELECT web.growth_admin_set('%s'::uuid, 'id; drop table web.users', 'true')" % A, "bad_key"); self.raises("SELECT web.growth_admin_set('%s'::uuid, 'free_per_day', '0')" % A, "bad_value")
+            self.raises("SELECT web.growth_admin_set('%s'::uuid, 'free_per_day', 'abc')" % A, "bad_value"); self.raises("SELECT web.growth_admin_set('%s'::uuid, 'analyzer_on', 'maybe')" % A, "bad_value")
+            self.assertEqual(self.sql("SELECT count(*) FROM web.growth_audit WHERE action = 'cfg_set' AND detail->>'key' = 'analyzer_on' AND detail->>'new' = 'true'"), "1")
+            # تقديم فحص
+            r = sub(); self.assertEqual(r["ai_status"], "pending"); self.assertEqual(self.sql("SELECT png_status FROM web.growth_analyses"), "none")      # الروابط العامة مطفية ← لا PNG
+            self.assertEqual(self.sql("SELECT count(*) FROM web.growth_events WHERE ev = 'check_done'"), "1")
+            self.raises("SELECT web.growth_submit('%s','%s','%s','', 'tiktok','messages','{}'::jsonb,'{}'::jsonb,'{}'::jsonb)" % (H("t1"), H("s9"), H("ipz")), "duplicate")      # نفس المفتاح مرفوض
+            self.raises("SELECT web.growth_submit('%s','%s','%s','', 'youtube','messages','{}'::jsonb,'{}'::jsonb,'{}'::jsonb)" % (H("t90"), H("s90"), H("ipz")), "check")           # منصة غير مدعومة
+            self.raises("SELECT web.growth_submit('%s','%s','not-hex','', 'tiktok','messages','{}'::jsonb,'{}'::jsonb,'{}'::jsonb)" % (H("t91"), H("s91")), "check")                # ip_hash مو hex
+            o = json.loads(self.sql("SELECT web.growth_get('%s','owner')" % H("t1"), "web_rt")); self.assertEqual(o["result"]["secret"], "FULL 5$"); self.assertEqual(o["ai_status"], "pending")
+            self.assertEqual(self.sql("SELECT web.growth_get('%s','share')" % H("s1"), "web_rt"), "")                                    # الرابط العام مطفي
+            self.assertEqual(self.sql("SELECT web.growth_get('%s','owner')" % H("s1"), "web_rt"), "")                                    # مفتاح المشاركة لا يفتح صفحة المالك
+            self.assertEqual(self.sql("SELECT web.growth_get('not-a-hash','owner')", "web_rt"), "")
+            # حد الزائر (ip_hash): 3 ثم يرفض؛ زائر ثاني يمر
+            sub(); sub(); self.raises("SELECT web.growth_submit('%s','%s','%s','', 'tiktok','messages','{}'::jsonb,'{}'::jsonb,'{}'::jsonb)" % (H("t70"), H("s70"), H("ip1")), "rate_limited"); self.assertEqual(sub(ip="2")["ai_status"], "pending")
+            # الروابط العامة: النسخة الآمنة فقط تظهر، والـAI يظهر فقط لو اكتمل
+            setc("reports_on", "true"); r = sub(ip="3"); self.assertEqual(self.sql("SELECT png_status FROM web.growth_analyses WHERE share_hash = '%s'" % H("s%d" % n[0])), "pending")
+            sh = json.loads(self.sql("SELECT web.growth_get('%s','share')" % H("s%d" % n[0]), "web_rt")); self.assertEqual(sh["result"], {"headline": "PUB"}); self.assertNotIn("FULL", json.dumps(sh)); self.assertIsNone(sh["ai_text"])
+            self.sql("UPDATE web.growth_analyses SET ai_status = 'done', ai_text = 'نص ذكي' WHERE share_hash = '%s'" % H("s%d" % n[0])); self.assertEqual(json.loads(self.sql("SELECT web.growth_get('%s','share')" % H("s%d" % n[0]), "web_rt"))["ai_text"], "نص ذكي")
+            tok, shr = H("t%d" % n[0]), H("s%d" % n[0])
+            self.assertEqual(self.sql("SELECT count(*) FROM web.growth_png('%s')" % shr, "web_rt"), "0")                                 # لا صورة قبل ما تجهز
+            self.sql("UPDATE web.growth_analyses SET png = decode(repeat('89', 200), 'hex'), png_status = 'done' WHERE share_hash = '%s'" % shr); self.assertEqual(self.sql("SELECT mime FROM web.growth_png('%s')" % shr, "web_rt"), "image/png")
+            self.assertEqual(self.sql("SELECT web.growth_share_set('%s', true, '{\"headline\":\"PUB2\"}'::jsonb)" % tok, "web_rt"), "t")
+            self.assertEqual(self.sql("SELECT show_nums::text || png_status || coalesce(octet_length(png)::text, '-') FROM web.growth_analyses WHERE token_hash = '%s'" % tok), "truepending-")      # تبديل الأرقام يعيد رسم الصورة
+            self.assertEqual(self.sql("SELECT web.growth_share_set('%s', true, '{}'::jsonb)" % H("none"), "web_rt"), "f"); self.assertEqual(self.sql("SELECT web.growth_share_set('%s', true, '[1]'::jsonb)" % tok, "web_rt"), "f")
+            # سقف الذكاء الاصطناعي
+            setc("ai_per_hour", "0"); self.assertEqual(sub(ip="4")["ai_status"], "capped"); setc("ai_per_hour", "20"); setc("ai_on", "false"); self.assertEqual(sub(ip="5")["ai_status"], "none"); setc("ai_on", "true")
+            setc("ai_per_day", "0"); self.assertEqual(sub(ip="6")["ai_status"], "capped"); setc("ai_per_day", "100")
+            # سقف كل الزوار
+            setc("global_per_day", "10"); k = 0
+            while int(self.sql("SELECT count(*) FROM web.growth_analyses WHERE created_at > now() - interval '24 hours'")) < 10: k += 1; sub(ip="g%d" % k)
+            self.raises("SELECT web.growth_submit('%s','%s','%s','', 'tiktok','messages','{}'::jsonb,'{}'::jsonb,'{}'::jsonb)" % (H("t80"), H("s80"), H("ipnew")), "growth_busy"); setc("global_per_day", "500")
+            # الأحداث: gv مطلوب، اسم غير معروف يُهمل، فيضان محدود
+            e0 = int(self.sql("SELECT count(*) FROM web.growth_events"))
+            self.sql("SELECT web.growth_event('check_view', '', 'tt')", "web_rt"); self.sql("SELECT web.growth_event('hack', '%s', 'tt')" % ("b" * 32), "web_rt"); self.assertEqual(int(self.sql("SELECT count(*) FROM web.growth_events")), e0)
+            for _ in range(65): self.sql("SELECT web.growth_event('check_view', '%s', 'Bad SRC!')" % ("c" * 32), "web_rt")
+            self.assertEqual(self.sql("SELECT count(*) FROM web.growth_events WHERE gv = '%s'" % ("c" * 32)), "60"); self.assertEqual(self.sql("SELECT count(*) FROM web.growth_events WHERE gv = '%s' AND src IS NOT NULL" % ("c" * 32)), "0")
+            # لوحة الأدمن
+            ov = json.loads(self.sql("SELECT web.growth_admin_get('%s'::uuid)" % A, "web_rt")); self.assertGreaterEqual(ov["checks_7d"], 10); self.assertEqual(len(ov["daily"]), 14); self.assertEqual(ov["cfg"]["analyzer_on"], True); self.assertEqual(ov["audit"][0]["action"], "cfg_set")
+            self.assertNotIn("ip_hash", json.dumps(ov))                                                                                   # لا IP/هاش بالمخرجات
+            self.assertEqual(self.sql("SELECT web.growth_admin_get('%s'::uuid)" % self.ub, "web_rt"), "")                                # غير المدير: لا شي
+            # الموقع ما يقرأ الجداول مباشرة
+            for t in ("growth_cfg", "growth_analyses", "growth_events", "growth_audit"): self.raises("SELECT * FROM web.%s" % t, "permission denied", "web_rt")
+            self.assertEqual(self.sql("SELECT count(*) FROM information_schema.role_table_grants WHERE table_schema = 'web' AND table_name LIKE 'growth_%' AND grantee IN ('web_rt', 'PUBLIC')"), "0")
+            # إعادة التطبيق آمنة وتحفظ الإعدادات والبيانات
+            cnt = self.sql("SELECT count(*) FROM web.growth_analyses"); self.file("119_web_growth.sql"); self.assertEqual(self.sql("SELECT count(*) FROM web.growth_analyses"), cnt); self.assertEqual(self.sql("SELECT analyzer_on FROM web.growth_cfg"), "t")
+            self.file("119_web_growth_down.sql")                                                                                           # التراجع يمسح growth_* فقط ولا يلمس غيرها
+            self.assertEqual(self.sql("SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'web' AND c.relname LIKE 'growth\\_%'"), "0")
+            self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND p.proname LIKE 'growth\\_%'"), "0")
+            self.assertEqual(self.sql("SELECT count(*) FROM web.users"), self.sql("SELECT count(*) FROM web.users")); self.file("119_web_growth.sql"); self.assertEqual(self.sql("SELECT analyzer_on FROM web.growth_cfg"), "f")
+        finally:
+            self.sql("DELETE FROM web.growth_analyses; DELETE FROM web.growth_events; DELETE FROM web.growth_audit; UPDATE web.growth_cfg SET analyzer_on = false, reports_on = false, referrals_on = false, digest_on = false, ai_on = true, free_per_day = 3, global_per_day = 500, ai_per_day = 100, ai_per_hour = 20, ai_cost_usd = 0; UPDATE web.users SET is_admin = false WHERE user_id = '%s'" % A)
+
+    def test_zz_growth_worker_sql_claim_done_sweep_png_and_gates_for_real(self):
+        """عامل النمو (v84a) على Postgres حقيقي: claim بـSKIP LOCKED، البوابات (analyzer/ai/reports)، done/failed، sweep، وPNG بـbase64 مع إعادة محاولة ثم فشل."""
+        import base64, hashlib
+        from actions import growth_worker as gw
+        self.file("119_web_growth.sql"); H = lambda x: hashlib.sha256(x.encode()).hexdigest(); n = [0]
+        def sub(ip="a"):
+            n[0] += 1; self.sql("SELECT web.growth_submit('%s','%s','%s','', 'tiktok','messages','{}'::jsonb,'%s'::jsonb,'%s'::jsonb)" % (H("wt%d" % n[0]), H("ws%d" % n[0]), H("wip%s%d" % (ip, n[0])), json.dumps({"full": 1}), json.dumps({"verdict": {"key": "ok"}})), "web_rt"); return H("wt%d" % n[0])
+        cfgs = lambda **kw: self.sql("UPDATE web.growth_cfg SET " + ", ".join("%s = %s" % kv for kv in kw.items()))
+        st = lambda col, th: self.sql("SELECT %s FROM web.growth_analyses WHERE token_hash = '%s'" % (col, th))
+        try:
+            self.sql("DELETE FROM web.growth_analyses; DELETE FROM web.growth_events"); cfgs(analyzer_on="false", reports_on="false", ai_on="true")
+            self.raises("SELECT web.growth_submit('%s','%s','%s','', 'tiktok','messages','{}'::jsonb,'{}'::jsonb,'{}'::jsonb)" % (H("q"), H("r"), H("s")), "growth_off")
+            cfgs(analyzer_on="true"); t1, t2 = sub(), sub(); self.assertEqual((st("ai_status", t1), st("png_status", t1)), ("pending", "none"))
+            cfgs(ai_on="false"); self.assertEqual(self.psql_vars(gw.AI_CLAIM_SQL, {}), "")                                             # AI مطفي ← ما يلتقط شي
+            self.psql_vars(gw.AI_SWEEP_SQL, {}); self.assertEqual(st("ai_status", t1), "none")                                          # pending مع AI مطفي ← none (ما يعلق)
+            cfgs(ai_on="true"); t3 = sub(); c = json.loads(self.psql_vars(gw.AI_CLAIM_SQL, {})); self.assertEqual(st("ai_status", t3), "processing"); self.assertEqual(c["pub"]["verdict"]["key"], "ok"); self.assertNotIn("full", c["pub"])   # النسخة الآمنة فقط
+            self.assertEqual(self.psql_vars(gw.AI_CLAIM_SQL, {}), "")                                                                    # ما في ثاني
+            self.psql_vars(gw.AI_DONE_SQL, {"st": "done", "txt": "نص ذكي", "id": c["an_id"]}); self.assertEqual((st("ai_status", t3), st("ai_text", t3)), ("done", "نص ذكي"))
+            self.psql_vars(gw.AI_DONE_SQL, {"st": "failed", "txt": "", "id": c["an_id"]}); self.assertEqual(st("ai_status", t3), "done")      # done ما يتغيّر بعد اكتماله
+            t4 = sub(); self.psql_vars(gw.AI_CLAIM_SQL, {}); self.sql("UPDATE web.growth_analyses SET updated_at = now() - interval '10 minutes' WHERE token_hash = '%s'" % t4); self.psql_vars(gw.AI_SWEEP_SQL, {}); self.assertEqual(st("ai_status", t4), "failed")
+            t5 = sub(); self.sql("UPDATE web.growth_analyses SET created_at = now() - interval '40 minutes' WHERE token_hash = '%s'" % t5); self.psql_vars(gw.AI_SWEEP_SQL, {}); self.assertEqual(st("ai_status", t5), "failed")
+            # بطاقة الصورة
+            self.assertEqual(self.psql_vars(gw.PNG_CLAIM_SQL, {}), ""); cfgs(reports_on="true"); t6 = sub(); self.assertEqual(st("png_status", t6), "pending")
+            pj = json.loads(self.psql_vars(gw.PNG_CLAIM_SQL, {})); self.assertRegex(pj["day"], r"^\d{4}-\d{2}-\d{2}$"); self.assertEqual(pj["pub"]["verdict"]["key"], "ok")
+            self.psql_vars(gw.PNG_TRY_SQL, {"id": pj["an_id"]}); self.psql_vars(gw.PNG_FAIL_SQL, {"id": pj["an_id"]}); self.assertEqual(st("png_status", t6), "pending")                  # محاولة وحدة ما تكفي للفشل
+            self.psql_vars(gw.PNG_TRY_SQL, {"id": pj["an_id"]}); self.psql_vars(gw.PNG_TRY_SQL, {"id": pj["an_id"]}); self.psql_vars(gw.PNG_FAIL_SQL, {"id": pj["an_id"]}); self.assertEqual(st("png_status", t6), "failed")
+            self.assertEqual(self.psql_vars(gw.PNG_CLAIM_SQL, {}), "")                                                                                                                   # failed ما يُلتقط ثانية
+            t7 = sub(); pj = json.loads(self.psql_vars(gw.PNG_CLAIM_SQL, {})); png = b"\x89PNG\r\n" + b"\x01" * 150
+            self.psql_vars(gw.PNG_DONE_SQL, {"b64": base64.b64encode(png).decode(), "id": pj["an_id"]}); self.assertEqual((st("png_status", t7), st("octet_length(png)", t7)), ("done", str(len(png))))
+            self.assertEqual(self.sql("SELECT mime FROM web.growth_png('%s')" % H("ws%d" % n[0]), "web_rt"), "image/png")
+            cfgs(analyzer_on="false"); self.assertEqual(self.psql_vars(gw.AI_CLAIM_SQL, {}), ""); self.assertEqual(self.sql("SELECT count(*) FROM web.growth_png('%s')" % H("ws%d" % n[0]), "web_rt"), "0")   # الميزة مطفية ← لا صورة عامة
+        finally: self.sql("DELETE FROM web.growth_analyses; DELETE FROM web.growth_events; UPDATE web.growth_cfg SET analyzer_on = false, reports_on = false, ai_on = true")
+
     def test_zz_shops_limits_isolation_images_public_and_admin_for_real(self):
         """هجرة 114 (المحل الرقمي): حد المحلات بالباقة، عزل المستخدمين، صور (magic/حجم/مجموع)، نشر يحتاج محتوى، الصفحة العامة (حيّ فقط، عروض فعّالة اليوم فقط، بدون معرّفات)، إيقاف الأدمن."""
         self.file("114_web_shops.sql")

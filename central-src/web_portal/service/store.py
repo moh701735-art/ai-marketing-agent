@@ -169,6 +169,17 @@ class Store:
     def shop_admin_list(self, uid): return self._js(self._one("SELECT web.shop_admin_list(%s::uuid)", (uid,)))      # يرفع forbidden لغير المدير
     def shop_admin_off(self, uid, shop, off): return bool(self._one("SELECT web.shop_admin_off(%s::uuid, %s::uuid, %s)", (uid, shop, bool(off))))
 
+    # ---- منظومة النمو (هجرة 119، v84a): الفحص المجاني + التقارير العامة + أحداث القياس + مركز النمو. كل الحدود بالقاعدة.
+    def growth_cfg_public(self): return self._js(self._one("SELECT web.growth_cfg_public()")) or {}
+    def growth_submit(self, token_hash, share_hash, ip_hash, gv, platform, objective, inp, result, pub):
+        return self._js(self._one("SELECT web.growth_submit(%s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb)", (token_hash, share_hash, ip_hash, gv or "", platform, objective, json.dumps(inp), json.dumps(result), json.dumps(pub))))
+    def growth_get(self, h, kind): return self._js(self._one("SELECT web.growth_get(%s, %s)", (h, kind)))      # None = غير موجود/مطفي
+    def growth_share_set(self, h, show, pub): return bool(self._one("SELECT web.growth_share_set(%s, %s, %s::jsonb)", (h, bool(show), json.dumps(pub))))
+    def growth_png(self, share_hash): return self._img("SELECT mime, data FROM web.growth_png(%s)", (share_hash,))
+    def growth_event(self, ev, gv, src=None): self._one("SELECT web.growth_event(%s, %s, %s)", (ev, gv or "", src))
+    def growth_admin_get(self, uid): return self._js(self._one("SELECT web.growth_admin_get(%s::uuid)", (uid,)))      # None = مو مدير
+    def growth_admin_set(self, uid, key, val): return self._js(self._one("SELECT web.growth_admin_set(%s::uuid, %s, %s)", (uid, key, val)))      # يرفع forbidden/bad_key/bad_value
+
     # ---- نسيت كلمة السر (هجرة 115، v74): الدوال تتحقق وتحدّ كل شي بالقاعدة، وترجع رد محايد
     def pwd_reset_request(self, email, code, code_hash, ip_hash): return self._js(self._one("SELECT web.pwd_reset_request(%s, %s, %s, %s)", (email, code, code_hash, ip_hash)))
     def pwd_reset_verify(self, email, code_hash, token_hash): return bool(self._one("SELECT web.pwd_reset_verify(%s, %s, %s)", (email, code_hash, token_hash)))

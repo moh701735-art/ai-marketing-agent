@@ -384,13 +384,13 @@ def msg(kind, text):
 BIG = "display:block;text-align:center;font-size:1.2rem;padding:18px 22px;margin-top:12px"
 
 
-def welcome_page(csrf, rev=None):
+def welcome_page(csrf, rev=None, extra=""):
     """v65: بوابة الضيف: زرّان كبيران فقط (إنشاء حساب / تسجيل دخول) + وعد «أول 3 حملات وأول صفحة هبوط مجاناً»."""
     return page("أهلاً بك", "<div class=\"c\" style=\"text-align:center\"><h1>ارفع حملاتك الإعلانية من مكان واحد</h1>"
                 "<p class=\"m\">تيك توك · فيسبوك · إنستغرام · سناب شات<br>أول <b>3 حملات</b> وأول <b>صفحة هبوط</b> مجاناً، بدون بطاقة وبدون التزام.</p>"
                 "<a class=\"b\" style=\"%s\" href=\"/signup\">✨ إنشاء حساب مجاني</a>"
                 "<a class=\"b\" style=\"%s;background:transparent;border:1px solid var(--pink);box-shadow:none\" href=\"/login\">تسجيل دخول</a></div>" % (BIG, BIG)
-                + how_block() + site_blocks(rev, csrf, False), public=True)
+                + extra + how_block() + site_blocks(rev, csrf, False), public=True)
 
 
 def login_page(csrf, error="", ok="", rev=None):
@@ -1138,7 +1138,7 @@ def admin_page(ov, now=None, fb_business_set=True, usage=None, obj_enabled=froze
         fw.append("<li><b>%s</b> · <span dir=\"ltr\">%s</span> · حساب <span dir=\"ltr\">%s</span> · %s</li>" % (esc(w.get("name") or w.get("email")), esc(w.get("email")), esc(w.get("account")), ("<a href=\"https://wa.me/%s?text=%s\" dir=\"ltr\" target=\"_blank\" rel=\"noopener noreferrer\">%s ✉ رسالة جاهزة</a>" % (esc(wa), urllib.parse.quote(txt), esc(ph))) if wa else esc(ph or "بدون رقم")))
     fwb = ("<div class=\"c seg-fbw\"><h2>🔗 فيسبوك: بانتظار العميل (%d) — ما عليك موافقة</h2><p class=\"m\">عملاء أرسلوا رقم حسابهم والحساب لسا ما ظهر عندنا. ميتا ما تطلب قبول منك ولا أنت توافق على شي: العميل لازم يكمل المشاركة (إعدادات الأعمال ← المستخدمون ← الشركاء ← إضافة ← رقم الشريك، بصلاحية تحكم كامل). أول ما يظهر ينربط لحاله؛ إذا طالت كلّمه بواتساب.</p><ul>%s</ul></div>" % (len(fw), "".join(fw))) if fw else ""
     nobid = "" if fb_business_set else "<div class=\"c\"><p class=\"e\"><b>⚠️ رقم الشريك لربط فيسبوك غير مضبوط:</b> العملاء لن يقدروا يكملون ربط فيسبوك. شغّل بالسيرفر: <code dir=\"ltr\">cd /opt/central &amp;&amp; python3 ops/web-portal.py fb-agency-business --id رقم_إدارة_الأعمال</code> (الرقم الحقيقي من إعدادات الأعمال ← معلومات الأعمال).</p></div>"
-    head = admin_subs_section(subs, csrf, flt, subm, now, links) + "<div class=\"c\"><a class=\"b\" href=\"/admin/pages\">📄 مراجعة صفحات الهبوط</a> <a class=\"b\" href=\"/admin/shops\">🏪 المحلات الرقمية</a></div>" + nobid + fwb + "%s<div class=\"two\">%s%s</div>%s" % (cnt, box("تسجيلات آخر 7 أيام", t.get("signups_7d")), box("رفعات ناجحة آخر 7 أيام", t.get("launches_7d")), box("رفعات فاشلة آخر 7 أيام", t.get("failed_7d")))
+    head = admin_subs_section(subs, csrf, flt, subm, now, links) + "<div class=\"c\"><a class=\"b\" href=\"/admin/pages\">📄 مراجعة صفحات الهبوط</a> <a class=\"b\" href=\"/admin/shops\">🏪 المحلات الرقمية</a> <a class=\"b\" href=\"/admin/growth\">📈 مركز النمو</a></div>" + nobid + fwb + "%s<div class=\"two\">%s%s</div>%s" % (cnt, box("تسجيلات آخر 7 أيام", t.get("signups_7d")), box("رفعات ناجحة آخر 7 أيام", t.get("launches_7d")), box("رفعات فاشلة آخر 7 أيام", t.get("failed_7d")))
     secs = (tbl(seg["act"], "🟢 نشطين", "دخلوا الموقع خلال آخر %d أيام (يستعملونه شبه يومياً)." % ACTIVE_DAYS, "act") + tbl(seg["dor"], "🟡 خاملين", "آخر دخول قبل %d إلى %d يوم (يفتحونه مرة بالأسبوع تقريباً): كلمهم قبل ما يبرد." % (ACTIVE_DAYS + 1, DORMANT_DAYS), "dor")
             + tbl(seg["ina"], "🔴 غير نشطين", "أكثر من %d يوم بدون دخول، أو ما دخلوا أبداً." % DORMANT_DAYS, "ina"))
     return page("لوحة المالك", "<div class=\"c\"><h1>لوحة المالك</h1><p class=\"m\">التصنيف أدناه حسب آخر تسجيل دخول (مو حسب كل فتحة صفحة). الأرقام للتواصل والمتابعة، ما تظهر لأي عميل ثاني. <a href=\"/\">‹ رجوع</a></p></div>" + head + admin_message_form(users, csrf, sent, biz_id) + secs + extra + objectives_admin(usage, obj_enabled) + employee_admin(review, notes, csrf))
