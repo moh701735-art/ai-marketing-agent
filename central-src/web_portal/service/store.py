@@ -118,6 +118,7 @@ class Store:
     # ---- ربط فيسبوك بالمشاركة (هجرة 93)
     def bc_configured(self, uid): return bool(self._one("SELECT web.bc_configured(%s::uuid)", (uid,)) in (True, "t", "true"))
     def fb_pages(self, uid): return self._js(self._one("SELECT web.fb_pages(%s::uuid)", (uid,))) or []
+    def meta_health(self, uid, acct): return self._js(self._one("SELECT web.meta_health_get(%s::uuid, %s)", (uid, acct)))      # v80b: {state, age_s} أو None
     def share_begin(self, uid, acct, pages): return self._js(self._one("SELECT web.share_begin(%s::uuid, %s, %s::text[])", (uid, acct, list(pages))))
     def share_status(self, uid): return self._js(self._one("SELECT web.share_status(%s::uuid)", (uid,)))
     def share_cancel(self, uid): return self._one("SELECT web.share_cancel(%s::uuid)", (uid,))

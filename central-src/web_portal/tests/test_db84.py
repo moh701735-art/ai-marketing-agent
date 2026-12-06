@@ -1332,6 +1332,36 @@ class T84(B.WebDB):
             self.assertEqual(json.loads(self.sql("SELECT web.lp_get('%s'::uuid, '%s'::uuid)" % (self.ua, p1["page_id"]), "web_rt"))["content"]["tt_pixel"], "CABCDEFGH1234567XYZ9")
         finally: self.sql("DELETE FROM web.reads WHERE kind = 'pixels'; DELETE FROM web.landing_pages WHERE user_id IN ('%s','%s')" % (self.ua, self.ub))
 
+    def test_zz_meta_health_isolation_and_idempotent_for_real(self):
+        """هجرة 118 (v80b): حالة صلاحية الرفع بفيسبوك: المستخدم يقرأ حسابات عميله فقط، بدون نص ميتا الخام، مستخدم غير فعّال ما يقرأ، وإعادة التطبيق + upsert الـlinker آمنين."""
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("wl118", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "linker", "web_linker.py")); wl = importlib.util.module_from_spec(spec); spec.loader.exec_module(wl)
+        self.file("118_web_meta_health.sql")
+        A, Bu = self.ua, self.ub; ta, tb = B.TA, B.TB
+        get = lambda user, acct: self.sql("SELECT web.meta_health_get('%s'::uuid, '%s')" % (user, acct.replace("'", "''")), "web_rt")
+        up = lambda acct, tid, st, det="raw meta text": self.sql(wl.HEALTH_UPSERT_SQL.replace(":'acct'", "'%s'" % acct).replace(":'tid'", "'%s'" % tid).replace(":'st'", "'%s'" % st).replace(":'det'", "'%s'" % det))
+        try:
+            self.sql("DELETE FROM web.meta_health")
+            up("act_3007113012883132", ta, "noaccess"); up("act_5551234567890", tb, "ok")
+            r = json.loads(get(A, "act_3007113012883132")); self.assertEqual(r["state"], "noaccess"); self.assertLess(r["age_s"], 60); self.assertNotIn("detail", r); self.assertNotIn("raw meta", json.dumps(r))
+            self.assertEqual(get(A, "act_5551234567890"), "")                      # حساب عميل ثاني: ما يوصل
+            self.assertEqual(get(Bu, "act_3007113012883132"), "")                  # مستخدم عميل ثاني ما يشوف حالة حساب غيره
+            self.assertEqual(json.loads(get(Bu, "act_5551234567890"))["state"], "ok")
+            self.assertEqual(json.loads(get(A, "ACT_3007113012883132 "))["state"], "noaccess")      # تطبيع
+            self.assertEqual(get(A, "x'; drop table web.meta_health; --"), "")
+            ch0 = self.sql("SELECT changed_at FROM web.meta_health WHERE ad_account = 'act_3007113012883132'"); up("act_3007113012883132", ta, "noaccess", "again")
+            self.assertEqual(self.sql("SELECT changed_at FROM web.meta_health WHERE ad_account = 'act_3007113012883132'"), ch0)      # نفس الحالة: changed_at ما يتغير
+            up("act_3007113012883132", ta, "ok"); self.assertEqual(json.loads(get(A, "act_3007113012883132"))["state"], "ok")
+            self.assertNotEqual(self.sql("SELECT changed_at FROM web.meta_health WHERE ad_account = 'act_3007113012883132'"), ch0)
+            self.raises("INSERT INTO web.meta_health (ad_account, tenant_id, state) VALUES ('bad', '%s', 'ok')" % ta, "check", "postgres")
+            self.raises("INSERT INTO web.meta_health (ad_account, tenant_id, state) VALUES ('act_12345', '%s', 'weird')" % ta, "check", "postgres")
+            self.raises("SELECT * FROM web.meta_health", "permission denied", "web_rt")                                 # الموقع ما يقرأ الجدول مباشرة
+            self.sql("UPDATE web.users SET status = 'disabled' WHERE user_id = '%s'" % A)
+            try: self.assertEqual(get(A, "act_3007113012883132"), "")             # مستخدم غير فعّال
+            finally: self.sql("UPDATE web.users SET status = 'active' WHERE user_id = '%s'" % A)
+            self.file("118_web_meta_health.sql"); self.assertEqual(self.sql("SELECT count(*) FROM web.meta_health"), "2")      # إعادة تطبيق آمنة
+        finally: self.sql("DELETE FROM web.meta_health")
+
     def test_zz_shops_limits_isolation_images_public_and_admin_for_real(self):
         """هجرة 114 (المحل الرقمي): حد المحلات بالباقة، عزل المستخدمين، صور (magic/حجم/مجموع)، نشر يحتاج محتوى، الصفحة العامة (حيّ فقط، عروض فعّالة اليوم فقط، بدون معرّفات)، إيقاف الأدمن."""
         self.file("114_web_shops.sql")

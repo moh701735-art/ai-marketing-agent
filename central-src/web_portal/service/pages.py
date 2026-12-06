@@ -760,11 +760,28 @@ WHERE_META = ("<details class=\"c\" style=\"margin:8px 0\"><summary>وين تظ�
               "ميتا هي اللي توزّع الصرف على الأماكن؛ ما نضمن نتائج. الحملة تنفّعل بعد تأكيدك.</p></details>")
 
 
-def meta_account_page(csrf, who, acct, enabled, recent, note="", v=None, chat=None, pgs=None, countries=None):
+META_HEALTH_MSG = {"noaccess": "حسابك الإعلاني بفيسبوك مو مشارك معنا حالياً (أو شلت المشاركة)، فما نقدر نرفع عليه حملات. شاركه من جديد وبعدها يشتغل الرفع.",
+                   "perm": "حسابك الإعلاني مشارك معنا بصلاحية ناقصة: ما نقدر ننشئ حملات. غيّر الصلاحية إلى «إدارة الحملات (تحكم كامل)» وبعدها يشتغل الرفع."}
+
+
+def meta_health_bad(h):
+    """True لو الفحص الاستباقي أكّد (قبل أقل من 24 ساعة) إن الحساب غير مشارك/صلاحيته ناقصة. أي حالة ثانية أو فحص قديم = ما نمنع شي."""
+    try: return isinstance(h, dict) and h.get("state") in META_HEALTH_MSG and int(h.get("age_s")) < 86400
+    except (TypeError, ValueError): return False
+
+
+def meta_health_card(h):
+    if not meta_health_bad(h): return ""
+    return ("<div class=\"c\" style=\"border:1px solid #ff9f1c\"><h2>⚠️ لازم تكمّل المشاركة مع فيسبوك</h2><p>%s</p><p class=\"m\">الخطوات: إعدادات الأعمال بفيسبوك ← المستخدمون ← الشركاء ← إضافة، الصق رقم الشريك، شارك الحساب الإعلاني والصفحة بصلاحية «إدارة الحملات (تحكم كامل)». نرجع نتأكد تلقائياً كل ساعات.</p>"
+            "<div class=\"btns\"><a class=\"b\" href=\"/link/facebook-share?s=1\">افتح خطوات المشاركة ←</a></div></div>") % esc(META_HEALTH_MSG[h["state"]])
+
+
+def meta_account_page(csrf, who, acct, enabled, recent, note="", v=None, chat=None, pgs=None, countries=None, health=None):
     """صفحة حساب فيسبوك/إنستغرام: نموذج رفع حملة من منشور فيديو/ريل (نفس شكل صفحة تيك توك) ← بطاقة مراجعة ← تأكيد. نفس build_meta_plan اللي يستعمله الموظف الذكي."""
     v = v or {}; g = lambda k, d="": esc(v.get(k, d)); sel = v.get("objective") or "whatsapp"
     head = ("<div class=\"c top\"><div class=\"who\">%s<div><b>%s</b><div class=\"m\" dir=\"ltr\">%s</div></div></div><div><span class=\"chip\">%s</span> <a href=\"/\">‹ رجوع</a></div></div>" % (
         LOGO["meta"], esc(acct.get("name") or acct.get("external_id")), esc(acct.get("external_id")), esc(acct.get("currency") or "-")))
+    head += meta_health_card(health)
     if not enabled:
         form = "<div class=\"c\"><h2>رفع حملة</h2>%s</div>" % launch_off_note()
     else:

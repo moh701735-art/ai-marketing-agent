@@ -476,6 +476,89 @@ class TProbe(unittest.TestCase):
     def test_05_created_response_is_reported_loudly(self):
         self.assertEqual(wl.meta_probe("act_30071130", TOKEN, lambda p, q, timeout=30: (200, {"id": "555"}))[0], "created")
 
+class THealth(unittest.TestCase):
+    """v80b: فحص بمرحلتين (قراءة ثم validate_only) + فحص دوري يكتب الحالة وينبّه العميل والمالك مرة وحدة عند التحول لحالة سيئة."""
+    A, TOK_, UID = "act_3007113012883132", "EAAH" + "t" * 40, "10000123456789"
+    OK = lambda c: (200, {"id": "3007113012883132", "account_status": 1})
+    NOACC = (403, {"error": {"code": 200, "message": "(#200) Ad account owner has NOT grant ads_management or ads_read permission"}})
+    NOOBJ = (400, {"error": {"code": 100, "error_subcode": 33, "message": "Unsupported get request. Object does not exist"}})
+
+    def test_01_meta_check_stages(self):
+        T = self.TOK_; get_ok = lambda p, q, timeout=30: (200, {"id": "3007113012883132", "account_status": 1}); post_ok = lambda p, q, timeout=30: (200, {"success": True})
+        post_perm = lambda p, q, timeout=30: (400, {"error": {"code": 200, "message": "(#200) NOT grant ads_management"}}); boom = lambda *a, **k: (_ for _ in ()).throw(AssertionError("must not post"))
+        self.assertEqual(wl.meta_check(self.A, T, 1, get_ok, boom)[0], "ok")                          # المستوى 1: قراءة فقط، ما يستدعي POST
+        self.assertEqual(wl.meta_check(self.A, T, 2, get_ok, post_ok)[0], "ok")
+        self.assertEqual(wl.meta_check(self.A, T, 2, get_ok, post_perm)[0], "perm")
+        self.assertEqual(wl.meta_check(self.A, T, 2, lambda *a, **k: self.NOACC, boom)[0], "noaccess")      # الحالة الحقيقية لعلي: مو مشارك أصلاً
+        self.assertEqual(wl.meta_check(self.A, T, 2, lambda *a, **k: self.NOOBJ, boom)[0], "noaccess")
+        self.assertEqual(wl.meta_check(self.A, T, 2, lambda *a, **k: (200, {"id": "3007113012883132", "account_status": 3}), boom)[0], "account")
+        self.assertEqual(wl.meta_check(self.A, T, 1, lambda *a, **k: (400, {"error": {"code": 190, "message": "bad token"}}), boom)[0], "token")
+        for r in ((-1, {}), (500, {}), (429, {}), (400, {"error": {"code": 17, "message": "limit"}}), (400, {"error": {"code": 100, "message": "Invalid parameter x"}}), (200, {"id": "999"})):
+            self.assertEqual(wl.meta_check(self.A, T, 2, lambda *a, _r=r, **k: _r, boom)[0], "unknown", r)
+        st, det = wl.meta_check(self.A, T, 2, lambda *a, **k: (403, {"error": {"code": 200, "message": "x " + T}}), boom); self.assertNotIn(T, det)
+        for bad in ("bad", "act_1", ""): self.assertEqual(wl.meta_check(bad, T, 2, boom, boom)[0], "unknown")
+
+    class HD:
+        def __init__(self, rows): self.rows = rows; self.up = []; self.alerts = []
+        def psql(self, sql, v=None):
+            v = dict(v or {})
+            if sql.startswith("SELECT coalesce(jsonb_agg(q.x)"): self.sel = v; return json.dumps(self.rows)
+            if sql.startswith("INSERT INTO web.meta_health"): self.up.append(v); return ""
+            if sql.startswith("INSERT INTO web.chat_messages"): self.alerts.append(v); return ""
+            return ""
+
+    def run_h(self, rows, level, get, post=None, **cfgx):
+        d = self.HD(rows); cfg = {"FB_AGENCY_TOKEN": self.TOK_, "FB_AGENCY_UID": self.UID, "META_PROBE": str(level), **cfgx}; out = []
+        n = wl.process_health(d, cfg, out.append, get, post or (lambda *a, **k: (200, {"success": True})), sleep=None); return d, n, out
+
+    def test_02_sweep_off_by_default_and_level_gates(self):
+        row = {"acct": self.A, "tid": TID, "slug": "ali", "name": "علي", "prev": None}
+        def get(*a, **k): raise AssertionError("must not call graph when off")
+        d, n, out = self.run_h([row], 0, get); self.assertEqual((n, d.up), (0, []))
+        d, n, out = self.run_h([row], 1, lambda p, q, timeout=30: (200, {"id": "3007113012883132", "account_status": 1}), lambda *a, **k: (_ for _ in ()).throw(AssertionError("level1 must not post")))
+        self.assertEqual((n, d.up[0]["st"], d.up[0]["acct"], d.alerts), (1, "ok", self.A, [])); self.assertEqual(d.sel, {"eu": "fb_" + self.UID})
+
+    def test_03_transition_to_bad_alerts_client_and_owner_once_then_silent(self):
+        row = {"acct": self.A, "tid": TID, "slug": "ali", "name": "علي", "prev": "ok"}; get = lambda *a, **k: self.NOACC
+        d, n, out = self.run_h([row], 2, get); self.assertEqual(d.up[0]["st"], "noaccess"); self.assertEqual(len(d.alerts), 2)
+        self.assertEqual(d.alerts[0]["slug"], "ali"); self.assertIn("مو مشارك", d.alerts[0]["body"]); self.assertIn("3007113012883132", d.alerts[0]["body"]); self.assertIn("تحكم كامل", d.alerts[0]["body"])
+        self.assertEqual(d.alerts[1]["slug"], "mohm"); self.assertNotIn(self.TOK_, json.dumps(d.alerts) + json.dumps(d.up))
+        d, n, out = self.run_h([{**row, "prev": "noaccess"}], 2, get); self.assertEqual((d.up[0]["st"], d.alerts), ("noaccess", []))      # ما يعيد التنبيه لنفس الحالة
+        d, n, out = self.run_h([{**row, "prev": "perm"}], 2, get); self.assertEqual(d.alerts, [])                                          # perm ثم noaccess: لسا سيئة
+        d, n, out = self.run_h([{**row, "prev": None}], 2, get); self.assertEqual(len(d.alerts), 2)                                       # أول فحص وسيئ: ينبّه
+        d, n, out = self.run_h([row], 2, lambda *a, **k: (-1, {})); self.assertEqual((d.up[0]["st"], d.alerts), ("unknown", []))          # غير محسوم ما ينبّه ولا يمنع
+
+    def test_04_created_stops_everything_and_alerts_owner(self):
+        rows = [{"acct": self.A, "tid": TID, "slug": "ali", "name": "x", "prev": None}, {"acct": "act_5551234567", "tid": TID, "slug": "b", "name": "y", "prev": None}]; calls = []
+        def post(p, q, timeout=30): calls.append(p); return 200, {"id": "777"}
+        d, n, out = self.run_h(rows, 2, lambda p, q, timeout=30: (200, {"id": p[5:] if False else p.strip("/")[4:] and p.strip("/").replace("act_", ""), "account_status": 1}), post)
+        self.assertEqual((len(calls), d.up), (1, [])); self.assertEqual(len(d.alerts), 1); self.assertIn("fb-perm-level", d.alerts[0]["body"]); self.assertTrue(any("STOPPED" in o for o in out))
+
+    def test_05_bad_rows_skipped_and_token_missing_raises(self):
+        d, n, out = self.run_h([{"acct": "bad", "tid": TID, "slug": "x"}, {"acct": self.A, "tid": "nope", "slug": "x"}], 2, lambda *a, **k: self.NOACC); self.assertEqual((n, d.up), (0, []))
+        with self.assertRaises(wl.Stop): wl.process_health(self.HD([]), {"META_PROBE": "2"}, print, None, None)
+        d = self.HD([]); d.psql = lambda sql, v=None: (_ for _ in ()).throw(RuntimeError("db"))
+        self.assertEqual(wl.process_health(d, {"FB_AGENCY_TOKEN": self.TOK_, "FB_AGENCY_UID": self.UID, "META_PROBE": "1"}, lambda m: None), 0)
+
+class TShareProbe(unittest.TestCase):
+    """v80b: مع META_PROBE=2 الربط بالمشاركة يتحقق من الإنشاء؛ بدونه (الافتراضي) السلوك القديم حرفياً."""
+    def go(self, d, post, cfg):
+        out = []; wl.process_share(d, cfg, out.append, fgraph(), lambda: 1.7e9, post); return out
+
+    def test_01_perm_keeps_request_waiting_with_steps_and_never_links(self):
+        perm = lambda p, q, timeout=30: (400, {"error": {"code": 200, "message": "(#200) Ad account owner has NOT grant ads_management"}})
+        for link in (False, True):
+            d = ShDeps(link=link, auto=True); self.go(d, perm, {**SCFG2, "META_PROBE": "2"}); (st, msg, res), = d.fin
+            self.assertEqual(st, "failed" if link else "awaiting", link); self.assertIn("تحكم كامل", msg); self.assertIsNone(d.saved)      # مرحلة الربط (بعد الموافقة): يفشل بوضوح، ما ينربط
+            if not link: self.assertTrue(res.get("invite"))                                                                             # مرحلة الفحص: ينتظر ويُعاد فحصه كل دقيقتين
+
+    def test_02_ok_unknown_and_level_below_2_behave_as_before(self):
+        boom = lambda p, q, timeout=30: (_ for _ in ()).throw(AssertionError("must not post"))
+        for lvl in ("0", "1", "", "x"):
+            d = ShDeps(auto=True); self.go(d, boom, {**SCFG2, "META_PROBE": lvl}); (st, _, _), = d.fin; self.assertEqual(st, "approved", lvl)
+        for post in (lambda p, q, timeout=30: (200, {"success": True}), lambda p, q, timeout=30: (-1, {}), lambda p, q, timeout=30: (400, {"error": {"code": 100, "message": "Invalid parameter"}})):
+            d = ShDeps(auto=True); self.go(d, post, {**SCFG2, "META_PROBE": "2"}); (st, _, _), = d.fin; self.assertEqual(st, "approved")
+
 
 
 if __name__ == "__main__": unittest.main()

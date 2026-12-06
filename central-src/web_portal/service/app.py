@@ -395,6 +395,11 @@ def make_handler(store, cookie_secure=True, cfg=None):
             pages.CTX.launch_why = s
             return s == "ok"
 
+        def meta_health_of(self, uid, acct_id):
+            """v80b: حالة الفحص الاستباقي لحساب فيسبوك (أو None). أي فشل بالقراءة = None (ما نمنع ولا نعطّل صفحة بسبب فحص مساعد)."""
+            try: return store.meta_health(uid, acct_id)
+            except Exception as e: log("meta_health_error %s" % type(e).__name__); return None
+
         def tiktok_account(self, who, acct_id, platform="tiktok"):
             dash = store.dashboard(who["user_id"])
             for a in (dash or {}).get("accounts") or []:
@@ -625,7 +630,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                     pgs = store.fb_pages(uid) if enabled else []
                 except Exception as e:
                     log("account_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
-                csrf, ck = self.csrf_cookie(); return self.send(200, pages.meta_account_page(csrf, who, acct, enabled, recent, "", self.pre_obj("meta"), self.chat_of(uid) if enabled else None, pgs, self.opts_of(uid).get("countries")), cookies=ck)
+                csrf, ck = self.csrf_cookie(); return self.send(200, pages.meta_account_page(csrf, who, acct, enabled, recent, "", self.pre_obj("meta"), self.chat_of(uid) if enabled else None, pgs, self.opts_of(uid).get("countries"), health=self.meta_health_of(uid, m.group(1))), cookies=ck)
             m = re.fullmatch(r"/account/snapchat/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", path)
             if m:
                 try:
@@ -672,6 +677,10 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if meta:
                 try: opts = {**opts, "pages": store.fb_pages(uid)}
                 except Exception as e: log("fb_pages_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "تعذّر قراءة صفحاتك. حاول بعد قليل."))
+            if meta:      # v80b: الفحص الاستباقي أكّد (قبل أقل من 24 ساعة) إن الحساب غير مشارك/صلاحيته ناقصة: نوقف قبل الرفع برسالة الحل (بدل خطأ #200 بعد ما العميل يعبّي كل شي). غير محسوم/قديم = يمر.
+                hb = self.meta_health_of(uid, acct_id)
+                if pages.meta_health_bad(hb):
+                    csrf, ck = self.csrf_cookie(); return self.send(400, pages.meta_account_page(csrf, who, acct, True, [], pages.META_HEALTH_MSG[hb["state"]], f, None, opts.get("pages"), opts.get("countries"), health=hb), cookies=ck)
             tgt = med = None
             if snap:      # القوائم (محافظات/اهتمامات/فيديوات) من قراءات سناب المخزنة لهذا المستخدم فقط، مو من النموذج
                 tgt = self.camps_state(uid, acct_id, False, "snaptarget"); med = self.camps_state(uid, acct_id, False, "snapmedia", 3600)

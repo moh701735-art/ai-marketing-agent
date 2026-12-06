@@ -43,6 +43,10 @@ class FakeStore:
         if getattr(self, "share_err", None): raise RuntimeError(self.share_err)
         self.share = {"status": "pending", "account": "act_" + acct, "pages": list(pages), "message": None, "result": None}; return {"share_id": "s1"}
     def bc_configured(self, uid): self._chk(); return bool(getattr(self, "bc_on", False))
+    def meta_health(self, uid, acct):
+        self._chk()
+        if getattr(self, "mh_err", False): raise RuntimeError("db down")
+        return getattr(self, "mh", None)
     def fb_pages(self, uid): self._chk(); return getattr(self, "pages_list", [{"id": "109876543210", "name": "صفحتي <b>X</b>"}])
     def share_status(self, uid): self._chk(); return getattr(self, "share", None)
     def share_cancel(self, uid): self._chk(); self.share_cancelled = getattr(self, "share_cancelled", 0) + 1; self.share = {**(getattr(self, "share", None) or {}), "status": "expired", "message": "انلغى منك."}; return 1
@@ -716,6 +720,19 @@ class T(unittest.TestCase):
         self.assertEqual(list(self.st.actions.values())[-1]["params"]["countries"], ["SA", "KW"])
         s, b, _ = self.cl.req("POST", "/launch/preview", {**self.MFORM, "countries": ["EG"], "csrf": tok}); self.assertEqual(s, 400); self.assertIn("غير مسموحة", b)          # تزوير النموذج: دولة غير مفعّلة
         s, b, _ = self.cl.req("POST", "/launch/preview", {**self.MFORM, "countries": ["IQ", "SA"], "provinces": ["بغداد"], "csrf": tok}); self.assertEqual(s, 400); self.assertIn("العراق وحده", b)
+
+    def test_11g2_facebook_health_card_and_preview_block_only_on_explicit_fresh_bad_state(self):
+        """v80b: الفحص الاستباقي: noaccess/perm حديث (<24س) ← بطاقة + منع الرفع برسالة الحل بدون إنشاء مسودة. ok/unknown/قديم/فشل القراءة ← يمر عادي."""
+        self.st.extra_accts = [self.MACCT]; self.st.launch_on = True; self.login(); P = "/account/meta/act_1419858500253406"; tok = self.cl.csrf(P)
+        for h in (None, {"state": "ok", "age_s": 5}, {"state": "unknown", "age_s": 5}, {"state": "token", "age_s": 5}, {"state": "account", "age_s": 5}, {"state": "noaccess", "age_s": 90000}, {"state": "perm", "age_s": "x"}):
+            self.st.mh = h; self.st.actions = {}; s, b, _ = self.cl.req("GET", P); self.assertEqual(s, 200); self.assertNotIn("لازم تكمّل المشاركة", b, h)
+            s, b, _ = self.cl.req("POST", "/launch/preview", {**self.MFORM, "csrf": tok}); self.assertEqual(s, 200, h); self.assertEqual(len(self.st.actions), 1, h)
+        self.st.mh_err = True; self.st.actions = {}; s, b, _ = self.cl.req("GET", P); self.assertEqual(s, 200); s, b, _ = self.cl.req("POST", "/launch/preview", {**self.MFORM, "csrf": tok}); self.assertEqual((s, len(self.st.actions)), (200, 1)); self.st.mh_err = False
+        for state, frag in (("noaccess", "مو مشارك معنا"), ("perm", "بصلاحية ناقصة")):
+            self.st.mh = {"state": state, "age_s": 3600}; self.st.actions = {}
+            s, b, _ = self.cl.req("GET", P); self.assertEqual(s, 200); self.assertIn("لازم تكمّل المشاركة", b); self.assertIn(frag, b); self.assertIn("/link/facebook-share?s=1", b)
+            s, b, _ = self.cl.req("POST", "/launch/preview", {**self.MFORM, "csrf": tok}); self.assertEqual(s, 400); self.assertIn(frag, b); self.assertIn('name="post"', b); self.assertEqual(self.st.actions, {})
+        self.st.mh = None; self.st.actions = {}
 
     def test_11g_facebook_account_page_preview_confirm_and_isolation(self):
         self.st.extra_accts = [self.MACCT, {**self.MACCT, "external_id": "act_2222222", "enabled": False}]; self.login()

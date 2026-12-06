@@ -835,9 +835,18 @@ class TFB(unittest.TestCase):
         open(ctl.LINKER_ENV(), "w").write(""); a.account = "3007113012883132"
         with self.assertRaises(ctl.Fail): ctl.cmd_fb_perm_check(a, self.p, probe=probe)       # بدون توكن الوكالة
 
+    def test_05f_perm_level_writes_linker_env_validates_and_restarts_linker(self):
+        open(ctl.LINKER_ENV(), "a").write("FB_AGENCY_TOKEN=%s\nFB_AGENCY_UID=10000123456789\n" % FBTOK); a = self.A()
+        for lvl in ("0", "1", "2"):
+            a.level = lvl; self.out.clear(); ctl.cmd_fb_perm_level(a, self.p); env = open(ctl.LINKER_ENV()).read()
+            self.assertIn("META_PROBE=%s\n" % lvl, env); self.assertEqual(env.count("META_PROBE="), 1); self.assertIn("FB_AGENCY_TOKEN=" + FBTOK, env); self.assertEqual(oct(os.stat(ctl.LINKER_ENV()).st_mode & 0o777), "0o600")
+        for bad in ("3", "", "x", "-1"):
+            a.level = bad
+            with self.assertRaises(ctl.Fail, msg=bad): ctl.cmd_fb_perm_level(a, self.p)
+
     def test_06_parser_has_new_commands(self):
         src = open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read()
-        for c in ("install-fb-agency", "fb-agency-email", "fb-agency-probe", "fb-perm-check", "fb-agency-status", "fb-shares", "fb-approve", "fb-reject", "fb-auto"): self.assertIn('"%s": cmd_' % c, src, c)
+        for c in ("install-fb-agency", "fb-agency-email", "fb-agency-probe", "fb-perm-check", "fb-perm-level", "fb-agency-status", "fb-shares", "fb-approve", "fb-reject", "fb-auto"): self.assertIn('"%s": cmd_' % c, src, c)
         self.assertIn("93_web_fb_shares.sql", src)
 
 

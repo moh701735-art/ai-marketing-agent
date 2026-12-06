@@ -187,6 +187,69 @@ def meta_probe(acct, tok, post=graph_post):
     return state, scrub(det, tok)
 
 
+def meta_check(acct, tok, level=2, get=graph_get, post=graph_post):
+    """فحص بمرحلتين لحساب فيسبوك: (1) قراءة الحساب (GET) = هل مشارك معنا أصلاً؟ (2، لو level>=2) validate_only = هل نقدر ننشئ؟
+    يرجّع (state, detail): ok | noaccess (الحساب غير مشارك/غير مرئي) | perm (مقروء بس الإنشاء مرفوض) | account | token | created | unknown."""
+    if not ACCT_RE.fullmatch(str(acct or "")) or len(str(tok or "")) < 20: return "unknown", "مدخلات غير صالحة"
+    st, j = get("/" + acct, {"fields": "id,account_status", "access_token": tok})
+    j = j if isinstance(j, dict) else {}
+    if st == 200 and str(j.get("id") or "") in (acct, acct[4:]):
+        if str(j.get("account_status") or "") not in ("1", ""): return "account", "account_status=%s" % str(j.get("account_status"))[:6]
+        if level < 2: return "ok", "readable (create not verified)"
+        return meta_probe(acct, tok, post)
+    er = j.get("error") if isinstance(j.get("error"), dict) else {}
+    code, sub, msg = er.get("code"), er.get("error_subcode"), str(er.get("message") or "")
+    det = scrub("graph http=%s code=%s sub=%s msg=%s" % (st, code, sub, msg[:140]), tok)
+    if code in PROBE_TOKEN: return "token", det
+    if code in PROBE_TRANSIENT or st >= 500 or st == 429 or st < 0: return "unknown", det
+    if code in (200, 10, 294) or (code == 100 and str(sub) == "33") or st == 403 or PERM_MSG_RE.search(msg): return "noaccess", det
+    return "unknown", det
+
+
+HEALTH_EVERY = 6 * 3600
+HEALTH_BAD = ("noaccess", "perm")
+HEALTH_SELECT_SQL = ("SELECT coalesce(jsonb_agg(q.x), '[]'::jsonb)::text FROM (SELECT jsonb_build_object('acct', a.external_id, 'tid', a.tenant_id, 'slug', t.slug, 'name', coalesce(t.display_name, t.slug), 'prev', h.state) AS x "
+                     "FROM core.ad_accounts a JOIN core.platform_connections c ON c.connection_id = a.connection_id AND c.status = 'active' JOIN core.tenants t ON t.tenant_id = a.tenant_id "
+                     "LEFT JOIN web.meta_health h ON h.ad_account = a.external_id "
+                     "WHERE a.platform = 'meta' AND a.enabled AND a.unlinked_at IS NULL AND c.external_user_id = :'eu' AND a.external_id ~ '^act_[0-9]{5,25}$' ORDER BY h.checked_at NULLS FIRST LIMIT 200) q;")
+HEALTH_UPSERT_SQL = ("INSERT INTO web.meta_health (ad_account, tenant_id, state, detail, checked_at, changed_at) VALUES (:'acct', :'tid'::uuid, :'st', :'det', now(), now()) "
+                     "ON CONFLICT (ad_account) DO UPDATE SET tenant_id = EXCLUDED.tenant_id, state = EXCLUDED.state, detail = EXCLUDED.detail, checked_at = now(), "
+                     "changed_at = CASE WHEN web.meta_health.state = EXCLUDED.state THEN web.meta_health.changed_at ELSE now() END;")
+HEALTH_FIX_AR = "افتح إعدادات الأعمال بفيسبوك ← المستخدمون ← الشركاء ← إضافة، وشارك الحساب الإعلاني (والصفحة) مع رقم الشريك المكتوب بصفحة «ربط فيسبوك»، بصلاحية «إدارة الحملات (تحكم كامل)»."
+
+
+def process_health(deps, cfg, out=print, get=graph_get, post=graph_post, sleep=time.sleep):
+    """فحص دوري لحسابات فيسبوك المربوطة بالمشاركة (توكن الوكالة فقط). META_PROBE: 0 مطفّي (الافتراضي)، 1 قراءة الحساب، 2 قراءة + validate_only.
+    يكتب الحالة بـweb.meta_health. لما حساب يتحول لحالة سيئة (noaccess/perm) يوصل تنبيه للعميل بالموقع وللمالك مرة وحدة. إذا ميتا أنشأت حملة فعلياً (created) نوقف الفحص كله فوراً."""
+    try: level = int(cfg.get("META_PROBE") or 0)
+    except ValueError: level = 0
+    if level < 1: return 0
+    tok, uid = agency_creds(cfg)
+    try: rows = json.loads(deps.psql(HEALTH_SELECT_SQL, {"eu": "fb_" + uid}).strip() or "[]")
+    except Exception as e: out("health select failed: %s" % type(e).__name__); return 0
+    n = 0
+    for r in rows:
+        acct, tid, slug = str(r.get("acct") or ""), str(r.get("tid") or ""), str(r.get("slug") or "")
+        if not (ACCT_RE.fullmatch(acct) and UUID_RE.fullmatch(tid)): continue
+        state, det = meta_check(acct, tok, level, get, post); det = scrub(det, tok, cfg.get("FB_AGENCY_TOKEN"))
+        if state == "created":
+            out("health STOPPED: validate_only created a real campaign on %s" % acct[-6:])
+            try: deps.psql(SHARE_ALERT_SQL, {"slug": os.environ.get("FB_SHARE_ADMIN_SLUG", "mohm"), "body": "🚨 فحص صلاحية فيسبوك أنشأ حملة فعلية بالحساب %s (validate_only ما انحترم). أوقفت الفحص الدوري؛ احذف الحملة zz-permission-check وشغّل ops/web-portal.py fb-perm-level --level 1." % acct})
+            except Exception: pass
+            return n
+        if state == "token" and n == 0: out("health: agency token problem %s" % det[:100])
+        deps.psql(HEALTH_UPSERT_SQL, {"acct": acct, "tid": tid, "st": state, "det": det[:300]}); n += 1
+        if state in HEALTH_BAD and r.get("prev") not in HEALTH_BAD:
+            why = "الحساب الإعلاني %s مو مشارك معنا (أو الصلاحية ناقصة)" % acct[4:]
+            try:
+                deps.psql(SHARE_ALERT_SQL, {"slug": slug, "body": "⚠️ حسابك الإعلاني بفيسبوك (%s) ما نقدر نرفع عليه حملات هسه: %s. %s بعدها نرجع نتأكد تلقائياً." % (acct[4:], "مو مشارك معنا" if state == "noaccess" else "الصلاحية ناقصة", HEALTH_FIX_AR)})
+                deps.psql(SHARE_ALERT_SQL, {"slug": os.environ.get("FB_SHARE_ADMIN_SLUG", "mohm"), "body": "⚠️ «%s»: %s (%s). نبّهنا العميل بالموقع." % (scrub(r.get("name") or slug, tok)[:60], why, state)})
+            except Exception as e: out("health alert failed: %s" % type(e).__name__)
+            out("health %s -> %s (%s)" % (acct[-6:], state, slug))
+        if sleep: sleep(0.3)
+    return n
+
+
 def meta_exchange(cfg, code, call=graph_get, now=time.time):
     """رمز التفويض → توكن قصير → توكن طويل (60 يوم) → تحقق (debug_token): صالح، ينتهي بعد 30 يوم أو أكثر، وفيه الصلاحيات الخمس. يرجّع (token, user_id, expires_at, scopes)."""
     aid, sec = cfg.get("META_APP_ID", ""), cfg.get("META_APP_SECRET", "")
@@ -517,7 +580,7 @@ def agency_creds(cfg, now=time.time):
     return tok, uid
 
 
-def share_check(deps, cfg, row, call=graph_get, now=time.time):
+def share_check(deps, cfg, row, call=graph_get, now=time.time, post=graph_post):
     """يتحقق من الطلب بتوكن الإدارة: الحساب مقروء (يعني مشارك فعلاً)، نشط، عملته USD/IQD ومطابقة لعميلك، مو مربوط بعميل ثاني؛ والصفحات المقروءة فقط. يرجّع (حساب، صفحات، ملاحظات)."""
     tok, uid = agency_creds(cfg, now)
     acct = str(row.get("account_id") or ""); tid = str(row.get("tenant_id") or ""); cur_t = str(row.get("currency") or "")
@@ -529,6 +592,12 @@ def share_check(deps, cfg, row, call=graph_get, now=time.time):
     cur = str(j.get("currency") or "").upper()[:3]; name = scrub(j.get("name") or acct, tok)[:80]
     if cur not in ("USD", "IQD"): raise Stop("عملة هذا الحساب (%s) غير مدعومة (USD أو IQD فقط)." % (cur or "؟"))
     if str(j.get("account_status") or "") != "1": raise Stop("هذا الحساب الإعلاني غير نشط (غالباً الدفع/الفاتورة بميتا). عدّل طريقة الدفع بإدارة الأعمال وجرّب من جديد.")
+    try: lvl = int(cfg.get("META_PROBE") or 0)
+    except ValueError: lvl = 0
+    if lvl >= 2:      # v80b: مقروء لكن هل نقدر ننشئ؟ (validate_only). نقص صلاحية صريح = الطلب ينتظر (مو done) برسالة بالخطوات؛ بدون هالفحص ينجح الربط ويفشل الرفع بعدين. غير محسوم ما يمنع.
+        ps, pd = meta_probe(acct, tok, post)
+        if ps == "perm":
+            e = NotShared("الحساب مشارك معنا لكن بصلاحية ناقصة. غيّرها لـ«إدارة الحملات (تحكم كامل)» من إعدادات الأعمال ← الشركاء ثم أرسل الطلب من جديد."); e.detail = "probe " + pd; e.perm = True; raise e
     taken = set(deps.psql("SELECT external_id FROM core.ad_accounts WHERE platform = 'meta' AND unlinked_at IS NULL AND tenant_id <> :'tid'::uuid;", {"tid": tid}).split())
     if acct in taken: raise Stop("هذا الحساب مربوط أصلاً بحساب ثاني. إذا هو حسابك تواصل مع الإدارة.")
     ptaken = set(deps.psql("SELECT page_id FROM core.pages WHERE unlinked_at IS NULL AND tenant_id <> :'tid'::uuid;", {"tid": tid}).split())
@@ -555,7 +624,7 @@ def share_check(deps, cfg, row, call=graph_get, now=time.time):
     return {"id": acct, "name": name, "cur": cur}, pages, notes, tok, uid
 
 
-def process_share(deps, cfg, out=print, call=graph_get, now=time.time):
+def process_share(deps, cfg, out=print, call=graph_get, now=time.time, post=graph_post):
     """يعالج طلب ربط بالمشاركة واحد: موافق عليه ← يربط، وإلا pending ← يتحقق وينتظر الموافقة (أو يوافق تلقائياً افتراضياً؛ يحتاج موافقتك فقط لو features.fb_share_auto=false). يرجّع True لو لقى شي."""
     deps.psql(SHARE_SWEEP_SQL)
     link = True; raw = deps.psql(SHARE_CLAIM_LINK_SQL).strip()
@@ -571,7 +640,7 @@ def process_share(deps, cfg, out=print, call=graph_get, now=time.time):
         deps.psql(SHARE_FINISH_SQL, {"st": st, "msg": msg[:400], "sid": sid, "res": json.dumps(res, ensure_ascii=False) if res is not None else ""})
         if st == "done": kick(deps, out)
     try:
-        acct, pages, notes, tok, uid = share_check(deps, cfg, row, call, now)
+        acct, pages, notes, tok, uid = share_check(deps, cfg, row, call, now, post)
         pend = {"account": acct, "pages": [{"id": p["id"], "name": p["name"]} for p in pages], "notes": notes}
         if not link:
             if row.get("auto"): fin("approved", "تم التحقق: %s (%s). موافقة تلقائية." % (acct["name"], acct["cur"]), pend); out("share %s checked auto" % sid[:8])
@@ -588,7 +657,7 @@ def process_share(deps, cfg, out=print, call=graph_get, now=time.time):
         det = scrub(getattr(e, "detail", ""), tok, cfg.get("FB_AGENCY_TOKEN"))
         if link or int(row.get("age_s") or 0) > 24 * 3600:
             fin("expired" if not link else "failed", ("انتهى الانتظار (24 ساعة) بدون ما نقدر نقرا الحساب. تأكد إنك شاركته (مسؤول) مع حسابنا وأرسل الطلب من جديد." if not link else scrub(e, tok, cfg.get("FB_AGENCY_TOKEN")))); out("share %s not shared (%s) %s" % (sid[:8], "expired" if not link else "link", det)); return True
-        fin("awaiting", "بانتظار مشاركتك الحساب معنا: الحساب لسا ما ظهر عندنا. افتح إعدادات الأعمال بفيسبوك ← المستخدمون ← الشركاء ← إضافة، اكتب رقم الشريك المكتوب بالصفحة، وشارك الحساب الإعلاني (والصفحة) بصلاحية تحكم كامل واحفظ. أول ما يظهر عندنا ينربط تلقائياً (نعيد الفحص كل دقيقتين).", {"invite": True, "alerted": bool(row.get("alerted")) or int(row.get("age_s") or 0) >= 600, "account": {"id": str(row.get("account_id") or ""), "name": "", "cur": ""}})
+        fin("awaiting", (scrub(e, tok, cfg.get("FB_AGENCY_TOKEN")) + " نعيد الفحص تلقائياً كل دقيقتين.") if getattr(e, "perm", False) else "بانتظار مشاركتك الحساب معنا: الحساب لسا ما ظهر عندنا. افتح إعدادات الأعمال بفيسبوك ← المستخدمون ← الشركاء ← إضافة، اكتب رقم الشريك المكتوب بالصفحة، وشارك الحساب الإعلاني (والصفحة) بصلاحية تحكم كامل واحفظ. أول ما يظهر عندنا ينربط تلقائياً (نعيد الفحص كل دقيقتين).", {"invite": True, "alerted": bool(row.get("alerted")) or int(row.get("age_s") or 0) >= 600, "account": {"id": str(row.get("account_id") or ""), "name": "", "cur": ""}})
         out("share %s waiting for invite acceptance %s" % (sid[:8], det))
         if not row.get("alerted") and int(row.get("age_s") or 0) >= 600:      # تنبيه المالك مرة وحدة، بعد 10 دقايق انتظار (العميل غالباً يشارك الحين، ما نزعجك فوراً)
             try: deps.psql(SHARE_ALERT_SQL, {"slug": os.environ.get("FB_SHARE_ADMIN_SLUG", "mohm"), "body": "🔗 «%s» أرسل ربط فيسبوك (حساب %s) والحساب لسا ما ظهر عندنا. ما في دعوة تنقبل عندك: ميتا ما تطلب قبول، والعميل لازم يكمل المشاركة مع بزنسنا (رقم الشريك) بصلاحية تحكم كامل. أول ما تظهر ينربط لحاله؛ إذا طالت كلّمه بواتساب." % (scrub(row.get("name") or row.get("slug") or "عميل", tok)[:60], str(row.get("account_id") or ""))})
@@ -601,13 +670,17 @@ def process_share(deps, cfg, out=print, call=graph_get, now=time.time):
 
 
 def main():
-    cfg = load_cfg(os.environ); deps = Live(); last_sweep = 0; warm = time.monotonic()
+    cfg = load_cfg(os.environ); deps = Live(); last_sweep = 0; warm = time.monotonic(); last_health = 0; started = time.time()
     print("web-linker started", flush=True)
     while True:
         try:
             if time.time() - last_sweep > 60: deps.psql(SWEEP_SQL); last_sweep = time.time()
             busy = process_one(deps, cfg, out=lambda m: print(m, flush=True))
             if not busy: busy = process_share(deps, cfg, out=lambda m: print(m, flush=True))
+            if time.time() - last_health > HEALTH_EVERY and time.time() - started > 60:      # v80b: فحص صلاحية الرفع كل 6 ساعات (يشتغل فقط لو META_PROBE>=1 بـlinker.env)
+                last_health = time.time()
+                try: process_health(deps, cfg, out=lambda m: print(m, flush=True))
+                except Stop as e: print("health skipped: %s" % scrub(e)[:80], flush=True)
         except Exception as e:
             print("loop error: %s" % type(e).__name__, flush=True); busy = False
         if busy: warm = time.monotonic()
