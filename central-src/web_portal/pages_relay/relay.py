@@ -66,9 +66,14 @@ def clean_content(c):
     if not isinstance(govs, list) or not govs or any(g not in GOVS for g in govs): raise ValueError("govs")
     phone = str(c.get("phone") or "").strip()
     if phone and not PHONE_RE.fullmatch(phone): raise ValueError("phone")
-    return {"title": s("title", 2, 80), "desc": s("desc", 0, 600), "business": s("business", 2, 60), "cta": s("cta", 2, 30, "اطلب الآن"), "delivery": s("delivery", 0, 120), "phone": phone,
-            "price": price, "old_price": old, "tpl": tpl, "bullets": [b.strip() for b in bul if b.strip()], "govs": list(dict.fromkeys(govs)),
-            "ask_district": bool(c.get("ask_district", True)), "ask_notes": bool(c.get("ask_notes", True))}
+    if c.get("tt_pixel") not in (None, "") and not isinstance(c.get("tt_pixel"), str): raise ValueError("tt_pixel")
+    px = str(c.get("tt_pixel") or "").strip()      # v79c: كود بكسل تيك توك (حروف كبيرة وأرقام 8–32) أو فاضي؛ أي شي ثاني = رفض
+    if px and not re.fullmatch(r"[A-Z0-9]{8,32}", px): raise ValueError("tt_pixel")
+    out = {"title": s("title", 2, 80), "desc": s("desc", 0, 600), "business": s("business", 2, 60), "cta": s("cta", 2, 30, "اطلب الآن"), "delivery": s("delivery", 0, 120), "phone": phone,
+           "price": price, "old_price": old, "tpl": tpl, "bullets": [b.strip() for b in bul if b.strip()], "govs": list(dict.fromkeys(govs)),
+           "ask_district": bool(c.get("ask_district", True)), "ask_notes": bool(c.get("ask_notes", True))}
+    if px: out["tt_pixel"] = px
+    return out
 
 
 def store_page(slug, content, images):
@@ -106,10 +111,10 @@ def delete_page(slug):
 
 
 # ---------- عرض (المصدر المشترك: service/lp_render.py) ----------
-try: from lp_render import E, SRC_KEYS, THEMES, money, render_page, simple_page      # داخل حاوية الخدمة العامة الملفان جنب بعض
+try: from lp_render import E, SRC_KEYS, THEMES, money, render_page, simple_page, px_tag, PX_JS, PX_CSP, PX_RE      # داخل حاوية الخدمة العامة الملفان جنب بعض
 except ImportError:
     import sys; sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "service"))
-    from lp_render import E, SRC_KEYS, THEMES, money, render_page, simple_page
+    from lp_render import E, SRC_KEYS, THEMES, money, render_page, simple_page, px_tag, PX_JS, PX_CSP, PX_RE
 
 
 PRIVACY = simple_page("سياسة الخصوصية", "نجمع اسمك ورقم هاتفك وعنوانك فقط لتوصيل طلبك وللتواصل معك بشأنه، ونسلّمها لصاحب المتجر الذي طلبت منه. لا نبيع بياناتك. لطلب حذف بياناتك تواصل مع صاحب المتجر.")
@@ -211,10 +216,10 @@ class H(BaseHTTPRequestHandler):
     server_version = "pages"
     def log_message(self, *a): pass
 
-    def send(self, code, body, ctype="text/html; charset=utf-8", extra=None):
+    def send(self, code, body, ctype="text/html; charset=utf-8", extra=None, csp=None):
         b = body if isinstance(body, bytes) else body.encode("utf-8")
         self.send_response(code)
-        for k, v in HEADERS.items(): self.send_header(k, v)
+        for k, v in HEADERS.items(): self.send_header(k, csp if (csp and k == "Content-Security-Policy") else v)
         self.send_header("Content-Type", ctype); self.send_header("Content-Length", str(len(b)))
         for k, v in (extra or {}).items(): self.send_header(k, v)
         self.end_headers(); self.wfile.write(b)
@@ -230,12 +235,14 @@ class H(BaseHTTPRequestHandler):
         u = urlsplit(self.path); parts = [p for p in u.path.split("/") if p]
         if u.path == "/healthz": return self.send(200, "ok", "text/plain")
         if u.path == "/privacy": return self.send(200, PRIVACY, extra={"Cache-Control": "public, max-age=3600"})
+        if u.path == "/_px.js": return self.send(200, PX_JS, "application/javascript; charset=utf-8", {"Cache-Control": "public, max-age=3600"})      # ملف البكسل من نفس الموقع (بدون سكربت inline)
         if len(parts) == 1:
             page = load_page(parts[0])
             if not page: return self.nf()
             q = {k: v[0] for k, v in parse_qs(u.query[:2000], max_num_fields=20).items()} if u.query else {}
             ref = urlsplit(self.headers.get("Referer") or "").hostname or ""
-            return self.send(200, render_page(parts[0], page, q, ref, cfg["host"]), extra={"Cache-Control": "no-store"})
+            pxc = (page.get("content") or {}).get("tt_pixel") if PX_RE.fullmatch(str((page.get("content") or {}).get("tt_pixel") or "")) else None
+            return self.send(200, render_page(parts[0], page, q, ref, cfg["host"], px=bool(pxc)), extra={"Cache-Control": "no-store"}, csp=PX_CSP if pxc else None)
         if len(parts) == 3 and parts[1] == "img" and parts[2].isdigit():
             page = load_page(parts[0]); m = next((x for x in (page or {}).get("images", []) if x["idx"] == int(parts[2])), None)
             if not m: return self.nf()
@@ -264,7 +271,9 @@ class H(BaseHTTPRequestHandler):
             msg = {"page_not_live": "الصفحة غير متاحة حالياً.", "rate_limited": "عدد الطلبات كبير الآن، جرّب بعد قليل.", "bad_order": "تحقق من بياناتك وجرّب مرة ثانية."}.get(why, "تعذّر إرسال الطلب، جرّب بعد قليل.")
             return self.send(400, simple_page("تعذّر إرسال الطلب", E(msg)))
         if st == "retry": enqueue(payload)
-        self.send(200, simple_page("تم استلام طلبك ✅", "سنتواصل معك قريباً لتأكيد الطلب والتوصيل. شكراً لثقتك."))
+        pxc = str((page.get("content") or {}).get("tt_pixel") or "")      # v79c: حدث «طلب» لتيك توك بعد نجاح الطلب فقط (يُرسل مرة وحدة مع event_id = رقم الطلب؛ بدون أي بيانات شخصية)
+        tag = px_tag(pxc, "order", payload["ref_id"]) if PX_RE.fullmatch(pxc) else ""
+        self.send(200, simple_page("تم استلام طلبك ✅", "سنتواصل معك قريباً لتأكيد الطلب والتوصيل. شكراً لثقتك.", extra=tag), csp=PX_CSP if tag else None)
 
     def internal(self, method):
         parts = [p for p in urlsplit(self.path).path.split("/") if p]

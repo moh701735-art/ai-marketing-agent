@@ -44,6 +44,8 @@ try: ORD_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "sta
 except OSError: ORD_JS = ""
 try: LP_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "lp.js"), encoding="utf-8").read()
 except OSError: LP_JS = ""
+try: LPPX_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "lppx.js"), encoding="utf-8").read()
+except OSError: LPPX_JS = ""
 try: SHOP_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "shop.js"), encoding="utf-8").read()
 except OSError: SHOP_JS = ""
 try: CHAT_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "chat.js"), encoding="utf-8").read()
@@ -258,6 +260,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/static/chat.js": return self.send(200 if CHAT_JS else 404, CHAT_JS, "application/javascript; charset=utf-8")
             if path == "/static/ord.js": return self.send(200 if ORD_JS else 404, ORD_JS, "application/javascript; charset=utf-8")
             if path == "/static/lp.js": return self.send(200 if LP_JS else 404, LP_JS, "application/javascript; charset=utf-8")
+            if path == "/static/lppx.js": return self.send(200 if LPPX_JS else 404, LPPX_JS, "application/javascript; charset=utf-8")
             if path == "/static/shop.js": return self.send(200 if SHOP_JS else 404, SHOP_JS, "application/javascript; charset=utf-8")
             if path in ("/forgot", "/forgot/reset"): return pwd_routes.get(self, store, path)      # v74: نسيت كلمة السر (عامة بلا دخول)
             if path.startswith("/m/"): return shop_routes.pub_get(self, store, cfg, path)      # v73: صفحة المحل العامة (بلا دخول)
@@ -267,6 +270,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/read/status": return self.read_status()
             if path == "/interests/search": return self.interests_search()
             if path == "/videos/search": return self.videos_search()
+            if path == "/pixels/search": return self.pixels_search()
             if path == "/assistant/poll": return self.assistant_poll()
             if path == "/login":
                 csrf, ck = self.csrf_cookie(); return self.send(200, pages.login_page(csrf, rev=self.rev_of()), cookies=ck)
@@ -556,6 +560,19 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 return self.send(429 if "rate_limited" in m else 503, json.dumps({"error": "طلبات كثيرة، انتظر شوي." if "rate_limited" in m else "خطأ مؤقت، حاول بعد قليل."}, ensure_ascii=False), J)
             return self.send(200, json.dumps({"id": str((r or {}).get("read_id") or "")}), J)
 
+        def pixels_search(self):
+            """v79c: بكسلات حساب تيك توك للعميل لاختيارها ببناء صفحة الهبوط (JSON). قراءة بالطابور (tiktok.read_pixels)، الحساب لازم يكون من حساباته المفعّلة (تتحقق منه القاعدة)."""
+            who = self.session(); J = "application/json; charset=utf-8"
+            if not who: return self.send(401, "{}", J)
+            qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query); acct = (qs.get("acct") or [""])[0].strip()
+            if not re.fullmatch(r"[0-9]{5,25}", acct): return self.send(400, json.dumps({"error": "اختار حساب تيك توك أول."}, ensure_ascii=False), J)
+            try: r = store.read_request(who["user_id"], "pixels", acct, 300)
+            except Exception as e:
+                m = str(e); log("pixels_search_error %s" % ("rate" if "rate_limited" in m else "acct" if "account_invalid" in m else type(e).__name__))
+                if "account_invalid" in m: return self.send(400, json.dumps({"error": "هذا الحساب مو مربوط بحسابك."}, ensure_ascii=False), J)
+                return self.send(429 if "rate_limited" in m else 503, json.dumps({"error": "طلبات كثيرة، انتظر شوي." if "rate_limited" in m else "خطأ مؤقت، حاول بعد قليل."}, ensure_ascii=False), J)
+            return self.send(200, json.dumps({"id": str((r or {}).get("read_id") or "")}), J)
+
         def read_status(self):
             who = self.session()
             if not who: return self.send(401, "{}", "application/json; charset=utf-8")
@@ -577,6 +594,10 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if g.get("kind") == "page_videos":      # JSON بلا HTML: JS يرسمها بـtextContent؛ الرابط يتحقق منه الخادم بنفس قاعدة رابط المنشور
                 items = [{"id": str(x.get("id")), "url": str(x.get("url") or "")[:300], "title": str(x.get("title") or "")[:60], "created": str(x.get("created") or "")[:10]}
                          for x in ((res or {}).get("items") or []) if isinstance(x, dict) and re.fullmatch(r"[0-9]{5,25}", str(x.get("id"))) and launch.POST_RE.fullmatch(str(x.get("url") or ""))][:10] if isinstance(res, dict) else []
+                return self.send(200, json.dumps({"status": g.get("status"), "items": items, "message": str(g.get("message") or "")[:200]}, ensure_ascii=False), "application/json; charset=utf-8")
+            if g.get("kind") == "pixels":      # JSON بلا HTML: JS يرسمها بـtextContent؛ الكود يتحقق منه الخادم بنفس قاعدة القاعدة (حروف كبيرة وأرقام 8–32)
+                items = [{"id": str(x.get("id")), "name": str(x.get("name") or "")[:60], "code": str(x.get("code") or ""), "events": [str(e)[:40] for e in (x.get("events") or []) if isinstance(e, str)][:20]}
+                         for x in ((res or {}).get("items") or []) if isinstance(x, dict) and re.fullmatch(r"[0-9]{5,25}", str(x.get("id"))) and re.fullmatch(r"[A-Z0-9]{8,32}", str(x.get("code") or ""))][:60] if isinstance(res, dict) else []
                 return self.send(200, json.dumps({"status": g.get("status"), "items": items, "message": str(g.get("message") or "")[:200]}, ensure_ascii=False), "application/json; charset=utf-8")
             if g.get("kind") in ("snaptarget", "snapmedia"):      # حقول نموذج سناب (HTML جاهز: اختيارات من قراءة سناب فقط)
                 fld = pages.snap_target_field if g.get("kind") == "snaptarget" else pages.snap_media_field
@@ -902,6 +923,12 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if not self.lp_on(): self.send(200, lp_pages.disabled_page()); return None
             return who
 
+        def tt_accts(self, uid):
+            """حسابات تيك توك المفعّلة للمستخدم [(رقم، اسم)] لقائمة البكسل بمنشئ الصفحات؛ أي فشل = قائمة فاضية (الإدخال اليدوي يبقى)."""
+            try: dash = store.dashboard(uid)
+            except Exception as e: log("tt_accts_error %s" % type(e).__name__); return []
+            return [(str(a.get("external_id")), str(a.get("name") or "")[:40]) for a in ((dash or {}).get("accounts") or []) if isinstance(a, dict) and a.get("platform") == "tiktok" and a.get("enabled") and re.fullmatch(r"[0-9]{5,25}", str(a.get("external_id")))][:60]
+
         def lp_preview_html(self, pg, img_base, banner):
             if not pg.get("images"): return pages.message_page("المعاينة", "أضف صورة وحدة على الأقل لتظهر المعاينة.")
             return lp_render.render_page(pg["slug"], {"content": pg["content"], "images": pg["images"], "v": 0}, {}, "", host="", img_base=img_base, action="#", banner=banner)
@@ -914,7 +941,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             try:
                 if path == "/pages": return self.send(200, lp_pages.lp_list_page(csrf, store.lp_list(uid), cfg.get("pages_public_url") or "", m, self.lp_auto(), (who.get("plan") or {}).get("pages") == 0), cookies=ck)
                 if path == "/pages/new" and (who.get("plan") or {}).get("pages") == 0: return self.send(302, "", location="/pages?m=plan")
-                if path == "/pages/new": return self.send(200, lp_pages.lp_edit_page(csrf, None, m, None, self.lp_auto()), cookies=ck)
+                if path == "/pages/new": return self.send(200, lp_pages.lp_edit_page(csrf, None, m, None, self.lp_auto(), self.tt_accts(uid)), cookies=ck)
                 if path in ("/orders", "/orders.csv"):
                     st, sr = (q.get("status") or [""])[0], (q.get("source") or [""])[0]
                     st = st if st in lp_pages.ORD_STAT else ""; sr = sr if re.fullmatch(r"[a-z0-9_]{1,30}", sr) else ""
@@ -926,7 +953,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 if len(parts) >= 2 and parts[0] == "pages" and LP_ID_RE.fullmatch(parts[1]):
                     pg = store.lp_get(uid, parts[1])
                     if not pg: return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
-                    if len(parts) == 2: return self.send(200, lp_pages.lp_edit_page(csrf, pg, m, None, self.lp_auto()), cookies=ck)
+                    if len(parts) == 2: return self.send(200, lp_pages.lp_edit_page(csrf, pg, m, None, self.lp_auto(), self.tt_accts(uid)), cookies=ck)
                     if len(parts) == 3 and parts[2] == "preview":
                         return self.send(200, self.lp_preview_html(pg, "/pages/%s/img/" % parts[1], "<div style=\"background:#fde68a;color:#111;padding:8px;text-align:center;font-size:.9rem\">معاينة فقط: النموذج لا يرسل طلبات</div>"))
                     if len(parts) == 4 and parts[2] == "img" and parts[3].isdigit():
@@ -944,6 +971,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
                  "price": digits(f.get("price")), "old_price": digits(f.get("old_price")), "tpl": str(f.get("tpl", "1")), "phone": (launch.wa_local(ph) or "x") if ph else "",
                  "bullets": [str(f.get("b%d" % i, "")) for i in range(1, 6) if str(f.get("b%d" % i, "")).strip()], "govs": [str(g) for g in (f.get("govs") or [])],
                  "ask_district": "true" if f.get("ask_district") == "1" else "false", "ask_notes": "true" if f.get("ask_notes") == "1" else "false"}
+            px = re.sub(r"\s+", "", str(f.get("tt_pixel", ""))).upper()      # v79c: كود بكسل تيك توك (القاعدة ترفض أي شكل غير حروف كبيرة وأرقام 8–32)
+            if px: c["tt_pixel"] = px
             return c
 
         def lp_post(self, path, f):
@@ -959,7 +988,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                         msg = str(e); log("lp_save_error %s" % ("bad" if "bad_content" in msg else "plan" if "plan_pages" in msg else "limit" if "limit_reached" in msg else type(e).__name__))
                         if "bad_content" in msg or "invalid input syntax" in msg:
                             pg = store.lp_get(uid, pid) if pid else None
-                            return self.send(400, lp_pages.lp_edit_page(self.csrf_cookie()[0], pg, "bad", {k: v for k, v in f.items() if isinstance(v, str)} | {"bullets": [str(f.get("b%d" % i, "")) for i in range(1, 6)], "govs": f.get("govs") or [], "ask_district": f.get("ask_district") == "1", "ask_notes": f.get("ask_notes") == "1"}, self.lp_auto()))
+                            return self.send(400, lp_pages.lp_edit_page(self.csrf_cookie()[0], pg, "bad", {k: v for k, v in f.items() if isinstance(v, str)} | {"bullets": [str(f.get("b%d" % i, "")) for i in range(1, 6)], "govs": f.get("govs") or [], "ask_district": f.get("ask_district") == "1", "ask_notes": f.get("ask_notes") == "1"}, self.lp_auto(), self.tt_accts(uid)))
                         lm = "plan" if "plan_pages" in msg else "limit" if "limit_reached" in msg else ""
                         return back(lm or ("nf" if "not_found" in msg else "err"), pid or "") if pid else back(lm or "err")
                     return back("saved", r["page_id"])

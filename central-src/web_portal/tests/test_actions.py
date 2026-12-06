@@ -831,6 +831,50 @@ class TI(unittest.TestCase):
             self.assertEqual(seen, []); self.assertEqual([v for q, v in sq if q == wa.READ_FINISH_SQL][0]["st"], "failed")
         self.assertEqual(wa.ALLOWED_OPS["meta.suggest_interests"], "meta"); self.assertIn("'meta_interests'", wa.READ_CLAIM_SQL); self.assertIn("IN ('meta_interests','page_videos') THEN 'meta'", wa.READ_CLAIM_SQL); self.assertIn("p.connection_id = a.connection_id", wa.READ_CLAIM_SQL)
 
+    # ---- v79c: بكسلات حساب تيك توك (قراءة فقط) لاختيار بكسل صفحة الهبوط
+    def _px(self, pid, name="بكسل", code="CABCDEFGH1234567XYZ9", **k): return {"pixel_id": pid, "pixel_name": name, "pixel_code": code, **k}
+
+    def test_read_pixels_parses_paginates_with_page_size_20_and_filters_junk(self):
+        calls = []
+        pages_ = {1: {"pixels": [self._px("7687919237667176469", "ON <b>x</b>", events=[{"optimization_event": "ON_WEB_ORDER"}, {"event_type": "SHOPPING"}, {"event_type": "bad event!"}, "z", {"event_name": "BUTTON"}], pixel_setup_mode="MANUAL", activity_status="ACTIVE"),
+                              self._px("bad"), self._px("7687919237667176469", "dup"), self._px("7687919237667176470", "كود غلط", code="abc<script>"), "x"] + [self._px("76879192376671765%02d" % i, "p%d" % i) for i in range(15)],
+                   "page_info": {"total_page": 2}}, 2: {"pixels": [self._px("7687919237667176999", "الصفحة الثانية")], "page_info": {"total_page": 2}}}
+        class D:
+            def psql(s, sql, v=None): return ""
+            def broker(s, job):
+                calls.append((job["platform"], job["op"], job["acct"], dict(job["params"]))); return {"ok": True, "data": {"data": pages_[job["params"]["page"]]}}
+        r = wa.read_pixels(D(), "ctx", "7593807340588253185")
+        self.assertEqual([c[3] for c in calls], [{"page": 1, "page_size": 20}, {"page": 2, "page_size": 20}]); self.assertEqual({c[:3] for c in calls}, {("tiktok", "tiktok.read_pixels", "7593807340588253185")})
+        it = {x["id"]: x for x in r["items"]}; first = it["7687919237667176469"]
+        self.assertEqual((first["name"], first["code"], first["mode"], first["active"]), ("ON <b>x</b>", "CABCDEFGH1234567XYZ9", "MANUAL", "ACTIVE")); self.assertEqual(first["events"], ["ON_WEB_ORDER", "SHOPPING", "BUTTON"])      # أحداث كما رجعت فقط، مفلترة
+        self.assertEqual(it["7687919237667176470"]["code"], ""); self.assertIn("7687919237667176999", it); self.assertNotIn("bad", it); self.assertEqual(r["total"], len(r["items"])); self.assertEqual(r["total"], 18)
+        self.assertEqual(wa.ALLOWED_OPS["tiktok.read_pixels"], "tiktok")
+
+    def test_read_pixels_stops_on_short_page_caps_three_pages_and_surfaces_errors(self):
+        calls = []
+        class D:
+            def __init__(s, resp): s.resp = resp
+            def psql(s, sql, v=None): return ""
+            def broker(s, job): calls.append(job["params"]["page"]); return s.resp(job["params"]["page"])
+        full = lambda pg: {"ok": True, "data": {"data": {"pixels": [self._px("7687919237667%06d" % (pg * 100 + i)) for i in range(20)], "page_info": {"total_page": 9}}}}
+        r = wa.read_pixels(D(full), "c", "7593807340588253185"); self.assertEqual(calls, [1, 2, 3]); self.assertEqual(r["total"], 60)                       # سقف 3 صفحات حتى لو تيك توك يقول 9
+        calls.clear(); r = wa.read_pixels(D(lambda pg: {"ok": True, "data": {"data": {"pixels": []}}}), "c", "7593807340588253185"); self.assertEqual((calls, r["items"]), ([1], []))
+        calls.clear(); r = wa.read_pixels(D(lambda pg: {"ok": True, "data": {"data": {"list": [self._px("7687919237667176469")]}}}), "c", "7593807340588253185"); self.assertEqual((calls, r["total"]), ([1], 1))      # data.list بديل
+        with self.assertRaises(RuntimeError) as e: wa.read_pixels(D(lambda pg: {"ok": False, "error": {"message": "page_size: number must be most 20"}}), "c", "7593807340588253185")
+        self.assertIn("page_size", str(e.exception))
+
+    def test_process_reads_pixels_dispatch_only_for_tiktok_account_key(self):
+        sq = []; seen = []; state = {"claim": json.dumps({"read_id": TR.RID, "tenant_id": TR.TID, "kind": "pixels", "key": "7593807340588253185"})}
+        class D:
+            def psql(s, sql, v=None):
+                sq.append((sql, v or {})); return state["claim"] if sql == wa.READ_CLAIM_SQL else "ctx-1|false" if sql.startswith("SELECT (SELECT ctx") else ""
+            def broker(s, job): seen.append((job["op"], job["acct"], job["platform"])); return {"ok": True, "data": {"data": {"pixels": [self._px("7687919237667176469")]}}}
+        self.assertTrue(wa.process_reads(D(), lambda m: None)); fin = [v for q, v in sq if q == wa.READ_FINISH_SQL][0]
+        self.assertEqual((fin["st"], json.loads(fin["res"])["items"][0]["code"]), ("done", "CABCDEFGH1234567XYZ9")); self.assertEqual(seen[0], ("tiktok.read_pixels", "7593807340588253185", "tiktok"))
+        for bad in ("act_1234567", "", "12;x", "abc"):                                                                                              # مفتاح غير رقم حساب تيك توك ← ما ننده Broker
+            state["claim"] = json.dumps({"read_id": TR.RID, "tenant_id": TR.TID, "kind": "pixels", "key": bad}); sq.clear(); seen.clear(); wa.process_reads(D(), lambda m: None)
+            self.assertEqual(seen, [], bad); self.assertEqual([v for q, v in sq if q == wa.READ_FINISH_SQL][0]["st"], "failed")
+
     # ---- v54: واتساب (بوابة Whapi + رموز التحقق + التقرير اليومي)
     WTOK = "WHAPI_secret_token_0123456789"
 

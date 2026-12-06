@@ -9,7 +9,7 @@ import hashlib, json, os, re, secrets, subprocess, sys, threading, time
 
 ROOT = os.environ.get("WEB_ACTIONS_ROOT", "/opt/central")
 sys.path.insert(0, os.path.join(ROOT, "web_portal"))
-ALLOWED_OPS = {"meta.list_page_videos": "meta", "tiktok.read_bc_balance": "tiktok", "meta.read_account": "meta", "tiktok.read_advertiser": "tiktok", "tiktok.launch_spark": "tiktok", "tiktok.pause_by_name": "tiktok", "meta.launch_whatsapp": "meta", "llm.assist": "llm", "tiktok.read_campaigns": "tiktok", "tiktok.read_report": "tiktok", "tiktok.read_instant_pages": "tiktok", "tiktok.recommend_interests": "tiktok", "meta.read_insights": "meta", "meta.suggest_interests": "meta", "meta.read_campaigns": "meta", "meta.get_object": "meta", "meta.set_status": "meta", "snapchat.launch_draft": "snapchat", "snapchat.t_regions": "snapchat", "snapchat.t_interests": "snapchat", "snapchat.media_list": "snapchat", "snapchat.set_status": "snapchat", "snapchat.stats": "snapchat", "tiktok.set_campaign_status": "tiktok", "tiktok.read_message_event_set": "tiktok"}   # العملية → المنصة (قائمة بيضاء بالكود فقط)
+ALLOWED_OPS = {"tiktok.read_pixels": "tiktok", "meta.list_page_videos": "meta", "tiktok.read_bc_balance": "tiktok", "meta.read_account": "meta", "tiktok.read_advertiser": "tiktok", "tiktok.launch_spark": "tiktok", "tiktok.pause_by_name": "tiktok", "meta.launch_whatsapp": "meta", "llm.assist": "llm", "tiktok.read_campaigns": "tiktok", "tiktok.read_report": "tiktok", "tiktok.read_instant_pages": "tiktok", "tiktok.recommend_interests": "tiktok", "meta.read_insights": "meta", "meta.suggest_interests": "meta", "meta.read_campaigns": "meta", "meta.get_object": "meta", "meta.set_status": "meta", "snapchat.launch_draft": "snapchat", "snapchat.t_regions": "snapchat", "snapchat.t_interests": "snapchat", "snapchat.media_list": "snapchat", "snapchat.set_status": "snapchat", "snapchat.stats": "snapchat", "tiktok.set_campaign_status": "tiktok", "tiktok.read_message_event_set": "tiktok"}   # العملية → المنصة (قائمة بيضاء بالكود فقط)
 from service import launch, objectives   # noqa: E402  (وحدات نقية بدون شبكة)
 from actions import assistant, mailer, pages_pub, review, wa_gateway, wa_numbers   # noqa: E402
 
@@ -950,6 +950,38 @@ def read_page_videos(deps, ctx, acct, page_id):
     return {"page": page_id, "items": items[:10], "total": len(items)}
 
 
+PIXEL_CODE_RE = re.compile(r"[A-Z0-9]{8,32}")      # كود بكسل تيك توك العام (نفس قاعدة web.lp_clean بهجرة 117)
+PIXEL_EV_KEYS = ("optimization_event", "event_type", "event_name", "event_custom_name", "external_action")
+
+
+def read_pixels(deps, ctx, acct):
+    """v79c: بكسلات حساب تيك توك للعميل (tiktok.read_pixels، قراءة فقط). page_size <= 20 (حد تيك توك الحي)، حتى 3 صفحات. نخزّن فقط ما نحتاجه: رقم البكسل + اسم + كود البكسل العام + أسماء أحداثه (كما رجعت، بدون تخمين)."""
+    items, seen, page, total_pages = [], set(), 1, 1
+    while page <= min(3, total_pages):
+        body = _call(deps, ctx, "tiktok.read_pixels", acct, {"page": page, "page_size": 20})
+        lst = body.get("pixels") if isinstance(body.get("pixels"), list) else (body.get("list") if isinstance(body.get("list"), list) else [])
+        pi = body.get("page_info") if isinstance(body.get("page_info"), dict) else {}
+        try: total_pages = max(1, min(3, int(pi.get("total_page") or 1)))
+        except (TypeError, ValueError): total_pages = 1
+        for x in lst:
+            if not isinstance(x, dict): continue
+            pid = str(x.get("pixel_id") or "")
+            if not re.fullmatch(r"[0-9]{5,25}", pid) or pid in seen: continue
+            code = str(x.get("pixel_code") or "").strip().upper()
+            evs = []
+            for e in (x.get("events") or [])[:40]:
+                if not isinstance(e, dict): continue
+                for k in PIXEL_EV_KEYS:
+                    v = str(e.get(k) or "").strip()
+                    if re.fullmatch(r"[A-Za-z0-9_]{2,40}", v) and v not in evs: evs.append(v)
+            seen.add(pid)
+            items.append({"id": pid, "name": " ".join(scrub(x.get("pixel_name") or x.get("name") or "", 90).split())[:60], "code": code if PIXEL_CODE_RE.fullmatch(code) else "",
+                          "mode": scrub(x.get("pixel_setup_mode") or "", 30)[:20], "active": scrub(x.get("activity_status") or x.get("status") or "", 30)[:20], "events": evs[:20]})
+        if not lst or len(lst) < 20: break
+        page += 1
+    return {"acct": acct, "items": items[:60], "total": len(items)}
+
+
 # ---- سناب (هجرة 99): قوائم الاستهداف (محافظات العراق + فئات الاهتمام) ومكتبة فيديوات الحساب. قراءة فقط؛ كل الأسماء/المعرّفات من رد سناب نفسه.
 SNAP_GOV = (("baghdad", "بغداد"), ("basra", "البصرة"), ("basrah", "البصرة"), ("ninev", "نينوى"), ("ninaw", "نينوى"), ("nainaw", "نينوى"), ("mosul", "نينوى"), ("erbil", "أربيل"), ("arbil", "أربيل"), ("irbil", "أربيل"), ("sulaym", "السليمانية"), ("sulaim", "السليمانية"),
             ("dohuk", "دهوك"), ("duhok", "دهوك"), ("dahuk", "دهوك"), ("kirkuk", "كركوك"), ("tamim", "كركوك"), ("anbar", "الأنبار"), ("babil", "بابل"), ("babylon", "بابل"), ("karbala", "كربلاء"), ("najaf", "النجف"), ("diyala", "ديالى"), ("wasit", "واسط"), ("maysan", "ميسان"),
@@ -1028,6 +1060,8 @@ def process_reads(deps, out=print):
             res = read_meta_interests(deps, ctx, str(j["acct"]), key); fin("done", "", res); out("read meta interests %s n=%d" % (rid[:8], res["total"]))
         elif kind == "page_videos" and re.fullmatch(r"[0-9]{5,25}", key) and re.fullmatch(r"act_[0-9]{5,25}", str(j.get("acct") or "")):
             res = read_page_videos(deps, ctx, str(j["acct"]), key); fin("done", "", res); out("read page videos %s n=%d" % (rid[:8], res["total"]))
+        elif kind == "pixels" and re.fullmatch(r"[0-9]{5,25}", key):
+            res = read_pixels(deps, ctx, key); fin("done", "", res); out("read pixels %s n=%d" % (rid[:8], res["total"]))
         elif kind == "snaptarget" and launch.UUID_RE.fullmatch(key):
             res = read_snap_target(deps, ctx); fin("done", "", res); out("read snaptarget %s regions=%d interests=%d" % (rid[:8], len(res["regions"]), len(res["interests"])))
         elif kind == "snapmedia" and launch.UUID_RE.fullmatch(key):

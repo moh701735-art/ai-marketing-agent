@@ -119,4 +119,40 @@ class T(unittest.TestCase):
         self.assertTrue(R.rate_ok("9.9.9.9", now=1000)); self.assertEqual(R.norm_phone("٠٧٧٠١٢٣٤٥٦٧"), "07701234567")
 
 
+    # ---- v79c: بكسل تيك توك بصفحة الهبوط (اختياري، بدون بكسل = نفس السلوك القديم حرفياً)
+    PX = "CABCDEFGH1234567XYZ9"
+
+    def test_09_pixel_page_extends_csp_only_for_pixel_pages_and_injects_same_origin_script(self):
+        self.assertEqual(self.publish(slug="plain-abc123")[0], 200); st, body, h = self.call("GET", "/plain-abc123"); t = body.decode()
+        self.assertEqual(h["Content-Security-Policy"], R.HEADERS["Content-Security-Policy"]); self.assertNotIn("<script", t); self.assertNotIn("tiktok", h["Content-Security-Policy"])        # بدون بكسل: لا سكربت ولا تغيير CSP
+        self.assertEqual(self.publish(slug="px-abc123", c=content(tt_pixel=self.PX))[0], 200); st, body, h = self.call("GET", "/px-abc123"); t = body.decode()
+        self.assertEqual(st, 200); self.assertEqual(h["Content-Security-Policy"], R.PX_CSP)
+        self.assertIn("script-src 'self' https://analytics.tiktok.com", h["Content-Security-Policy"]); self.assertIn("default-src 'none'", h["Content-Security-Policy"]); self.assertNotIn("unsafe-inline'; script", h["Content-Security-Policy"])
+        self.assertIn('<script src="/_px.js" data-code="%s" data-evt="view" defer></script>' % self.PX, t); self.assertEqual(t.count("<script"), 1); self.assertNotIn("PlaceAnOrder", t)       # سكربت واحد من نفس الموقع، بدون inline
+        st, js, h = self.call("GET", "/_px.js"); self.assertEqual(st, 200); self.assertIn("javascript", h["Content-Type"]); j = js.decode()
+        self.assertIn("analytics.tiktok.com/i18n/pixel/events.js", j); self.assertIn("PlaceAnOrder", j); self.assertIn("ViewContent", j)
+        for call in (".identify(", "q.identify", "phone_number", "email", "address", "first_name"): self.assertNotIn(call, j)       # ما نستدعي identify ولا نرسل بيانات شخصية (identify بالقائمة فقط كاسم دالة قياسي)
+        self.assertEqual(self.call("GET", "/_px.js", headers={"Referer": "x"})[0], 200)
+
+    def test_10_order_success_fires_order_event_once_with_event_id_and_no_pii(self):
+        self.publish(slug="dress-abc123", c=content(tt_pixel=self.PX)); st, body, h = self.order(); t = body.decode()
+        self.assertEqual(st, 200); self.assertIn("تم استلام طلبك", t); self.assertEqual(h["Content-Security-Policy"], R.PX_CSP)
+        m = __import__("re").search(r'<script src="/_px.js" data-code="([A-Z0-9]+)" data-evt="order" data-oid="([0-9a-f]{32})" defer></script>', t); self.assertTrue(m, t[-400:]); self.assertEqual(m.group(1), self.PX)
+        sent = json.loads(Central.log[0][1].decode()); self.assertEqual(sent["ref_id"], m.group(2))                       # event_id = رقم الطلب نفسه (تيك توك يمنع التكرار)
+        for pii in ("علي", "07701234567", "الكرادة", "بغداد"): self.assertNotIn(pii, t)                                   # لا اسم ولا هاتف ولا عنوان بالصفحة/الوسم
+        self.assertEqual(t.count("<script"), 1)
+        Central.log.clear(); Central.mode = "boom"; st, body, _ = self.order(); self.assertIn('data-evt="order"', body.decode())            # الطلب انحفظ بالطابور = نجاح للزبون
+        Central.mode = "bad"; st, body, h = self.order(); self.assertEqual(st, 400); self.assertNotIn("<script", body.decode()); self.assertNotEqual(h["Content-Security-Policy"], R.PX_CSP)       # فشل = لا حدث
+        Central.mode = "ok"; self.publish(slug="dress-abc123"); st, body, h = self.order(); self.assertNotIn("<script", body.decode()); self.assertEqual(h["Content-Security-Policy"], R.HEADERS["Content-Security-Policy"])
+        self.publish(slug="dress-abc123", c=content(tt_pixel=self.PX)); R._hits.clear(); st, body, _ = self.order(website="bot"); self.assertNotIn("<script", body.decode())     # honeypot = بدون حدث
+
+    def test_11_pixel_validation_rejects_anything_but_code_and_never_trusts_markup(self):
+        for bad in ("abcd1234", "SHORT", "A" * 33, 'ABC12345"><script>', "ABC 12345X", "ABCDEFGH<b>", 12345678, ["ABCDEFGH12"]):
+            self.assertEqual(self.publish(c=content(tt_pixel=bad))[0], 400, bad)
+        self.assertEqual(self.publish(c=content(tt_pixel=""))[0], 200); self.assertNotIn("tt_pixel", R.load_page("dress-abc123")["content"])        # فاضي = بدون الحقل
+        self.assertEqual(self.publish(c=content(tt_pixel=self.PX))[0], 200); self.assertEqual(R.load_page("dress-abc123")["content"]["tt_pixel"], self.PX)
+        self.assertEqual(R.px_tag('X"><script>alert(1)</script>'), ""); self.assertEqual(R.px_tag("abcdefgh"), "")
+        self.assertIn("event_id", R.PX_JS); self.assertNotIn("innerHTML", R.PX_JS); self.assertNotIn("document.write", R.PX_JS); self.assertNotIn("eval(", R.PX_JS)
+
+
 if __name__ == "__main__": unittest.main()

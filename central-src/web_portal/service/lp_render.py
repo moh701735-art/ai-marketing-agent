@@ -10,7 +10,39 @@ E = lambda v: html.escape(str(v), quote=True)
 def money(n): return "{:,}".format(int(n)) + " د.ع"
 
 
-def render_page(slug, page, params=None, ref="", host="", img_base=None, action=None, banner=""):
+# ---- بكسل تيك توك (v79c): يُحقن فقط بالصفحة العامة (relay) للصفحات اللي فيها tt_pixel؛ المعاينة بالبوابة ما تحقنه حتى ما تنرسل أحداث مزيفة.
+PX_RE = __import__("re").compile(r"[A-Z0-9]{8,32}")
+# سماح محدود لنطاقات تيك توك فقط للصفحات اللي فيها بكسل (النطاقات من توثيق تيك توك العام؛ غير مجرّبة حياً من هنا، تُعدَّل بعد أول تجربة بـTikTok Pixel Helper)
+PX_CSP = ("default-src 'none'; img-src 'self' https://*.tiktok.com https://*.tiktokv.com https://*.tiktokw.com; script-src 'self' https://analytics.tiktok.com; "
+          "connect-src https://analytics.tiktok.com https://*.tiktok.com https://*.tiktokv.com https://*.tiktokw.com; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+PX_JS = r"""(function () {
+  var s = document.currentScript; if (!s) return;
+  var code = s.getAttribute('data-code') || ''; if (!/^[A-Z0-9]{8,32}$/.test(code)) return;
+  var evt = s.getAttribute('data-evt') || 'view', oid = (s.getAttribute('data-oid') || '').replace(/[^a-z0-9]/gi, '').slice(0, 40);
+  var w = window, t = 'ttq', q = w[t] = w[t] || []; w.TiktokAnalyticsObject = t;
+  var M = ['page', 'track', 'identify', 'instances', 'debug', 'on', 'off', 'once', 'ready', 'alias', 'group', 'enableCookie', 'disableCookie', 'holdConsent', 'revokeConsent', 'grantConsent'];
+  q.methods = M;
+  q.setAndDefer = function (o, m) { o[m] = function () { o.push([m].concat(Array.prototype.slice.call(arguments, 0))); }; };
+  for (var i = 0; i < M.length; i++) q.setAndDefer(q, M[i]);
+  q.instance = function (c) { var e = q._i[c] || []; for (var n = 0; n < M.length; n++) q.setAndDefer(e, M[n]); return e; };
+  q.load = function (c, o) {
+    var u = 'https://analytics.tiktok.com/i18n/pixel/events.js'; q._i = q._i || {}; q._i[c] = []; q._i[c]._u = u; q._t = q._t || {}; q._t[c] = +new Date; q._o = q._o || {}; q._o[c] = o || {};
+    var n = document.createElement('script'); n.type = 'text/javascript'; n.async = true; n.src = u + '?sdkid=' + c + '&lib=' + t; var f = document.getElementsByTagName('script')[0]; f.parentNode.insertBefore(n, f);
+  };
+  q.load(code); q.page();
+  if (evt === 'order') q.track('PlaceAnOrder', { content_type: 'product' }, oid ? { event_id: oid } : undefined); else q.track('ViewContent', { content_type: 'product' });
+})();
+"""
+
+
+def px_tag(code, evt="view", oid=""):
+    """وسم سكربت البكسل (ملف من نفس الموقع /_px.js؛ الكود يتحقق منه الشكل). بلا كود صالح = نص فاضي (الصفحة بلا أي سكربت). لا نرسل أي بيانات شخصية للبكسل."""
+    c = str(code or "")
+    if not PX_RE.fullmatch(c): return ""
+    return '<script src="/_px.js" data-code="%s" data-evt="%s"%s defer></script>' % (c, "order" if evt == "order" else "view", (' data-oid="%s"' % E(str(oid)[:40])) if oid and evt == "order" else "")
+
+
+def render_page(slug, page, params=None, ref="", host="", img_base=None, action=None, banner="", px=False):
     c, params = page["content"], params or {}
     bg, fg, ac, card, mu = THEMES.get(c.get("tpl", 1), THEMES[1]); v = page.get("v", 0)
     base = img_base if img_base is not None else "/%s/img/" % slug
@@ -42,15 +74,15 @@ def render_page(slug, page, params=None, ref="", host="", img_base=None, action=
             '<label>المحافظة<select name="gov" required>%(govs)s</select></label>%(dist)s%(notes)s'
             '<label>الكمية<select name="qty"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>'
             '<button type="submit">%(cta)s</button><div class="cod">الدفع عند الاستلام</div></form>'
-            '<div class="fo">%(biz)s %(wa)s<br>بياناتك تُستخدم لتوصيل الطلب فقط · <a href="/privacy" style="color:inherit">الخصوصية</a></div></div></body></html>') % {
+            '<div class="fo">%(biz)s %(wa)s<br>بياناتك تُستخدم لتوصيل الطلب فقط · <a href="/privacy" style="color:inherit">الخصوصية</a></div></div>%(pxs)s</body></html>') % {
         "title": E(c["title"]), "descm": E(c["desc"][:150]), "ogimg": ogimg, "bg": bg, "fg": fg, "ac": ac, "card": card, "mu": mu, "biz": E(c["business"]), "imgs": imgs,
         "price": money(c["price"]), "disc": disc, "bul": ("<ul>%s</ul>" % bullets) if bullets else "", "desc": E(c["desc"]).replace("\n", "<br>"), "delivery": E(c["delivery"]),
-        "action": E(action if action is not None else "/%s/order" % slug), "cta": E(c["cta"]), "hidden": hidden, "govs": govs, "dist": dist, "notes": notes, "wa": wa, "banner": banner}
+        "action": E(action if action is not None else "/%s/order" % slug), "cta": E(c["cta"]), "hidden": hidden, "govs": govs, "dist": dist, "notes": notes, "wa": wa, "banner": banner, "pxs": px_tag(c.get("tt_pixel"), "view") if px else ""}
 
 
-def simple_page(title, msg, status_style=""):
+def simple_page(title, msg, status_style="", extra=""):
     return ('<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>%s</title>'
             '<style>body{font-family:system-ui,Tahoma,sans-serif;background:#f8fafc;color:#1a1a1a;display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0;padding:16px}'
-            '.c{max-width:460px;background:#fff;border-radius:16px;padding:28px;box-shadow:0 4px 20px #0001;text-align:center;line-height:1.8}</style></head><body><div class="c"><h2>%s</h2><p>%s</p></div></body></html>') % (E(title), E(title), msg)
+            '.c{max-width:460px;background:#fff;border-radius:16px;padding:28px;box-shadow:0 4px 20px #0001;text-align:center;line-height:1.8}</style></head><body><div class="c"><h2>%s</h2><p>%s</p></div>%s</body></html>') % (E(title), E(title), msg, extra)
 
 

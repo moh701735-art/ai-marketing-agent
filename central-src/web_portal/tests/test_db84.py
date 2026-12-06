@@ -1307,6 +1307,31 @@ class T84(B.WebDB):
             self.file("113_web_page_videos.sql"); self.assertEqual(self.sql("SELECT count(*) FROM web.reads WHERE kind = 'page_videos'"), "1")   # إعادة تطبيق آمنة
         finally: self.sql("DELETE FROM web.reads WHERE kind = 'page_videos'; DELETE FROM core.pages_stub")
 
+    def test_zz_pixels_read_and_landing_pixel_field_for_real(self):
+        """هجرة 117 (v79c): قراءة البكسلات لحساب تيك توك مفعّل للمستخدم فقط + حقل tt_pixel بمحتوى الصفحة (كود بحروف كبيرة وأرقام 8–32) + إعادة تطبيق آمنة."""
+        self.file("117_web_pixels.sql"); self.enable()
+        rq = lambda key, u=None, kind="pixels": "SELECT web.read_request('%s'::uuid, '%s', '%s', 3600)" % (u or self.ua, kind, key)
+        try:
+            r = json.loads(self.sql(rq("1111111"), "web_rt")); self.assertEqual(r["status"], "pending")
+            self.assertEqual(self.sql("SELECT count(*) FROM web.reads WHERE kind = 'pixels' AND key = '1111111' AND user_id = '%s'" % self.ua), "1")
+            self.assertTrue(json.loads(self.sql(rq("1111111"), "web_rt"))["reused"])
+            for bad in ("1111112", "2222222", "abc", "12", "1111111 OR 1=1", "act_1143673748321865"): self.raises(rq(bad), "account_invalid", "web_rt")
+            for bad in ("bc", "all"): self.raises(rq(bad), "bad_read", "web_rt")        # معطّل / مستأجر ثاني / فيسبوك / صيغة غلط
+            self.raises(rq("1111111", self.ub), "account_invalid", "web_rt")                                                                                       # مستخدم ثاني ما يقرأ حساب غيره
+            self.raises(rq("1111111", kind="nope"), "bad_read", "web_rt")
+            J = lambda **k: json.dumps(dict({"title": "فستان صيفي", "price": 25000, "business": "متجر ندى", "govs": ["بغداد"]}, **k), ensure_ascii=False).replace("'", "''")
+            save = lambda c, u=None: json.loads(self.sql("SELECT web.lp_save('%s'::uuid, NULL, 'px', '%s'::jsonb)" % (u or self.ua, c), "web_rt"))
+            for bad in ("abcd1234", "SHORT", "A" * 33, "ABC12345 XYZ", "ABC12345<b>", "ABC12345'--", "١٢٣٤٥٦٧٨٩"): self.raises("SELECT web.lp_save('%s'::uuid, NULL, 'x', '%s'::jsonb)" % (self.ua, J(tt_pixel=bad)), "bad_content")
+            self.sql("UPDATE web.lp_config SET auto_publish = false; DELETE FROM web.landing_pages WHERE user_id = '%s'" % self.ua)
+            p1 = save(J(tt_pixel=" CABCDEFGH1234567XYZ9 ".strip())); c = json.loads(self.sql("SELECT web.lp_get('%s'::uuid, '%s'::uuid)" % (self.ua, p1["page_id"]), "web_rt"))["content"]
+            self.assertEqual(c["tt_pixel"], "CABCDEFGH1234567XYZ9"); self.assertEqual((c["price"], c["cta"]), (25000, "اطلب الآن"))
+            p2 = save(J()); c2 = json.loads(self.sql("SELECT web.lp_get('%s'::uuid, '%s'::uuid)" % (self.ua, p2["page_id"]), "web_rt"))["content"]; self.assertNotIn("tt_pixel", c2)       # بلا بكسل = المحتوى القديم حرفياً
+            p3 = save(J(tt_pixel=""), None); c3 = json.loads(self.sql("SELECT web.lp_get('%s'::uuid, '%s'::uuid)" % (self.ua, p3["page_id"]), "web_rt"))["content"]; self.assertNotIn("tt_pixel", c3)
+            self.assertEqual(self.sql("SELECT web.lp_get('%s'::uuid, '%s'::uuid)" % (self.ub, p1["page_id"]), "web_rt"), "")                                                     # مستخدم ثاني ما يشوف البكسل/الصفحة
+            self.file("117_web_pixels.sql"); self.assertEqual(self.sql("SELECT count(*) FROM web.reads WHERE kind = 'pixels'"), "1")                                                # إعادة تطبيق آمنة
+            self.assertEqual(json.loads(self.sql("SELECT web.lp_get('%s'::uuid, '%s'::uuid)" % (self.ua, p1["page_id"]), "web_rt"))["content"]["tt_pixel"], "CABCDEFGH1234567XYZ9")
+        finally: self.sql("DELETE FROM web.reads WHERE kind = 'pixels'; DELETE FROM web.landing_pages WHERE user_id IN ('%s','%s')" % (self.ua, self.ub))
+
     def test_zz_shops_limits_isolation_images_public_and_admin_for_real(self):
         """هجرة 114 (المحل الرقمي): حد المحلات بالباقة، عزل المستخدمين، صور (magic/حجم/مجموع)، نشر يحتاج محتوى، الصفحة العامة (حيّ فقط، عروض فعّالة اليوم فقط، بدون معرّفات)، إيقاف الأدمن."""
         self.file("114_web_shops.sql")

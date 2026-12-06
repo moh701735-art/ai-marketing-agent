@@ -41,7 +41,19 @@ def lp_list_page(csrf, items, base="", note="", auto=False, locked=False):
     return page("صفحات الهبوط", body + ("".join(rows) if rows else "<div class=\"c\"><p class=\"m\">ما عندك صفحات بعد. اضغط «صفحة جديدة».</p></div>"))
 
 
-def lp_edit_page(csrf, pg=None, note="", form=None, auto=False):
+def px_section(c, accts):
+    """v79c: قسم «بكسل تيك توك» (اختياري) بمنشئ الصفحة: خانة الكود + قراءة بكسلات الحساب. الكود يتحقق منه الخادم والقاعدة (حروف كبيرة وأرقام 8–32). بدون بكسل = الصفحة بلا أي سكربت."""
+    opts = "".join("<option value=\"%s\">%s · %s</option>" % (esc(i), esc(n or "حساب"), esc(i)) for i, n in (accts or []))
+    pick = ("<div style=\"margin-top:8px\"><select id=\"px-acct\" style=\"width:auto;max-width:100%%\"><option value=\"\">اختار حساب تيك توك…</option>%s</select> <button type=\"button\" id=\"px-load\" class=\"b g\">اعرض بكسلاتي</button>"
+            "<div id=\"px-list\"></div><p class=\"m\" id=\"px-msg\"></p></div><script src=\"/static/lppx.js\" defer></script>" % opts) if opts else ""
+    return ("<div class=\"c\" style=\"margin:14px 0\"><label><b>بكسل تيك توك (اختياري)</b></label>"
+            "<p class=\"m\">لو تروّج الصفحة من تيك توك: حط كود بكسلك هنا فتصير الصفحة ترسل لتيك توك حدث «طلب» حقيقي عند كل طلب، وتقدر تسوي حملة «تحويلات موقع ويب» وتحسّنها على الطلبات الفعلية. "
+            "ما تحتاج تركّب أي سكربت: نركّبه نحن. الكود تلقاه بتيك توك Events Manager (Web events) واسمه يبدأ غالباً بحرف C ويكون حروف كبيرة وأرقام.</p>"
+            "<input name=\"tt_pixel\" id=\"tt_pixel\" dir=\"ltr\" maxlength=\"32\" autocomplete=\"off\" placeholder=\"مثال: C1234ABCD5678EFGH90\" pattern=\"[A-Za-z0-9]{8,32}\" value=\"%s\">%s"
+            "<p class=\"m\">بدون بكسل: الصفحة تشتغل مثل ما هي، والطلبات توصلك كالعادة. ما نرسل لتيك توك أي اسم أو هاتف أو عنوان، فقط حدث المشاهدة وحدث الطلب.</p></div>") % (esc(c.get("tt_pixel", "")), pick)
+
+
+def lp_edit_page(csrf, pg=None, note="", form=None, auto=False, tt_accts=None):
     from .launch import IQ_PROVINCES
     c = dict((pg or {}).get("content") or {}); c.update(form or {})
     pid = (pg or {}).get("page_id") or ""; g = lambda k, d="": esc(c.get(k, d) if c.get(k) is not None else d)
@@ -65,6 +77,7 @@ def lp_edit_page(csrf, pg=None, note="", form=None, auto=False):
         + "<label>المحافظات اللي توصّل لها</label><div class=\"seg\">%s</div>" % gv
         + "<label><input type=\"checkbox\" name=\"ask_district\" value=\"1\"%s> اسأل الزبون عن القضاء/المنطقة</label>" % chk("ask_district")
         + "<label><input type=\"checkbox\" name=\"ask_notes\" value=\"1\"%s> خانة ملاحظات للزبون</label>" % chk("ask_notes")
+        + px_section(c, tt_accts)
         + "<button>حفظ</button></form>")
     imgs = ""
     if pid:

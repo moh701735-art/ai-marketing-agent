@@ -296,11 +296,57 @@ class T(unittest.TestCase):
         self.assertTrue(sec.hmac_ok(ok, ts, body, R.sign(ok, ts, body), now=1100)); self.assertFalse(sec.hmac_ok(R.keys()[0], ts, body, R.sign(ok, ts, body), now=1100)); self.assertFalse(sec.hmac_ok(ok, ts, body, R.sign(ok, ts, body), now=1400)); self.assertFalse(sec.hmac_ok("", ts, body, "x"))
 
 
+    PXR = "cccccccc-2222-3333-4444-555555555555"
+
+    def test_12_pixel_section_lists_own_tiktok_accounts_escaped_and_hidden_without_accounts(self):
+        s, b, _ = self.cl.req("GET", "/pages/new"); self.assertEqual(s, 200); self.assertIn('name="tt_pixel"', b); self.assertNotIn("px-load", b)             # بدون حساب تيك توك مفعّل (111 قصير): الإدخال اليدوي فقط
+        self.st.extra_accts = [{"platform": "tiktok", "external_id": "7687919237667176469", "name": "<script>alert(1)</script>", "currency": "USD", "enabled": True},
+                               {"platform": "tiktok", "external_id": "7600000000000000001", "name": "معطّل", "currency": "USD", "enabled": False},
+                               {"platform": "meta", "external_id": "act_1234567", "name": "fb", "currency": "USD", "enabled": True}]
+        s, b, h = self.cl.req("GET", "/pages/new"); self.assertIn("px-load", b); self.assertIn("7687919237667176469", b); self.assertNotIn("7600000000000000001", b); self.assertNotIn("act_1234567", b)
+        self.assertNotIn("<script>alert(1)</script>", b); self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", b); self.assertIn('src="/static/lppx.js"', b); self.assertIn("script-src 'self'", h["content-security-policy"])
+        s, js, _ = self.cl.req("GET", "/static/lppx.js"); self.assertEqual(s, 200); self.assertIn("/pixels/search?acct=", js); self.assertNotIn("innerHTML", js); self.assertNotIn("eval(", js)
+
+    def test_13_pixels_search_route_requires_session_valid_account_and_returns_read_id(self):
+        self.assertEqual(Client(self.port).req("GET", "/pixels/search?acct=7687919237667176469")[0], 401)
+        for q in ("", "?acct=abc", "?acct=1", "?acct=act_123456", "?acct=1;drop"): self.assertEqual(self.cl.req("GET", "/pixels/search" + q)[0], 400)
+        s, b, _ = self.cl.req("GET", "/pixels/search?acct=7687919237667176469"); self.assertEqual((s, json.loads(b)["id"]), (200, self.PXR)); self.assertEqual(self.st.read_calls[-1][1:3], ("pixels", "7687919237667176469"))
+        self.st.read_err = "account_invalid"; s, b, _ = self.cl.req("GET", "/pixels/search?acct=7687919237667176469"); self.assertEqual(s, 400); self.assertIn("مو مربوط", json.loads(b)["error"])
+        self.st.read_err = "rate_limited"; self.assertEqual(self.cl.req("GET", "/pixels/search?acct=7687919237667176469")[0], 429)
+
+    def test_14_read_status_pixels_returns_sanitized_json_only(self):
+        self.st.reads = {(self.uid, self.PXR): {"status": "done", "message": None, "result": {"acct": "7687919237667176469", "items": [
+            {"id": "7687919237667176469", "name": "<b>بكسل</b>", "code": "CABCDEFGH1234567XYZ9", "events": ["ON_WEB_ORDER", 5, "BUTTON"]},
+            {"id": "123", "name": "قصير", "code": "CABCDEFGH1234567XYZ9"}, {"id": "7687919237667176470", "name": "بلا كود", "code": ""}, {"id": "7687919237667176471", "name": "سيء", "code": "abc<script>"}, "x", {"id": "7687919237667176472", "name": "ثاني", "code": "ZZZZZZZZ"}]}}}
+        s, b, h = self.cl.req("GET", "/read/status?id=" + self.PXR); j = json.loads(b); self.assertEqual(s, 200); self.assertIn("application/json", h["content-type"])
+        self.assertEqual([x["code"] for x in j["items"]], ["CABCDEFGH1234567XYZ9", "ZZZZZZZZ"]); self.assertEqual(j["items"][0]["events"], ["ON_WEB_ORDER", "BUTTON"]); self.assertEqual(j["items"][0]["name"], "<b>بكسل</b>")      # JSON خام: JS يرسمها textContent
+        self.assertNotIn("html", j); self.st.reads[(self.uid, self.PXR)] = {"status": "failed", "message": "تعذّرت القراءة", "result": None}
+        j = json.loads(self.cl.req("GET", "/read/status?id=" + self.PXR)[1]); self.assertEqual((j["status"], j["items"]), ("failed", [])); self.assertIn("تعذّرت", j["message"])
+
+    def test_15_save_normalizes_pixel_code_and_bad_code_returns_the_form_with_value_and_accounts(self):
+        t = self.csrf(); f = dict(self.FORM, csrf=t, tt_pixel=" cabcdefgh 1234567xyz9 ")
+        s, b, h = self.cl.req("POST", "/pages/save", f); self.assertEqual(s, 302); self.assertEqual(self.st.saved[-1][3]["tt_pixel"], "CABCDEFGH1234567XYZ9")
+        f2 = {k: v for k, v in f.items() if k != "tt_pixel"}; self.cl.req("POST", "/pages/save", f2); self.assertNotIn("tt_pixel", self.st.saved[-1][3])             # فاضي = الحقل ما ينرسل أصلاً
+        self.st.extra_accts = [{"platform": "tiktok", "external_id": "7687919237667176469", "name": "ح", "currency": "USD", "enabled": True}]
+        orig = self.st.lp_save
+        def bad(uid, page, hint, content):
+            if content.get("tt_pixel") == "BAD<>": raise RuntimeError("bad_content")
+            return orig(uid, page, hint, content)
+        self.st.lp_save = bad; s, b, _ = self.cl.req("POST", "/pages/save", dict(f, tt_pixel="BAD<>")); self.assertEqual(s, 400); self.assertIn("px-load", b); self.assertIn('value="BAD&lt;&gt;"', b)
+
+    def test_16_preview_never_injects_the_pixel_script_so_owner_previews_dont_fire_events(self):
+        self.st.pg[PID] = {"page_id": PID, "slug": "dress-abc123", "status": "draft", "owner": self.uid, "content": {"title": "ف", "business": "م", "price": 5, "govs": ["بغداد"], "bullets": [], "tpl": 1, "ask_district": True, "ask_notes": True, "tt_pixel": "CABCDEFGH1234567XYZ9", "desc": "", "delivery": "", "cta": "اطلب"}, "images": [], "reject_reason": None, "live": False}
+        self.st.imgs[PID] = {1: ("image/jpeg", JPEG)}; s, b, _ = self.cl.req("GET", "/pages/%s/preview" % PID); self.assertEqual(s, 200); self.assertNotIn("_px.js", b); self.assertNotIn("data-code", b)
+        s, b, _ = self.cl.req("GET", "/pages/" + PID); self.assertIn("CABCDEFGH1234567XYZ9", b)                                                                       # لكن المنشئ يعرض الكود المحفوظ
+
+
 if __name__ == "__main__": unittest.main()
+
 
 
 class TagTests(unittest.TestCase):
     B = "https://pages.example.test"
+
     def test_lp_tag_url(self):
         t = app.lp_tag_url
         self.assertEqual(t(self.B + "/dress-abc123", self.B, "tiktok", "فستان صيفي"), self.B + "/dress-abc123?utm_source=tiktok&utm_campaign=%D9%81%D8%B3%D8%AA%D8%A7%D9%86-%D8%B5%D9%8A%D9%81%D9%8A")
