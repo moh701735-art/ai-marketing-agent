@@ -243,6 +243,8 @@ META_OBJECTIVES = {"whatsapp": "رسائل واتساب", "traffic": "زيارا
 ACT_RE = re.compile(r"^act_[0-9]{5,25}$")
 POST_RE = re.compile(r"^https://(?:www\.|m\.|web\.|mbasic\.)?(?:facebook\.com|fb\.watch|fb\.com)/\S{3,800}$")
 PLAIN_POST_RE = re.compile(r"facebook\.com/(?:share/p/|[^/?#]+/posts/|permalink|photo|story\.php)", re.I)
+PHOTO_POST_RE = re.compile(r"facebook\.com/(?:photo(?:\.php)?(?:[/?#]|$)|[^/?#]+/photos/)", re.I)       # منشور صورة: الـBroker يرفضه (photo_post_not_supported) فنرفضه قبل الإجراء
+PHOTO_POST_MSG = "هذا رابط صورة. الحملة تحتاج رابط فيديو أو ريل: افتح الريل/الفيديو من صفحتك ← مشاركة ← نسخ الرابط (/reel أو /videos أو /share/r أو fb.watch)، أو اختره من «اعرض فيديوهات الصفحة»."
 PLAIN_POST_NOTE = "هذا رابط منشور عادي (مو فيديو/ريل). فيسبوك يرفض الحملة إذا المنشور بدون فيديو: انسخ رابط الريل/الفيديو نفسه (/reel أو /videos أو /share/r أو /share/v أو fb.watch)."
 
 
@@ -267,6 +269,7 @@ def build_meta_plan(form, acct, opts=None):
     if obj not in META_OBJECTIVES: return None, "اختار هدف الحملة."
     post = str(form.get("post") or "").strip()
     if not POST_RE.fullmatch(post): return None, "ألصق رابط منشور الفيديو/الريل من فيسبوك (يبدأ بـ https://fb.watch أو https://www.facebook.com)."
+    if PHOTO_POST_RE.search(post): return None, PHOTO_POST_MSG
     v, err = money(form.get("budget"), form.get("currency"))
     if err: return None, err
     ucur = str(form.get("currency")).upper(); usd = usd_of(v, ucur)

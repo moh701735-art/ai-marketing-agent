@@ -15,6 +15,9 @@ CASES = [  # (رسالة، result، التصنيف المتوقع) — أغلب�
     ("رفض: Invalid parameter (subcode 1885316)", {}, "account"),
     ("رفض: E3017 AdSquad ineligible for PIXEL_PURCHASE", {}, "account"),
     ("رفض: ADVERTISER_ACCOUNT_PUNISH", {}, "account"),
+    ("رفض: (#200) Ad account owner has NOT grant ads_management or ads_read permission, refer to https://developers.facebook.com/docs [permission_denied]", {}, "adperm"),   # علي: مشاركة بصلاحية ناقصة
+    ("رفض: Permissions error | لإنشاء إعلانات للحساب الإعلاني 3007113012883132 أو تعديلها، يرجى التواصل مع أحد المسؤولين للحصول على إذن بدور \"معلن\" أو أعلى. تأكد من أن رمز واجهة API يتضمن الإذن \"ads_management\"", {}, "adperm"),
+    ("رفض: photo_post_not_supported [invalid_params]", {}, "photo"),
     ("رفض: [auth_expired]", {}, "auth"),
     ("رفض: tenant_not_ready", {}, "auth"),
     ("رفض: Ad sets that use daily budget must run 24 hours (subcode 1487793)", {}, "budget"),

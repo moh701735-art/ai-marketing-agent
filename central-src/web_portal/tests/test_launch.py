@@ -110,8 +110,10 @@ class T(unittest.TestCase):
         self.assertIsNone(L.validate_meta_params(p["params"], p["usd"], "USD"))
 
     def test_14c_plain_post_link_warns_but_video_link_does_not(self):
-        for u in ("https://www.facebook.com/share/p/158jnHov6ws/", "https://www.facebook.com/page/posts/123", "https://www.facebook.com/photo?fbid=1"):
+        for u in ("https://www.facebook.com/share/p/158jnHov6ws/", "https://www.facebook.com/page/posts/123", "https://www.facebook.com/story.php?id=1"):
             p, e = L.build_meta_plan(self.FM(post=u), self.FB); self.assertIsNone(e, u); self.assertIn("رابط منشور عادي", dict(p["card"])["⚠️ تنبيه"], u)      # تنبيه فقط، ما يرفض
+        for u in ("https://www.facebook.com/photo?fbid=1439949334812710&set=a.498927765581543", "https://www.facebook.com/photo.php?fbid=1", "https://www.facebook.com/mypage/photos/a.1/2/"):
+            p, e = L.build_meta_plan(self.FM(post=u), self.FB); self.assertIsNone(p, u); self.assertIn("رابط صورة", e, u)                                  # صورة: ترفض قبل الإجراء (نفس رفض الـBroker photo_post_not_supported)
         for u in ("https://fb.watch/L9MP0g4T2x/", "https://www.facebook.com/reel/123456", "https://www.facebook.com/share/r/abc123/", "https://www.facebook.com/share/v/abc123/", "https://www.facebook.com/page/videos/123"):
             p, e = L.build_meta_plan(self.FM(post=u), self.FB); self.assertIsNone(e, u); self.assertNotIn("⚠️ تنبيه", dict(p["card"]), u)
 
