@@ -520,6 +520,19 @@ class T84(B.WebDB):
         self.run_sql(wl.SHARE_ALERT_SQL, {"slug": "acme", "body": "🔗 طلب"}); self.assertEqual(self.sql("SELECT count(*) FROM web.chat_messages"), "0"); self.enable(); self.run_sql(wl.SHARE_ALERT_SQL, {"slug": "acme", "body": "🔗 طلب"});   # بدون محادثة مفعّلة ما ينرسل شي self.assertEqual(self.sql("SELECT count(*) FROM web.chat_messages WHERE user_id = '%s' AND role = 'assistant' AND payload->>'kind' = 'alert'" % self.ua), "1")
         self.sql("DELETE FROM web.fb_shares; DELETE FROM web.chat_messages; UPDATE core.tenants SET features = '{}'::jsonb")
 
+    def test_zz_link_fail_alert_sql_real_postgres_name_email_and_chat_gate(self):
+        """v82: تنبيه فشل ربط عميل جديد للمالك: يضيف اسم/إيميل العميل، ما ينرسل بدون محادثة مفعّلة، ولا يلمس رسائل غير المالك."""
+        import importlib.util as iu
+        sp = iu.spec_from_file_location("wl82", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "linker", "web_linker.py")); wl = iu.module_from_spec(sp); sp.loader.exec_module(wl)
+        self.sql("DELETE FROM web.chat_messages")
+        tid = self.sql("SELECT tenant_id FROM core.tenants WHERE slug = 'acme'")
+        self.run_sql(wl.LINK_FAIL_ALERT_SQL, {"slug": "acme", "tid": tid, "body": "⚠️ فشل ربط تيك توك لعميل: x"}); self.assertEqual(self.sql("SELECT count(*) FROM web.chat_messages"), "0")      # محادثة مو مفعّلة
+        self.enable(); self.run_sql(wl.LINK_FAIL_ALERT_SQL, {"slug": "acme", "tid": tid, "body": "⚠️ فشل ربط تيك توك لعميل: x"})
+        row = self.sql("SELECT body FROM web.chat_messages WHERE payload->>'kind' = 'alert' LIMIT 1"); self.assertTrue(row.startswith("⚠️ فشل ربط تيك توك لعميل: x")); self.assertIn("@", row)
+        self.assertEqual(self.sql("SELECT count(*) FROM web.chat_messages WHERE role = 'assistant' AND payload->>'kind' = 'alert'"), "1")
+        self.run_sql(wl.LINK_FAIL_ALERT_SQL, {"slug": "no-such-admin", "tid": tid, "body": "x"}); self.assertEqual(self.sql("SELECT count(*) FROM web.chat_messages"), "1")      # مالك غير موجود: ما ينرسل شي
+        self.sql("DELETE FROM web.chat_messages; UPDATE core.tenants SET features = '{}'::jsonb")
+
     def test_37_fb_pages_listing_isolated_filtered_and_privileged(self):
         """هجرة 94: web.fb_pages يرجع صفحات المستخدم نفسه فقط (من api.list_pages)، يصفّي الأرقام الغريبة، ما يعرض شي لمستخدم موقوف."""
         self.sql("DROP FUNCTION api.list_pages(text); CREATE TABLE IF NOT EXISTS core.pages_stub (tenant_id uuid, page_id text, name text); DELETE FROM core.pages_stub;"

@@ -46,8 +46,15 @@ def http(url, body=None, token=None, timeout=30):
         return {"code": -1, "message": type(e).__name__}
 
 
-def exchange(app_id, secret, code, call=http):
+NET_MSG = "ما قدرنا نوصل لتيك توك هالمرة (اتصال مؤقت). ما انربط شي ولا انصرف شي. انتظر دقيقة وارجع اضغط «ربط تيك توك» من جديد."
+NO_ACCOUNTS_MSG = "تيك توك ما رجّع أي حساب إعلاني. بصفحة تيك توك علّم على حسابك الإعلاني وفعّل كل الصلاحيات ثم تأكيد. إذا القائمة فاضية فحسابك ما عنده حساب إعلاني: أنشئ واحد من ads.tiktok.com أو ادخل بحساب ثاني."
+
+
+def exchange(app_id, secret, code, call=http, sleep=time.sleep):
     r = call(API + "/oauth2/access_token/", {"app_id": app_id, "secret": secret, "auth_code": code})
+    if r.get("code") == -1:      # v82: خطأ اتصال من سيرفرنا (مو رفض من تيك توك): نعيد مرة وحدة، وإذا استمر نقول بوضوح إنه اتصال
+        sleep(2); r = call(API + "/oauth2/access_token/", {"app_id": app_id, "secret": secret, "auth_code": code})
+        if r.get("code") == -1: raise Stop(NET_MSG)
     d = r.get("data") or {}
     if r.get("code") != 0 or not d.get("access_token"):
         raise Stop("تيك توك رفض الرمز (code=%s): %s. الرمز يُستعمل مرة وحدة وينتهي بسرعة؛ ارجع وابدأ الربط من جديد." % (r.get("code"), scrub(r.get("message", ""), secret, code)[:100]))
@@ -429,6 +436,21 @@ def load_cfg(env=None):
     return d
 
 
+LINK_FAIL_RECENT_SQL = "SELECT count(*) FROM web.link_requests WHERE tenant_id = :'tid'::uuid AND status = 'failed' AND updated_at > now() - interval '2 hours';"
+LINK_FAIL_ALERT_SQL = ("INSERT INTO web.chat_messages (user_id, tenant_id, role, body, payload) SELECT u.user_id, u.tenant_id, 'assistant', "
+                       ":'body' || coalesce((SELECT ' — ' || coalesce(w.tenant_name, '') || ' · ' || coalesce(w.email, '') FROM web.users w WHERE w.tenant_id = :'tid'::uuid LIMIT 1), ''), "
+                       "'{\"kind\": \"alert\"}'::jsonb FROM web.users u WHERE u.tenant_slug = :'slug' AND u.status = 'active' AND web.chat_enabled(u.user_id);")
+
+
+def alert_link_failed(deps, tid, msg, out=print, platform="تيك توك"):
+    """v82: عميل جديد فشل ربطه ← تنبيه المالك بالموقع (مرة وحدة لكل عميل كل ساعتين، حتى ما يضيع عميل بصمت وما يتكرر الإزعاج)."""
+    try:
+        n = int((deps.psql(LINK_FAIL_RECENT_SQL, {"tid": tid}).strip().splitlines() or ["0"])[0] or 0)
+        if n > 1: return
+        deps.psql(LINK_FAIL_ALERT_SQL, {"slug": os.environ.get("FB_SHARE_ADMIN_SLUG", "mohm"), "tid": tid, "body": "⚠️ فشل ربط %s لعميل: %s" % (platform, str(msg)[:180])})
+    except Exception as e: out("link alert failed: %s" % type(e).__name__)
+
+
 def kick(deps, out=print):
     """تشغيل فحص الجاهزية بعد الربط (إن وُجدت الدالة بالـdeps). أي فشل = تجاهل."""
     f = getattr(deps, "kick_readiness", None)
@@ -459,7 +481,7 @@ def process_one(deps, cfg, out=print, exch=exchange, info_fn=account_info, snap_
         already = deps.psql("SELECT count(*) FROM core.ad_accounts WHERE tenant_id = :'tid'::uuid AND platform = 'tiktok' AND unlinked_at IS NULL;", {"tid": tid}).strip()
         if already != "0": raise Stop("عندك حساب تيك توك مربوط أصلاً وما تحتاج تربطه مرة ثانية (إعادة التفويض تبطل التوكن الحالي).")
         token, granted = exch(cfg["TIKTOK_APP_ID"], cfg["TIKTOK_APP_SECRET"], code)
-        if not granted: raise Stop("ما وصلنا أي حساب إعلاني من تيك توك. ارجع وبالصفحة اختر حسابات وفعّل كل الصلاحيات.")
+        if not granted: raise Stop(NO_ACCOUNTS_MSG)
         info = info_fn(token, granted)
         readable = [a for a in granted if a in info]
         taken = set(deps.psql("SELECT external_id FROM core.ad_accounts WHERE platform = 'tiktok' AND unlinked_at IS NULL;").split())
@@ -471,9 +493,9 @@ def process_one(deps, cfg, out=print, exch=exchange, info_fn=account_info, snap_
         skipped_cur = [a for a in cand if a not in chosen]
         if not chosen:
             why = []
-            if len(readable) < len(granted): why.append("%d حساب ما قدرنا نقرأه" % (len(granted) - len(readable)))
-            if skipped_taken: why.append("%d حساب مربوط بحساب ثاني" % len(skipped_taken))
-            if skipped_cur: why.append("%d حساب عملته غير %s" % (len(skipped_cur), cur or "المطلوبة"))
+            if len(readable) < len(granted): why.append("%d حساب ما قدرنا نقرأه (فعّل كل الصلاحيات)" % (len(granted) - len(readable)))
+            if skipped_taken: why.append("%d حساب مربوط بحساب ثاني (اطلب من الدعم)" % len(skipped_taken))
+            if skipped_cur: why.append("%d حساب عملته غير %s (اربط حساباً بنفس العملة)" % (len(skipped_cur), cur or "المطلوبة"))
             raise Stop("ما انربط ولا حساب (%s)." % "، ".join(why or ["لا حسابات صالحة"]))
         deps.do_link(slug, tid, token, chosen, info)
         res = {"linked": [{"id": a, "name": info[a][0], "currency": info[a][1]} for a in chosen], "skipped_taken": len(skipped_taken), "skipped_currency": len(skipped_cur), "skipped_unreadable": len(granted) - len(readable)}
@@ -481,9 +503,9 @@ def process_one(deps, cfg, out=print, exch=exchange, info_fn=account_info, snap_
         done("done", note + " جاري تجهيز حسابك تلقائياً: يصير جاهزاً للرفع خلال دقائق (حدّث اللوحة).", res)
         out("linked req=%s tenant=%s accounts=%d" % (rid[:8], slug, len(chosen)))
     except Stop as e:
-        done("failed", scrub(e, token, code, cfg.get("TIKTOK_APP_SECRET"))); out("failed req=%s: %s" % (rid[:8], scrub(e, token, code, cfg.get("TIKTOK_APP_SECRET"))))
+        m = scrub(e, token, code, cfg.get("TIKTOK_APP_SECRET")); done("failed", m); out("failed req=%s: %s" % (rid[:8], m)); alert_link_failed(deps, tid, m, out)
     except Exception as e:
-        done("failed", "خطأ غير متوقع، ما انربط شي. حاول من جديد بعد شوي."); out("error req=%s: %s" % (rid[:8], type(e).__name__))
+        done("failed", "خطأ غير متوقع (%s)، ما انربط شي. حاول من جديد بعد شوي؛ إذا تكرر دز رقم المرجع %s للدعم." % (type(e).__name__, rid[:8])); out("error req=%s: %s" % (rid[:8], type(e).__name__)); alert_link_failed(deps, tid, "خطأ غير متوقع (%s)" % type(e).__name__, out)
     return True
 
 

@@ -62,6 +62,47 @@ class TKick(unittest.TestCase):
         self.assertIn("), true))::text", wl.SHARE_CLAIM_CHECK_SQL); self.assertNotIn("), false))::text", wl.SHARE_CLAIM_CHECK_SQL)
 
 
+class TLinkMsgs(unittest.TestCase):
+    """v82: رسائل فشل ربط تيك توك واضحة وتوجّه العميل؛ خطأ اتصال ≠ «تيك توك رفض»؛ تنبيه المالك مرة لكل عميل."""
+    def test_network_error_retries_once_then_clear_message_not_rejection(self):
+        calls = []
+        def net(url, body=None, token=None): calls.append(1); return {"code": -1, "message": "URLError"}
+        slept = []
+        with self.assertRaises(wl.Stop) as e: wl.exchange("a", "b", CODE, call=net, sleep=slept.append)
+        self.assertEqual((len(calls), slept), (2, [2])); self.assertEqual(str(e.exception), wl.NET_MSG); self.assertNotIn("رفض", str(e.exception)); self.assertNotIn("URLError", str(e.exception)); self.assertIn("اتصال", str(e.exception))
+        seq = iter([{"code": -1, "message": "URLError"}, {"code": 0, "data": {"access_token": "T" * 30, "advertiser_ids": ["700100000001"]}}])
+        tok, ids = wl.exchange("a", "b", CODE, call=lambda *a, **k: next(seq), sleep=lambda n: None); self.assertEqual((tok, ids), ("T" * 30, ["700100000001"]))      # الثانية نجحت
+    def test_real_tiktok_rejection_is_not_retried(self):
+        calls = []
+        def rej(url, body=None, token=None): calls.append(1); return {"code": 40002, "message": "invalid auth_code"}
+        with self.assertRaises(wl.Stop) as e: wl.exchange("a", "b", CODE, call=rej, sleep=lambda n: calls.append("slept"))
+        self.assertEqual(calls, [1]); self.assertIn("رفض الرمز", str(e.exception))
+    def test_no_granted_message_guides_both_causes_and_fits_scrub_limit(self):
+        d = Deps(); run(d, granted=(), info={}); msg = d.finish()[0][1]; self.assertEqual(msg, wl.NO_ACCOUNTS_MSG); self.assertIn("علّم على حسابك", msg); self.assertIn("ads.tiktok.com", msg); self.assertIn("فاضية", msg); self.assertLess(len(wl.NO_ACCOUNTS_MSG), 200)
+    def test_reason_hints_for_taken_currency_unreadable(self):
+        d = Deps(taken="70010000001 70010000002"); run(d); self.assertIn("اطلب من الدعم", d.finish()[0][1])
+        d = Deps(); run(d, info={"70010000001": ("A", "USD"), "70010000002": ("B", "USD")}); self.assertIn("اربط حساباً بنفس العملة", d.finish()[0][1])
+        d = Deps(); run(d, info={}); m = d.finish()[0][1]; self.assertIn("فعّل كل الصلاحيات", m); self.assertLess(len(m), 200)
+    def test_unexpected_error_shows_type_and_reference_but_no_secret(self):
+        d = Deps(); out = []
+        def boom(*a): raise ZeroDivisionError("x " + CODE)
+        wl.process_one(d, CFG, out.append, boom, lambda *a: {}); msg = d.finish()[0][1]; self.assertIn("ZeroDivisionError", msg); self.assertIn(RID[:8], msg); self.assertNotIn(CODE, msg)
+    def test_owner_alert_once_per_tenant_per_two_hours_and_never_breaks_failure(self):
+        class D2(Deps):
+            n_recent = "1"
+            def psql(self, sql, v=None):
+                if sql == wl.LINK_FAIL_RECENT_SQL: self.log.append((sql, dict(v or {}))); return self.n_recent + "\n"
+                return Deps.psql(self, sql, v)
+        d = D2(); run(d, granted=(), info={}); al = [v for s, v in d.log if s == wl.LINK_FAIL_ALERT_SQL]; self.assertEqual(len(al), 1); self.assertEqual(al[0]["tid"], TID); self.assertIn("فشل ربط تيك توك", al[0]["body"]); self.assertIn("حساب إعلاني", al[0]["body"])
+        d = D2(); d.n_recent = "2"; run(d, granted=(), info={}); self.assertEqual([1 for s, v in d.log if s == wl.LINK_FAIL_ALERT_SQL], [])      # ثاني فشل خلال ساعتين: بلا إزعاج
+        d = D2(); run(d); self.assertEqual([1 for s, v in d.log if s == wl.LINK_FAIL_ALERT_SQL], [])                                                       # نجاح: بلا تنبيه
+        class D3(D2):
+            def psql(self, sql, v=None):
+                if sql == wl.LINK_FAIL_ALERT_SQL: raise RuntimeError("db down")
+                return D2.psql(self, sql, v)
+        d = D3(); r, out, ids = run(d, granted=(), info={}); self.assertTrue(r); self.assertEqual(d.finish()[0][0], "failed"); self.assertTrue([o for o in out if "link alert failed" in o])      # فشل التنبيه ما يكسر تسجيل الفشل
+
+
 class T(unittest.TestCase):
     def test_01_success_links_all_matching_currency(self):
         d = Deps(); r, out, ids = run(d); self.assertTrue(r); st, msg, res = d.finish()[0]; self.assertEqual(st, "done"); self.assertEqual([a["id"] for a in res["linked"]], ids)
@@ -95,7 +136,7 @@ class T(unittest.TestCase):
         d = Deps(); r, out, ids = run(d, exch_err="تيك توك رفض الرمز (code=40002): bad %s and %s" % (CODE, CFG["TIKTOK_APP_SECRET"])); st, msg, _ = d.finish()[0]; self.assertEqual(st, "failed"); self.assertNotIn(CODE, msg); self.assertNotIn(CFG["TIKTOK_APP_SECRET"], msg); self.assertIsNone(d.linked)
 
     def test_10_no_granted_accounts(self):
-        d = Deps(); r, out, ids = run(d, granted=(), info={}); self.assertEqual(d.finish()[0][0], "failed"); self.assertIn("ما وصلنا أي حساب", d.finish()[0][1])
+        d = Deps(); r, out, ids = run(d, granted=(), info={}); self.assertEqual(d.finish()[0][0], "failed"); self.assertIn("ما رجّع أي حساب إعلاني", d.finish()[0][1])
 
     def test_11_unreadable_accounts_not_linked(self):
         d = Deps(); r, out, ids = run(d, info={"70010000002": ("B", "IQD")}); res = d.finish()[0][2]; self.assertEqual(d.linked[3], ["70010000002"]); self.assertEqual(res["skipped_unreadable"], 1)
