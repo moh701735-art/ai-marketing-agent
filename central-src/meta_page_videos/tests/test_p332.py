@@ -65,6 +65,9 @@ class T(unittest.TestCase):
         compile(open(P332, encoding="utf-8").read(), "p332", "exec")
         line = open(os.path.join(ROOT, "..", "out", "p332s.txt"), encoding="utf-8").read(); self.assertTrue(line.startswith("echo '")); self.assertEqual(line.count("\n"), 1)
         for frag in ("base64 -d | xz -d | python3", "bash deploy/update.sh", "p332 verify", "central-stg-broker", "(expect 2)"): self.assertIn(frag, line)
+        r = subprocess.run(["bash", "-n"], input=line, capture_output=True, text=True); self.assertEqual(r.returncode, 0, r.stderr)      # صياغة bash سليمة (خطأ اقتباس سابق كسر السطر بالسيرفر)
+        import shlex; toks = shlex.split("echo" + line.split("&& echo", 1)[1])
+        k = toks.index("docker"); self.assertEqual(toks[k:k + 5], ["docker", "exec", "central-stg-broker", "python", "-c"]); self.assertTrue(toks[k + 5].startswith("from app import catalog")); self.assertIn("print('p332 verify", toks[k + 5]); self.assertEqual(len(toks), k + 6)
         import base64, lzma, re; b = re.match(r"echo '([^']+)'", line).group(1); self.assertEqual(lzma.decompress(base64.b64decode(b)).decode(), open(P332, encoding="utf-8").read())
 
 

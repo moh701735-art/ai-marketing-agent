@@ -28,7 +28,7 @@ print('APPLY332_OK catalog: meta.list_page_videos (read-only) is now allowed for
 '''
 open(os.path.join(H, "..", "ops", "p332-meta-page-videos-external.py.txt"), "w", encoding="utf-8").write(T)
 b = base64.b64encode(lzma.compress(T.encode("utf-8"), preset=9 | lzma.PRESET_EXTREME)).decode()
-VERIFY = "docker exec central-stg-broker python -c \\\"from app import catalog as c; o=c.OPS.get('meta.list_page_videos'); print('p332 verify: external=%s write=%s method=%s posts_still_internal=%s' % (bool(o), getattr(o,'write',None), getattr(o,'method',None), 'meta.list_page_posts' not in c.OPS))\\\""
+VERIFY = "docker exec central-stg-broker python -c \"from app import catalog as c; o=c.OPS.get('meta.list_page_videos'); print('p332 verify: external=%s write=%s method=%s posts_still_internal=%s' % (bool(o), getattr(o,'write',None), getattr(o,'method',None), 'meta.list_page_posts' not in c.OPS))\""
 line = "echo '%s' | base64 -d | xz -d | python3 && cd /opt/central && bash deploy/update.sh && echo \"markers: catalog p332=$(grep -c p332 broker/app/catalog.py) (expect 2)\" && %s\n" % (b, VERIFY)
 open(os.path.join(H, "..", "..", "out", "p332s.txt"), "w").write(line)
 print(len(line))
