@@ -66,6 +66,18 @@ class TWorker(unittest.TestCase):
         for s in (gw.AI_SWEEP_SQL, gw.AI_CLAIM_SQL, gw.AI_DONE_SQL, gw.PNG_CLAIM_SQL, gw.PNG_DONE_SQL, gw.PNG_FAIL_SQL, gw.PNG_TRY_SQL):
             self.assertNotRegex(s, r"(?i)\b(core|api)\.|DELETE|DROP|TRUNCATE|web\.(users|actions)")                # لا يلمس غير growth_*
 
+    def test_process_ref_order_apply_only_claimed_and_scoped_sql(self):
+        d = D(); self.assertFalse(gw.process_ref(d, lambda m: None))
+        self.assertEqual([x[0] for x in d.sqls], [gw.REF_RESOLVE_SQL, gw.REF_QUALIFY_SQL, gw.REF_APPLY_CLAIM_SQL, gw.REF_FINAL_SQL])                         # بدون مكافأة موافَق عليها: ما في تطبيق
+        d = D(); claimed = json.dumps({"rid": "33333333-3333-3333-3333-333333333333", "tid": "a0000000-0000-0000-0000-000000000001"})
+        d.psql = lambda sql, v=None, self=d: (self.sqls.append((sql, v or {})), claimed if sql == gw.REF_APPLY_CLAIM_SQL else "2026-12-31|1|1|1" if sql == gw.REF_APPLY_SQL else "")[1]
+        msgs = []; self.assertTrue(gw.process_ref(d, msgs.append)); ap = [v for s_, v in d.sqls if s_ == gw.REF_APPLY_SQL]; self.assertEqual(ap, [{"rid": "33333333-3333-3333-3333-333333333333", "tid": "a0000000-0000-0000-0000-000000000001"}])
+        self.assertEqual([x[0] for x in d.sqls][-1], gw.REF_FINAL_SQL); self.assertTrue(any("days applied" in m for m in msgs))
+        for sql in (gw.REF_RESOLVE_SQL, gw.REF_QUALIFY_SQL, gw.REF_APPLY_CLAIM_SQL, gw.REF_APPLY_SQL, gw.REF_FINAL_SQL):
+            self.assertNotRegex(sql, r"(?i)DELETE|DROP|TRUNCATE|web\.actions|core\.(ad_accounts|campaigns|platform)")
+        self.assertIn("days_applied_at IS NULL", gw.REF_APPLY_SQL); self.assertIn("HAVING count(c.days) > 0", gw.REF_APPLY_SQL); self.assertIn("status = 'approved'", gw.REF_APPLY_SQL)       # ما يطبّق إلا الموافَق عليها ومرة وحدة
+        self.assertIn("referrals_on", gw.REF_QUALIFY_SQL)                                                                                                       # التأهل مرتبط بتشغيل الإحالات
+
 
 def _pil():
     try:

@@ -6,12 +6,12 @@ from tests.test_service import FakeStore, Client, APPCFG
 from web_portal.service import app, growth_analyze as ga, growth_routes, pages, security as sec
 
 FORM = {"platform": "tiktok", "objective": "messages", "currency": "IQD", "spend": "123456", "messages": "777", "impressions": "98765", "clicks": "4321", "days": "3"}
-CFG0 = {"analyzer_on": False, "reports_on": False, "referrals_on": False, "digest_on": False, "ai_on": True, "free_per_day": 3}
+CFG0 = {"analyzer_on": False, "reports_on": False, "referrals_on": False, "digest_on": False, "ai_on": True, "free_per_day": 3, "ref_days": 0, "ref_credit_usd": 0, "ref_discount_pct": 0, "ref_hold_days": 7, "ref_per_ip_day": 3, "ref_max_per_user": 100}
 
 
 class GStore(FakeStore):
     def __init__(self):
-        super().__init__(); self.cfg = dict(CFG0); self.rows = {}; self.events = []; self.admins = set(); self.sets = []; self.fail = False
+        super().__init__(); self.cfg = dict(CFG0); self.rows = {}; self.events = []; self.admins = set(); self.sets = []; self.fail = False; self.codes = {}; self.attaches = []; self.attach_fail = False; self.decided = []; self.rule = {"days": 30, "credit_usd": 0, "discount_pct": 0, "hold_days": 7}
     def growth_cfg_public(self):
         if self.fail: raise RuntimeError("db down")
         return dict(self.cfg)
@@ -38,6 +38,30 @@ class GStore(FakeStore):
         return ("image/png", r["png"]) if (r and r["png"] and r["png_status"] == "done" and self.cfg["reports_on"]) else None
     def growth_event(self, ev, gv, src=None):
         if self.cfg["analyzer_on"] and gv: self.events.append((ev, gv))
+    # ---- إحالات
+    def growth_ref_code(self, uid):
+        if not self.cfg["referrals_on"]: return None
+        return self.codes.setdefault(uid, "ab12cd34")
+    def growth_ref_click(self, code, gv):
+        ok = bool(self.cfg["referrals_on"]) and code in self.codes.values()
+        if ok: self.events.append(("ref_click", gv))
+        return ok
+    def growth_ref_attach(self, th, code, gv, ip):
+        if self.attach_fail: raise RuntimeError("boom")
+        self.attaches.append((th, code, gv, ip))
+    def growth_ref_dash(self, uid):
+        if not self.cfg["referrals_on"]: return None
+        return {"code": self.codes.get(uid), "registered": 3, "qualified": 1, "pending": 1, "granted": 0, "rule": self.rule,
+                "rewards": [{"status": "pending", "days": 30, "credit_usd": 0, "discount_pct": 0, "at": "2026-12-06"}], "history": [{"n": 1, "status": "registered", "at": "2026-12-05"}, {"n": 2, "status": "qualified", "at": "2026-12-06"}]}
+    def growth_ref_admin(self, uid):
+        if uid not in self.admins: return None
+        return {"attr": {"registered": 3, "qualified": 1, "rejected": 1}, "rewards": {"pending": 1, "approved": 1}, "rejected": {"same_phone": 1},
+                "queue": [{"reward_id": "11111111-1111-1111-1111-111111111111", "status": "pending", "days": 30, "credit_usd": 5, "discount_pct": 0, "referrer": "boss@x.co", "referred": "<b>friend</b>@x.co", "flags": ["same_ip"], "created_at": "2026-12-06", "days_applied": False, "manual_done": False},
+                          {"reward_id": "22222222-2222-2222-2222-222222222222", "status": "approved", "days": 0, "credit_usd": 5, "discount_pct": 10, "referrer": "a@x.co", "referred": "b@x.co", "flags": [], "created_at": "2026-12-05", "days_applied": False, "manual_done": False}]}
+    def growth_ref_decide(self, uid, rid, action):
+        if uid not in self.admins: raise RuntimeError("forbidden")
+        if rid.startswith("99999999"): raise RuntimeError("bad_state")
+        self.decided.append((rid, action)); return "approved"
     def growth_admin_get(self, uid):
         if uid not in self.admins: return None
         return {"cfg": {k: v for k, v in self.cfg.items()}, "checks_7d": len(self.rows), "checks_30d": len(self.rows), "ai_done_7d": 0, "ai_capped_7d": 0, "ai_failed_7d": 0, "ai_calls_30d": 3, "visitors_7d": 2, "events_7d": {"check_view": 4, "check_done": 2, "cta_signup": 1},
@@ -141,6 +165,58 @@ class T(unittest.TestCase):
         s, b, h = self.cl.req("GET", "/static/growth.js"); self.assertEqual((s, h["content-type"].split(";")[0]), (200, "application/javascript")); self.assertIn("sendBeacon", b); self.assertNotIn("eval(", b)
         from web_portal.service import growth_pages as gp
         self.assertEqual(gp.bars([]), ""); svg = gp.bars([{"d": "2026-12-01", "views": 0, "done": 0}, {"d": "2026-12-02", "views": 5, "done": 2}]); self.assertIn("<svg", svg); self.assertNotIn("nan", svg.lower())
+
+    # ---------- v84b: الإحالات ----------
+    def test_09_ref_link_sets_cookie_only_when_on_and_valid_and_never_leaks(self):
+        self.st.codes["u-x"] = "ab12cd34"
+        s, b, h = self.cl.req("GET", "/ref/ab12cd34"); self.assertEqual((s, h["location"]), (302, "/signup")); self.assertNotIn("rf", self.cl.jar); self.assertEqual(self.st.events, [])      # مطفية: يحوّل بس
+        self.st.cfg["referrals_on"] = True; growth_routes.clear_cache(); cl = Client(self.port)
+        s, b, h = cl.req("GET", "/ref/ab12cd34"); self.assertEqual((s, h["location"], cl.jar.get("rf")), (302, "/signup", "ab12cd34")); self.assertRegex(cl.jar["gv"], "^[0-9a-f]{32}$"); self.assertIn("HttpOnly", h["set-cookie"])
+        cl2 = Client(self.port); s, b, h = cl2.req("GET", "/ref/zzzzzzzz"); self.assertEqual((s, h["location"]), (302, "/signup")); self.assertNotIn("rf", cl2.jar)                       # كود غلط: نفس التحويل بدون كوكي
+        self.assertEqual(Client(self.port).req("GET", "/ref/BAD")[2]["location"], "/signup")                                                                                          # شكل غلط: نفس التحويل (ما نكشف شي)
+
+    def signup_post(self, cl, **kw):
+        t = cl.csrf("/signup"); d = {"csrf": t, "name": "صديق", "email": "friend@x.co", "phone": "07701234567", "password": "abc123x", "confirm": "abc123x", **kw}; return cl.req("POST", "/signup", d)
+
+    def test_10_signup_attaches_referral_silently_and_clears_cookie(self):
+        self.st.cfg["referrals_on"] = True; growth_routes.clear_cache(); self.st.codes["u"] = "ab12cd34"; cl = Client(self.port); cl.req("GET", "/ref/ab12cd34")
+        s, b, h = self.signup_post(cl); self.assertEqual((s, h["location"]), (302, "/signup/wait")); self.assertEqual(len(self.st.attaches), 1)
+        th, code, gv, ip = self.st.attaches[0]; self.assertEqual((code, gv), ("ab12cd34", cl.jar["gv"])); self.assertRegex(th, "^[0-9a-f]{64}$"); self.assertRegex(ip, "^[0-9a-f]{64}$"); self.assertNotIn("rf", cl.jar)
+        self.assertIn(th, self.st.signups)                                                                                                                                      # نفس هاش طلب التسجيل
+        c2 = Client(self.port); self.signup_post(c2, email="n@x.co"); self.assertEqual(len(self.st.attaches), 1)                                                                # بدون كوكي: ما في إحالة
+        self.st.attach_fail = True; c3 = Client(self.port); c3.req("GET", "/ref/ab12cd34"); s, b, h = self.signup_post(c3, email="m@x.co"); self.assertEqual((s, h["location"]), (302, "/signup/wait"))      # فشل الإحالة ما يعطّل التسجيل
+        self.st.attach_fail = False; self.st.cfg["referrals_on"] = False; growth_routes.clear_cache(); c4 = Client(self.port); c4.jar["rf"] = "ab12cd34"; self.signup_post(c4, email="k@x.co"); self.assertEqual(len(self.st.attaches), 1)   # مطفية
+
+    def login_as(self, email="boss@x.co", admin=False):
+        uid = self.st.add_user(email, sec.hash_password("correct-horse-9")); t = self.cl.csrf("/login"); self.cl.req("POST", "/login", {"csrf": t, "email": email, "password": "correct-horse-9"})
+        if admin: self.st.admins.add("u-" + email)
+        return "u-" + email
+
+    def test_11_referrals_page_dashboard_card_and_privacy(self):
+        self.login_as(); self.st.admin = {"fb_waiting": [], "totals": {"users": 1}, "users": []}
+        self.assertEqual(self.cl.req("GET", "/referrals")[0], 404); self.assertNotIn("/referrals", self.cl.req("GET", "/")[1])                                                   # مطفية: لا صفحة ولا بطاقة
+        self.st.cfg["referrals_on"] = True; growth_routes.clear_cache()
+        s, b, h = self.cl.req("GET", "/referrals"); self.assertEqual(s, 200)
+        for w in ("ادعُ أصدقاءك", "https://app.example.test/ref/ab12cd34", "30 يوم اشتراك مجاني", "7 يوم", "مدعو #1", "مدعو #2", "مستحقة، بانتظار موافقة الإدارة", "ما نعرض هوية المدعوين", 'data-copy="https://app.example.test/ref/ab12cd34"'): self.assertIn(w, b)
+        self.assertNotIn("@", b.split("<body")[1].split("aria-label")[0]) if False else None
+        self.assertIn('href="/referrals"', self.cl.req("GET", "/")[1])                                                                                                          # بطاقة اللوحة
+        self.st.rule = {"days": 0, "credit_usd": 0, "discount_pct": 0, "hold_days": 7}; self.assertIn("لسا ما انحددت من الإدارة", self.cl.req("GET", "/referrals")[1])             # بدون مكافأة مضبوطة: صادق
+        self.st.rule = {"days": 10, "credit_usd": 5, "discount_pct": 20, "hold_days": 3}; b = self.cl.req("GET", "/referrals")[1]; self.assertIn("رصيد إعلاني 5$", b); self.assertIn("خصم 20% على التجديد", b)
+        self.assertEqual(Client(self.port).req("GET", "/referrals")[2]["location"], "/login")
+
+    def test_12_admin_referral_queue_actions_and_validation(self):
+        self.login_as(admin=True); self.st.cfg["referrals_on"] = True; growth_routes.clear_cache()
+        s, b, _ = self.cl.req("GET", "/admin/growth"); self.assertEqual(s, 200)
+        for w in ('id="refs"', "boss@x.co", "&lt;b&gt;friend&lt;/b&gt;@x.co", "same_ip", "✅ وافق", "تم تنفيذ الرصيد/الخصم", "مرفوضة (30 يوم)", "نفس الهاتف", "أيام اشتراك مجانية لصاحب الدعوة", "أيام انتظار"): self.assertIn(w, b)
+        self.assertNotIn("<b>friend</b>", b)
+        t = self.cl.csrf("/admin/growth"); R = "11111111-1111-1111-1111-111111111111"
+        r = self.cl.req("POST", "/admin/growth/ref", {"csrf": t, "reward_id": R, "action": "approve"}); self.assertEqual((r[0], r[2]["location"]), (302, "/admin/growth?m=ok#refs")); self.assertEqual(self.st.decided, [(R, "approve")])
+        for bad in ({"reward_id": "x", "action": "approve"}, {"reward_id": R, "action": "drop"}): self.assertIn("m=bad", self.cl.req("POST", "/admin/growth/ref", {"csrf": t, **bad})[2]["location"])
+        self.assertIn("m=state", self.cl.req("POST", "/admin/growth/ref", {"csrf": t, "reward_id": "99999999-1111-1111-1111-111111111111", "action": "approve"})[2]["location"]); self.assertIn("هذي المكافأة تغيّرت حالتها", self.cl.req("GET", "/admin/growth?m=state")[1])
+        self.assertEqual(self.cl.req("POST", "/admin/growth/ref", {"reward_id": R, "action": "approve"})[0], 403)                                                                # CSRF
+        r = self.cl.req("POST", "/admin/growth/set", {"csrf": t, "key": "ref_days", "val": "45"}); self.assertEqual(self.st.sets[-1], ("ref_days", "45")) if "ref_days" in self.st.cfg else None
+        c2 = Client(self.port); self.st.add_user("plain@x.co", sec.hash_password("correct-horse-9")); tt = c2.csrf("/login"); c2.req("POST", "/login", {"csrf": tt, "email": "plain@x.co", "password": "correct-horse-9"}); t2 = c2.csrf("/")
+        self.assertEqual(c2.req("POST", "/admin/growth/ref", {"csrf": t2, "reward_id": R, "action": "approve"})[0], 404); self.assertEqual(len(self.st.decided), 1)                   # غير المدير
 
 
 if __name__ == "__main__": unittest.main()

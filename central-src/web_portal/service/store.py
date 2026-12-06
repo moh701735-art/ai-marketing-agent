@@ -180,6 +180,14 @@ class Store:
     def growth_admin_get(self, uid): return self._js(self._one("SELECT web.growth_admin_get(%s::uuid)", (uid,)))      # None = مو مدير
     def growth_admin_set(self, uid, key, val): return self._js(self._one("SELECT web.growth_admin_set(%s::uuid, %s, %s)", (uid, key, val)))      # يرفع forbidden/bad_key/bad_value
 
+    # ---- الإحالات (هجرة 120، v84b): الحدود/الحماية/العزل كلها بالقاعدة
+    def growth_ref_code(self, uid): return self._one("SELECT web.growth_ref_code(%s::uuid)", (uid,))      # None = الإحالات مطفية/مستخدم غير فعّال
+    def growth_ref_click(self, code, gv): return bool(self._one("SELECT web.growth_ref_click(%s, %s)", (code, gv or "")))
+    def growth_ref_attach(self, token_hash, code, gv, ip_hash): self._one("SELECT web.growth_ref_attach(%s, %s, %s, %s)", (token_hash, code, gv or "", ip_hash))
+    def growth_ref_dash(self, uid): return self._js(self._one("SELECT web.growth_ref_dash(%s::uuid)", (uid,)))      # None = مطفي
+    def growth_ref_admin(self, uid): return self._js(self._one("SELECT web.growth_ref_admin(%s::uuid)", (uid,)))      # None = مو مدير
+    def growth_ref_decide(self, uid, rid, action): return str(self._one("SELECT web.growth_ref_decide(%s::uuid, %s::uuid, %s)", (uid, rid, action)))      # يرفع forbidden/bad_state/not_found
+
     # ---- نسيت كلمة السر (هجرة 115، v74): الدوال تتحقق وتحدّ كل شي بالقاعدة، وترجع رد محايد
     def pwd_reset_request(self, email, code, code_hash, ip_hash): return self._js(self._one("SELECT web.pwd_reset_request(%s, %s, %s, %s)", (email, code, code_hash, ip_hash)))
     def pwd_reset_verify(self, email, code_hash, token_hash): return bool(self._one("SELECT web.pwd_reset_verify(%s, %s, %s)", (email, code_hash, token_hash)))

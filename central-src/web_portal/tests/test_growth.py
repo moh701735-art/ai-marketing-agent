@@ -93,13 +93,18 @@ class TIsolation(unittest.TestCase):
         for f in ("service/growth_analyze.py", "service/growth_pages.py", "service/growth_routes.py", "actions/growth_worker.py", "actions/growth_card.py"):
             t = self.rd(f)
             self.assertNotRegex(t, r"(tiktok|meta|snapchat)\.(launch|create|set_|read_|update|list_|page_)", f)             # لا عمليات منصات الإعلانات
-            self.assertNotRegex(t, r"from \. import[^\n]*\b(launch|objectives)\b|from service import[^\n]*\blaunch\b|web\.actions|campaign_status|action_create|action_confirm|set_subscription|api_admin", f)
+            self.assertNotRegex(t, r"from \. import[^\n]*\b(launch|objectives)\b|from service import[^\n]*\blaunch\b|web\.actions|campaign_status|action_create|action_confirm", f)
+            if f != "actions/growth_worker.py": self.assertNotRegex(t, r"set_subscription|api_admin", f)                                           # تمديد الاشتراك فقط بمكافأة موافَق عليها داخل عامل النمو (REF_APPLY_SQL)
+        w = self.rd("actions/growth_worker.py"); self.assertEqual(w.count("set_subscription"), 1); self.assertIn("api_admin.set_subscription", w.split("REF_APPLY_SQL = ")[1].split("REF_FINAL_SQL")[0])
         ops = set(__import__("re").findall(r'"op": "([a-z_.]+)"', self.rd("actions/growth_worker.py"))); self.assertEqual(ops, {"llm.assist"})
     def test_existing_workers_and_money_paths_untouched_by_growth(self):
         for f in ("actions/web_actions.py", "actions/review.py", "service/launch.py", "actions/assistant.py"): self.assertNotIn("growth", self.rd(f).lower(), f)      # الموظف الذكي والرفع ما انلمسوا
-    def test_migration_touches_only_growth_objects(self):
+    def test_migrations_touch_only_growth_objects(self):
         import re as _re
-        sql = self.rd("db/119_web_growth.sql")
+        for mf in ("db/119_web_growth.sql", "db/120_web_referrals.sql"): self._mig(mf)
+    def _mig(self, mf):
+        import re as _re
+        sql = self.rd(mf)
         for m in _re.finditer(r"(?:CREATE (?:OR REPLACE )?(?:TABLE|FUNCTION|INDEX)(?: IF NOT EXISTS)?|ALTER (?:TABLE|FUNCTION)|DROP \w+|INSERT INTO|UPDATE) +(?:ON +)?(web\.[a-z_]+)?", sql):
             if m.group(1): self.assertTrue(m.group(1).startswith("web.growth_"), m.group(0))
         self.assertNotRegex(sql, r"(?i)ALTER TABLE web\.(users|actions|signup_requests)|CREATE TRIGGER|DROP (?!FUNCTION IF EXISTS web\.growth_)")

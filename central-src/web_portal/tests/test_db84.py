@@ -1534,6 +1534,102 @@ class T84(B.WebDB):
             cfgs(analyzer_on="false"); self.assertEqual(self.psql_vars(gw.AI_CLAIM_SQL, {}), ""); self.assertEqual(self.sql("SELECT count(*) FROM web.growth_png('%s')" % H("ws%d" % n[0]), "web_rt"), "0")   # الميزة مطفية ← لا صورة عامة
         finally: self.sql("DELETE FROM web.growth_analyses; DELETE FROM web.growth_events; UPDATE web.growth_cfg SET analyzer_on = false, reports_on = false, ai_on = true")
 
+    def test_zz_growth_referrals_attach_limits_fraud_qualify_reward_worker_and_isolation_for_real(self):
+        """هجرة 120 (v84b) على Postgres حقيقي: كود الإحالة، الحدود، رفض الذاتي/نفس الهاتف/نفس الحساب (ونفس IP = إشارة فقط)، التأهل بعد الدفع وفترة الانتظار، المكافأة بموافقة المالك فقط، تطبيق الأيام مرة وحدة، عزل المستخدمين، تدقيق، وإعادة التطبيق والتراجع."""
+        import hashlib
+        from actions import growth_worker as gw
+        self.sql("CREATE SCHEMA IF NOT EXISTS api_admin; CREATE TABLE IF NOT EXISTS core.subs_stub (tenant_id uuid, plan text, status text, ends timestamptz, grace int);"
+                 "CREATE OR REPLACE FUNCTION api_admin.set_subscription(t uuid, p text, s text, e timestamptz, g int, j jsonb) RETURNS void LANGUAGE sql AS $f$ INSERT INTO core.subs_stub VALUES (t, p, s, e, g) $f$;")
+        self.file("119_web_growth.sql"); self.file("120_web_referrals.sql")
+        H = lambda x: hashlib.sha256(x.encode()).hexdigest(); A, Bu = self.ua, self.ub; n = [0]
+        run = lambda sql, v=None: self.psql_vars(sql, v or {})
+        setc = lambda k, v: self.sql("SELECT web.growth_admin_set('%s'::uuid, '%s', '%s')" % (A, k, v), "web_rt")
+        dash = lambda u: json.loads(self.sql("SELECT web.growth_ref_dash('%s'::uuid)" % u, "web_rt"))
+        def signup(user, ip="r1", phone=None):
+            n[0] += 1; th = H("sg%d" % n[0])
+            self.sql("INSERT INTO web.signup_requests (token_hash, name, email, pwd, ip_hash, status, user_id) VALUES ('%s', 'اسم', 'sg%d@x.co', '%s', '%s', 'done', '%s')" % (th, n[0], B.PWD, H(ip), user)); return th
+        def attach(code, th, ip="i1", gv="a" * 32): self.sql("SELECT web.growth_ref_attach('%s', '%s', '%s', '%s')" % (th, code, gv, H(ip)), "web_rt")
+        st = lambda th, col="status": self.sql("SELECT %s FROM web.growth_ref_attr WHERE token_hash = '%s'" % (col, th))
+        clean = "DELETE FROM web.growth_rewards; DELETE FROM web.growth_ref_attr; DELETE FROM web.growth_ref_codes; DELETE FROM web.growth_events; DELETE FROM web.growth_audit; DELETE FROM web.signup_requests; DELETE FROM core.subs_stub; UPDATE web.users SET is_admin = false, phone = NULL, free = true, sub_ends_at = NULL, status = 'active'; UPDATE web.growth_cfg SET analyzer_on = false, referrals_on = false, ref_days = 0, ref_credit_usd = 0, ref_discount_pct = 0, ref_hold_days = 7, ref_per_ip_day = 3, ref_max_per_user = 100"
+        self.sql(clean)
+        try:
+            # مطفية افتراضياً
+            self.assertEqual(self.sql("SELECT coalesce(web.growth_ref_code('%s'::uuid), 'NULL')" % A, "web_rt"), "NULL"); self.assertEqual(self.sql("SELECT web.growth_ref_click('abcd1234', '%s')" % ("a" * 32), "web_rt"), "f"); self.assertEqual(self.sql("SELECT coalesce(web.growth_ref_dash('%s'::uuid)::text, 'NULL')" % A, "web_rt"), "NULL")
+            self.sql("UPDATE web.users SET is_admin = true WHERE user_id = '%s'" % A); setc("referrals_on", "true"); setc("analyzer_on", "true")
+            code = self.sql("SELECT web.growth_ref_code('%s'::uuid)" % A, "web_rt"); self.assertRegex(code, "^[a-z0-9]{8}$"); self.assertEqual(self.sql("SELECT web.growth_ref_code('%s'::uuid)" % A, "web_rt"), code)      # ثابت لنفس المستخدم
+            self.assertNotEqual(self.sql("SELECT web.growth_ref_code('%s'::uuid)" % Bu, "web_rt"), code)
+            self.assertEqual(self.sql("SELECT web.growth_ref_click('%s', '%s')" % (code, "a" * 32), "web_rt"), "t"); self.assertEqual(self.sql("SELECT web.growth_ref_click('zzzzzzzz', '%s')" % ("a" * 32), "web_rt"), "f"); self.assertEqual(self.sql("SELECT web.growth_ref_click('bad', '')", "web_rt"), "f")
+            self.assertEqual(self.sql("SELECT count(*) FROM web.growth_events WHERE ev = 'ref_click'"), "1")
+            # أرقام المكافأة تُضبط من الأدمن (صفر افتراضياً) + قيود
+            for k, v in (("ref_days", "30"), ("ref_credit_usd", "5"), ("ref_discount_pct", "10"), ("ref_hold_days", "7")): setc(k, v)
+            self.raises("SELECT web.growth_admin_set('%s'::uuid, 'ref_days', '366')" % A, "bad_value"); self.raises("SELECT web.growth_admin_set('%s'::uuid, 'ref_discount_pct', '101')" % A, "bad_value")
+            # تسجيل بالإحالة: المُحال = beta (عميل مختلف)
+            t1 = signup(Bu); attach(code, t1); self.assertEqual(st(t1), "registered"); attach(code, t1); self.assertEqual(self.sql("SELECT count(*) FROM web.growth_ref_attr"), "1")        # نفس التسجيل مرة وحدة
+            attach("nocode12", signup(Bu)); attach("BAD", signup(Bu), gv=""); self.assertEqual(self.sql("SELECT count(*) FROM web.growth_ref_attr"), "1")                               # كود غلط ما يسجّل ولا يكشف
+            # العامل: حل المُحال + رصد الدفع
+            run(gw.REF_RESOLVE_SQL); self.assertEqual(st(t1, "referred_user_id"), Bu); self.assertEqual(self.sql("SELECT count(*) FROM web.growth_events WHERE ev = 'signup'"), "1"); self.assertEqual(st(t1), "registered")
+            run(gw.REF_QUALIFY_SQL); self.assertEqual((st(t1), st(t1, "coalesce(paid_seen_at::text, 'none')")), ("registered", "none"))                                             # لسا تجربة مجانية: ما تأهل
+            self.sql("UPDATE web.users SET free = false, sub_ends_at = now() + interval '30 days' WHERE user_id = '%s'" % Bu); run(gw.REF_QUALIFY_SQL)
+            self.assertEqual(st(t1), "registered"); self.assertNotEqual(st(t1, "coalesce(paid_seen_at::text, 'none')"), "none"); self.assertEqual(self.sql("SELECT count(*) FROM web.growth_events WHERE ev = 'paid'"), "1"); self.assertEqual(self.sql("SELECT count(*) FROM web.growth_rewards"), "0")   # فترة الانتظار
+            self.sql("UPDATE web.users SET free = true WHERE user_id = '%s'" % Bu); run(gw.REF_QUALIFY_SQL); self.assertEqual(st(t1, "coalesce(paid_seen_at::text, 'none')"), "none")      # وقف الدفع ← يرجع العدّاد
+            self.sql("UPDATE web.users SET free = false WHERE user_id = '%s'" % Bu); run(gw.REF_QUALIFY_SQL); self.sql("UPDATE web.growth_ref_attr SET paid_seen_at = now() - interval '8 days' WHERE token_hash = '%s'" % t1); run(gw.REF_QUALIFY_SQL)
+            self.assertEqual(st(t1), "qualified"); self.assertEqual(self.sql("SELECT days || '|' || credit_usd || '|' || discount_pct || '|' || status FROM web.growth_rewards"), "30|5.00|10|pending"); run(gw.REF_QUALIFY_SQL); self.assertEqual(self.sql("SELECT count(*) FROM web.growth_rewards"), "1")   # مكافأة وحدة
+            # عزل: لوحة كل مشترك له فقط، المدعو بدون هوية
+            d = dash(A); self.assertEqual((d["code"], d["registered"], d["qualified"], d["pending"], d["granted"]), (code, 1, 1, 1, 0)); self.assertNotIn("beta", json.dumps(d)); self.assertEqual(d["history"][0]["n"], 1); self.assertEqual(d["rewards"][0]["status"], "pending")
+            d2 = dash(Bu); self.assertEqual((d2["registered"], d2["pending"]), (0, 0)); self.assertEqual(d2["history"], [])
+            # الأدمن: طابور + قرار
+            self.sql("UPDATE web.users SET is_admin = false WHERE user_id = '%s'" % A); self.assertEqual(self.sql("SELECT coalesce(web.growth_ref_admin('%s'::uuid)::text, 'NULL')" % A, "web_rt"), "NULL")
+            rid = self.sql("SELECT reward_id FROM web.growth_rewards"); self.raises("SELECT web.growth_ref_decide('%s'::uuid, '%s'::uuid, 'approve')" % (A, rid), "forbidden")
+            self.assertEqual(self.sql("SELECT status FROM web.growth_rewards"), "pending"); self.sql("UPDATE web.users SET is_admin = true WHERE user_id = '%s'" % A)
+            q = json.loads(self.sql("SELECT web.growth_ref_admin('%s'::uuid)" % A, "web_rt")); self.assertEqual(q["queue"][0]["status"], "pending"); self.assertEqual(q["queue"][0]["referrer"], "acme@x.co"); self.assertEqual(q["queue"][0]["referred"], "beta@x.co")
+            self.assertEqual(run(gw.REF_APPLY_CLAIM_SQL), "")                                                                                                                           # لا تطبيق قبل الموافقة
+            self.raises("SELECT web.growth_ref_decide('%s'::uuid, '%s'::uuid, 'done')" % (A, rid), "bad_state"); self.raises("SELECT web.growth_ref_decide('%s'::uuid, '%s'::uuid, 'weird')" % (A, rid), "bad_action"); self.raises("SELECT web.growth_ref_decide('%s'::uuid, '%s'::uuid, 'approve')" % (A, "0" * 8 + "-0000-0000-0000-" + "0" * 12), "not_found")
+            self.assertEqual(self.sql("SELECT web.growth_ref_decide('%s'::uuid, '%s'::uuid, 'approve')" % (A, rid), "web_rt"), "approved"); self.raises("SELECT web.growth_ref_decide('%s'::uuid, '%s'::uuid, 'approve')" % (A, rid), "bad_state")
+            # تطبيق الأيام مرة وحدة على اشتراك صاحب الدعوة
+            job = json.loads(run(gw.REF_APPLY_CLAIM_SQL)); self.assertEqual(job["tid"], self.sql("SELECT tenant_id FROM web.users WHERE user_id = '%s'" % A))
+            r1 = run(gw.REF_APPLY_SQL, {"rid": job["rid"], "tid": job["tid"]}); self.assertRegex(r1, r"^\d{4}-\d{2}-\d{2}\|1\|\d+\|1$")
+            self.assertEqual(self.sql("SELECT count(*) FROM core.subs_stub WHERE tenant_id = '%s' AND ends > now() + interval '29 days' AND ends < now() + interval '31 days'" % job["tid"]), "1"); self.assertEqual(self.sql("SELECT free::text || (sub_ends_at > now() + interval '29 days')::text FROM web.users WHERE user_id = '%s'" % A), "falsetrue")
+            self.assertEqual(self.sql("SELECT (features->>'web_launch') FROM core.tenants WHERE tenant_id = '%s'" % job["tid"]), "true")
+            self.assertTrue(run(gw.REF_APPLY_SQL, {"rid": job["rid"], "tid": job["tid"]}).endswith("|0|0|0")); self.assertEqual(self.sql("SELECT count(*) FROM core.subs_stub"), "1"); self.assertEqual(run(gw.REF_APPLY_CLAIM_SQL), "")      # التطبيق الثاني لا يغيّر شي
+            run(gw.REF_FINAL_SQL); self.assertEqual(self.sql("SELECT status FROM web.growth_rewards"), "approved")                                                                      # الرصيد/الخصم يدوي: ما يكتمل قبل «تم»
+            self.raises("SELECT web.growth_ref_decide('%s'::uuid, '%s'::uuid, 'reject')" % (A, rid), "bad_state")                                                                        # بعد تطبيق الأيام ما ينلغي
+            self.assertEqual(self.sql("SELECT web.growth_ref_decide('%s'::uuid, '%s'::uuid, 'done')" % (A, rid), "web_rt"), "approved"); run(gw.REF_FINAL_SQL); self.assertEqual(self.sql("SELECT status FROM web.growth_rewards"), "granted")
+            self.assertEqual(self.sql("SELECT count(*) FROM web.growth_audit WHERE action IN ('reward_approve', 'reward_days_applied', 'reward_done', 'reward_granted', 'ref_qualified')"), "5")
+            self.assertEqual(dash(A)["granted"], 1)
+            # حماية الغش: ذاتي / نفس الحساب (tenant) / نفس الهاتف / نفس الـIP = إشارة فقط
+            self.sql("DELETE FROM web.growth_rewards; DELETE FROM web.growth_ref_attr; DELETE FROM web.signup_requests")
+            h3 = H("inv3"); self.sql("SELECT web.invite_create('acme','third@x.co','%s',24)" % h3); self.sql("SELECT web.invite_accept('%s','%s')" % (h3, B.PWD), "web_rt"); U3 = self.sql("SELECT user_id FROM web.users WHERE email = 'third@x.co'")
+            h4 = H("inv4"); self.sql("SELECT web.invite_create('beta','fourth@x.co','%s',24)" % h4); self.sql("SELECT web.invite_accept('%s','%s')" % (h4, B.PWD), "web_rt"); U4 = self.sql("SELECT user_id FROM web.users WHERE email = 'fourth@x.co'")
+            ts, tt, tp, ti = signup(A), signup(U3), signup(Bu), signup(U4)
+            for t_ in (ts, tt, tp, ti): attach(code, t_, ip="f%s" % t_[:4])
+            self.sql("UPDATE web.users SET phone = '07701234567' WHERE user_id IN ('%s', '%s')" % (A, Bu)); self.sql("UPDATE web.signup_requests SET ip_hash = '%s' WHERE token_hash = '%s'" % (H("shared"), ti)); self.sql("UPDATE web.growth_ref_attr SET ip_hash = '%s' WHERE token_hash = '%s'" % (H("shared"), ti))
+            self.sql("INSERT INTO web.signup_requests (token_hash, name, email, pwd, ip_hash, status, user_id) VALUES ('%s', 'صاحب الدعوة', 'ref@x.co', '%s', '%s', 'done', '%s')" % (H("refsig"), B.PWD, H("shared"), A))                  # تسجيل صاحب الدعوة نفسه من نفس الـIP
+            run(gw.REF_RESOLVE_SQL); self.assertEqual((st(ts), st(ts, "reject_reason")), ("rejected", "self")); self.assertEqual((st(tt), st(tt, "reject_reason")), ("rejected", "same_tenant"))
+            self.assertEqual((st(tp), st(tp, "reject_reason")), ("rejected", "same_phone"))
+            self.assertEqual((st(ti), st(ti, "flags")), ("registered", "{same_ip}"))                                                                                                             # نفس الـIP = إشارة للمالك، ما يُرفض (CGNAT)
+            q = json.loads(self.sql("SELECT web.growth_ref_admin('%s'::uuid)" % A, "web_rt")); self.assertEqual(q["rejected"].get("self"), 1); self.assertEqual(q["rejected"].get("same_tenant"), 1)
+            # حدود: IP باليوم وحد المشترك
+            self.sql("UPDATE web.users SET phone = NULL"); self.sql("DELETE FROM web.growth_ref_attr; DELETE FROM web.signup_requests"); setc("ref_per_ip_day", "1"); a1, a2 = signup(Bu), signup(Bu); attach(code, a1, ip="same"); attach(code, a2, ip="same"); self.assertEqual((st(a1), st(a2), st(a2, "reject_reason")), ("registered", "rejected", "ip_limit"))
+            setc("ref_per_ip_day", "50"); setc("ref_max_per_user", "1"); a3 = signup(Bu); attach(code, a3, ip="other"); self.assertEqual((st(a3), st(a3, "reject_reason")), ("rejected", "user_cap"))
+            # رفض مكافأة قبل التطبيق + مكافأة بدون أرقام ما تنشأ
+            setc("ref_max_per_user", "100"); setc("ref_days", "0"); setc("ref_credit_usd", "0"); setc("ref_discount_pct", "0"); setc("ref_hold_days", "0"); self.sql("DELETE FROM web.growth_ref_attr; DELETE FROM web.growth_rewards; DELETE FROM web.signup_requests")
+            z = signup(Bu); attach(code, z, ip="zz"); self.sql("UPDATE web.users SET free = false, sub_ends_at = now() + interval '30 days' WHERE user_id = '%s'" % Bu); run(gw.REF_RESOLVE_SQL); run(gw.REF_QUALIFY_SQL); run(gw.REF_QUALIFY_SQL)
+            self.assertEqual((st(z), self.sql("SELECT count(*) FROM web.growth_rewards")), ("qualified", "0"))                                                                                  # تتأهل بلا مكافأة (ما في أرقام مضبوطة)
+            setc("ref_days", "5"); self.sql("DELETE FROM web.growth_ref_attr; DELETE FROM web.signup_requests"); z2 = signup(Bu); attach(code, z2, ip="z2"); run(gw.REF_RESOLVE_SQL); run(gw.REF_QUALIFY_SQL); run(gw.REF_QUALIFY_SQL)
+            rid2 = self.sql("SELECT reward_id FROM web.growth_rewards"); self.assertEqual(self.sql("SELECT web.growth_ref_decide('%s'::uuid, '%s'::uuid, 'reject')" % (A, rid2), "web_rt"), "rejected"); self.assertEqual(run(gw.REF_APPLY_CLAIM_SQL), "")
+            self.raises("SELECT web.growth_ref_decide('%s'::uuid, '%s'::uuid, 'approve')" % (A, rid2), "bad_state")
+            # الإحالات مطفية ← لا تأهل جديد ولا لوحة ولا كود جديد
+            setc("referrals_on", "false"); self.assertEqual(self.sql("SELECT coalesce(web.growth_ref_dash('%s'::uuid)::text, 'NULL')" % A, "web_rt"), "NULL"); self.assertEqual(self.sql("SELECT web.growth_ref_click('%s', '%s')" % (code, "a" * 32), "web_rt"), "f")
+            # صلاحيات: ما في وصول مباشر للجداول
+            for t in ("growth_ref_codes", "growth_ref_attr", "growth_rewards"): self.raises("SELECT * FROM web.%s" % t, "permission denied", "web_rt")
+            self.assertEqual(self.sql("SELECT count(*) FROM information_schema.role_table_grants WHERE table_schema = 'web' AND table_name IN ('growth_ref_codes', 'growth_ref_attr', 'growth_rewards') AND grantee IN ('web_rt', 'PUBLIC')"), "0")
+            # إعادة التطبيق تحفظ البيانات، والتراجع يمسح الإحالات فقط
+            c0 = self.sql("SELECT count(*) FROM web.growth_ref_codes"); self.file("120_web_referrals.sql"); self.assertEqual(self.sql("SELECT count(*) FROM web.growth_ref_codes"), c0)
+            self.file("120_web_referrals_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'web' AND c.relname IN ('growth_ref_codes', 'growth_ref_attr', 'growth_rewards')"), "0")
+            self.assertEqual(self.sql("SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'web' AND c.relname = 'growth_cfg'"), "1"); self.file("120_web_referrals.sql")
+        finally:
+            self.sql("DELETE FROM web.users WHERE email IN ('third@x.co', 'fourth@x.co')"); self.sql(clean); self.sql("DROP FUNCTION IF EXISTS api_admin.set_subscription(uuid, text, text, timestamptz, int, jsonb); DROP TABLE IF EXISTS core.subs_stub; DROP SCHEMA IF EXISTS api_admin")
+
     def test_zz_shops_limits_isolation_images_public_and_admin_for_real(self):
         """هجرة 114 (المحل الرقمي): حد المحلات بالباقة، عزل المستخدمين، صور (magic/حجم/مجموع)، نشر يحتاج محتوى، الصفحة العامة (حيّ فقط، عروض فعّالة اليوم فقط، بدون معرّفات)، إيقاف الأدمن."""
         self.file("114_web_shops.sql")

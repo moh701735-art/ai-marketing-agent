@@ -268,6 +268,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/static/shop.js": return self.send(200 if SHOP_JS else 404, SHOP_JS, "application/javascript; charset=utf-8")
             if path in ("/forgot", "/forgot/reset"): return pwd_routes.get(self, store, path)      # v74: نسيت كلمة السر (عامة بلا دخول)
             if path.startswith("/m/"): return shop_routes.pub_get(self, store, cfg, path)      # v73: صفحة المحل العامة (بلا دخول)
+            if path.startswith("/ref/"): return growth_routes.ref_get(self, store, path)      # v84b: رابط دعوة (عام)
             if path == "/static/growth.js" or path == "/check" or path.startswith("/check/") or path.startswith("/r/"): return growth_routes.get(self, store, cfg, path)      # v84a: الفحص المجاني (مطفي افتراضياً)
             if path == "/static/menu.js": return self.send(200 if MENU_JS else 404, MENU_JS, "application/javascript; charset=utf-8")
             if path == "/static/fb.js": return self.send(200 if FB_JS else 404, FB_JS, "application/javascript; charset=utf-8")
@@ -313,6 +314,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/wa-numbers": return self.wa_numbers_view()
             if path in ("/pages", "/pages/new", "/orders", "/orders.csv") or path.startswith("/pages/"): return self.lp_get(path)
             if path == "/admin/shops": return shop_routes.admin_get(self, store, cfg)
+            if path == "/referrals": return growth_routes.ref_page_get(self, store, cfg)      # v84b: صفحة دعوة الأصدقاء (بعد الدخول)
             if path == "/admin/growth": return growth_routes.admin_get(self, store)      # v84a: مركز النمو (أدمن)
             if path == "/shops" or path.startswith("/shops/"): return shop_routes.owner_get(self, store, cfg, path)
             if path == "/admin/pages" or path.startswith("/admin/pages/"): return self.lp_admin_get(path)
@@ -334,7 +336,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 pages.CTX.bal = self.menu_bal(who["user_id"])
                 try: report = store.latest_report(who["user_id"])
                 except Exception as e: log("latest_report_error %s" % type(e).__name__); report = None
-                return self.send(200, pages.dashboard_page(csrf, who, accts, camps, note, self.chat_of(who["user_id"]), self.link_buttons(), self.rev_of(who["user_id"]), report), cookies=ck)
+                return self.send(200, pages.dashboard_page(csrf, who, accts, camps, note, self.chat_of(who["user_id"]), self.link_buttons(), self.rev_of(who["user_id"]), report, growth=growth_routes.dash_card(self, store, cfg, who["user_id"])), cookies=ck)
             return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
 
         # ---- POST ----
@@ -352,6 +354,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 return self.send(403, pages.message_page("انتهت الجلسة", "حدّث الصفحة وحاول من جديد."))
             if path in ("/check", "/growth/ev") or re.fullmatch(r"/check/[A-Za-z0-9_-]{32,64}/share", path): return growth_routes.post(self, store, cfg, path, f)      # v84a (CSRF مطبّق أعلاه)
             if path == "/admin/growth/set": return growth_routes.admin_post(self, store, f)
+            if path == "/admin/growth/ref": return growth_routes.admin_ref_post(self, store, f)
             if path == "/login": return self.login(f)
             if path == "/logout":
                 sid = self.cookies().get("sid")
@@ -484,7 +487,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 for k, (code, why) in self.SIGNUP_ERR.items():
                     if k in msg: log("signup_refused %s" % k); return again(why, code)
                 log("signup_error %s" % type(e).__name__); return again("خطأ مؤقت. حاول بعد قليل.", 503)
-            log("signup_requested"); return self.send(302, "", location="/signup/wait", cookies=["sg=%s%s; Max-Age=1800" % (tok, flags)])
+            rck = growth_routes.ref_attach(self, store, sec.token_hash(tok), sec.ip_hash(self.client_ip()))      # v84b: يربط الإحالة بصمت (ما يعطل التسجيل)
+            log("signup_requested"); return self.send(302, "", location="/signup/wait", cookies=["sg=%s%s; Max-Age=1800" % (tok, flags)] + rck)
 
         def signup_wait(self):
             tok = self.cookies().get("sg"); clear = "sg=; Max-Age=0" + flags

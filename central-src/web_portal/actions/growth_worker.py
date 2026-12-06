@@ -31,6 +31,35 @@ PNG_DONE_SQL = "UPDATE web.growth_analyses SET png = decode(:'b64', 'base64'), p
 PNG_FAIL_SQL = "UPDATE web.growth_analyses SET png_status = 'failed', updated_at = now() WHERE an_id = :'id'::uuid AND png_status = 'pending' AND png_tries >= 3;"
 
 
+# ---- الإحالات (v84b): رصد بالـpolling (بدون triggers). التأهل = المُحال صار مشتركاً مدفوعاً (free=false وsub_ends_at ساري، يعني المالك فعّل اشتراكه) ومرّت فترة الانتظار. لا مكافأة بدون موافقة المالك.
+REF_RESOLVE_SQL = ("WITH r AS (UPDATE web.growth_ref_attr a SET referred_user_id = s.user_id FROM web.signup_requests s WHERE s.token_hash = a.token_hash AND s.status = 'done' AND s.user_id IS NOT NULL AND a.referred_user_id IS NULL AND a.status = 'registered' RETURNING a.gv) "
+                   "INSERT INTO web.growth_events (ev, gv) SELECT 'signup', gv FROM r WHERE gv IS NOT NULL;\n"
+                   "UPDATE web.growth_ref_attr a SET status = 'rejected', reject_reason = CASE WHEN a.referrer_id = a.referred_user_id THEN 'self' WHEN ur.tenant_id = rf.tenant_id THEN 'same_tenant' ELSE 'same_phone' END "
+                   "FROM web.users ur, web.users rf WHERE a.status = 'registered' AND ur.user_id = a.referred_user_id AND rf.user_id = a.referrer_id AND (a.referrer_id = a.referred_user_id OR ur.tenant_id = rf.tenant_id OR (ur.phone IS NOT NULL AND ur.phone = rf.phone));\n"
+                   "UPDATE web.growth_ref_attr a SET flags = array_append(a.flags, 'same_ip') WHERE a.status = 'registered' AND a.referred_user_id IS NOT NULL AND NOT ('same_ip' = ANY(a.flags)) "
+                   "AND EXISTS (SELECT 1 FROM web.signup_requests s WHERE s.user_id = a.referrer_id AND s.ip_hash = a.ip_hash);")
+REF_QUALIFY_SQL = ("UPDATE web.growth_ref_attr a SET paid_seen_at = NULL FROM web.users u WHERE a.status = 'registered' AND a.paid_seen_at IS NOT NULL AND u.user_id = a.referred_user_id AND NOT (NOT u.free AND u.sub_ends_at > now());\n"
+                   "WITH p AS (UPDATE web.growth_ref_attr a SET paid_seen_at = now() FROM web.users u, web.growth_cfg c WHERE c.id AND c.referrals_on AND a.status = 'registered' AND a.paid_seen_at IS NULL AND u.user_id = a.referred_user_id AND NOT u.free AND u.sub_ends_at > now() RETURNING a.gv) "
+                   "INSERT INTO web.growth_events (ev, gv) SELECT 'paid', gv FROM p WHERE gv IS NOT NULL;\n"
+                   "WITH q AS (UPDATE web.growth_ref_attr a SET status = 'qualified', qualified_at = now() FROM web.users u, web.growth_cfg c WHERE c.id AND c.referrals_on AND a.status = 'registered' AND a.paid_seen_at IS NOT NULL "
+                   "AND a.paid_seen_at + make_interval(days => c.ref_hold_days) <= now() AND u.user_id = a.referred_user_id AND NOT u.free AND u.sub_ends_at > now() RETURNING a.attr_id, a.referrer_id), "
+                   "r AS (INSERT INTO web.growth_rewards (attr_id, referrer_id, days, credit_usd, discount_pct) SELECT q.attr_id, q.referrer_id, c.ref_days, c.ref_credit_usd, c.ref_discount_pct FROM q, web.growth_cfg c "
+                   "WHERE c.id AND (c.ref_days > 0 OR c.ref_credit_usd > 0 OR c.ref_discount_pct > 0) ON CONFLICT (attr_id) DO NOTHING RETURNING reward_id) "
+                   "INSERT INTO web.growth_audit (actor, action, detail) SELECT 'worker', 'ref_qualified', jsonb_build_object('attr', q.attr_id, 'rewards', (SELECT count(*) FROM r)) FROM q;")
+REF_APPLY_CLAIM_SQL = ("SELECT jsonb_build_object('rid', r.reward_id, 'tid', u.tenant_id)::text FROM web.growth_rewards r JOIN web.users u ON u.user_id = r.referrer_id "
+                       "WHERE r.status = 'approved' AND r.days > 0 AND r.days_applied_at IS NULL ORDER BY r.decided_at LIMIT 1;")
+# نفس منطق ADMIN_RENEW_SQL لكن بعدد أيام المكافأة؛ جملة وحدة ذرّية، والحارس days_applied_at IS NULL يمنع التطبيق مرتين حتى لو انقطع العامل
+REF_APPLY_SQL = ("WITH c AS (UPDATE web.growth_rewards SET days_applied_at = now() WHERE reward_id = :'rid'::uuid AND status = 'approved' AND days > 0 AND days_applied_at IS NULL RETURNING days), "
+                 "n AS (SELECT greatest(coalesce(max(u.sub_ends_at), now()), now()) + make_interval(days => max(c.days)) AS e FROM web.users u, c WHERE u.tenant_id = :'tid'::uuid HAVING count(c.days) > 0), "
+                 "s AS (SELECT api_admin.set_subscription(:'tid'::uuid, 'standard', 'active', n.e, 3, '{}'::jsonb) FROM n), "
+                 "u AS (UPDATE web.users SET trial_ends_at = NULL, free = false, sub_ends_at = (SELECT e FROM n) WHERE tenant_id = :'tid'::uuid AND EXISTS (SELECT 1 FROM n) RETURNING 1), "
+                 "f AS (UPDATE core.tenants SET features = (coalesce(features, '{}'::jsonb) - 'trial') || jsonb_build_object('web_chat', true, 'web_launch', true) WHERE tenant_id = :'tid'::uuid AND EXISTS (SELECT 1 FROM n) RETURNING 1), "
+                 "a AS (INSERT INTO web.growth_audit (actor, action, detail) SELECT 'worker', 'reward_days_applied', jsonb_build_object('reward', :'rid'::uuid, 'days', c.days) FROM c RETURNING 1) "
+                 "SELECT coalesce(to_char((SELECT e FROM n) AT TIME ZONE 'Asia/Baghdad', 'YYYY-MM-DD'), '') || '|' || (SELECT count(*) FROM s) || '|' || (SELECT count(*) FROM u) || '|' || (SELECT count(*) FROM f);")
+REF_FINAL_SQL = ("WITH g AS (UPDATE web.growth_rewards SET status = 'granted', granted_at = now() WHERE status = 'approved' AND (days = 0 OR days_applied_at IS NOT NULL) "
+                 "AND ((credit_usd = 0 AND discount_pct = 0) OR manual_done_at IS NOT NULL) RETURNING reward_id) INSERT INTO web.growth_audit (actor, action, detail) SELECT 'worker', 'reward_granted', jsonb_build_object('reward', reward_id) FROM g;")
+
+
 class GDeps(wa.Deps):
     """Deps عامل الرفع لكن Broker مقيّد بعملية واحدة: llm.assist (الباقي مرفوض بالكود)."""
     def broker(self, job):
@@ -69,6 +98,15 @@ def process_png(deps, say):
     return True
 
 
+def process_ref(deps, say):
+    """يحلّ المُحالين الجدد، يرصد التأهل، ويطبّق أيام المكافآت الموافَق عليها (مرة وحدة لكل مكافأة)، ثم يختم اللي اكتملت."""
+    deps.psql(REF_RESOLVE_SQL); deps.psql(REF_QUALIFY_SQL); busy = False
+    o = deps.psql(REF_APPLY_CLAIM_SQL)
+    if o:
+        job = json.loads(o); r = deps.psql(REF_APPLY_SQL, {"rid": job["rid"], "tid": job["tid"]}); say("growth ref: days applied (%s)" % wa.scrub(r, 60)); busy = True
+    deps.psql(REF_FINAL_SQL); return busy
+
+
 def main():
     deps = GDeps(); say = lambda m: print(m, flush=True); print("web-growth started", flush=True)
     try: growth_card._imports(); growth_card.find_font(False, FONT); growth_card.find_font(True, FONT_BOLD); print("growth card: ready", flush=True)
@@ -82,6 +120,7 @@ def main():
             if busy: warm = time.monotonic()
             time.sleep(hot if busy or time.monotonic() - warm < 60 else idle)
     threading.Thread(target=loop, args=(process_png, "png", 6, 1), daemon=True).start()
+    threading.Thread(target=loop, args=(process_ref, "ref", 60, 5), daemon=True).start()      # الإحالات (v84b)
     loop(process_ai, "ai", 6, 0.5)
 
 

@@ -127,6 +127,65 @@ def post(h, store, cfg, path, f):
     return h.send(404, gp.not_found())
 
 
+# ---------- الإحالات (v84b) ----------
+REF_RE = re.compile(r"/ref/([a-z0-9]{8})")
+UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def ref_get(h, store, path):
+    """رابط الدعوة /ref/<code>: كوكي rf (30 يوم) ثم /signup. دائماً نفس التحويل (ما نكشف الصالح من غيره)، وما يتعطل الرابط لو الإحالات مطفية."""
+    ck = []
+    m = REF_RE.fullmatch(path)
+    if m and flags(store).get("referrals_on"):
+        gv, gck = _gv_new(h); ck += gck
+        try:
+            if store.growth_ref_click(m.group(1), gv): ck.append("rf=%s; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax%s" % (m.group(1), "; Secure" if "Secure" in h.cookie_flags else ""))
+        except Exception as e: log("growth_ref_click_error %s" % type(e).__name__)
+    return h.send(302, "", location="/signup", cookies=ck)
+
+
+def ref_attach(h, store, token_hash, ip_hash):
+    """بعد نجاح التسجيل: يربط الكوكي rf بالتسجيل بصمت (أي فشل ما يمس التسجيل). يرجع كوكيز (مسح rf)."""
+    code = h.cookies().get("rf")
+    if not (isinstance(code, str) and re.fullmatch("[a-z0-9]{8}", code)): return []
+    try:
+        if flags(store).get("referrals_on"): store.growth_ref_attach(token_hash, code, _gv(h)[0] or "", ip_hash)
+    except Exception as e: log("growth_ref_attach_error %s" % type(e).__name__)
+    return ["rf=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax"]
+
+
+def ref_page_get(h, store, cfg):
+    who = _who(h)
+    if not who: return
+    try: d = store.growth_ref_dash(who["user_id"]); code = store.growth_ref_code(who["user_id"]) if d is not None else None
+    except Exception as e: log("growth_ref_dash_error %s" % type(e).__name__); d, code = None, None
+    csrf, ck = h.csrf_cookie(); pages.CTX.who = who; pages.CTX.csrf = csrf
+    if d is None: return h.send(404, pages.message_page("غير متاح", "نظام الإحالات غير متاح حالياً."), cookies=ck)
+    if code and not d.get("code"): d = {**d, "code": code}
+    return h.send(200, gp.referrals_page(d, "%s/ref/%s" % (base_url(cfg), d["code"]) if d.get("code") else ""), cookies=ck)
+
+
+def dash_card(h, store, cfg, uid):
+    """بطاقة الدعوة بلوحة التحكم (فاضية لو الإحالات مطفية)."""
+    if not flags(store).get("referrals_on"): return ""
+    return gp.ref_card()
+
+
+def admin_ref_post(h, store, f):
+    who = _who(h)
+    if not who: return
+    rid, act = str(f.get("reward_id", "")), str(f.get("action", "")); m = "ok"
+    if not UUID_RE.fullmatch(rid) or act not in ("approve", "reject", "done"): m = "bad"
+    else:
+        try: store.growth_ref_decide(who["user_id"], rid, act)
+        except Exception as e:
+            s = str(e)
+            if "forbidden" in s: return h.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
+            m = "state" if ("bad_state" in s or "not_found" in s) else "err"
+            if m == "err": log("growth_ref_decide_error %s" % type(e).__name__)
+    return h.send(302, "", location="/admin/growth?m=" + m + "#refs")
+
+
 # ---------- أدمن ----------
 def _who(h):
     who = h.session()
@@ -140,6 +199,8 @@ def admin_get(h, store):
     try: ov = store.growth_admin_get(who["user_id"])
     except Exception as e: log("growth_admin_error %s" % type(e).__name__); ov = None
     if not ov: return h.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
+    try: ov["ref"] = store.growth_ref_admin(who["user_id"])
+    except Exception as e: log("growth_ref_admin_error %s" % type(e).__name__); ov["ref"] = None
     csrf, ck = h.csrf_cookie(); pages.CTX.who = who; pages.CTX.csrf = csrf
     qs = urllib.parse.parse_qs(urllib.parse.urlsplit(h.path).query); m = (qs.get("m") or [""])[0][:8]
     return h.send(200, gp.admin_page(csrf, ov, m), cookies=ck)

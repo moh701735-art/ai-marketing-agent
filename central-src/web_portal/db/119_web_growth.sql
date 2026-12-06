@@ -20,6 +20,13 @@ CREATE TABLE IF NOT EXISTS web.growth_cfg (
   updated_at timestamptz NOT NULL DEFAULT now());
 INSERT INTO web.growth_cfg (id) VALUES (true) ON CONFLICT DO NOTHING;
 REVOKE ALL ON web.growth_cfg FROM PUBLIC;
+-- إعدادات الإحالات (v84b) تعيش هنا حتى تتحكم فيها من نفس اللوحة: كلها صفر/افتراضية آمنة = ما في مكافأة قبل ما تضبطها أنت (ما في أرقام مثبتة بالكود).
+ALTER TABLE web.growth_cfg ADD COLUMN IF NOT EXISTS ref_days int NOT NULL DEFAULT 0 CHECK (ref_days BETWEEN 0 AND 365);                       -- أيام اشتراك مجانية لصاحب الدعوة
+ALTER TABLE web.growth_cfg ADD COLUMN IF NOT EXISTS ref_credit_usd numeric(8,2) NOT NULL DEFAULT 0 CHECK (ref_credit_usd BETWEEN 0 AND 1000);   -- رصيد إعلاني مستحق (يُنفَّذ يدوياً)
+ALTER TABLE web.growth_cfg ADD COLUMN IF NOT EXISTS ref_discount_pct int NOT NULL DEFAULT 0 CHECK (ref_discount_pct BETWEEN 0 AND 100);       -- خصم على التجديد (يُطبَّق يدوياً)
+ALTER TABLE web.growth_cfg ADD COLUMN IF NOT EXISTS ref_hold_days int NOT NULL DEFAULT 7 CHECK (ref_hold_days BETWEEN 0 AND 90);              -- ينتظر بعد أول اشتراك مدفوع قبل ما تتأهل الإحالة
+ALTER TABLE web.growth_cfg ADD COLUMN IF NOT EXISTS ref_per_ip_day int NOT NULL DEFAULT 3 CHECK (ref_per_ip_day BETWEEN 1 AND 50);            -- تسجيلات بالإحالة لكل ip_hash باليوم
+ALTER TABLE web.growth_cfg ADD COLUMN IF NOT EXISTS ref_max_per_user int NOT NULL DEFAULT 100 CHECK (ref_max_per_user BETWEEN 1 AND 10000);   -- أقصى إحالات لكل مشترك
 
 -- ---------- التحليلات (بدون هوية) ----------
 CREATE TABLE IF NOT EXISTS web.growth_analyses (
@@ -180,8 +187,8 @@ DECLARE v_type text; v_old text; v_new text;
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM web.users u WHERE u.user_id = p_admin AND u.status = 'active' AND u.is_admin) THEN RAISE EXCEPTION 'forbidden' USING ERRCODE = '42501'; END IF;
   v_type := CASE WHEN p_key IN ('analyzer_on', 'reports_on', 'referrals_on', 'digest_on', 'ai_on') THEN 'boolean'
-                 WHEN p_key IN ('free_per_day', 'global_per_day', 'ai_per_day', 'ai_per_hour') THEN 'int'
-                 WHEN p_key = 'ai_cost_usd' THEN 'numeric' END;
+                 WHEN p_key IN ('free_per_day', 'global_per_day', 'ai_per_day', 'ai_per_hour', 'ref_days', 'ref_discount_pct', 'ref_hold_days', 'ref_per_ip_day', 'ref_max_per_user') THEN 'int'
+                 WHEN p_key IN ('ai_cost_usd', 'ref_credit_usd') THEN 'numeric' END;
   IF v_type IS NULL THEN RAISE EXCEPTION 'bad_key' USING ERRCODE = '22023'; END IF;
   EXECUTE format('SELECT %I::text FROM web.growth_cfg WHERE id', p_key) INTO v_old;
   BEGIN

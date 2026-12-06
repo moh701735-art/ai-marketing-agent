@@ -576,7 +576,7 @@ def employee_card(report):
             "<p><a class=\"b\" href=\"#assistant\">ردّ على الموظف (نعم/طفّي/بدّل/كرر)</a></p></div>" % (esc(ago), esc(str(report.get("body"))[:2900])))
 
 
-def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None, links=None, rev=None, report=None):
+def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None, links=None, rev=None, report=None, growth=""):
     links = links or {}
     name = who.get("name") or ""
     nav = ("<div class=\"c top\"><div class=\"who\"><div class=\"av\">%s</div><div><b>%s</b><div class=\"m\" dir=\"ltr\">%s</div></div></div>"
@@ -632,7 +632,7 @@ def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None, links=Non
                                        LOGO["tiktok"], LOGO["meta"], (("<a class=\"b fb\" href=\"%s\">%s</a>" % (esc(links.get("meta_share") or links["meta"]), "ربط فيسبوك بالمشاركة" if links.get("meta_share") else "سجّل بفيسبوك")) if (links.get("meta") or links.get("meta_share")) else soon("ربط فيسبوك")), LOGO["snapchat"],
                                        (("<a class=\"b snap\" href=\"%s\">اربط سناب شات</a>" % esc(links["snapchat"])) if links.get("snapchat") else soon("ربط سناب شات"))))
     shopc = ("<a class=\"c shopcard\" href=\"/shops\" style=\"display:block;text-decoration:none;color:inherit;background:linear-gradient(135deg,#7438C8,#E83EAA);border:0\"><div style=\"display:flex;gap:12px;align-items:center\"><span style=\"font-size:2rem\">🏪</span><div><b style=\"font-size:1.15rem\">المحل الرقمي</b><div class=\"m\" style=\"color:#ffffffd9\">منيو بالصور + عروض + QR لمطعمك أو محلك، وتعدّله بنفسك بأي وقت ‹</div></div></div></a>")      # v73
-    body = (nav + hero + (start if not accounts else "") + shopc + (trial_banner(who.get("trial_ends_at")) or quota_banner(who)) + (("<div class=\"c\">%s</div>" % msg("e", note)) if note else "") + hint + ("" if not accounts else lcard) + radios + "<div class=\"tiles\">" + tiles + "</div>" + panels + site_blocks(rev, csrf, True))
+    body = (nav + hero + (start if not accounts else "") + shopc + growth + (trial_banner(who.get("trial_ends_at")) or quota_banner(who)) + (("<div class=\"c\">%s</div>" % msg("e", note)) if note else "") + hint + ("" if not accounts else lcard) + radios + "<div class=\"tiles\">" + tiles + "</div>" + panels + site_blocks(rev, csrf, True))
     out = page("لوحة التحكم", body + assistant_widget(csrf, chat))
     if accounts and st in ("TESTING", "CONFIGURATION_REQUIRED") and not (chat and chat.get("pending")):      # ربط وينتظر الفحص التلقائي: تحديث كل 15 ثانية بدل «حدّث الصفحة»
         out = out.replace("<title>", "<meta http-equiv=\"refresh\" content=\"15\"><title>", 1)

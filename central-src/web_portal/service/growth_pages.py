@@ -120,10 +120,12 @@ def landing_cta():
 
 
 # ---------- لوحة المالك: مركز النمو (Growth Control Center) ----------
+REF_NUMS = (("ref_days", "أيام اشتراك مجانية لصاحب الدعوة", "0-365"), ("ref_credit_usd", "رصيد إعلاني مستحق بالدولار (يُنفَّذ يدوياً)", "0-1000"), ("ref_discount_pct", "خصم تجديد % (يُطبَّق يدوياً)", "0-100"),
+            ("ref_hold_days", "أيام انتظار بعد أول اشتراك مدفوع قبل التأهل", "0-90"), ("ref_per_ip_day", "تسجيلات بالإحالة لكل زائر باليوم", "1-50"), ("ref_max_per_user", "أقصى إحالات لكل مشترك", "1-10000"))
 FLAGS = (("analyzer_on", "الفحص الإعلاني المجاني"), ("reports_on", "الروابط العامة وبطاقة الصورة"), ("ai_on", "سردية الذكاء الاصطناعي"), ("referrals_on", "نظام الإحالات (v84b)"), ("digest_on", "ملخص الموظف اليومي (v84d)"))
 NUMS = (("free_per_day", "فحوصات مجانية لكل زائر باليوم", "1-50"), ("global_per_day", "سقف كل الزوار باليوم", "10-20000"), ("ai_per_day", "سقف استدعاءات الذكاء الاصطناعي باليوم", "0-5000"),
         ("ai_per_hour", "سقف استدعاءات الذكاء الاصطناعي بالساعة", "0-1000"), ("ai_cost_usd", "تكلفة تقديرية للاستدعاء بالدولار (تضبطها أنت)", "0-10"))
-ADM_MSG = {"ok": ("o", "انحفظ."), "bad": ("e", "قيمة غير صحيحة أو خارج الحد."), "err": ("e", "تعذّر الحفظ، حاول من جديد.")}
+ADM_MSG = {"ok": ("o", "انحفظ."), "state": ("e", "هذي المكافأة تغيّرت حالتها (حدّث الصفحة)."), "bad": ("e", "قيمة غير صحيحة أو خارج الحد."), "err": ("e", "تعذّر الحفظ، حاول من جديد.")}
 
 
 def bars(daily, w=560, h=120):
@@ -156,5 +158,67 @@ def admin_page(csrf, ov, m=""):
     body = (CSS + "<div class=\"c\"><h1>📈 مركز النمو</h1>%s<p class=\"m\">كل الميزات مطفية افتراضياً. الإيقاف يخفي الصفحات العامة فوراً بدون restart.</p>%s</div>" % (msg(k, t) if k else "", "".join(flag(a, b) for a, b in FLAGS))
             + "<div class=\"c\"><b>الحدود</b>%s<p class=\"m\">تكلفة الذكاء الاصطناعي تقديرية: سجل Broker ما يقيس الدولار، فنضرب عدد الاستدعاءات بالسعر اللي تضبطه.</p></div>" % "".join(num(a, b, c) for a, b, c in NUMS)
             + "<div class=\"c\"><b>الأرقام</b><div class=\"gn\">%s</div>%s<p class=\"m\">بنفسجي: زوار صفحة الفحص · وردي: فحوصات مكتملة (آخر 14 يوم). التسجيل والاشتراك الناتج عن الفحص يظهر بمرحلة v84c.</p></div>" % (tiles, bars(ov.get("daily") or []))
+            + ref_admin_block(csrf, ov, cfg)
             + "<div class=\"c\"><b>آخر العمليات (تدقيق)</b><table>%s</table><p><a href=\"/admin\">⬅ لوحة الإدارة</a></p></div>" % (aud or "<tr><td class=\"m\">ما في عمليات بعد</td></tr>"))
     return page("مركز النمو", body)
+
+
+# ---------- الإحالات (v84b) ----------
+ATTR_AR = {"registered": "سجّل", "qualified": "اشترك (مؤهلة)"}
+RW_AR = {"pending": "مستحقة، بانتظار موافقة الإدارة", "approved": "موافَق عليها، قيد التنفيذ", "granted": "انصرفت ✅", "rejected": "ملغاة"}
+REJ_AR = {"ip_limit": "حد الجهاز/اليوم", "user_cap": "حد المشترك", "self": "إحالة ذاتية", "same_tenant": "نفس الحساب", "same_phone": "نفس الهاتف"}
+
+
+def _rule_txt(rule):
+    parts = []
+    if rule.get("days"): parts.append("%s يوم اشتراك مجاني" % rule["days"])
+    if rule.get("credit_usd") and float(rule["credit_usd"]) > 0: parts.append("رصيد إعلاني %s$" % rule["credit_usd"])
+    if rule.get("discount_pct"): parts.append("خصم %s%% على التجديد" % rule["discount_pct"])
+    return " + ".join(parts)
+
+
+def ref_card():
+    return ("<a class=\"c\" href=\"/referrals\" style=\"display:block;text-decoration:none;color:inherit\"><div style=\"display:flex;gap:12px;align-items:center\"><span style=\"font-size:2rem\">🎁</span>"
+            "<div><b>ادعُ أصدقاءك واكسب مكافأة</b><br><span class=\"m\">رابطك الخاص + متابعة دعواتك</span></div></div></a>")
+
+
+def referrals_page(d, link):
+    rule = d.get("rule") or {}; rt = _rule_txt(rule)
+    howto = ("المكافأة لكل صديق: <b>%s</b>. تُستحق بعد ما يشترك صديقك اشتراكاً مدفوعاً ويمر %s يوم، وتنصرف بعد موافقة الإدارة." % (esc(rt), esc(rule.get("hold_days", 0)))) if rt else "نظام الدعوات شغّال، لكن المكافأة لسا ما انحددت من الإدارة. دعواتك تنسجّل وتنحسب."
+    tile = lambda lab, v: "<div><b>%s</b><small>%s</small></div>" % (esc(v), esc(lab))
+    box = ("<input class=\"lk\" readonly value=\"%s\" aria-label=\"رابط الدعوة\"><div class=\"sh\"><button type=\"button\" data-copy=\"%s\">📋 نسخ الرابط</button>"
+           "<a class=\"b\" target=\"_blank\" rel=\"noopener noreferrer\" href=\"https://wa.me/?text=%s\">WhatsApp</a></div>" % (esc(link), esc(link), urllib.parse.quote("جرّب Mohammed AI لإدارة حملاتك الإعلانية بمكان واحد: " + link, safe=""))) if link else "<p class=\"m\">رابطك قيد الإنشاء، حدّث الصفحة.</p>"
+    rw = "".join("<tr><td>%s</td><td>%s</td><td>%s</td></tr>" % (esc(str(r.get("at", ""))[:10]), esc(" + ".join(x for x in (("%s يوم" % r["days"]) if r.get("days") else "", ("%s$ رصيد" % r["credit_usd"]) if float(r.get("credit_usd") or 0) > 0 else "", ("خصم %s%%" % r["discount_pct"]) if r.get("discount_pct") else "") if x)), esc(RW_AR.get(r.get("status"), r.get("status")))) for r in (d.get("rewards") or []))
+    hs = "".join("<tr><td>مدعو #%s</td><td>%s</td><td>%s</td></tr>" % (esc(h.get("n")), esc(str(h.get("at", ""))[:10]), esc(ATTR_AR.get(h.get("status"), h.get("status")))) for h in (d.get("history") or [])[:30])
+    body = (CSS + "<div id=\"gr\" data-csrf=\"%s\"></div><div class=\"c\"><h1>🎁 ادعُ أصدقاءك</h1><p class=\"m\">%s</p>%s</div>" % (esc(pages.CTX.csrf or ""), howto, box)
+            + "<div class=\"c\"><b>دعواتك</b><div class=\"gn\">%s</div><p class=\"m\">ما نعرض هوية المدعوين، فقط عددهم وحالتهم.</p></div>" % "".join((tile("سجّلوا", d.get("registered", 0)), tile("اشتركوا ومؤهلين", d.get("qualified", 0)), tile("مكافآت قيد المعالجة", d.get("pending", 0)), tile("مكافآت انصرفت", d.get("granted", 0))))
+            + (("<div class=\"c\"><b>مكافآتك</b><table>%s</table></div>" % rw) if rw else "") + (("<div class=\"c\"><b>سجل الدعوات</b><table>%s</table></div>" % hs) if hs else "")
+            + "<div class=\"c\"><p class=\"m\">لا تُحتسب الإحالة إذا كان الحساب نفسه أو نفس رقم الهاتف أو تجاوز الحد المسموح. القرار النهائي للإدارة.</p></div><script src=\"/static/growth.js\" defer></script>")
+    return page("ادعُ أصدقاءك", body)
+
+
+def ref_admin_block(csrf, ov, cfg):
+    r = ov.get("ref")
+    if r is None: return ""
+    num = lambda k, n, rng: ("<form method=\"post\" action=\"/admin/growth/set\" style=\"display:flex;gap:8px;align-items:center;margin:.4rem 0\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><input type=\"hidden\" name=\"key\" value=\"%s\">"
+                             "<span style=\"flex:1\">%s <small class=\"m\">(%s)</small></span><input name=\"val\" inputmode=\"decimal\" dir=\"ltr\" value=\"%s\" style=\"width:90px\"><button class=\"g\">حفظ</button></form>" % (esc(csrf), k, esc(n), rng, esc(cfg.get(k, ""))))
+    st = lambda d, k: d.get(k, 0)
+    tiles = "".join("<div><b>%s</b><small>%s</small></div>" % (esc(v), esc(l)) for l, v in (("سجّلوا (30 يوم)", st(r["attr"], "registered") + st(r["attr"], "qualified")), ("تأهلوا", st(r["attr"], "qualified")), ("مرفوضة تلقائياً", st(r["attr"], "rejected")),
+                                                                                           ("مكافآت مستحقة", st(r["rewards"], "pending")), ("موافَق عليها", st(r["rewards"], "approved")), ("انصرفت", st(r["rewards"], "granted"))))
+    btn = lambda rid, act, label, cls="": ("<form method=\"post\" action=\"/admin/growth/ref\" style=\"display:inline\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><input type=\"hidden\" name=\"reward_id\" value=\"%s\"><input type=\"hidden\" name=\"action\" value=\"%s\"><button class=\"%s\">%s</button></form>" % (esc(csrf), esc(rid), act, cls, label))
+    rows = []
+    for q in r.get("queue") or []:
+        amt = " + ".join(x for x in (("%s يوم" % q["days"]) if q.get("days") else "", ("%s$ رصيد" % q["credit_usd"]) if float(q.get("credit_usd") or 0) > 0 else "", ("خصم %s%%" % q["discount_pct"]) if q.get("discount_pct") else "") if x)
+        flags_ = ("⚠️ " + "، ".join(esc(f_) for f_ in q.get("flags") or [])) if q.get("flags") else ""
+        manual = float(q.get("credit_usd") or 0) > 0 or q.get("discount_pct")
+        if q["status"] == "pending": acts = btn(q["reward_id"], "approve", "✅ وافق") + " " + btn(q["reward_id"], "reject", "رفض", "g")
+        else:
+            ps = []
+            if manual and not q.get("manual_done"): ps.append(btn(q["reward_id"], "done", "تم تنفيذ الرصيد/الخصم"))
+            if q.get("days"): ps.append("<span class=\"m\">الأيام: %s</span>" % ("انطبقت" if q.get("days_applied") else "قيد التطبيق"))
+            if not q.get("days_applied"): ps.append(btn(q["reward_id"], "reject", "إلغاء", "g"))
+            acts = " ".join(ps)
+        rows.append("<tr><td dir=\"ltr\">%s<br><small class=\"m\">← %s</small></td><td>%s<br><small class=\"m\">%s</small></td><td>%s %s</td></tr>" % (esc(q.get("referrer")), esc(q.get("referred") or "—"), esc(amt), flags_ or RW_AR.get(q["status"], ""), acts, ""))
+    rej = "، ".join("%s: %s" % (esc(REJ_AR.get(k, k)), esc(v)) for k, v in (r.get("rejected") or {}).items())
+    return ("<div class=\"c\" id=\"refs\"><b>🎁 الإحالات</b><p class=\"m\">المكافآت كلها صفر حتى تضبطها. التأهل: المُحال يصير مشتركاً مدفوعاً ويمر عدد أيام الانتظار. كل مكافأة تحتاج موافقتك. الأيام تُنفَّذ تلقائياً بعد موافقتك؛ الرصيد والخصم تنفّذهم أنت (ما في بوابة دفع) وتضغط «تم».</p>%s"
+            "<div class=\"gn\">%s</div>%s%s</div>" % ("".join(num(a, b, c) for a, b, c in REF_NUMS), tiles, ("<table>%s</table>" % "".join(rows)) if rows else "<p class=\"m\">ما في مكافآت تنتظر قرارك.</p>", ("<p class=\"m\">مرفوضة (30 يوم): %s</p>" % rej) if rej else ""))

@@ -261,6 +261,7 @@ def cmd_install(a, out=print):
     if os.path.exists(os.path.join(ROOT, "db/117_web_pixels.sql")): psql(open(os.path.join(ROOT, "db/117_web_pixels.sql"), encoding="utf-8").read())      # بكسل تيك توك: قراءة البكسلات + حقل tt_pixel بصفحة الهبوط (v79c)
     if os.path.exists(os.path.join(ROOT, "db/118_web_meta_health.sql")): psql(open(os.path.join(ROOT, "db/118_web_meta_health.sql"), encoding="utf-8").read())      # حالة صلاحية الرفع بفيسبوك (v80b)
     if os.path.exists(os.path.join(ROOT, "db/119_web_growth.sql")): psql(open(os.path.join(ROOT, "db/119_web_growth.sql"), encoding="utf-8").read())      # منظومة النمو: الفحص المجاني + التقارير العامة + القياس (v84a): كل شي مطفي افتراضياً
+    if os.path.exists(os.path.join(ROOT, "db/120_web_referrals.sql")): psql(open(os.path.join(ROOT, "db/120_web_referrals.sql"), encoding="utf-8").read())      # الإحالات (v84b): مطفية افتراضياً، المكافآت صفر حتى تضبطها
     env = read_env()
     if not env.get("WEB_DB_DSN"):
         pw = secrets.token_urlsafe(32)
