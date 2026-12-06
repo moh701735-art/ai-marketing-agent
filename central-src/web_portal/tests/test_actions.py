@@ -784,6 +784,37 @@ class TI(unittest.TestCase):
                 return {"ok": True, "data": {"items": by.get(pr, [])}}
         return D(), calls
 
+    def test_read_page_videos_merges_videos_edge_with_video_posts_reels_and_survives_one_failure(self):
+        """v81: /videos لحاله يرجّع 0 (الريلز ما تطلع فيه) ← ندمج منشورات الصفحة اللي فيها فيديو/ريل؛ صورة/نص ما ينعرض؛ مكرر ينشال؛ فشل قائمة ما يلغي الثانية."""
+        POSTS = {"data": [
+            {"id": "109876543210_5550001", "permalink_url": "https://www.facebook.com/reel/5550001/", "message": "ريل <b>اليوم</b>", "created_time": "2026-12-05T10:00:00+0000", "attachments": {"data": [{"media_type": "video", "type": "video_inline"}]}},
+            {"id": "109876543210_5550002", "permalink_url": "https://www.facebook.com/109876543210/posts/5550002", "message": "صورة", "created_time": "2026-12-04T10:00:00+0000", "attachments": {"data": [{"media_type": "photo", "type": "photo"}]}},
+            {"id": "109876543210_5550003", "permalink_url": "https://www.facebook.com/photo?fbid=5550003", "created_time": "2026-12-03T10:00:00+0000", "attachments": {"data": [{"media_type": "video"}]}},
+            {"id": "109876543210_5550004", "permalink_url": "https://www.facebook.com/109876543210/posts/5550004", "created_time": "2026-12-02T10:00:00+0000", "attachments": {"data": [{"media_type": "album", "subattachments": {"data": [{"type": "video_inline"}]}}]}},
+            {"id": "109876543210_5550001", "permalink_url": "https://www.facebook.com/reel/5550001/", "attachments": {"data": [{"media_type": "video"}]}},
+            {"id": "109876543210_5550005", "permalink_url": "https://evil.com/x", "attachments": {"data": [{"media_type": "video"}]}},
+            {"id": "pfbid02abc", "permalink_url": "https://www.facebook.com/x/posts/pfbid02abc", "attachments": {"data": [{"media_type": "video"}]}}, "x", {"id": "109876543210_5550006"}]}
+        VIDS = {"data": [{"id": "777777777777", "created_time": "2026-12-06T09:00:00+0000", "description": "فيديو", "permalink_url": "/109876543210/videos/777777777777/"}]}
+        def mk(videos, posts, calls):
+            class D:
+                def psql(s, sql, v=None): return ""
+                def broker(s, job):
+                    calls.append(job["op"]); r = videos if job["op"] == "meta.list_page_videos" else posts
+                    if isinstance(r, Exception): raise r
+                    return r
+            return D()
+        c = []; r = wa.read_page_videos(mk({"ok": True, "data": {"data": []}}, {"ok": True, "data": POSTS}, c), "ctx", "act_1419858500253406", "109876543210")      # /videos فاضي (حالة المالك الحية)
+        self.assertEqual(c, ["meta.list_page_videos", "meta.list_page_posts"]); ids = [x["id"] for x in r["items"]]
+        self.assertEqual(sorted(ids), ["5550001", "5550004"]); self.assertEqual(r["total"], 2); self.assertEqual(r["items"][0]["id"], "5550001")      # الأحدث أول؛ صورة/photo/غريب/pfbid/مكرر/بلا مرفق مستبعد
+        self.assertEqual(r["items"][0]["url"], "https://www.facebook.com/reel/5550001/"); self.assertEqual(r["items"][0]["created"], "2026-12-05")      # العنوان يُرسم بـtextContent بالمتصفح (acct.js)، فما نحتاج نشيل HTML هنا
+        c = []; r = wa.read_page_videos(mk({"ok": True, "data": VIDS}, {"ok": True, "data": POSTS}, c), "ctx", "act_1419858500253406", "109876543210"); self.assertEqual([x["id"] for x in r["items"]], ["777777777777", "5550001", "5550004"])
+        c = []; r = wa.read_page_videos(mk({"ok": False, "error": {"class": "unknown_op", "message": "operation not in allowlist"}}, {"ok": True, "data": POSTS}, c), "ctx", "act_1419858500253406", "109876543210"); self.assertEqual(r["total"], 2)      # /videos فشل والمنشورات اشتغلت
+        c = []; r = wa.read_page_videos(mk({"ok": True, "data": VIDS}, {"ok": False, "error": {"message": "(#10) permission"}}, c), "ctx", "act_1419858500253406", "109876543210"); self.assertEqual([x["id"] for x in r["items"]], ["777777777777"])
+        with self.assertRaises(RuntimeError) as e: wa.read_page_videos(mk({"ok": False, "error": {"message": "(#10) permission"}}, {"ok": False, "error": {"message": "other"}}, []), "c", "act_1419858500253406", "109876543210")
+        self.assertIn("permission", str(e.exception))                                                                                                      # الاثنين فشلوا: نص الأولى
+        self.assertEqual(wa.read_page_videos(mk({"ok": True, "data": {"data": []}}, {"ok": True, "data": {"data": []}}, []), "c", "act_1419858500253406", "109876543210")["items"], [])      # فاضي فعلاً بدون خطأ
+        self.assertEqual(wa.ALLOWED_OPS["meta.list_page_posts"], "meta")
+
     def test_read_page_videos_parses_graph_list_builds_urls_filters_and_surfaces_errors(self):
         seen = []
         def mkb(resp):
@@ -795,7 +826,8 @@ class TI(unittest.TestCase):
                          {"id": "222222222222", "permalink_url": "https://www.facebook.com/page/videos/222222222222/"}, {"id": "333333333333"},
                          {"id": "bad"}, {"id": "111111111111"}, "x", {"id": "444444444444", "permalink_url": "https://evil.com/x"}], "paging": {}}
         r = wa.read_page_videos(mkb({"ok": True, "data": data}), "ctx", "act_1419858500253406", "109876543210")
-        self.assertEqual(seen, [("meta", "meta.list_page_videos", "act_1419858500253406", {"oid": "109876543210", "fields": "id,description,created_time,permalink_url", "limit": 10})])
+        self.assertEqual(seen[0], ("meta", "meta.list_page_videos", "act_1419858500253406", {"oid": "109876543210", "fields": "id,description,created_time,permalink_url", "limit": 10}))
+        self.assertEqual((seen[1][1], seen[1][3]["oid"], seen[1][3]["fields"]), ("meta.list_page_posts", "109876543210", "id,permalink_url,message,created_time,attachments")); self.assertEqual(len(seen), 2)
         urls = {x["id"]: x["url"] for x in r["items"]}
         self.assertEqual(urls["111111111111"], "https://www.facebook.com/reel/111111111111/"); self.assertEqual(urls["222222222222"], "https://www.facebook.com/page/videos/222222222222/")
         self.assertEqual(urls["333333333333"], "https://www.facebook.com/109876543210/videos/333333333333/"); self.assertEqual(urls["444444444444"], "https://www.facebook.com/109876543210/videos/444444444444/")   # رابط غريب ← يُستبدل

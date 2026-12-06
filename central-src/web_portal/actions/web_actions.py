@@ -9,7 +9,7 @@ import hashlib, json, os, re, secrets, subprocess, sys, threading, time
 
 ROOT = os.environ.get("WEB_ACTIONS_ROOT", "/opt/central")
 sys.path.insert(0, os.path.join(ROOT, "web_portal"))
-ALLOWED_OPS = {"tiktok.read_pixels": "tiktok", "meta.list_page_videos": "meta", "tiktok.read_bc_balance": "tiktok", "meta.read_account": "meta", "tiktok.read_advertiser": "tiktok", "tiktok.launch_spark": "tiktok", "tiktok.pause_by_name": "tiktok", "meta.launch_whatsapp": "meta", "llm.assist": "llm", "tiktok.read_campaigns": "tiktok", "tiktok.read_report": "tiktok", "tiktok.read_instant_pages": "tiktok", "tiktok.recommend_interests": "tiktok", "meta.read_insights": "meta", "meta.suggest_interests": "meta", "meta.read_campaigns": "meta", "meta.get_object": "meta", "meta.set_status": "meta", "snapchat.launch_draft": "snapchat", "snapchat.t_regions": "snapchat", "snapchat.t_interests": "snapchat", "snapchat.media_list": "snapchat", "snapchat.set_status": "snapchat", "snapchat.stats": "snapchat", "tiktok.set_campaign_status": "tiktok", "tiktok.read_message_event_set": "tiktok"}   # العملية → المنصة (قائمة بيضاء بالكود فقط)
+ALLOWED_OPS = {"tiktok.read_pixels": "tiktok", "meta.list_page_videos": "meta", "meta.list_page_posts": "meta", "tiktok.read_bc_balance": "tiktok", "meta.read_account": "meta", "tiktok.read_advertiser": "tiktok", "tiktok.launch_spark": "tiktok", "tiktok.pause_by_name": "tiktok", "meta.launch_whatsapp": "meta", "llm.assist": "llm", "tiktok.read_campaigns": "tiktok", "tiktok.read_report": "tiktok", "tiktok.read_instant_pages": "tiktok", "tiktok.recommend_interests": "tiktok", "meta.read_insights": "meta", "meta.suggest_interests": "meta", "meta.read_campaigns": "meta", "meta.get_object": "meta", "meta.set_status": "meta", "snapchat.launch_draft": "snapchat", "snapchat.t_regions": "snapchat", "snapchat.t_interests": "snapchat", "snapchat.media_list": "snapchat", "snapchat.set_status": "snapchat", "snapchat.stats": "snapchat", "tiktok.set_campaign_status": "tiktok", "tiktok.read_message_event_set": "tiktok"}   # العملية → المنصة (قائمة بيضاء بالكود فقط)
 from service import launch, objectives   # noqa: E402  (وحدات نقية بدون شبكة)
 from actions import assistant, mailer, pages_pub, review, wa_gateway, wa_numbers   # noqa: E402
 
@@ -934,21 +934,52 @@ def read_meta_interests(deps, ctx, acct, q):
     return {"query": q[:40], "market": label, "items": items[:60], "total": len(items)}
 
 
+def _has_video(post):
+    """v81: المنشور فيه فيديو/ريل؟ (مرفق media_type=video أو type فيه video، حتى بالمرفقات الفرعية)."""
+    att = post.get("attachments") if isinstance(post.get("attachments"), dict) else {}
+    stack = [x for x in (att.get("data") or []) if isinstance(x, dict)]
+    while stack:
+        x = stack.pop()
+        if str(x.get("media_type") or "").lower() == "video" or "video" in str(x.get("type") or "").lower(): return True
+        sub = x.get("subattachments") if isinstance(x.get("subattachments"), dict) else {}
+        stack += [y for y in (sub.get("data") or []) if isinstance(y, dict)]
+    return False
+
+
 def read_page_videos(deps, ctx, acct, page_id):
-    """v67: آخر فيديوهات الصفحة (meta.list_page_videos، قراءة فقط) ليختار العميل الفيديو بدل لصق رابط. الرابط من permalink_url (نفس اللي يرجّعه Broker)، وإلا /<page>/videos/<id>. معرّفات رقمية فقط."""
-    body = _call(deps, ctx, "meta.list_page_videos", acct, {"oid": page_id, "fields": "id,description,created_time,permalink_url", "limit": 10})
-    lst = body.get("data") if isinstance(body.get("data"), list) else (body.get("items") if isinstance(body.get("items"), list) else [])
-    items, seen = [], set()
-    for x in lst:
-        if not isinstance(x, dict): continue
-        i = str(x.get("id") or "")
-        if not re.fullmatch(r"[0-9]{5,25}", i) or i in seen: continue
-        u = str(x.get("permalink_url") or "").strip()
-        if u.startswith("/"): u = "https://www.facebook.com" + u
-        if not launch.POST_RE.fullmatch(u): u = "https://www.facebook.com/%s/videos/%s/" % (page_id, i)
-        t = scrub(x.get("description") or "", 90).strip(); t = " ".join(t.split())[:60]
-        seen.add(i); items.append({"id": i, "url": u[:300], "title": t, "created": str(x.get("created_time") or "")[:10]})
-    return {"page": page_id, "items": items[:10], "total": len(items)}
+    """v67/v81: فيديوهات الصفحة للاختيار (قراءة فقط): قائمة /videos (meta.list_page_videos) + منشورات الصفحة اللي فيها فيديو/ريل (meta.list_page_posts؛ الريلز غالباً ما تطلع بـ/videos). ندمج القائمتين ونشيل المكرر. فشل واحدة ما يلغي الثانية؛ فشل الاثنين = خطأ بنص الأولى. الرابط من permalink_url؛ منشور صورة/رابط غريب ما ينعرض."""
+    items, seen_ids, seen_urls, errs = [], set(), set(), []
+
+    def add(i, u, desc, created):
+        if i in seen_ids or u in seen_urls: return
+        t = scrub(desc or "", 90).strip(); t = " ".join(t.split())[:60]
+        seen_ids.add(i); seen_urls.add(u); items.append({"id": i, "url": u[:300], "title": t, "created": str(created or "")[:10]})
+    try:
+        body = _call(deps, ctx, "meta.list_page_videos", acct, {"oid": page_id, "fields": "id,description,created_time,permalink_url", "limit": 10})
+        lst = body.get("data") if isinstance(body.get("data"), list) else (body.get("items") if isinstance(body.get("items"), list) else [])
+        for x in lst:
+            if not isinstance(x, dict): continue
+            i = str(x.get("id") or "")
+            if not re.fullmatch(r"[0-9]{5,25}", i): continue
+            u = str(x.get("permalink_url") or "").strip()
+            if u.startswith("/"): u = "https://www.facebook.com" + u
+            if not launch.POST_RE.fullmatch(u): u = "https://www.facebook.com/%s/videos/%s/" % (page_id, i)
+            add(i, u, x.get("description"), x.get("created_time"))
+    except Exception as e: errs.append(e)
+    try:
+        body = _call(deps, ctx, "meta.list_page_posts", acct, {"oid": page_id, "fields": "id,permalink_url,message,created_time,attachments", "limit": 25})
+        lst = body.get("data") if isinstance(body.get("data"), list) else (body.get("items") if isinstance(body.get("items"), list) else [])
+        for x in lst:
+            if not isinstance(x, dict) or not _has_video(x): continue
+            pid = str(x.get("id") or ""); i = re.sub(r"\D", "", pid.split("_")[-1])
+            u = str(x.get("permalink_url") or "").strip()
+            if u.startswith("/"): u = "https://www.facebook.com" + u
+            if not re.fullmatch(r"[0-9]{5,25}", i) or not launch.POST_RE.fullmatch(u) or launch.PHOTO_POST_RE.search(u): continue
+            add(i, u, x.get("message"), x.get("created_time"))
+    except Exception as e: errs.append(e)
+    if not items and len(errs) == 2: raise errs[0]
+    items.sort(key=lambda it: it["created"], reverse=True)
+    return {"page": page_id, "items": items[:10], "total": len(items[:10])}
 
 
 PIXEL_CODE_RE = re.compile(r"[A-Z0-9]{8,32}")      # كود بكسل تيك توك العام (نفس قاعدة web.lp_clean بهجرة 117)
