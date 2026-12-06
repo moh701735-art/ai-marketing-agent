@@ -971,6 +971,49 @@ def cmd_users(a, out=print):
     out("الهاتف | الإيميل | الاسم | العميل | الحالة | نهاية التجربة"); out(o.strip() or "ما في مستخدمين."); out("للتواصل: واتساب على الرقم (07…). حساب تجربة تحوّله: python3 ops/web-portal.py extend --email <الإيميل>")
 
 
+ONB_SIGNUP_SQL = ("SELECT status || '|' || count(*) || '|stuck_over_5min=' || count(*) FILTER (WHERE status IN ('pending','processing') AND created_at < now() - interval '5 minutes') "
+                  "FROM web.signup_requests WHERE created_at > now() - make_interval(days => :days::int) GROUP BY status ORDER BY 1;")
+ONB_SIGNUP_FAIL_SQL = ("SELECT count(*) || '|' || left(coalesce(message, '-'), 90) FROM web.signup_requests WHERE status = 'failed' AND created_at > now() - make_interval(days => :days::int) "
+                       "GROUP BY message ORDER BY count(*) DESC LIMIT 5;")
+ONB_USERS_SQL = ("""WITH u AS (SELECT w.user_id, w.email, coalesce(w.phone, '-') AS phone, w.status, w.failed, (w.locked_until IS NOT NULL AND w.locked_until > now()) AS locked, w.last_login_at, w.created_at,
+  (SELECT count(*) FROM core.ad_accounts a WHERE a.tenant_id = w.tenant_id AND a.unlinked_at IS NULL AND a.enabled) AS accts,
+  (SELECT count(*) FROM web.link_requests l WHERE l.user_id = w.user_id) AS links,
+  (SELECT l.status || ':' || CASE WHEN l.message ILIKE '%ما رجّع أي حساب%' OR l.message ILIKE '%ما وصلنا أي حساب%' THEN 'no_accounts_granted' WHEN l.message ILIKE '%اتصال%' OR l.message ILIKE '%URLError%' THEN 'network' WHEN l.message ILIKE '%رفض الرمز%' THEN 'code_rejected'
+        WHEN l.message ILIKE '%مربوط بحساب ثاني%' THEN 'taken_by_other_tenant' WHEN l.message ILIKE '%عملته غير%' THEN 'currency_mismatch' WHEN l.message ILIKE '%مربوط أصلاً%' THEN 'already_linked' WHEN l.message ILIKE '%ما قدرنا نقرأه%' THEN 'unreadable' ELSE 'other' END
+   FROM web.link_requests l WHERE l.user_id = w.user_id ORDER BY l.created_at DESC LIMIT 1) AS lastlink,
+  coalesce((SELECT t.status::text FROM core.tenants t WHERE t.tenant_id = w.tenant_id), '?') AS tstatus
+  FROM web.users w WHERE w.created_at > now() - make_interval(days => :days::int) AND (:'em' = '' OR lower(w.email) = :'em'))
+SELECT CASE WHEN status = 'invited' THEN 'invite_not_accepted' WHEN status = 'disabled' THEN 'disabled' WHEN locked THEN 'locked_after_failed_logins'
+            WHEN last_login_at IS NULL THEN 'never_logged_in' WHEN accts > 0 AND tstatus = 'READY' THEN 'ready'
+            WHEN accts > 0 THEN 'linked_not_ready_' || tstatus WHEN links = 0 THEN 'logged_in_no_link_attempt' ELSE 'link_failed_' || coalesce(lastlink, '?') END
+       || '|' || round(extract(epoch FROM now() - created_at) / 3600)::int || 'h_ago|' || phone || '|' || email || '|failed_logins=' || failed
+FROM u ORDER BY created_at DESC;""")
+
+
+def cmd_onboarding_report(a, out=print):
+    """تقرير دخول العملاء (قراءة فقط): لكل مستخدم جديد وين واقف (تسجيل/تفعيل/دخول/ربط/جاهزية) + عدّاد المراحل + طلبات تسجيل عالقة/فاشلة. ASCII للمراحل حتى الترجمة ما تخرّبها.
+    الاستعمال: ops/web-portal.py onboarding-report [--days 7] [--email x@y.z]"""
+    days = getattr(a, "days", None); days = 7 if days is None else int(days)
+    if not 1 <= days <= 60: raise Fail("FAIL: --days 1..60")
+    em = (getattr(a, "email", "") or "").strip().lower()
+    if em and not re.fullmatch(r"[^@\s'\";]+@[^@\s'\";]+\.[^@\s'\";]{2,20}", em): raise Fail("FAIL: bad email")
+    def q(sql, v):
+        rc, o, e = psql(sql, v, check=False)
+        if rc: raise Fail("FAIL: " + (e or o).strip()[-200:])
+        return [l for l in o.splitlines() if l.strip()]
+    out("== SIGNUP REQUESTS (last %d days): status|count|stuck ==" % days)
+    for l in q(ONB_SIGNUP_SQL, {"days": days}) or ["none"]: out("  " + l)
+    for l in q(ONB_SIGNUP_FAIL_SQL, {"days": days}): out("  failed_signup|" + l)
+    rows = q(ONB_USERS_SQL, {"days": days, "em": em})
+    out("== USERS (new in last %d days): stage|age|phone|email|failed_logins ==" % days)
+    for l in rows or ["none"]: out("  " + l)
+    cnt = {}
+    for l in rows: cnt[l.split("|", 1)[0]] = cnt.get(l.split("|", 1)[0], 0) + 1
+    out("== STAGE COUNTS ==")
+    for k in sorted(cnt, key=lambda x: -cnt[x]): out("  %-40s %d" % (k, cnt[k]))
+    out("== NOTE == logins with an unknown email/wrong password are not stored anywhere; locked_after_failed_logins = 5 wrong passwords (15 min lock). read-only report, nothing changed.")
+
+
 def cmd_make_admin(a, out=print):
     """يعطي/يسحب صلاحية صفحة /admin (نظرة المالك) لمستخدم موقع واحد. الإيميل لازم يكون مستخدم موجود."""
     email = (a.email or "").strip().lower()
@@ -1531,7 +1574,7 @@ def main(argv=None):
     ao = s.add_parser("account-owner"); ao.add_argument("--id", action="append", default=[]); ao.add_argument("--email", default=""); ao.add_argument("--name", default=""); ao.add_argument("--web-only", dest="web_only", action="store_true"); ao.add_argument("--taken-for", dest="taken_for", default=""); ao.add_argument("--allow-bot", dest="allow_bot", action="store_true"); ao.add_argument("--release", action="store_true"); ao.add_argument("--yes", action="store_true"); ao.add_argument("--force", action="store_true")
     at_ = s.add_parser("attach-user"); at_.add_argument("--email", required=True); at_.add_argument("--slug", required=True); at_.add_argument("--yes", action="store_true"); at_.add_argument("--force", action="store_true")
     sp = s.add_parser("set-phone"); sp.add_argument("--email", required=True); sp.add_argument("--phone", required=True)
-    s.add_parser("reviews"); s.add_parser("users"); ra = s.add_parser("review-approve"); ra.add_argument("--email", required=True); rh = s.add_parser("review-hide"); rh.add_argument("--email", required=True)
+    s.add_parser("reviews"); s.add_parser("users"); ob = s.add_parser("onboarding-report"); ob.add_argument("--days", type=int, default=7); ob.add_argument("--email", default=""); ra = s.add_parser("review-approve"); ra.add_argument("--email", required=True); rh = s.add_parser("review-hide"); rh.add_argument("--email", required=True)
     ta = s.add_parser("testimonial-add"); ta.add_argument("--name", required=True); ta.add_argument("--text", required=True); ta.add_argument("--stars", type=int, default=None); ta.add_argument("--real", action="store_true")
     s.add_parser("testimonial-list"); th = s.add_parser("testimonial-hide"); th.add_argument("--id", required=True)
     fa = s.add_parser("install-fb-agency"); fa.add_argument("--label", default=""); fa.add_argument("--profile", default=""); s.add_parser("fb-agency-status"); fs = s.add_parser("fb-shares"); fs.add_argument("--all", action="store_true")
@@ -1542,7 +1585,7 @@ def main(argv=None):
     ct = s.add_parser("create-tenant"); ct.add_argument("--slug", required=True); ct.add_argument("--name", required=True); ct.add_argument("--currency", default="IQD"); ct.add_argument("--days", type=int, default=30)
     ct.add_argument("--tz", default="Asia/Baghdad"); ct.add_argument("--plan", default="standard")
     i = s.add_parser("invite"); i.add_argument("--slug", required=True); i.add_argument("--email", required=True); i.add_argument("--hours", type=int, default=72)
-    a = p.parse_args(argv); {"fb-perm-check": cmd_fb_perm_check, "fb-perm-level": cmd_fb_perm_level, "install-mail": cmd_install_mail, "mail-test": cmd_mail_test, "mail-status": cmd_mail_status, "reset-link": cmd_reset_link, "install-waha": cmd_install_waha, "waha-status": cmd_waha_status, "install-wa": cmd_install_wa, "wa-test": cmd_wa_test, "wa-status": cmd_wa_status, "install": cmd_install, "objectives-enable": cmd_objectives_enable, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "reviews": cmd_reviews, "self-check": cmd_self_check, "fb-agency-business": cmd_fb_agency_business, "fb-help-video": cmd_fb_help_video, "install-pages": cmd_install_pages, "pages-status": cmd_pages_status, "pages-retry": cmd_pages_retry, "set-plan": cmd_set_plan, "pages-review": cmd_pages_review, "wa-numbers": cmd_wa_numbers, "set-phone": cmd_set_phone, "delete-users": cmd_delete_users, "assistant-notes-import": cmd_notes_import, "readiness-why": cmd_readiness_why, "pages-publish-drafts": cmd_pages_publish_drafts, "client-memory": cmd_client_memory, "account-owner": cmd_account_owner, "attach-user": cmd_attach_user, "make-admin": cmd_make_admin, "users": cmd_users, "install-fb-agency": cmd_install_fb_agency, "fb-agency-email": cmd_fb_agency_email, "fb-agency-probe": cmd_fb_agency_probe, "fb-agency-status": cmd_fb_agency_status, "fb-shares": cmd_fb_shares, "fb-approve": cmd_fb_approve, "fb-reject": cmd_fb_reject, "fb-auto": cmd_fb_auto, "testimonial-add": cmd_testimonial_add, "testimonial-list": cmd_testimonial_list, "testimonial-hide": cmd_testimonial_hide, "review-approve": cmd_review_approve, "review-hide": cmd_review_hide, "set-countries": cmd_set_countries}[a.cmd](a)
+    a = p.parse_args(argv); {"onboarding-report": cmd_onboarding_report, "fb-perm-check": cmd_fb_perm_check, "fb-perm-level": cmd_fb_perm_level, "install-mail": cmd_install_mail, "mail-test": cmd_mail_test, "mail-status": cmd_mail_status, "reset-link": cmd_reset_link, "install-waha": cmd_install_waha, "waha-status": cmd_waha_status, "install-wa": cmd_install_wa, "wa-test": cmd_wa_test, "wa-status": cmd_wa_status, "install": cmd_install, "objectives-enable": cmd_objectives_enable, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "reviews": cmd_reviews, "self-check": cmd_self_check, "fb-agency-business": cmd_fb_agency_business, "fb-help-video": cmd_fb_help_video, "install-pages": cmd_install_pages, "pages-status": cmd_pages_status, "pages-retry": cmd_pages_retry, "set-plan": cmd_set_plan, "pages-review": cmd_pages_review, "wa-numbers": cmd_wa_numbers, "set-phone": cmd_set_phone, "delete-users": cmd_delete_users, "assistant-notes-import": cmd_notes_import, "readiness-why": cmd_readiness_why, "pages-publish-drafts": cmd_pages_publish_drafts, "client-memory": cmd_client_memory, "account-owner": cmd_account_owner, "attach-user": cmd_attach_user, "make-admin": cmd_make_admin, "users": cmd_users, "install-fb-agency": cmd_install_fb_agency, "fb-agency-email": cmd_fb_agency_email, "fb-agency-probe": cmd_fb_agency_probe, "fb-agency-status": cmd_fb_agency_status, "fb-shares": cmd_fb_shares, "fb-approve": cmd_fb_approve, "fb-reject": cmd_fb_reject, "fb-auto": cmd_fb_auto, "testimonial-add": cmd_testimonial_add, "testimonial-list": cmd_testimonial_list, "testimonial-hide": cmd_testimonial_hide, "review-approve": cmd_review_approve, "review-hide": cmd_review_hide, "set-countries": cmd_set_countries}[a.cmd](a)
 
 
 if __name__ == "__main__":

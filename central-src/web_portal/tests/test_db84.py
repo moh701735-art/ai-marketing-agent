@@ -533,6 +533,32 @@ class T84(B.WebDB):
         self.run_sql(wl.LINK_FAIL_ALERT_SQL, {"slug": "no-such-admin", "tid": tid, "body": "x"}); self.assertEqual(self.sql("SELECT count(*) FROM web.chat_messages"), "1")      # مالك غير موجود: ما ينرسل شي
         self.sql("DELETE FROM web.chat_messages; UPDATE core.tenants SET features = '{}'::jsonb")
 
+    def test_zz_onboarding_report_sql_real_postgres_stages(self):
+        """v82: SQL تقرير الدخول يشتغل على المخطط الحقيقي ويصنّف: لم يدخل/دخل بلا ربط/فشل ربط بسببه/مجهّز."""
+        import importlib.util as iu
+        sp = iu.spec_from_file_location("ctl82", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "deploy", "web_portal_ctl.py")); ctl = iu.module_from_spec(sp); sp.loader.exec_module(ctl)
+        self.sql("ALTER TABLE core.tenants ADD COLUMN IF NOT EXISTS status text")
+        tid = self.sql("SELECT tenant_id FROM core.tenants WHERE slug = 'acme'")
+        linked = self.sql("SELECT string_agg(external_id, ',') FROM core.ad_accounts WHERE tenant_id = '%s' AND unlinked_at IS NULL" % tid)
+        self.sql("UPDATE web.users SET last_login_at = now() WHERE user_id = '%s'" % self.ua)
+        if linked:
+            out = self.run_sql(ctl.ONB_USERS_SQL, {"days": "7", "em": "acme@x.co"}); self.assertTrue(out.startswith("ready|") or out.startswith("linked_not_ready_"), out)      # عنده حسابات مربوطة
+            self.sql("UPDATE core.ad_accounts SET unlinked_at = now() WHERE tenant_id = '%s' AND unlinked_at IS NULL" % tid)
+        try:
+            self.sql("UPDATE web.users SET last_login_at = NULL WHERE user_id = '%s'" % self.ua)
+            out = self.run_sql(ctl.ONB_USERS_SQL, {"days": "7", "em": "acme@x.co"}); self.assertTrue(out.startswith("never_logged_in|"), out); self.assertIn("acme@x.co", out)
+            self.sql("UPDATE web.users SET last_login_at = now() WHERE user_id = '%s'" % self.ua)
+            out = self.run_sql(ctl.ONB_USERS_SQL, {"days": "7", "em": "acme@x.co"}); self.assertTrue(out.startswith("logged_in_no_link_attempt|"), out)
+            self.sql("INSERT INTO web.link_requests (user_id, tenant_id, status, message) VALUES ('%s', '%s', 'failed', 'تيك توك ما رجّع أي حساب إعلاني. بصفحة')" % (self.ua, tid))
+            out = self.run_sql(ctl.ONB_USERS_SQL, {"days": "7", "em": ""}); self.assertIn("link_failed_failed:no_accounts_granted|", out)
+            self.sql("INSERT INTO web.link_requests (user_id, tenant_id, status, message, created_at) VALUES ('%s', '%s', 'failed', 'ما قدرنا نوصل لتيك توك هالمرة (اتصال مؤقت)', now() + interval '1 minute')" % (self.ua, tid))
+            out = self.run_sql(ctl.ONB_USERS_SQL, {"days": "7", "em": "acme@x.co"}); self.assertIn("failed:network|", out)
+            self.assertEqual(self.run_sql(ctl.ONB_USERS_SQL, {"days": "7", "em": "nobody@x.co"}), "")
+            self.assertTrue(self.run_sql(ctl.ONB_SIGNUP_SQL, {"days": "7"}) is not None); self.run_sql(ctl.ONB_SIGNUP_FAIL_SQL, {"days": "7"})
+        finally:
+            self.sql("DELETE FROM web.link_requests")
+            if linked: self.sql("UPDATE core.ad_accounts SET unlinked_at = NULL WHERE tenant_id = '%s' AND external_id = ANY(string_to_array('%s', ','))" % (tid, linked))
+
     def test_37_fb_pages_listing_isolated_filtered_and_privileged(self):
         """هجرة 94: web.fb_pages يرجع صفحات المستخدم نفسه فقط (من api.list_pages)، يصفّي الأرقام الغريبة، ما يعرض شي لمستخدم موقوف."""
         self.sql("DROP FUNCTION api.list_pages(text); CREATE TABLE IF NOT EXISTS core.pages_stub (tenant_id uuid, page_id text, name text); DELETE FROM core.pages_stub;"

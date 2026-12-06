@@ -120,6 +120,29 @@ class T(unittest.TestCase):
         self.assertIn('"client-memory": cmd_client_memory', open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read())
         from actions import review as R; self.assertEqual(ctl.MEM_FACT_KEYS, tuple(k for k, _ in R.MEM_KEYS))
 
+    def test_onboarding_report_stages_counts_validation_and_read_only(self):
+        """v82: تقرير دخول العملاء: مراحل ASCII + عدّاد + طلبات تسجيل عالقة؛ قراءة فقط؛ تحقق من --days/--email."""
+        calls = []
+        def ps(sql, v=None, check=True):
+            calls.append((sql, dict(v or {})))
+            if "FROM web.signup_requests" in sql and "GROUP BY status" in sql: return 0, "done|3|stuck_over_5min=0\npending|1|stuck_over_5min=1\n", ""
+            if "FROM web.signup_requests" in sql: return 0, "1|ما انعمل\n", ""
+            return 0, "logged_in_no_link_attempt|2h_ago|07701234567|a@x.co|failed_logins=0\nlink_failed_no_accounts_granted|1h_ago|07701234568|b@x.co|failed_logins=0\nlogged_in_no_link_attempt|5h_ago|-|c@x.co|failed_logins=1\nready|30h_ago|07701234569|d@x.co|failed_logins=0\n", ""
+        old = ctl.psql; ctl.psql = ps
+        try:
+            a = self.A(); a.days = 3; a.email = ""; ctl.cmd_onboarding_report(a, self.p); t = "\n".join(self.out)
+            self.assertIn("pending|1|stuck_over_5min=1", t); self.assertIn("failed_signup|1|", t); self.assertIn("link_failed_no_accounts_granted|1h_ago", t)
+            self.assertRegex(t, r"logged_in_no_link_attempt\s+2"); self.assertRegex(t, r"ready\s+1"); self.assertIn("read-only", t); self.assertEqual([v.get("days") for s_, v in calls], [3, 3, 3])
+            self.assertTrue(all("UPDATE" not in s_ and "INSERT" not in s_ and "DELETE" not in s_ for s_, v in calls))
+            self.out.clear(); a.email = "A@X.co"; ctl.cmd_onboarding_report(a, self.p); self.assertEqual(calls[-1][1]["em"], "a@x.co")
+            for bad in (0, 61, -1):
+                a.days = bad
+                with self.assertRaises(ctl.Fail): ctl.cmd_onboarding_report(a, self.p)
+            a.days = 7; a.email = "x'; drop"
+            with self.assertRaises(ctl.Fail): ctl.cmd_onboarding_report(a, self.p)
+        finally: ctl.psql = old
+        self.assertIn("onboarding-report", ctl.__dict__["cmd_onboarding_report"].__doc__)
+
     def test_98_readiness_why_prints_checks_verdicts_and_validates(self):
         import json as _j
         rows = [{"slug": "t-aaaaaa", "status": "TESTING", "users": "x@x.co", "accts": {"tiktok": 2}, "probe": True, "checks": [{"code": "R08", "st": "fail", "exp": False, "ev": "platform_not_enabled"}]},
