@@ -272,7 +272,7 @@ class H(BaseHTTPRequestHandler):
             return self.send(400, simple_page("تعذّر إرسال الطلب", E(msg)))
         if st == "retry": enqueue(payload)
         pxc = str((page.get("content") or {}).get("tt_pixel") or "")      # v79c: حدث «طلب» لتيك توك بعد نجاح الطلب فقط (يُرسل مرة وحدة مع event_id = رقم الطلب؛ بدون أي بيانات شخصية)
-        tag = px_tag(pxc, "order", payload["ref_id"]) if PX_RE.fullmatch(pxc) else ""
+        tag = px_tag(pxc, "order", payload["ref_id"], cid=parts[0], val=int((page.get("content") or {}).get("price") or 0) * int(payload.get("qty") or 1)) if PX_RE.fullmatch(pxc) else ""      # القيمة من السعر المخزّن × الكمية المتحقق منها (مو من الفورم)
         self.send(200, simple_page("تم استلام طلبك ✅", "سنتواصل معك قريباً لتأكيد الطلب والتوصيل. شكراً لثقتك.", extra=tag), csp=PX_CSP if tag else None)
 
     def internal(self, method):

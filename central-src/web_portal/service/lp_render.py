@@ -30,16 +30,23 @@ PX_JS = r"""(function () {
     var n = document.createElement('script'); n.type = 'text/javascript'; n.async = true; n.src = u + '?sdkid=' + c + '&lib=' + t; var f = document.getElementsByTagName('script')[0]; f.parentNode.insertBefore(n, f);
   };
   q.load(code); q.page();
-  if (evt === 'order') q.track('PlaceAnOrder', { content_type: 'product' }, oid ? { event_id: oid } : undefined); else q.track('ViewContent', { content_type: 'product' });
+  var cid = (s.getAttribute('data-cid') || '').replace(/[^a-z0-9-]/gi, '').slice(0, 40), val = parseInt(s.getAttribute('data-val') || '0', 10) || 0, cur = (s.getAttribute('data-cur') || 'IQD').replace(/[^A-Z]/g, '').slice(0, 3) || 'IQD';
+  var ev = { content_type: 'product' }; if (cid) { ev.content_id = cid; ev.contents = [{ content_id: cid, content_type: 'product' }]; } if (val > 0) { ev.value = val; ev.currency = cur; }
+  if (evt === 'order') q.track('PlaceAnOrder', ev, oid ? { event_id: oid } : undefined); else q.track('ViewContent', ev);
 })();
 """
 
 
-def px_tag(code, evt="view", oid=""):
-    """وسم سكربت البكسل (ملف من نفس الموقع /_px.js؛ الكود يتحقق منه الشكل). بلا كود صالح = نص فاضي (الصفحة بلا أي سكربت). لا نرسل أي بيانات شخصية للبكسل."""
+def px_tag(code, evt="view", oid="", cid="", val=0):
+    """وسم سكربت البكسل (ملف من نفس الموقع /_px.js؛ الكود يتحقق منه الشكل). بلا كود صالح = نص فاضي (الصفحة بلا أي سكربت). cid = slug الصفحة (معرّف المحتوى)، val = قيمة بالدينار (من السعر المخزّن). لا نرسل أي بيانات شخصية للبكسل."""
     c = str(code or "")
     if not PX_RE.fullmatch(c): return ""
-    return '<script src="/_px.js" data-code="%s" data-evt="%s"%s defer></script>' % (c, "order" if evt == "order" else "view", (' data-oid="%s"' % E(str(oid)[:40])) if oid and evt == "order" else "")
+    cid = str(cid or ""); cid = cid if __import__("re").fullmatch(r"[a-z0-9-]{4,40}", cid) else ""
+    try: val = int(val)
+    except (TypeError, ValueError): val = 0
+    val = val if 0 < val <= 999_999_999_999 else 0
+    return '<script src="/_px.js" data-code="%s" data-evt="%s"%s%s%s defer></script>' % (c, "order" if evt == "order" else "view", (' data-oid="%s"' % E(str(oid)[:40])) if oid and evt == "order" else "",
+                                                                                   (' data-cid="%s"' % cid) if cid else "", (' data-val="%d" data-cur="IQD"' % val) if val else "")
 
 
 def render_page(slug, page, params=None, ref="", host="", img_base=None, action=None, banner="", px=False):
@@ -77,7 +84,7 @@ def render_page(slug, page, params=None, ref="", host="", img_base=None, action=
             '<div class="fo">%(biz)s %(wa)s<br>بياناتك تُستخدم لتوصيل الطلب فقط · <a href="/privacy" style="color:inherit">الخصوصية</a></div></div>%(pxs)s</body></html>') % {
         "title": E(c["title"]), "descm": E(c["desc"][:150]), "ogimg": ogimg, "bg": bg, "fg": fg, "ac": ac, "card": card, "mu": mu, "biz": E(c["business"]), "imgs": imgs,
         "price": money(c["price"]), "disc": disc, "bul": ("<ul>%s</ul>" % bullets) if bullets else "", "desc": E(c["desc"]).replace("\n", "<br>"), "delivery": E(c["delivery"]),
-        "action": E(action if action is not None else "/%s/order" % slug), "cta": E(c["cta"]), "hidden": hidden, "govs": govs, "dist": dist, "notes": notes, "wa": wa, "banner": banner, "pxs": px_tag(c.get("tt_pixel"), "view") if px else ""}
+        "action": E(action if action is not None else "/%s/order" % slug), "cta": E(c["cta"]), "hidden": hidden, "govs": govs, "dist": dist, "notes": notes, "wa": wa, "banner": banner, "pxs": px_tag(c.get("tt_pixel"), "view", cid=slug, val=c.get("price")) if px else ""}
 
 
 def simple_page(title, msg, status_style="", extra=""):

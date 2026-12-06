@@ -128,7 +128,7 @@ class T(unittest.TestCase):
         self.assertEqual(self.publish(slug="px-abc123", c=content(tt_pixel=self.PX))[0], 200); st, body, h = self.call("GET", "/px-abc123"); t = body.decode()
         self.assertEqual(st, 200); self.assertEqual(h["Content-Security-Policy"], R.PX_CSP)
         self.assertIn("script-src 'self' https://analytics.tiktok.com", h["Content-Security-Policy"]); self.assertIn("default-src 'none'", h["Content-Security-Policy"]); self.assertNotIn("unsafe-inline'; script", h["Content-Security-Policy"])
-        self.assertIn('<script src="/_px.js" data-code="%s" data-evt="view" defer></script>' % self.PX, t); self.assertEqual(t.count("<script"), 1); self.assertNotIn("PlaceAnOrder", t)       # سكربت واحد من نفس الموقع، بدون inline
+        self.assertIn('<script src="/_px.js" data-code="%s" data-evt="view" data-cid="px-abc123" data-val="25000" data-cur="IQD" defer></script>' % self.PX, t); self.assertEqual(t.count("<script"), 1); self.assertNotIn("PlaceAnOrder", t)       # سكربت واحد من نفس الموقع، بدون inline
         st, js, h = self.call("GET", "/_px.js"); self.assertEqual(st, 200); self.assertIn("javascript", h["Content-Type"]); j = js.decode()
         self.assertIn("analytics.tiktok.com/i18n/pixel/events.js", j); self.assertIn("PlaceAnOrder", j); self.assertIn("ViewContent", j)
         for call in (".identify(", "q.identify", "phone_number", "email", "address", "first_name"): self.assertNotIn(call, j)       # ما نستدعي identify ولا نرسل بيانات شخصية (identify بالقائمة فقط كاسم دالة قياسي)
@@ -137,7 +137,7 @@ class T(unittest.TestCase):
     def test_10_order_success_fires_order_event_once_with_event_id_and_no_pii(self):
         self.publish(slug="dress-abc123", c=content(tt_pixel=self.PX)); st, body, h = self.order(); t = body.decode()
         self.assertEqual(st, 200); self.assertIn("تم استلام طلبك", t); self.assertEqual(h["Content-Security-Policy"], R.PX_CSP)
-        m = __import__("re").search(r'<script src="/_px.js" data-code="([A-Z0-9]+)" data-evt="order" data-oid="([0-9a-f]{32})" defer></script>', t); self.assertTrue(m, t[-400:]); self.assertEqual(m.group(1), self.PX)
+        m = __import__("re").search(r'<script src="/_px.js" data-code="([A-Z0-9]+)" data-evt="order" data-oid="([0-9a-f]{32})" data-cid="dress-abc123" data-val="50000" data-cur="IQD" defer></script>', t); self.assertTrue(m, t[-400:]); self.assertEqual(m.group(1), self.PX)
         sent = json.loads(Central.log[0][1].decode()); self.assertEqual(sent["ref_id"], m.group(2))                       # event_id = رقم الطلب نفسه (تيك توك يمنع التكرار)
         for pii in ("علي", "07701234567", "الكرادة", "بغداد"): self.assertNotIn(pii, t)                                   # لا اسم ولا هاتف ولا عنوان بالصفحة/الوسم
         self.assertEqual(t.count("<script"), 1)
@@ -153,6 +153,15 @@ class T(unittest.TestCase):
         self.assertEqual(self.publish(c=content(tt_pixel=self.PX))[0], 200); self.assertEqual(R.load_page("dress-abc123")["content"]["tt_pixel"], self.PX)
         self.assertEqual(R.px_tag('X"><script>alert(1)</script>'), ""); self.assertEqual(R.px_tag("abcdefgh"), "")
         self.assertIn("event_id", R.PX_JS); self.assertNotIn("innerHTML", R.PX_JS); self.assertNotIn("document.write", R.PX_JS); self.assertNotIn("eval(", R.PX_JS)
+
+
+    def test_12_pixel_events_carry_content_id_and_value_from_stored_price_not_from_form(self):
+        j = R.PX_JS; self.assertIn("content_id", j); self.assertIn("contents", j); self.assertIn("ev.value = val", j); self.assertIn("ev.currency = cur", j); self.assertIn("data-cid", j)
+        self.publish(slug="dress-abc123", c=content(tt_pixel=self.PX, price=10000)); R._hits.clear()
+        st, body, _ = self.order(qty="3", price="1", val="1", data_val="1"); t = body.decode(); self.assertEqual(st, 200); self.assertIn('data-val="30000" data-cur="IQD"', t)      # السعر المخزّن × الكمية، مو من الفورم
+        self.assertEqual(R.px_tag(self.PX, "view", cid="BAD cid!", val="x"), '<script src="/_px.js" data-code="%s" data-evt="view" defer></script>' % self.PX)
+        self.assertEqual(R.px_tag(self.PX, "view", cid="shop-7ab497", val=0).count("data-val"), 0); self.assertEqual(R.px_tag(self.PX, "order", "ab", cid="shop-7ab497", val=-5).count("data-val"), 0)
+        self.assertIn('data-cid="shop-7ab497"', R.px_tag(self.PX, "view", cid="shop-7ab497", val=5)); self.assertNotIn("<", R.px_tag(self.PX, "order", 'x"><b>', cid="shop-7ab497", val=5).split(">", 1)[1].split("</script")[0])
 
 
 if __name__ == "__main__": unittest.main()
