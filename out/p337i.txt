@@ -1,0 +1,1 @@
+cd /opt/central && (echo '#### allowed set (line 84)'; sed -n '84p' broker/app/spark.py | fold -w 150; echo '#### validate 165-185'; sed -n '165,185p' broker/app/spark.py; echo '#### adgroup_params head'; sed -n '/def adgroup_params/,+34p' broker/app/spark.py) 2>&1 | LC_ALL=C sed -E 's/[^ -~]/?/g' | cut -c1-165
