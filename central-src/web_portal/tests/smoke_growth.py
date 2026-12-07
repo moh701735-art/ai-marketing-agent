@@ -2,8 +2,8 @@
 """يبني صفحات الفحص المجاني (نموذج، تقرير صاحب التحليل، التقرير العام، الباقات، مركز النمو) كملفات HTML للفحص البصري: node tests/smoke_growth.cjs <مجلد>
 الاستعمال: python3 tests/smoke_growth.py <مجلد>"""
 import os, sys
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from service import growth_analyze as ga, growth_pages as gp, pages as P
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")); sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+from service import growth_analyze as ga, growth_digest as gd, growth_pages as gp, pages as P
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else "/tmp/growth"; os.makedirs(OUT, exist_ok=True); TOK = "b" * 43; SH = "c" * 48
 INP, _ = ga.parse_form({"platform": "tiktok", "objective": "messages", "currency": "IQD", "spend": "25000", "messages": "30", "impressions": "40000", "clicks": "300", "visits": "150", "days": "2"})
@@ -21,6 +21,15 @@ OV["ref"] = {"attr": {"registered": 5, "qualified": 2, "rejected": 1}, "rewards"
              "queue": [{"reward_id": "11111111-1111-1111-1111-111111111111", "status": "pending", "days": 30, "credit_usd": 5, "discount_pct": 10, "referrer": "boss@x.co", "referred": "friend@x.co", "flags": ["same_ip"], "created_at": "2026-12-06", "days_applied": False, "manual_done": False},
                        {"reward_id": "22222222-2222-2222-2222-222222222222", "status": "approved", "days": 30, "credit_usd": 5, "discount_pct": 0, "referrer": "a@x.co", "referred": "b@x.co", "flags": [], "created_at": "2026-12-05", "days_applied": True, "manual_done": False}]}
 OV["cfg"].update({"ref_days": 30, "ref_credit_usd": 5, "ref_discount_pct": 10, "ref_hold_days": 7, "ref_per_ip_day": 3, "ref_max_per_user": 100, "referrals_on": True})
+OV["stats"] = {"days": 30, "visitors": 320, "check_view": 140, "check_start": 90, "check_done": 70, "shares": 21, "report_views": 33, "report_visitors": 25, "ref_clicks": 12, "signups": 31, "paid": 6,
+               "sources": [{"src": "check", "signups": 14, "paid": 4}, {"src": "referral", "signups": 8, "paid": 2}, {"src": "report", "signups": 5, "paid": 0}, {"src": "other", "signups": 4, "paid": 0}], "retention": {"eligible": 4, "active": 3}, "ref": {}}
+
+
+def _digest():
+    from web_portal.actions import review
+    C = lambda n, v, sp, rs, co: review.card({"name": n, "plat": "tiktok", "v": v, "obj": "whatsapp", "cur": "IQD", "spend_usd": sp, "results": rs, "cost": co, "impressions": 20000, "clicks": 200, "spend_today_usd": 3})
+    return gd.build({"age_s": 1500, "cards": [C("عبايات نسائية", "strong", 20, 80, 0.25), C("حملة الأحذية", "weak", 9, 3, 3.0), C("منتج جديد", "learning", 1.5, 1, 1.5)]},
+                    {"gap_s": 24 * 3600, "cards": [C("عبايات نسائية", "ok", 12, 40, 0.30), C("حملة الأحذية", "ok", 5, 3, 1.67)]}, 3)
 
 
 def build():
@@ -28,7 +37,7 @@ def build():
     pages = {"form": gp.form_page(TOK), "form_error": gp.form_page(TOK, gp.err_text("spend"), {"platform": "snapchat", "spend": "0"}), "report": gp.report_page(OWN, "a" * 43, SH, "https://app.example.test", TOK),
              "public": gp.public_page({"platform": "tiktok", "objective": "messages", "result": PUB, "ai_text": OWN["ai_text"], "png_status": "done", "created_at": "2026-12-06"}, SH, "https://app.example.test", TOK), "plans": gp.plans_public(),
              "weak": gp.report_page({**OWN, "result": ga.analyze(ga.parse_form({"platform": "facebook", "objective": "traffic", "currency": "USD", "spend": "8", "clicks": "50", "visits": "20", "impressions": "90000"})[0], True), "ai_status": "capped"}, "a" * 43, SH, "https://app.example.test", TOK)}
-    P.CTX.who = {"name": "محمد", "email": "m@x.co", "status": "READY", "user_id": "u1"}; P.CTX.path = "/referrals"; pages["referrals"] = gp.referrals_page(REFD, "https://app.example.test/ref/ab12cd34"); P.CTX.path = "/admin/growth"; pages["admin"] = gp.admin_page(TOK, OV, "ok")
+    P.CTX.who = {"name": "محمد", "email": "m@x.co", "status": "READY", "user_id": "u1"}; P.CTX.path = "/referrals"; pages["referrals"] = gp.referrals_page(REFD, "https://app.example.test/ref/ab12cd34"); P.CTX.path = "/"; pages["digest"] = P.page("لوحة", gp.CSS + gp.digest_card(_digest())); P.CTX.path = "/admin/growth"; pages["admin"] = gp.admin_page(TOK, OV, "ok")
     for k, h in pages.items(): open(os.path.join(OUT, k + ".html"), "w", encoding="utf-8").write(h)
     return pages
 

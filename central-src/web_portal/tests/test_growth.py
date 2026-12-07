@@ -90,7 +90,7 @@ class TIsolation(unittest.TestCase):
     ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
     def rd(self, p): return open(os.path.join(self.ROOT, p), encoding="utf-8").read()
     def test_no_ad_platform_ops_or_launch_imports(self):
-        for f in ("service/growth_analyze.py", "service/growth_pages.py", "service/growth_routes.py", "actions/growth_worker.py", "actions/growth_card.py"):
+        for f in ("service/growth_analyze.py", "service/growth_digest.py", "service/growth_pages.py", "service/growth_routes.py", "actions/growth_worker.py", "actions/growth_card.py"):
             t = self.rd(f)
             self.assertNotRegex(t, r"(tiktok|meta|snapchat)\.(launch|create|set_|read_|update|list_|page_)", f)             # لا عمليات منصات الإعلانات
             self.assertNotRegex(t, r"from \. import[^\n]*\b(launch|objectives)\b|from service import[^\n]*\blaunch\b|web\.actions|campaign_status|action_create|action_confirm", f)
@@ -101,7 +101,7 @@ class TIsolation(unittest.TestCase):
         for f in ("actions/web_actions.py", "actions/review.py", "service/launch.py", "actions/assistant.py"): self.assertNotIn("growth", self.rd(f).lower(), f)      # الموظف الذكي والرفع ما انلمسوا
     def test_migrations_touch_only_growth_objects(self):
         import re as _re
-        for mf in ("db/119_web_growth.sql", "db/120_web_referrals.sql"): self._mig(mf)
+        for mf in ("db/119_web_growth.sql", "db/120_web_referrals.sql", "db/121_web_growth_stats.sql"): self._mig(mf)
     def _mig(self, mf):
         import re as _re
         sql = self.rd(mf)

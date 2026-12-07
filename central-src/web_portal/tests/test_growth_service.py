@@ -11,7 +11,7 @@ CFG0 = {"analyzer_on": False, "reports_on": False, "referrals_on": False, "diges
 
 class GStore(FakeStore):
     def __init__(self):
-        super().__init__(); self.cfg = dict(CFG0); self.rows = {}; self.events = []; self.admins = set(); self.sets = []; self.fail = False; self.codes = {}; self.attaches = []; self.attach_fail = False; self.decided = []; self.rule = {"days": 30, "credit_usd": 0, "discount_pct": 0, "hold_days": 7}
+        super().__init__(); self.cfg = dict(CFG0); self.rows = {}; self.events = []; self.admins = set(); self.sets = []; self.fail = False; self.notes = []; self.note_fail = False; self.stat_days = []; self.retention = {"eligible": 0, "active": 0}; self.digest = None; self.codes = {}; self.attaches = []; self.attach_fail = False; self.decided = []; self.rule = {"days": 30, "credit_usd": 0, "discount_pct": 0, "hold_days": 7}
     def growth_cfg_public(self):
         if self.fail: raise RuntimeError("db down")
         return dict(self.cfg)
@@ -38,6 +38,18 @@ class GStore(FakeStore):
         return ("image/png", r["png"]) if (r and r["png"] and r["png_status"] == "done" and self.cfg["reports_on"]) else None
     def growth_event(self, ev, gv, src=None):
         if self.cfg["analyzer_on"] and gv: self.events.append((ev, gv))
+    # ---- قياس وملخص
+    def growth_signup_note(self, th, gv):
+        if self.note_fail: raise RuntimeError("boom")
+        self.notes.append((th, gv))
+    def growth_stats(self, uid, days):
+        if uid not in self.admins: return None
+        self.stat_days.append(days)
+        return {"days": days, "visitors": 200, "check_view": 80, "check_start": 50, "check_done": 40, "shares": 12, "report_views": 9, "report_visitors": 7, "ref_clicks": 5, "signups": 20, "paid": 4,
+                "sources": [{"src": "check", "signups": 8, "paid": 3}, {"src": "referral", "signups": 5, "paid": 1}, {"src": "other", "signups": 7, "paid": 0}], "retention": self.retention, "ref": {}}
+    def growth_digest_src(self, uid):
+        if not self.cfg.get("digest_on"): return None
+        return self.digest
     # ---- إحالات
     def growth_ref_code(self, uid):
         if not self.cfg["referrals_on"]: return None
@@ -217,6 +229,33 @@ class T(unittest.TestCase):
         r = self.cl.req("POST", "/admin/growth/set", {"csrf": t, "key": "ref_days", "val": "45"}); self.assertEqual(self.st.sets[-1], ("ref_days", "45")) if "ref_days" in self.st.cfg else None
         c2 = Client(self.port); self.st.add_user("plain@x.co", sec.hash_password("correct-horse-9")); tt = c2.csrf("/login"); c2.req("POST", "/login", {"csrf": tt, "email": "plain@x.co", "password": "correct-horse-9"}); t2 = c2.csrf("/")
         self.assertEqual(c2.req("POST", "/admin/growth/ref", {"csrf": t2, "reward_id": R, "action": "approve"})[0], 404); self.assertEqual(len(self.st.decided), 1)                   # غير المدير
+
+    # ---------- v84c/d: القياس والملخص اليومي ----------
+    def test_13_signup_note_called_with_gv_and_failure_is_harmless(self):
+        self.on(); cl = Client(self.port); cl.req("GET", "/check"); gv = cl.jar["gv"]; s, b, h = self.signup_post(cl); self.assertEqual((s, h["location"]), (302, "/signup/wait"))
+        th = next(iter(self.st.signups)); self.assertEqual(self.st.notes, [(th, gv)])
+        self.st.note_fail = True; c2 = Client(self.port); s, b, h = self.signup_post(c2, email="q@x.co"); self.assertEqual((s, h["location"]), (302, "/signup/wait"))      # فشل القياس ما يعطّل التسجيل
+        self.st.note_fail = False; c3 = Client(self.port); self.signup_post(c3, email="w@x.co"); self.assertEqual(self.st.notes[-1][1], "")                                  # زائر بلا كوكي: gv فاضي
+
+    def test_14_dashboard_digest_card_only_when_on_and_fresh(self):
+        from tests.test_growth_digest import C
+        self.login_as(); self.st.admin = {"fb_waiting": [], "totals": {"users": 1}, "users": []}
+        cards = [C("ناجحة", "strong", 10, 40, 0.25), C("ضعيفة", "weak", 5, 2, 2.5)]; self.st.digest = {"now": {"age_s": 1800, "cards": cards}, "prev": None}
+        self.assertNotIn("ملخص اليوم", self.cl.req("GET", "/")[1])                                                                                                      # مطفي
+        self.st.cfg["digest_on"] = True; growth_routes.clear_cache(); b = self.cl.req("GET", "/")[1]
+        for w in ("ملخص اليوم من الموظف الذكي", "أفضل حملة عندك «ناجحة»", "«ضعيفة»", "يحتاج موافقتك قبل التنفيذ", "ما عندي تقرير من قبل 24 ساعة للمقارنة", "فكرة اختبار", "آخر تحديث للأرقام قبل 30 دقيقة"): self.assertIn(w, b)
+        self.st.digest = {"now": {"age_s": 5 * 3600, "cards": cards}, "prev": None}; self.assertNotIn("ملخص اليوم", self.cl.req("GET", "/")[1])                           # بيانات قديمة: لا ملخص ولا تنبيه
+        self.st.digest = {"now": None, "prev": None}; self.assertNotIn("ملخص اليوم", self.cl.req("GET", "/")[1]); self.st.digest = None; self.assertNotIn("ملخص اليوم", self.cl.req("GET", "/")[1])
+        self.st.digest = {"now": {"age_s": 60, "cards": [dict(cards[0], name="<img src=x onerror=alert(1)>")]}, "prev": None}; b = self.cl.req("GET", "/")[1]; self.assertNotIn("<img src=x", b); self.assertIn("&lt;img", b)  # XSS
+
+    def test_15_admin_stats_block_periods_sources_and_retention_text(self):
+        self.login_as(admin=True)
+        b = self.cl.req("GET", "/admin/growth")[1]
+        for w in ('id="stats"', "القياس والتحويل (آخر 30 يوم)", "10.0%", "20.0%", "الفحص المجاني", "الإحالات", "🏆 الأكثر جلباً لمشتركين مدفوعين: <b>الفحص المجاني</b>", "ما في بيانات كافية بعد", "الدفع يدوي", "?d=7#stats"): self.assertIn(w, b)
+        self.assertEqual(self.st.stat_days[-1], 30); self.cl.req("GET", "/admin/growth?d=7"); self.assertEqual(self.st.stat_days[-1], 7); self.cl.req("GET", "/admin/growth?d=90"); self.assertEqual(self.st.stat_days[-1], 90)
+        self.cl.req("GET", "/admin/growth?d=1000"); self.assertEqual(self.st.stat_days[-1], 30); self.cl.req("GET", "/admin/growth?d=abc"); self.assertEqual(self.st.stat_days[-1], 30)                    # قيم غير مسموحة ← 30
+        self.st.retention = {"eligible": 4, "active": 3}; self.assertIn("75.0%", self.cl.req("GET", "/admin/growth")[1]); self.assertIn("3 من 4", self.cl.req("GET", "/admin/growth")[1])
+        self.st.stats_none = True
 
 
 if __name__ == "__main__": unittest.main()

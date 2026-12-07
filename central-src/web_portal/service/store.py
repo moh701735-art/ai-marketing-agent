@@ -180,6 +180,10 @@ class Store:
     def growth_admin_get(self, uid): return self._js(self._one("SELECT web.growth_admin_get(%s::uuid)", (uid,)))      # None = مو مدير
     def growth_admin_set(self, uid, key, val): return self._js(self._one("SELECT web.growth_admin_set(%s::uuid, %s, %s)", (uid, key, val)))      # يرفع forbidden/bad_key/bad_value
 
+    # ---- القياس + الملخص اليومي (هجرة 121، v84c/d)
+    def growth_signup_note(self, token_hash, gv): self._one("SELECT web.growth_signup_note(%s, %s)", (token_hash, gv or ""))
+    def growth_stats(self, uid, days): return self._js(self._one("SELECT web.growth_stats(%s::uuid, %s)", (uid, int(days))))      # None = مو مدير
+    def growth_digest_src(self, uid): return self._js(self._one("SELECT web.growth_digest_src(%s::uuid)", (uid,)))      # None = الملخص مطفي
     # ---- الإحالات (هجرة 120، v84b): الحدود/الحماية/العزل كلها بالقاعدة
     def growth_ref_code(self, uid): return self._one("SELECT web.growth_ref_code(%s::uuid)", (uid,))      # None = الإحالات مطفية/مستخدم غير فعّال
     def growth_ref_click(self, code, gv): return bool(self._one("SELECT web.growth_ref_click(%s, %s)", (code, gv or "")))

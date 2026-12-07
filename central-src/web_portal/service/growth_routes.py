@@ -3,7 +3,7 @@
 الميزة كلها خلف growth_cfg (مطفية افتراضياً): مطفية ← 404 عادي وما يتغير أي شي بالصفحات القديمة."""
 import hashlib, json, re, secrets, sys, threading, time, urllib.parse
 
-from . import growth_analyze as ga, growth_pages as gp, pages, security as sec
+from . import growth_analyze as ga, growth_digest as gd, growth_pages as gp, pages, security as sec
 
 TOK = re.compile(r"[A-Za-z0-9_-]{32,64}")
 CLIENT_EV = {"share_click", "copy_click", "png_click", "cta_signup", "cta_plans"}
@@ -165,10 +165,22 @@ def ref_page_get(h, store, cfg):
     return h.send(200, gp.referrals_page(d, "%s/ref/%s" % (base_url(cfg), d["code"]) if d.get("code") else ""), cookies=ck)
 
 
+def signup_note(h, store, token_hash):
+    """بعد نجاح التسجيل: يصنّف مصدره للقياس (بلا بيانات شخصية). أي فشل ما يمس التسجيل."""
+    try: store.growth_signup_note(token_hash, _gv(h)[0] or "")
+    except Exception as e: log("growth_signup_note_error %s" % type(e).__name__)
+
+
 def dash_card(h, store, cfg, uid):
-    """بطاقة الدعوة بلوحة التحكم (فاضية لو الإحالات مطفية)."""
-    if not flags(store).get("referrals_on"): return ""
-    return gp.ref_card()
+    """بطاقات النمو بلوحة التحكم: ملخص اليوم (فقط والميزة شغّالة وفي بيانات حديثة) + بطاقة الدعوة. فاضية لو الاثنين مطفيين."""
+    f = flags(store); out = ""
+    if f.get("digest_on"):
+        try:
+            src = store.growth_digest_src(uid) or {}; d = gd.build(src.get("now"), src.get("prev"), int(time.time() // 86400))
+            if d: out += gp.digest_card(d)
+        except Exception as e: log("growth_digest_error %s" % type(e).__name__)
+    if f.get("referrals_on"): out += gp.ref_card()
+    return out
 
 
 def admin_ref_post(h, store, f):
@@ -201,6 +213,9 @@ def admin_get(h, store):
     if not ov: return h.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
     try: ov["ref"] = store.growth_ref_admin(who["user_id"])
     except Exception as e: log("growth_ref_admin_error %s" % type(e).__name__); ov["ref"] = None
+    qd = (urllib.parse.parse_qs(urllib.parse.urlsplit(h.path).query).get("d") or ["30"])[0]; days = int(qd) if qd in ("7", "30", "90") else 30
+    try: ov["stats"] = store.growth_stats(who["user_id"], days)
+    except Exception as e: log("growth_stats_error %s" % type(e).__name__); ov["stats"] = None
     csrf, ck = h.csrf_cookie(); pages.CTX.who = who; pages.CTX.csrf = csrf
     qs = urllib.parse.parse_qs(urllib.parse.urlsplit(h.path).query); m = (qs.get("m") or [""])[0][:8]
     return h.send(200, gp.admin_page(csrf, ov, m), cookies=ck)

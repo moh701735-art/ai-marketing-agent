@@ -158,6 +158,7 @@ def admin_page(csrf, ov, m=""):
     body = (CSS + "<div class=\"c\"><h1>📈 مركز النمو</h1>%s<p class=\"m\">كل الميزات مطفية افتراضياً. الإيقاف يخفي الصفحات العامة فوراً بدون restart.</p>%s</div>" % (msg(k, t) if k else "", "".join(flag(a, b) for a, b in FLAGS))
             + "<div class=\"c\"><b>الحدود</b>%s<p class=\"m\">تكلفة الذكاء الاصطناعي تقديرية: سجل Broker ما يقيس الدولار، فنضرب عدد الاستدعاءات بالسعر اللي تضبطه.</p></div>" % "".join(num(a, b, c) for a, b, c in NUMS)
             + "<div class=\"c\"><b>الأرقام</b><div class=\"gn\">%s</div>%s<p class=\"m\">بنفسجي: زوار صفحة الفحص · وردي: فحوصات مكتملة (آخر 14 يوم). التسجيل والاشتراك الناتج عن الفحص يظهر بمرحلة v84c.</p></div>" % (tiles, bars(ov.get("daily") or []))
+            + stats_block(ov.get("stats"))
             + ref_admin_block(csrf, ov, cfg)
             + "<div class=\"c\"><b>آخر العمليات (تدقيق)</b><table>%s</table><p><a href=\"/admin\">⬅ لوحة الإدارة</a></p></div>" % (aud or "<tr><td class=\"m\">ما في عمليات بعد</td></tr>"))
     return page("مركز النمو", body)
@@ -222,3 +223,42 @@ def ref_admin_block(csrf, ov, cfg):
     rej = "، ".join("%s: %s" % (esc(REJ_AR.get(k, k)), esc(v)) for k, v in (r.get("rejected") or {}).items())
     return ("<div class=\"c\" id=\"refs\"><b>🎁 الإحالات</b><p class=\"m\">المكافآت كلها صفر حتى تضبطها. التأهل: المُحال يصير مشتركاً مدفوعاً ويمر عدد أيام الانتظار. كل مكافأة تحتاج موافقتك. الأيام تُنفَّذ تلقائياً بعد موافقتك؛ الرصيد والخصم تنفّذهم أنت (ما في بوابة دفع) وتضغط «تم».</p>%s"
             "<div class=\"gn\">%s</div>%s%s</div>" % ("".join(num(a, b, c) for a, b, c in REF_NUMS), tiles, ("<table>%s</table>" % "".join(rows)) if rows else "<p class=\"m\">ما في مكافآت تنتظر قرارك.</p>", ("<p class=\"m\">مرفوضة (30 يوم): %s</p>" % rej) if rej else ""))
+
+
+# ---------- القياس (v84c) + ملخص اليوم (v84d) ----------
+SRC_AR = {"referral": "الإحالات", "report": "روابط التقارير المشاركة", "check": "الفحص المجاني", "other": "أخرى / مباشر"}
+
+
+def _pct(a, b): return ("%.1f%%" % (100.0 * a / b)) if b else "—"
+
+
+def stats_block(st):
+    if not st: return ""
+    d = st.get("days", 30); vis, su, pd_ = int(st.get("visitors") or 0), int(st.get("signups") or 0), int(st.get("paid") or 0)
+    tile = lambda lab, v: "<div><b>%s</b><small>%s</small></div>" % (esc(v), esc(lab))
+    tiles = "".join((tile("زوار", vis), tile("فتحوا الفحص", st.get("check_view", 0)), tile("بدأوا الفحص", st.get("check_start", 0)), tile("أكملوا الفحص", st.get("check_done", 0)), tile("مشاركات ونسخ", st.get("shares", 0)),
+                     tile("فتحوا تقرير مشارَك", st.get("report_visitors", 0)), tile("ضغطات رابط دعوة", st.get("ref_clicks", 0)), tile("أنشأوا حساباً", su), tile("اشتركوا (مدفوع)", pd_),
+                     tile("زائر ← تسجيل", _pct(su, vis)), tile("تسجيل ← مشترك", _pct(pd_, su))))
+    src = st.get("sources") or []
+    rows = "".join("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (esc(SRC_AR.get(x.get("src"), x.get("src"))), esc(x.get("signups")), esc(x.get("paid")), esc(_pct(int(x.get("paid") or 0), int(x.get("signups") or 0)))) for x in src)
+    top = ""
+    if src and int(src[0].get("paid") or 0) > 0: top = "<p>🏆 الأكثر جلباً لمشتركين مدفوعين: <b>%s</b> (%s).</p>" % (esc(SRC_AR.get(src[0]["src"], src[0]["src"])), esc(src[0]["paid"]))
+    ret = st.get("retention") or {}; el, ac = int(ret.get("eligible") or 0), int(ret.get("active") or 0)
+    rtxt = ("الاحتفاظ بعد 30 يوم من أول اشتراك: <b>%s</b> (%d من %d)." % (_pct(ac, el), ac, el)) if el else "الاحتفاظ بعد 30 يوم: ما في بيانات كافية بعد (يحتاج اشتراكات عمرها 30 يوم على الأقل)."
+    nav = " ".join("<a class=\"b %s\" style=\"padding:6px 12px\" href=\"/admin/growth?d=%d#stats\">%d يوم</a>" % ("" if n == d else "g", n, n) for n in (7, 30, 90))
+    return ("<div class=\"c\" id=\"stats\"><b>📊 القياس والتحويل (آخر %s يوم)</b><p>%s</p><div class=\"gn\">%s</div>%s%s<p class=\"m\">%s</p>"
+            "<p class=\"m\">«اشترك» = أنت فعّلت اشتراكه (الدفع يدوي). المصدر يُصنَّف بالأولوية: إحالة ثم تقرير مشارَك ثم الفحص ثم غيره. بدون أي بيانات شخصية: معرّف زائر عشوائي فقط.</p></div>" % (esc(d), nav, tiles, top, ("<table><tr><th>المصدر</th><th>تسجيلات</th><th>اشتراكات</th><th>التحويل</th></tr>%s</table>" % rows) if rows else "<p class=\"m\">ما في تسجيلات بعد بالفترة هذي.</p>", rtxt))
+
+
+def digest_card(d):
+    tile = lambda lab, v: "<div><b>%s</b><small>%s</small></div>" % (esc(v), esc(lab))
+    tiles = "".join((tile("حملات شغّالة", d.get("campaigns", 0)), tile("الصرف الكلي", ("$%s" % d["spend_total"]) if d.get("spend_total") is not None else "—"), tile("النتائج", d.get("results_total") if d.get("results_total") is not None else "—"),
+                     tile("صرف منذ آخر مقارنة", ("$%s" % d["spend_delta"]) if d.get("spend_delta") is not None else "—")))
+    li = lambda xs: "<ul class=\"gl\">%s</ul>" % "".join("<li>%s</li>" % esc(x) for x in xs)
+    notes = []
+    if d.get("review"): notes.append("⚠️ تحتاج مراجعة: " + "، ".join(x["name"] for x in d["review"][:5]))
+    for c in d.get("cost_up") or []: notes.append("📈 ارتفعت تكلفة «%s» من $%s إلى $%s" % (c["name"], round(c["was"], 2), round(c["now"], 2)))
+    for c in d.get("stalled") or []: notes.append("⏸ «%s» صرفت $%s بدون نتائج جديدة" % (c["name"], c["spend"]))
+    if not d.get("compared"): notes.append("ما عندي تقرير من قبل 24 ساعة للمقارنة، فما أحكم على الاتجاه الحين.")
+    return ("<div class=\"c\" style=\"border-inline-start:3px solid #7438C8\"><b>🤖 ملخص اليوم من الموظف الذكي</b><p>%s</p><div class=\"gn\">%s</div>%s<b>💡 اقتراحاتي</b>%s<p class=\"m\">🧪 فكرة اختبار: %s</p>"
+            "<p class=\"m\">آخر تحديث للأرقام قبل %s دقيقة. أي تغيير على حملة أو ميزانية يحتاج موافقتك قبل التنفيذ.</p></div>" % (esc(d["text"]), tiles, li(notes) if notes else "", li(d.get("tips") or []), esc(d.get("test_idea", "")), esc(d.get("age_min", 0))))

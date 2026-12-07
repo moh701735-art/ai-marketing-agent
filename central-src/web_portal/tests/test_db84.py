@@ -1630,6 +1630,61 @@ class T84(B.WebDB):
         finally:
             self.sql("DELETE FROM web.users WHERE email IN ('third@x.co', 'fourth@x.co')"); self.sql(clean); self.sql("DROP FUNCTION IF EXISTS api_admin.set_subscription(uuid, text, text, timestamptz, int, jsonb); DROP TABLE IF EXISTS core.subs_stub; DROP SCHEMA IF EXISTS api_admin")
 
+    def test_zz_growth_stats_signup_source_retention_and_digest_src_for_real(self):
+        """هجرة 121 (v84c/d) على Postgres حقيقي: تصنيف مصدر التسجيل بالأولوية، رصد الدفع بالعامل، إحصاءات المالك (قمع/مصادر/احتفاظ 30 يوم)، ومصدر الملخص اليومي (دفعات التقرير والسابقة بنافذة 12–36 ساعة) مع العزل."""
+        import hashlib
+        from actions import growth_worker as gw
+        self.file("119_web_growth.sql"); self.file("120_web_referrals.sql"); self.file("121_web_growth_stats.sql")
+        H = lambda x: hashlib.sha256(x.encode()).hexdigest(); A, Bu = self.ua, self.ub; GV = lambda c: c * 32
+        setc = lambda k, v: self.sql("SELECT web.growth_admin_set('%s'::uuid, '%s', '%s')" % (A, k, v), "web_rt")
+        note = lambda th, gv="": self.sql("SELECT web.growth_signup_note('%s', '%s')" % (th, gv), "web_rt")
+        src = lambda th: self.sql("SELECT coalesce(src, 'none') FROM web.growth_signups WHERE token_hash = '%s'" % th)
+        stats = lambda d=30: json.loads(self.sql("SELECT web.growth_stats('%s'::uuid, %d)" % (A, d), "web_rt"))
+        clean = "DELETE FROM web.growth_signups; DELETE FROM web.growth_ref_attr; DELETE FROM web.growth_analyses; DELETE FROM web.growth_events; DELETE FROM web.growth_audit; DELETE FROM web.chat_messages; DELETE FROM web.signup_requests; UPDATE web.users SET is_admin = false, free = true, sub_ends_at = NULL, status = 'active'; UPDATE web.growth_cfg SET analyzer_on = false, reports_on = false, referrals_on = false, digest_on = false"
+        self.sql(clean)
+        try:
+            note(H("t0"), GV("a")); self.assertEqual(self.sql("SELECT count(*) FROM web.growth_signups"), "0")                                           # كل الميزات مطفية: لا قياس
+            self.sql("UPDATE web.users SET is_admin = true WHERE user_id = '%s'" % A); setc("analyzer_on", "true"); setc("reports_on", "true"); setc("referrals_on", "true")
+            note("bad"); note(H("t1"), "bad-gv"); self.assertEqual((src(H("t1")), self.sql("SELECT coalesce(gv, 'null') FROM web.growth_signups WHERE token_hash = '%s'" % H("t1"))), ("other", "null"))
+            note(H("t1"), GV("a")); self.assertEqual(self.sql("SELECT count(*) FROM web.growth_signups"), "1")                                            # نفس الرمز مرة وحدة
+            n = [0]
+            def check_for(gv): n[0] += 1; self.sql("SELECT web.growth_submit('%s','%s','%s','%s','tiktok','messages','{}'::jsonb,'{}'::jsonb,'{}'::jsonb)" % (H("ct%d" % n[0]), H("cs%d" % n[0]), H("cip%d" % n[0]), gv), "web_rt")
+            check_for(GV("c")); note(H("t2"), GV("c")); self.assertEqual(src(H("t2")), "check")
+            self.sql("SELECT web.growth_event('report_view', '%s', NULL)" % GV("d")); note(H("t3"), GV("d")); self.assertEqual(src(H("t3")), "report")
+            check_for(GV("d")); note(H("t4"), GV("d")); self.assertEqual(src(H("t4")), "report")                                                                  # تقرير مشارَك يغلب الفحص
+            self.sql("INSERT INTO web.growth_ref_attr (token_hash, referrer_id, gv, ip_hash) VALUES ('%s', '%s', '%s', '%s')" % (H("t5"), A, GV("d"), H("ip5"))); note(H("t5"), GV("d")); self.assertEqual(src(H("t5")), "referral")   # الإحالة تغلب الكل
+            # العامل: يربط الحساب ويرصد الدفع
+            def signup(th, user): self.sql("INSERT INTO web.signup_requests (token_hash, name, email, pwd, ip_hash, status, user_id) VALUES ('%s', 'اسم', '%s@x.co', '%s', '%s', 'done', %s)" % (th, th[:6], B.PWD, H("ipx" + th[:3]), ("'%s'" % user) if user else "NULL"))
+            signup(H("t1"), Bu); signup(H("t2"), None); self.psql_vars(gw.SU_SQL, {}); self.assertEqual(self.sql("SELECT user_id FROM web.growth_signups WHERE token_hash = '%s'" % H("t1")), Bu); self.assertEqual(self.sql("SELECT coalesce(user_id::text, 'none') FROM web.growth_signups WHERE token_hash = '%s'" % H("t2")), "none")
+            self.assertEqual(self.sql("SELECT count(paid_at) FROM web.growth_signups"), "0")                                                                      # لسا تجربة مجانية
+            self.sql("UPDATE web.users SET free = false, sub_ends_at = now() + interval '20 days' WHERE user_id = '%s'" % Bu); self.psql_vars(gw.SU_SQL, {}); self.assertEqual(self.sql("SELECT count(paid_at) FROM web.growth_signups WHERE token_hash = '%s'" % H("t1")), "1")
+            p0 = self.sql("SELECT paid_at FROM web.growth_signups WHERE token_hash = '%s'" % H("t1")); self.psql_vars(gw.SU_SQL, {}); self.assertEqual(self.sql("SELECT paid_at FROM web.growth_signups WHERE token_hash = '%s'" % H("t1")), p0)      # أول مرة بس
+            # الإحصاءات
+            self.sql("INSERT INTO web.growth_events (ev, gv) VALUES ('landing_view', '%s'), ('landing_view', '%s'), ('check_view', '%s'), ('check_start', '%s'), ('share_click', '%s'), ('ref_click', '%s')" % (GV("e"), GV("f"), GV("e"), GV("e"), GV("e"), GV("f")))
+            st = stats(); self.assertEqual((st["days"], st["signups"], st["paid"], st["check_done"], st["visitors"], st["shares"], st["ref_clicks"], st["report_views"]), (30, 5, 1, 2, 2, 1, 1, 1)); srcs = {x["src"]: (x["signups"], x["paid"]) for x in st["sources"]}
+            self.assertEqual(srcs, {"other": (1, 1), "check": (1, 0), "report": (2, 0), "referral": (1, 0)}); self.assertEqual(st["sources"][0]["src"], "other")                           # الأكثر اشتراكاً أولاً
+            self.assertEqual(st["retention"], {"eligible": 0, "active": 0}); self.assertEqual(stats(0)["days"], 1); self.assertEqual(stats(9999)["days"], 365)
+            self.sql("UPDATE web.growth_signups SET paid_at = now() - interval '31 days' WHERE token_hash = '%s'" % H("t1")); self.assertEqual(stats()["retention"], {"eligible": 1, "active": 1})        # دفع قبل 31 يوم وما زال مشتركاً
+            self.sql("UPDATE web.users SET sub_ends_at = now() - interval '1 day' WHERE user_id = '%s'" % Bu); self.assertEqual(stats()["retention"], {"eligible": 1, "active": 0})                      # انتهى اشتراكه ← غير محتفَظ به
+            self.sql("UPDATE web.growth_signups SET created_at = now() - interval '40 days'"); self.assertEqual(stats(30)["signups"], 0); self.assertEqual(stats(90)["signups"], 5)
+            self.sql("UPDATE web.users SET is_admin = false WHERE user_id = '%s'" % A); self.assertEqual(self.sql("SELECT coalesce(web.growth_stats('%s'::uuid, 30)::text, 'NULL')" % A, "web_rt"), "NULL"); self.sql("UPDATE web.users SET is_admin = true WHERE user_id = '%s'" % A)
+            self.assertNotIn("@", json.dumps(stats()))
+            # مصدر الملخص اليومي
+            self.assertEqual(self.sql("SELECT coalesce(web.growth_digest_src('%s'::uuid)::text, 'NULL')" % A, "web_rt"), "NULL")                                                                   # مطفي
+            setc("digest_on", "true"); self.assertEqual(json.loads(self.sql("SELECT web.growth_digest_src('%s'::uuid)" % A, "web_rt")), {"now": None, "prev": None})                              # بلا تقارير
+            def rep(user, ago_min, name, rcard=True): self.sql("INSERT INTO web.chat_messages (user_id, tenant_id, role, body, payload, created_at) SELECT '%s', tenant_id, 'assistant', 'x', '%s'::jsonb, now() - interval '%d minutes' FROM web.users WHERE user_id = '%s'" % (user, json.dumps({"kind": "report", "rcard": {"name": name}} if rcard else {"kind": "report"}), ago_min, user))
+            rep(A, 65, "حالي-0"); rep(A, 60, "حالي-1"); rep(A, 60 + 10, "ليس بطاقة", rcard=False); rep(A, 25 * 60 + 4, "سابق-0"); rep(A, 25 * 60, "سابق-1"); rep(A, 60 * 60, "بعيد-60س"); rep(Bu, 30, "غيري")
+            d = json.loads(self.sql("SELECT web.growth_digest_src('%s'::uuid)" % A, "web_rt")); self.assertEqual([c["name"] for c in d["now"]["cards"]], ["حالي-0", "حالي-1"]); self.assertTrue(3500 < d["now"]["age_s"] < 3700, d["now"]["age_s"])
+            self.assertEqual([c["name"] for c in d["prev"]["cards"]], ["سابق-0", "سابق-1"]); self.assertTrue(23 * 3600 < d["prev"]["gap_s"] < 25 * 3600, d["prev"]["gap_s"])                       # السابق الأقرب لـ24 ساعة، والبعيد (60 ساعة) مستبعد
+            self.assertNotIn("غيري", json.dumps(d)); self.assertEqual([c["name"] for c in json.loads(self.sql("SELECT web.growth_digest_src('%s'::uuid)" % Bu, "web_rt"))["now"]["cards"]], ["غيري"])    # عزل المستخدمين
+            self.sql("DELETE FROM web.chat_messages WHERE user_id = '%s'" % A); rep(A, 60, "وحيد"); d = json.loads(self.sql("SELECT web.growth_digest_src('%s'::uuid)" % A, "web_rt")); self.assertIsNone(d["prev"])         # بدون سابق ← prev فاضي
+            self.sql("UPDATE web.users SET status = 'disabled' WHERE user_id = '%s'" % A); self.assertEqual(self.sql("SELECT coalesce(web.growth_digest_src('%s'::uuid)::text, 'NULL')" % A, "web_rt"), "NULL"); self.sql("UPDATE web.users SET status = 'active' WHERE user_id = '%s'" % A)
+            for t in ("growth_signups",): self.raises("SELECT * FROM web.%s" % t, "permission denied", "web_rt")
+            c0 = self.sql("SELECT count(*) FROM web.growth_signups"); self.file("121_web_growth_stats.sql"); self.assertEqual(self.sql("SELECT count(*) FROM web.growth_signups"), c0)
+            self.file("121_web_growth_stats_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'web' AND c.relname = 'growth_signups'"), "0")
+            self.assertEqual(self.sql("SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'web' AND c.relname IN ('growth_cfg', 'growth_ref_attr')"), "2"); self.file("121_web_growth_stats.sql")
+        finally: self.sql(clean)
+
     def test_zz_shops_limits_isolation_images_public_and_admin_for_real(self):
         """هجرة 114 (المحل الرقمي): حد المحلات بالباقة، عزل المستخدمين، صور (magic/حجم/مجموع)، نشر يحتاج محتوى، الصفحة العامة (حيّ فقط، عروض فعّالة اليوم فقط، بدون معرّفات)، إيقاف الأدمن."""
         self.file("114_web_shops.sql")

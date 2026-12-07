@@ -488,6 +488,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                     if k in msg: log("signup_refused %s" % k); return again(why, code)
                 log("signup_error %s" % type(e).__name__); return again("خطأ مؤقت. حاول بعد قليل.", 503)
             rck = growth_routes.ref_attach(self, store, sec.token_hash(tok), sec.ip_hash(self.client_ip()))      # v84b: يربط الإحالة بصمت (ما يعطل التسجيل)
+            growth_routes.signup_note(self, store, sec.token_hash(tok))      # v84c: يصنّف مصدر التسجيل للقياس (بعد ربط الإحالة)
             log("signup_requested"); return self.send(302, "", location="/signup/wait", cookies=["sg=%s%s; Max-Age=1800" % (tok, flags)] + rck)
 
         def signup_wait(self):

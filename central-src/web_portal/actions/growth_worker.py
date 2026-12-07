@@ -60,6 +60,11 @@ REF_FINAL_SQL = ("WITH g AS (UPDATE web.growth_rewards SET status = 'granted', g
                  "AND ((credit_usd = 0 AND discount_pct = 0) OR manual_done_at IS NOT NULL) RETURNING reward_id) INSERT INTO web.growth_audit (actor, action, detail) SELECT 'worker', 'reward_granted', jsonb_build_object('reward', reward_id) FROM g;")
 
 
+# ---- القياس (v84c): يربط التسجيل بحسابه ويرصد أول اشتراك مدفوع (أنت فعّلته) للمصدر
+SU_SQL = ("UPDATE web.growth_signups g SET user_id = s.user_id FROM web.signup_requests s WHERE s.token_hash = g.token_hash AND s.status = 'done' AND s.user_id IS NOT NULL AND g.user_id IS NULL;\n"
+          "UPDATE web.growth_signups g SET paid_at = now() FROM web.users u WHERE g.paid_at IS NULL AND u.user_id = g.user_id AND NOT u.free AND u.sub_ends_at > now();")
+
+
 class GDeps(wa.Deps):
     """Deps عامل الرفع لكن Broker مقيّد بعملية واحدة: llm.assist (الباقي مرفوض بالكود)."""
     def broker(self, job):
@@ -101,6 +106,8 @@ def process_png(deps, say):
 def process_ref(deps, say):
     """يحلّ المُحالين الجدد، يرصد التأهل، ويطبّق أيام المكافآت الموافَق عليها (مرة وحدة لكل مكافأة)، ثم يختم اللي اكتملت."""
     deps.psql(REF_RESOLVE_SQL); deps.psql(REF_QUALIFY_SQL); busy = False
+    try: deps.psql(SU_SQL)      # القياس: جدول 121 ممكن ما ينوجد قبل install (ما يوقف الإحالات)
+    except Exception as e: say("growth su: %s" % wa.scrub(e, 100))
     o = deps.psql(REF_APPLY_CLAIM_SQL)
     if o:
         job = json.loads(o); r = deps.psql(REF_APPLY_SQL, {"rid": job["rid"], "tid": job["tid"]}); say("growth ref: days applied (%s)" % wa.scrub(r, 60)); busy = True
