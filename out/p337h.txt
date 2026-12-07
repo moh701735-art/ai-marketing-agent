@@ -1,0 +1,1 @@
+cd /opt/central && (echo '#### spark.py: adgroup_params'; sed -n '/def adgroup_params/,/^def [a-z_]*(/p' broker/app/spark.py | head -60; echo '#### spark.py: lines'; grep -n 'landing_url\|pixel\|allowed\|ALLOWED\|def validate\|OBJECTIVES' broker/app/spark.py | head -24) 2>&1 | LC_ALL=C sed -E 's/[^ -~]/?/g' | cut -c1-175
