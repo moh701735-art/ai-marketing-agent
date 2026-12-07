@@ -1,3 +1,9 @@
+## v86 — «تحويلات موقع ويب» بنموذج تيك توك (بكسل + حدث + رابط) — من حملة مرجعية حقيقية («بيكسل نون»)
+**الحملة المرجعية (قراءة فقط، `ops/tt-campaign-dump.py`):** WEB_CONVERSIONS يدوية، المجموعة: `promotion_type=WEBSITE`، `optimization_goal=CONVERT`، `optimization_event=SHOPPING`، `pixel_id`، `billing_event=OCPM`، `bid_type=NO_BID`، تيك توك فقط، العراق؛ الإعلان: فيديو واحد (Spark `AUTH_CODE`) + `landing_page_url` برابط صفحة الهبوط ومتغيرات `__CAMPAIGN_ID__/__CAMPAIGN_NAME__`.
+**Broker (p337، يحتاج موافقتك ثم `update.sh`):** `spark.OBJECTIVES["web"]`، غلاف `validate` للهدف الجديد (بكسل رقمي، حدث من قائمة ثابتة، رابط https ما هو واتساب)، فرع `adgroup_params`، `service` يرسل `landing_page_url` لـweb، و`catalog.create_adgroup` يقبل `pixel_id` وأحداث الويب. الأهداف الثانية بايت لبايت (اختبارات).
+**الموقع:** هجرة `122_web_pixel_get.sql` (دالة قراءة فقط: بكسل المستخدم من آخر قراءته 24 ساعة)، `launch.py` (هدف web: رابط https، منع روابط واتساب، البكسل/الحدث يتحقق منهم الخادم من قراءة المستخدم لا من النموذج، ماكروهات UTM)، `objectives.py` (CONVERSIONS بتيك توك **مخفي** لحد `objectives-enable`)، `pages.web_fields` + `static/webpx.js` (قائمة بكسلات الحساب وأحداثها)، `store.pixel_get`. «سمارت» غير معروضة لهذا الهدف (Broker يدعمها لواتساب فقط).
+**التشغيل:** طبّق p337 (Broker) أول ← `install` للموقع ← `objectives-enable --platform tiktok --objective conversions` ← تجربة صغيرة. **Rollback:** `.pre337` + `update.sh`، و`objectives-enable --off`، والهجرة 122 `_down`.
+
 ## v85 — معرض صور المنتج/صفحة الهبوط: الصورة كاملة + الـ4 ظاهرات + عارض بكامل الشاشة + قلب تلقائي
 `lp_render.gallery_html` (مشترك): منصة `object-fit:contain` تقلب الصور تلقائياً كل 3 ثواني، شريط مصغّرات لكل الصور (حتى 4)، وضغطة تفتح عارضاً بكامل الشاشة بأسهم وإغلاق (CSS `:target`، بلا سكربت). يستبدل معرض `scroll-snap` القديم (القص بـ420px والسحب الأفقي) بـ`shop_store_pages.product_page` وبـ`lp_render.render_page` (صفحات الهبوط العامة تحتاج إعادة نشر `pages-relay.txt`). بلا هجرة.
 

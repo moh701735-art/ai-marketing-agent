@@ -74,7 +74,7 @@ select option{color:#111}textarea:focus,select:focus{border-color:var(--pink);bo
 #cs-on:checked~.seg label[for=cs-on],#cs-off:checked~.seg label[for=cs-off]{background:linear-gradient(90deg,#ff3d8b66,#7c3aed66);border-color:var(--pink2);box-shadow:0 8px 22px -10px var(--pink)}
 #cs-on:focus-visible~.seg label[for=cs-on],#cs-off:focus-visible~.seg label[for=cs-off]{outline:3px solid #fff}
 #o-traffic:checked~.f-nw,#o-awareness:checked~.f-nw,#o-engagement:checked~.f-nw{display:block}
-#o-whatsapp:checked~.f-wa,#o-whatsapp:checked~.f-sm,#o-traffic:checked~.f-url,#o-sales:checked~.f-pg,#o-leads:checked~.f-pg{display:block}
+#o-whatsapp:checked~.f-wa,#o-whatsapp:checked~.f-sm,#o-traffic:checked~.f-url,#o-sales:checked~.f-pg,#o-leads:checked~.f-pg,#o-web:checked~.f-url,#o-web:checked~.f-web{display:block}
 form:not(:has(#k-IQ:checked)) .f-prov{display:none!important}
 #o-whatsapp:checked~.seg label[for=o-whatsapp],#o-traffic:checked~.seg label[for=o-traffic],#o-leads:checked~.seg label[for=o-leads],#o-sales:checked~.seg label[for=o-sales],#o-views:checked~.seg label[for=o-views]{background:linear-gradient(90deg,#ff3d8b66,#7c3aed66);border-color:var(--pink2);box-shadow:0 8px 22px -10px var(--pink)}
 #o-video:checked~.seg label[for=o-video]{background:linear-gradient(90deg,#ff3d8b66,#7c3aed66);border-color:var(--pink2);box-shadow:0 8px 22px -10px var(--pink)}
@@ -709,6 +709,15 @@ def wa_picker(nums):
             "<div class=\"cap\">أرقامك المربوطة فعلاً بحساب الإعلان بتيك توك فقط. إذا اخترت رقم، نتجاهل الرقم المكتوب أدناه. <a href=\"/wa-numbers\">إدارة الأرقام</a></div></div>") % opts
 
 
+def web_fields(acct_id, v):
+    """حقول «تحويلات موقع ويب» (v86): البكسل وحدث التحويل من قراءة بكسلات هذا الحساب (static/webpx.js، قراءة فقط)؛ الخادم يتحقق منهم بالقاعدة عند المراجعة. بدون required (الحقل مخفي لغير هذا الهدف)."""
+    return ("<div class=\"fld only f-web\" id=\"wp\" data-acct=\"%s\" data-px=\"%s\" data-ev=\"%s\"><label>البكسل (من بكسلات هذا الحساب)</label>"
+            "<select name=\"pixel_id\" id=\"wpx\"><option value=\"\">اضغط «حدّث البكسلات»</option></select>"
+            "<label>حدث التحويل (يتبدّل حسب البكسل)</label><select name=\"event\" id=\"wev\"><option value=\"\">اختار البكسل أول</option></select>"
+            "<div class=\"cap\" id=\"wmsg\">لازم يكون البكسل مركّب بموقعك ويرسل أحداث (مثل SHOPPING). التحسين يتعلّم بعد كم تحويل، والحارس قد يوقف الحملة قبل أول تحويل.</div>"
+            "<button type=\"button\" class=\"b g\" id=\"wref\">🔄 حدّث البكسلات</button></div>") % (esc(acct_id), esc(v.get("pixel_id", "")), esc(v.get("event", "")))
+
+
 def account_page(csrf, who, acct, enabled, recent, note="", v=None, opts=None, chat=None, camps=None, acct_id="", pgs=None):
     v = v or {}; opts = opts or {"countries": ["IQ"], "audiences": []}
     g = lambda k, d="": esc(v.get(k, d))
@@ -744,13 +753,15 @@ def account_page(csrf, who, acct, enabled, recent, note="", v=None, opts=None, c
                 "<label>الدول (إذا ما اخترت شي: العراق)</label>%s"
                 "<label>الاستهداف التفصيلي (اهتمامات تيك توك)</label>%s"
                 "<!--PG-->"
-                "<div class=\"fld only f-url\"><label>رابط الوجهة (للزيارات)</label><input name=\"url\" inputmode=\"url\" dir=\"ltr\" value=\"%s\" placeholder=\"https://...\"><div class=\"cap\">عندك صفحة هبوط من «صفحات الهبوط»؟ حط رابطها هنا ونضيف مصدر الحملة تلقائياً لتعرف من وين جت الطلبات.</div></div>"
+                "<!--WEB-->"
+                "<div class=\"fld only f-url\"><label>رابط الوجهة (للزيارات) / رابط موقعك (لتحويلات الموقع)</label><input name=\"url\" inputmode=\"url\" dir=\"ltr\" value=\"%s\" placeholder=\"https://...\"><div class=\"cap\">عندك صفحة هبوط من «صفحات الهبوط»؟ حط رابطها هنا ونضيف مصدر الحملة تلقائياً لتعرف من وين جت الطلبات.</div></div>"
                 "<p class=\"cap\">الميزانية إجمالية للحملة كلها (مو يومية). حد الموقع 300$ للرفعة. اللغة: العربية. راح تشوف بطاقة مراجعة قبل أي صرف.</p>"
                 "<button>مراجعة الحملة</button></form></div>" % (msg("e", note), radios, esc(csrf), esc(acct.get("external_id")), seg, g("codes"), g("budget"), curseg, g("days", "1"), g("name"), g("whatsapp"), ages("age_min"), ages("age_max"), gseg, cseg, asel, g("url")))
     form = form.replace("<!--WAP-->", wa_picker(opts.get("wa_numbers")))
+    form = form.replace("<!--WEB-->", web_fields(acct_id or acct.get("external_id"), v))
     form = form.replace("<!--PG-->", "<div class=\"fld only f-pg\"><label>صفحة الهبوط (من صفحات هذا الحساب)</label>%s</div>" % pages_field(pgs, acct_id or acct.get("external_id"), v.get("page_name")))
     body = head + campaigns_card(camps, acct.get("currency"), acct_id or acct.get("external_id")) + form + "<div class=\"c\"><h2>آخر رفعات الموقع على هذا الحساب</h2>%s</div>" % _recent_rows(recent)
-    out = page("حساب تيك توك", body + assistant_widget(csrf, chat) + "<script src=\"/static/acct.js\" defer></script>")
+    out = page("حساب تيك توك", body + assistant_widget(csrf, chat) + "<script src=\"/static/acct.js\" defer></script><script src=\"/static/webpx.js\" defer></script>")
     return out.replace("<title>", "<noscript><meta http-equiv=\"refresh\" content=\"3\"></noscript>" + "<title>", 1) if chat and chat.get("pending") else out
 
 

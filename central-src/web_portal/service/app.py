@@ -46,6 +46,8 @@ try: LP_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "stat
 except OSError: LP_JS = ""
 try: LPPX_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "lppx.js"), encoding="utf-8").read()
 except OSError: LPPX_JS = ""
+try: WEBPX_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "webpx.js"), encoding="utf-8").read()      # v86: بكسل/حدث تحويلات موقع ويب بنموذج تيك توك
+except OSError: WEBPX_JS = ""
 try: SHOP_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "shop.js"), encoding="utf-8").read()
 except OSError: SHOP_JS = ""
 try: GROWTH_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "growth.js"), encoding="utf-8").read()
@@ -265,6 +267,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/static/ord.js": return self.send(200 if ORD_JS else 404, ORD_JS, "application/javascript; charset=utf-8")
             if path == "/static/lp.js": return self.send(200 if LP_JS else 404, LP_JS, "application/javascript; charset=utf-8")
             if path == "/static/lppx.js": return self.send(200 if LPPX_JS else 404, LPPX_JS, "application/javascript; charset=utf-8")
+            if path == "/static/webpx.js": return self.send(200 if WEBPX_JS else 404, WEBPX_JS, "application/javascript; charset=utf-8")
             if path == "/static/shop.js": return self.send(200 if SHOP_JS else 404, SHOP_JS, "application/javascript; charset=utf-8")
             if path in ("/forgot", "/forgot/reset"): return pwd_routes.get(self, store, path)      # v74: نسيت كلمة السر (عامة بلا دخول)
             if path.startswith("/m/"): return shop_routes.pub_get(self, store, cfg, path)      # v73: صفحة المحل العامة (بلا دخول)
@@ -726,6 +729,10 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 except Exception as e: log("wa_pick_error %s" % type(e).__name__); r = {"ok": False, "reason": "error"}
                 if r.get("ok") and re.fullmatch(r"07[3-9][0-9]{8}", str(r.get("phone_local") or "")): f = {**f, "whatsapp": r["phone_local"]}
                 else: pick_err = wa_pages.PICK_ERR.get(str(r.get("reason")), wa_pages.PICK_ERR["error"])      # ما نرجع لرقم ثاني بصمت ولا نرفع بدون الرقم المختار
+            if plat == "tiktok" and not oerr and str(f.get("objective") or "") == "web":      # v86: البكسل/الحدث لازم من قراءة بكسلات المستخدم نفسه (القاعدة)، مو من نص النموذج
+                px = str(f.get("pixel_id") or "").strip()
+                try: opts = {**opts, "pixel": store.pixel_get(uid, acct_id, px) if re.fullmatch(r"[0-9]{5,25}", px) else None}
+                except Exception as e: log("pixel_get_error %s" % type(e).__name__); opts = {**opts, "pixel": None}
             if oerr: plan, err = None, oerr
             elif pick_err: plan, err = None, pick_err
             else: plan, err = launch.build_snap_plan(f, acct_in, opts) if snap else launch.build_meta_plan(f, acct_in, opts) if meta else launch.build_plan(f, acct_in, opts)

@@ -380,4 +380,40 @@ class TV53(unittest.TestCase):
         p3, e3 = L.rebuild_plan("meta_launch", p["params"], self.FB, {}, {"age_min": "20", "age_max": "30"} if False else {"placement": "fb"}); self.assertIsNone(e3); self.assertEqual(p3["params"]["placements"], L.META_PLACE["fb"])
 
 
+class WebConv(unittest.TestCase):
+    """v86: تحويلات موقع ويب. البكسل/الحدث يتحقق منهم الخادم (opts["pixel"] من قراءة المستخدم نفسه)، مو من نص النموذج."""
+    PX = {"id": "7716217542079037458", "name": "بكسل نون", "events": ["SHOPPING", "ON_WEB_ORDER", "PAGE_VIEW"]}
+    def W(self, **k):
+        d = dict(objective="web", url="https://pages.twasuliraq.com/shop-e9ffd4", pixel_id="7716217542079037458", event="SHOPPING", whatsapp=""); d.update(k); return F(**d)
+    def test_valid_plan_params_card_and_second_check(self):
+        p, e = L.build_plan(self.W(), IQ, {"pixel": self.PX}); self.assertIsNone(e)
+        pr = p["params"]; self.assertEqual((pr["objective"], pr["pixel_id"], pr["optimization_event"]), ("web", "7716217542079037458", "SHOPPING"))
+        self.assertTrue(pr["landing_url"].startswith("https://pages.twasuliraq.com/shop-e9ffd4?utm_source=tiktok&utm_id=__CAMPAIGN_ID__&utm_campaign=__CAMPAIGN_NAME__")); self.assertNotIn("whatsapp_number", pr); self.assertNotIn("smart", pr)
+        c = dict(p["card"]); self.assertIn("بكسل نون", c["التفاصيل"]); self.assertIn("SHOPPING", c["التفاصيل"]); self.assertIn("شرط التحويل", c); self.assertNotIn("تنبيه", c)
+        self.assertIsNone(L.validate_params(pr, p["usd"], "IQD"))
+    def test_utm_not_duplicated_and_existing_query_kept(self):
+        p, _ = L.build_plan(self.W(url="https://a.com/x?ref=1"), IQ, {"pixel": self.PX}); self.assertTrue(p["params"]["landing_url"].startswith("https://a.com/x?ref=1&utm_source=tiktok"))
+        p, _ = L.build_plan(self.W(url="https://a.com/x?utm_source=custom"), IQ, {"pixel": self.PX}); self.assertEqual(p["params"]["landing_url"], "https://a.com/x?utm_source=custom")
+    def test_pixel_and_event_must_come_from_server_lookup(self):
+        for opts, kw in (({}, {}), ({"pixel": None}, {}), ({"pixel": self.PX}, {"pixel_id": "1111111111"}), ({"pixel": self.PX}, {"pixel_id": "abc"}), ({"pixel": self.PX}, {"event": "LANDING_PAGE_VIEW"}),
+                         ({"pixel": self.PX}, {"event": "PAGE_VIEW"}), ({"pixel": self.PX}, {"event": "BUTTON"}), ({"pixel": self.PX}, {"event": ""}), ({"pixel": {**self.PX, "events": []}}, {})):
+            p, e = L.build_plan(self.W(**kw), IQ, opts); self.assertIsNone(p, (opts, kw)); self.assertTrue(e, (opts, kw))
+    def test_url_rules(self):
+        for u in ("", "http://a.com", "https://a b", "javascript:alert(1)", "https://wa.me/9647701234567", "https://api.whatsapp.com/send?phone=1", "https://wa.twasuliraq.com/w/abc", "https://WA.ME/1"):
+            p, e = L.build_plan(self.W(url=u), IQ, {"pixel": self.PX}); self.assertIsNone(p, u); self.assertTrue(e, u)
+        self.assertIn("واتساب", L.build_plan(self.W(url="https://wa.me/1"), IQ, {"pixel": self.PX})[1])
+    def test_second_check_rejects_tampering_and_other_objectives_cannot_carry_pixel(self):
+        p, _ = L.build_plan(self.W(), IQ, {"pixel": self.PX}); pr = p["params"]
+        for k, v in (("pixel_id", "x"), ("pixel_id", None), ("optimization_event", "BUTTON"), ("landing_url", "http://a.com")):
+            bad = dict(pr); bad[k] = v
+            if v is None: bad.pop(k)
+            self.assertTrue(L.validate_params(bad, p["usd"], "IQD"), (k, v))
+        w, _ = L.build_plan(F(), IQ); bad = {**w["params"], "pixel_id": "7716217542079037458"}; self.assertEqual(L.validate_params(bad, w["usd"], "IQD"), "pixel")
+        bad = {**w["params"], "landing_url": "https://a.com"}; self.assertEqual(L.validate_params(bad, w["usd"], "IQD"), "landing_url")                   # الرابط ما ينفتح لواتساب
+        s, _ = L.build_plan(F(objective="sales", whatsapp=""), IQ); self.assertEqual(L.validate_params({**s["params"], "landing_url": "https://a.com"}, s["usd"], "IQD"), "landing_url")
+    def test_other_objectives_unchanged_and_web_listed(self):
+        self.assertEqual(L.OBJECTIVES["web"], "تحويلات موقع ويب"); self.assertEqual(set(L.OBJECTIVES) - {"web"}, {"whatsapp", "traffic", "leads", "sales", "views"})
+        p, e = L.build_plan(F(objective="traffic", url="https://a.com", whatsapp=""), IQ); self.assertIsNone(e); self.assertNotIn("pixel_id", p["params"]); self.assertEqual(p["params"]["landing_url"], "https://a.com")
+
+
 if __name__ == "__main__": unittest.main()

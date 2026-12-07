@@ -1372,6 +1372,28 @@ class T84(B.WebDB):
             self.file("113_web_page_videos.sql"); self.assertEqual(self.sql("SELECT count(*) FROM web.reads WHERE kind = 'page_videos'"), "1")   # إعادة تطبيق آمنة
         finally: self.sql("DELETE FROM web.reads WHERE kind = 'page_videos'; DELETE FROM core.pages_stub")
 
+    def test_zz_pixel_get_only_own_fresh_done_read_for_real(self):
+        """هجرة 122 (v86): web.pixel_get يرجّع بكسل المستخدم نفسه من آخر قراءة ناجحة (24 ساعة) فقط؛ غيره/قديم/فاشل/صيغة غلط = NULL. إعادة التطبيق آمنة."""
+        self.file("117_web_pixels.sql"); self.file("122_web_pixel_get.sql"); self.enable()
+        PX = "7716217542079037458"; q = lambda u, acct, px: "SELECT web.pixel_get('%s'::uuid, '%s', '%s')" % (u, acct, px)
+        items = json.dumps({"items": [{"id": PX, "name": "بكسل نون", "code": "CABC1234", "events": ["SHOPPING", "ON_WEB_ORDER"]}, {"id": "9999999", "name": "ثاني", "events": []}]}, ensure_ascii=False).replace("'", "''")
+        try:
+            rid = json.loads(self.sql("SELECT web.read_request('%s'::uuid, 'pixels', '1111111', 3600)" % self.ua, "web_rt"))["read_id"]
+            self.assertEqual(self.sql(q(self.ua, "1111111", PX), "web_rt"), "")                                                        # لسا pending ← NULL
+            self.sql("UPDATE web.reads SET status = 'done', result = '%s'::jsonb, updated_at = now() WHERE read_id = '%s'" % (items, rid))
+            g = json.loads(self.sql(q(self.ua, "1111111", PX), "web_rt")); self.assertEqual((g["id"], g["name"], g["events"]), (PX, "بكسل نون", ["SHOPPING", "ON_WEB_ORDER"]))
+            self.assertEqual(json.loads(self.sql(q(self.ua, "1111111", "9999999"), "web_rt"))["events"], [])
+            for u, acct, px in ((self.ub, "1111111", PX), (self.ua, "2222222", PX), (self.ua, "1111111", "5555555"), (self.ua, "1111111", "abc"), (self.ua, "1111111", PX + "x"), (self.ua, "1111111", "1 OR 1=1")): self.assertEqual(self.sql(q(u, acct, px), "web_rt"), "", (u, acct, px))
+            self.sql("UPDATE web.reads SET updated_at = now() - interval '25 hours' WHERE read_id = '%s'" % rid); self.assertEqual(self.sql(q(self.ua, "1111111", PX), "web_rt"), "")      # أقدم من 24 ساعة
+            self.sql("UPDATE web.reads SET updated_at = now(), status = 'failed' WHERE read_id = '%s'" % rid); self.assertEqual(self.sql(q(self.ua, "1111111", PX), "web_rt"), "")
+            self.sql("UPDATE web.reads SET status = 'done' WHERE read_id = '%s'" % rid); self.sql("UPDATE web.users SET status = 'disabled' WHERE user_id = '%s'" % self.ua)
+            self.assertEqual(self.sql(q(self.ua, "1111111", PX), "web_rt"), "")                                                        # مستخدم موقوف
+            self.sql("UPDATE web.users SET status = 'active' WHERE user_id = '%s'" % self.ua); self.assertTrue(self.sql(q(self.ua, "1111111", PX), "web_rt"))
+            self.raises("SELECT count(*) FROM web.reads", "permission denied", "web_rt")                                              # web_rt بلا وصول مباشر للجدول
+            self.file("122_web_pixel_get.sql"); self.assertTrue(self.sql(q(self.ua, "1111111", PX), "web_rt"))                      # إعادة تطبيق آمنة
+            self.file("122_web_pixel_get_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND p.proname = 'pixel_get'"), "0")
+        finally: self.sql("UPDATE web.users SET status = 'active' WHERE user_id = '%s'; DELETE FROM web.reads WHERE kind = 'pixels'" % self.ua)
+
     def test_zz_pixels_read_and_landing_pixel_field_for_real(self):
         """هجرة 117 (v79c): قراءة البكسلات لحساب تيك توك مفعّل للمستخدم فقط + حقل tt_pixel بمحتوى الصفحة (كود بحروف كبيرة وأرقام 8–32) + إعادة تطبيق آمنة."""
         self.file("117_web_pixels.sql"); self.enable()

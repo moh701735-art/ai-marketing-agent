@@ -1425,8 +1425,11 @@ class TObjAssistant(unittest.TestCase):
             self.assertEqual(A._objective(txt), k, txt)
 
     def test_02_unsupported_per_platform_is_refused_with_reason_and_supported_list(self):
-        for txt, plat_ar in (("ارفع حملة لايف على تيك توك", "تيك توك"), ("ارفع حملة تحويلات على تيك توك", "تيك توك"), ("ارفع حملة ليدز على فيسبوك", "فيسبوك"), ("ارفع حملة مشاهدات على فيسبوك", "فيسبوك"), ("ارفع حملة لايف على فيسبوك", "فيسبوك")):
+        for txt, plat_ar in (("ارفع حملة لايف على تيك توك", "تيك توك"), ("ارفع حملة ليدز على فيسبوك", "فيسبوك"), ("ارفع حملة مشاهدات على فيسبوك", "فيسبوك"), ("ارفع حملة لايف على فيسبوك", "فيسبوك")):
             r = self.h(txt); self.assertIsNone(r.get("launch")); self.assertIn("غير متاح على " + plat_ar, r["reply"], txt); self.assertIn("المتاح هنا", r["reply"], txt)
+
+    def test_02b_tiktok_web_conversions_hidden_until_enabled(self):      # v86: مبني لكن مخفي لحد باتش Broker p337 + objectives-enable
+        r = self.h("ارفع حملة تحويلات على تيك توك"); self.assertIsNone(r.get("launch")); self.assertIn("غير مفعّل بعد", r["reply"]); self.assertIn("تحويلات موقع ويب", r["reply"])
 
     def test_03_hidden_tiktok_views_refused_until_enabled(self):
         r = self.h("ارفع حملة مشاهدات على تيك توك"); self.assertIn("غير مفعّل", r["reply"]); self.assertIsNone(r.get("launch"))

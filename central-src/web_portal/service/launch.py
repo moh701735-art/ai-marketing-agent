@@ -10,7 +10,7 @@ CAP_USD = 300        # سقف الموقع لكل رفع (Broker سقفه 1000$�
 TRIAL_CAP_USD = 50   # سقف الرفعة الواحدة لحسابات التجربة المجانية (والسقف اليومي 100$ بقاعدة البيانات)
 MIN_USD = 1
 MAX_CODES = 5            # حد Broker (spark.validate): 1..5 أكواد
-OBJECTIVES = {"whatsapp": "محادثات واتساب", "traffic": "زيارات للموقع", "leads": "عملاء محتملين", "sales": "مبيعات", "views": "مشاهدات فيديو"}
+OBJECTIVES = {"whatsapp": "محادثات واتساب", "traffic": "زيارات للموقع", "leads": "عملاء محتملين", "sales": "مبيعات", "views": "مشاهدات فيديو", "web": "تحويلات موقع ويب"}
 ADV_RE = re.compile(r"^[0-9]{5,25}$")
 CTRL = re.compile(r"[\x00-\x1f\x7f‎‏‪-‮]+")
 CODE_RE = re.compile(r"[A-Za-z0-9+/=_\-#.]{12,300}")   # نفس CODE_RE الحي بـbroker/app/spark.py (كود Spark طويل ويحتوي + / =)
@@ -18,8 +18,11 @@ NUM_RE = re.compile(r"[0-9]{1,9}(\.[0-9]{1,2})?")
 URL_RE = re.compile(r"^https://[^\s<>\"'`]{4,900}$")
 AR_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
 # المفاتيح المسموح بها فقط بطلب Broker (العامل يرفض غيرها)
+WEB_EVENTS = ("SHOPPING", "ON_WEB_ORDER", "ON_WEB_DETAIL", "LANDING_PAGE_VIEW", "ENGAGED_SESSION", "ON_WEB_SUBSCRIBE", "ADD_PAYMENT_INFO", "PAGE_VISIT")      # أحداث تحويل الويب اللي يقبلها Broker (v86، من أحداث بكسل حقيقي)
+WEB_UTM = "utm_source=tiktok&utm_id=__CAMPAIGN_ID__&utm_campaign=__CAMPAIGN_NAME__&utm_medium=paid"      # ماكروهات تيك توك (نفس رابط الحملة المرجعية)
+WA_HOST_RE = re.compile(r"^(wa\..+|api\.whatsapp\.com|whatsapp\.com|www\.whatsapp\.com|wa\.me)$", re.I)
 ALLOWED_PARAMS = {"objective", "budget", "budget_mode", "days", "spark_codes", "campaign_name", "activate_now", "whatsapp_number", "landing_url",
-                  "countries", "age_min", "age_max", "gender", "interest_ids", "interest_names", "use_interests", "page_name", "smart"}
+                  "countries", "age_min", "age_max", "gender", "interest_ids", "interest_names", "use_interests", "page_name", "smart", "pixel_id", "optimization_event"}
 COUNTRY_AR = {"IQ": "العراق", "SA": "السعودية", "KW": "الكويت", "AE": "الإمارات", "QA": "قطر", "BH": "البحرين", "OM": "عُمان", "JO": "الأردن", "EG": "مصر", "SY": "سوريا", "LB": "لبنان", "YE": "اليمن", "TR": "تركيا", "IR": "إيران", "PS": "فلسطين", "LY": "ليبيا", "TN": "تونس", "DZ": "الجزائر", "MA": "المغرب", "SD": "السودان", "MR": "موريتانيا", "SO": "الصومال", "DJ": "جيبوتي", "KM": "جزر القمر"}
 GENDERS = {"all": "الكل", "male": "ذكور", "female": "إناث"}
 
@@ -134,6 +137,15 @@ def build_plan(form, acct, opts=None):
     elif obj in ("sales", "leads"):
         pg = clean_text(form.get("page_name"), 80)       # صفحة الهبوط (Instant Page) من صفحات الحساب؛ الـBroker يختارها بالاسم ويرفض لو غير موجودة/متعددة بدون اسم
         if pg: params["page_name"] = pg; extra = "صفحة الهبوط: " + pg
+    elif obj == "web":      # v86: تحويلات موقع ويب (بكسل + حدث + رابط). البكسل/الحدث يتحقق منهم الخادم من قراءة المستخدم نفسه (opts["pixel"]) مو من نص النموذج
+        u = str(form.get("url") or "").strip()
+        if not URL_RE.fullmatch(u): return None, "اكتب رابط موقعك كاملاً يبدأ بـ https://"
+        if WA_HOST_RE.match(u.split("://", 1)[1].split("/", 1)[0].split("?", 1)[0].split("#", 1)[0].split("@")[-1].split(":", 1)[0]): return None, "رابط واتساب ما يصلح لتحويلات الموقع: اختار «محادثات واتساب» لو تريد رسائل."
+        px = str(form.get("pixel_id") or "").strip(); ev = str(form.get("event") or "").strip(); pxo = (opts or {}).get("pixel")
+        if not re.fullmatch(r"[0-9]{5,25}", px) or not isinstance(pxo, dict) or str(pxo.get("id")) != px: return None, "اختار بكسل من القائمة (إذا ما ظهر بكسل اضغط «حدّث البكسلات»؛ وإذا ما عندك بكسل أنشئ واحد من تيك توك Events Manager وركّبه بموقعك)."
+        if ev not in WEB_EVENTS or ev not in [str(e) for e in (pxo.get("events") or [])]: return None, "اختار حدث تحويل من أحداث هذا البكسل (مثل SHOPPING)؛ إذا القائمة فاضية فالبكسل ما استلم أحداث بعد."
+        if "utm_source=" not in u: u += ("&" if "?" in u else "?") + WEB_UTM
+        params.update(landing_url=u, pixel_id=px, optimization_event=ev); extra = "البكسل: %s · الحدث: %s" % (clean_text(pxo.get("name") or px, 40), ev)
     elif obj == "views":
         extra = "تحسين على مشاهدات الفيديو (بدون رابط)"
     elif form.get("whatsapp") or form.get("url"):
@@ -189,6 +201,7 @@ def build_plan(form, acct, opts=None):
         ("الاسم", name),
     ]
     if extra: card.append(("التفاصيل", extra))
+    if obj == "web": card.append(("شرط التحويل", "يشتغل لما يكون البكسل مركّب بموقعك ويرسل الحدث المختار (نتائج الحملة تبدأ بعد أول تحويلات)."))      # بدون تحذيرات مخيفة للعميل (قرار المالك)
     card.append(("نوع الحملة", ("سمارت (هجين): نصف الميزانية حملة يدوية بالاستهداف المختار، والنصف الثاني حملة سمارت+ منفصلة (تيك توك يوسّع الجمهور؛ ما يحترم العمر ولا الجنس ولا الاهتمامات، والعراق فقط)") if smart else "يدوية (استهدافك المختار بالضبط)"))
     card.append(("الدول", "، ".join(COUNTRY_AR.get(c, c) for c in (params.get("countries") or ["IQ"])) + ("" if params.get("countries") else " (الافتراضي)")))
     card.append(("العمر", (("من %s" % ages["age_min"] if "age_min" in ages else "") + (" إلى %s" % ages["age_max"] if "age_max" in ages else "")).strip() if ages else "كل الأعمار"))
@@ -222,7 +235,9 @@ def validate_params(params, usd, acct_currency):
     if not isinstance(params.get("campaign_name"), str) or not 1 <= len(params["campaign_name"]) <= 120 or CTRL.search(params["campaign_name"]): return "campaign_name"
     if params["objective"] == "whatsapp" and not re.fullmatch(r"07[3-9][0-9]{8}", str(params.get("whatsapp_number") or "")): return "whatsapp_number"
     if params["objective"] == "traffic" and not URL_RE.fullmatch(str(params.get("landing_url") or "")): return "landing_url"
-    if params["objective"] != "traffic" and "landing_url" in params: return "landing_url"      # الرابط للزيارات فقط (Broker يرفضه لغيرها)
+    if params["objective"] == "web" and (not URL_RE.fullmatch(str(params.get("landing_url") or "")) or not re.fullmatch(r"[0-9]{5,25}", str(params.get("pixel_id") or "")) or params.get("optimization_event") not in WEB_EVENTS): return "web"
+    if params["objective"] not in ("traffic", "web") and "landing_url" in params: return "landing_url"      # الرابط للزيارات وتحويلات الموقع فقط (Broker يرفضه لغيرها)
+    if params["objective"] != "web" and ("pixel_id" in params or "optimization_event" in params): return "pixel"
     if "smart" in params and (params["smart"] is not True or params["objective"] != "whatsapp"): return "smart"
     if "page_name" in params and (params["objective"] not in ("sales", "leads") or not isinstance(params["page_name"], str) or not 1 <= len(params["page_name"]) <= 80 or CTRL.search(params["page_name"])): return "page_name"
     cs = params.get("countries")

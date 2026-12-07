@@ -1,0 +1,70 @@
+import os, re, shutil, sys
+BASE = os.environ.get('P337_BASE', '/opt/central/')
+F = {'spark': 'broker/app/spark.py', 'service': 'broker/app/service.py', 'catalog': 'broker/app/catalog.py'}
+def rd(f): return open(BASE + f, encoding='utf-8').read()
+src = {k: rd(v) for k, v in F.items()}
+MARK = {'spark': 'p337', 'service': 'p337', 'catalog': '"pixel_id": P("id")'}
+if all(MARK[k] in src[k] for k in src): print('APPLY337_OK changed=0 (already applied)'); sys.exit(0)
+fails = []
+def lw(txt, kw): return ' | '.join('%d: %s' % (i + 1, ascii(l.strip()[:170])) for i, l in enumerate(txt.split('\n')) if kw in l)[:600] or 'none'
+def one(txt, pat, what, kw):
+    ms = list(re.finditer(pat, txt))
+    if len(ms) != 1: fails.append('%s anchor count=%d; lines: %s' % (what, len(ms), lw(txt, kw))); return None
+    return ms[0]
+EVENTS = ('SHOPPING', 'ON_WEB_ORDER', 'ON_WEB_DETAIL', 'LANDING_PAGE_VIEW', 'ENGAGED_SESSION', 'ON_WEB_SUBSCRIBE', 'ADD_PAYMENT_INFO', 'PAGE_VISIT')
+WRAP = '''
+
+
+# p337: تحويلات موقع ويب (WEB_CONVERSIONS + بكسل + حدث تحويل + رابط). القيم من حملة مرجعية حقيقية؛ نفحص الحقول الثلاثة هنا ثم نمرّر الباقي للفحص الأصلي (الأهداف الثانية ما تتغير).
+import re as _re337
+_WEB_EVENTS = %s
+_WEB_URL = _re337.compile(r"https://[^\\s\\x00-\\x1f<>\\"']{4,500}")
+_WA_HOST = _re337.compile(r"^(wa\\..+|api\\.whatsapp\\.com|whatsapp\\.com|www\\.whatsapp\\.com|wa\\.me)$", _re337.I)
+
+
+def validate(params: dict, allowed_countries=None):
+    if not isinstance(params, dict) or params.get("objective") != "web":
+        return _validate_base(params, allowed_countries=allowed_countries)
+    px, ev, lu = params.get("pixel_id"), params.get("optimization_event"), params.get("landing_url")
+    if not isinstance(px, str) or not _re337.fullmatch(r"[0-9]{6,25}", px): return None, "pixel_id must be a numeric pixel id for the web conversions objective"
+    if ev not in _WEB_EVENTS: return None, "optimization_event must be one of: " + ", ".join(_WEB_EVENTS)
+    if not isinstance(lu, str) or not _WEB_URL.fullmatch(lu): return None, "landing_url must be an https link for the web conversions objective"
+    host = lu.split("://", 1)[1].split("/", 1)[0].split("?", 1)[0].split("#", 1)[0].split("@")[-1].split(":", 1)[0]
+    if _WA_HOST.match(host): return None, "landing_url cannot be a WhatsApp link: use the WhatsApp conversations objective"
+    rest = {k: v for k, v in params.items() if k not in ("pixel_id", "optimization_event", "landing_url")}
+    clean, err = _validate_base(rest, allowed_countries=allowed_countries)
+    if err is not None or clean is None: return clean, err
+    return {**clean, "pixel_id": px, "optimization_event": ev, "landing_url": lu}, None
+''' % repr(EVENTS)
+# ---- spark.py ----
+sp = src['spark']; edits = []
+m = one(sp, r'(?m)^OBJECTIVES\s*=\s*\{[^\n]*\}[^\n]*$', 'spark OBJECTIVES one-line dict', 'OBJECTIVES')
+if m: edits.append((m.end(), m.end(), '\nOBJECTIVES["web"] = "WEB_CONVERSIONS"  # p337'))
+m = one(sp, r'(?m)^def validate\(params: dict, allowed_countries=None\):', 'spark def validate', 'def validate')
+if m: edits.append((m.start(), m.end(), 'def _validate_base(params: dict, allowed_countries=None):'))
+m = one(sp, r'(?m)^([ \t]*)elif p\["objective"\] == "traffic":[^\n]*$', 'spark adgroup traffic branch', 'traffic')
+if m:
+    ind = m.group(1)
+    br = ('%selif p["objective"] == "web":  # p337: تحويلات موقع ويب (CONVERT + WEBSITE + OCPM + بكسل + حدث؛ قيم من حملة مرجعية حقيقية)\n'
+          '%s    a.update(optimization_goal="CONVERT", promotion_type="WEBSITE", billing_event="OCPM", pixel_id=p["pixel_id"], optimization_event=p["optimization_event"],\n'
+          '%s             age_groups=["AGE_18_24", "AGE_25_34", "AGE_35_44", "AGE_45_54", "AGE_55_100"])\n') % (ind, ind, ind)
+    edits.append((m.start(), m.start(), br))
+out_sp = sp
+for a, b, rep in sorted(edits, key=lambda e: -e[0]): out_sp = out_sp[:a] + rep + out_sp[b:]
+if len(edits) == 3: out_sp = out_sp.rstrip('\n') + '\n' + WRAP
+# ---- service.py ----
+sv = src['service']; out_sv = sv
+m = one(sv, r'if p\.get\("objective"\) == "traffic" and p\.get\("landing_url"\):', 'service ad landing_page_url (p176)', 'landing_page_url')
+if m: out_sv = sv[:m.start()] + 'if p.get("objective") in ("traffic", "web") and p.get("landing_url"):  # p337' + sv[m.end():]
+# ---- catalog.py ----
+ct = src['catalog']; out_ct = ct
+m = one(ct, r'"optimization_event": P\("enum", values=\("BUTTON", "MESSAGE"\)\),', 'catalog create_adgroup optimization_event', 'optimization_event')
+if m: out_ct = ct[:m.start()] + '"pixel_id": P("id"), "optimization_event": P("enum", values=("BUTTON", "MESSAGE"%s)),' % ''.join(', "%s"' % e for e in EVENTS) + ct[m.end():]
+if fails: sys.exit('PATCH FAIL (nothing written): ' + ' || '.join(fails))
+for name, new in (('broker/app/spark.py', out_sp), ('broker/app/service.py', out_sv), ('broker/app/catalog.py', out_ct)):
+    try: compile(new, name, 'exec')
+    except SyntaxError as e: sys.exit('PATCH FAIL (nothing written): syntax %s: %s' % (name, e))
+for k, new in (('spark', out_sp), ('service', out_sv), ('catalog', out_ct)):
+    if new != src[k]:
+        shutil.copy(BASE + F[k], BASE + F[k] + '.pre337'); open(BASE + F[k], 'w', encoding='utf-8').write(new)
+print('APPLY337_OK web conversions: spark OBJECTIVES["web"]+validate wrapper+adgroup branch, service ad landing url, catalog create_adgroup pixel_id+events; other objectives untouched; .pre337')

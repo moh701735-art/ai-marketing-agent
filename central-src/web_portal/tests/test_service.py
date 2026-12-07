@@ -66,6 +66,10 @@ class FakeStore:
         self.read_calls = getattr(self, "read_calls", []) + [(uid, kind, key, ttl)]
         if getattr(self, "read_err", None): raise RuntimeError(self.read_err)
         return {"read_id": {"campaigns": "11111111-2222-3333-4444-555555555555", "pages": "22222222-2222-3333-4444-555555555555", "interests": "33333333-2222-3333-4444-555555555555", "balance": "44444444-2222-3333-4444-555555555555", "bcbalance": "55555555-2222-3333-4444-555555555555", "page_videos": "bbbbbbbb-2222-3333-4444-555555555555", "menubal": "66666666-2222-3333-4444-555555555555", "snaptarget": "77777777-2222-3333-4444-555555555555", "snapmedia": "88888888-2222-3333-4444-555555555555", "meta_interests": "aaaaaaaa-2222-3333-4444-555555555555", "pixels": "cccccccc-2222-3333-4444-555555555555"}[kind], "status": "pending", "reused": False}
+    def pixel_get(self, uid, acct, pixel):
+        self.pixel_calls = getattr(self, "pixel_calls", []) + [(uid, acct, pixel)]
+        if getattr(self, "pixel_err", None): raise RuntimeError(self.pixel_err)
+        px = getattr(self, "pixels", {}).get((acct, pixel)); return dict(px) if px else None
     def read_get(self, uid, rid):
         if getattr(self, "read_down", False): raise RuntimeError("read down")
         kind = {"11111111-2222-3333-4444-555555555555": "campaigns", "22222222-2222-3333-4444-555555555555": "pages", "33333333-2222-3333-4444-555555555555": "interests", "44444444-2222-3333-4444-555555555555": "balance", "55555555-2222-3333-4444-555555555555": "bcbalance", "bbbbbbbb-2222-3333-4444-555555555555": "page_videos", "66666666-2222-3333-4444-555555555555": "menubal", "77777777-2222-3333-4444-555555555555": "snaptarget", "88888888-2222-3333-4444-555555555555": "snapmedia", "aaaaaaaa-2222-3333-4444-555555555555": "meta_interests", "cccccccc-2222-3333-4444-555555555555": "pixels"}.get(rid)
@@ -920,6 +924,26 @@ class T(unittest.TestCase):
             s, b, _ = c2.req("POST", "/launch/preview", {"account": acct, "csrf": tok, "objective": "video_views", "codes": "AbCdEf123456789", "budget": "10", "currency": "USD", "days": "1"})
             self.assertEqual(s, 200); self.assertIn("👁️ مشاهدات", b)
         finally: srv.shutdown(); srv.server_close(); app.pages.OBJ_ENABLED = frozenset()
+
+    def test_11q2_web_conversions_hidden_until_enabled_pixel_checked_by_server(self):
+        acct = self.ACCT["external_id"]; PX = "7716217542079037458"; self.st.pixels = {(acct, PX): {"id": PX, "name": "بكسل <b>نون</b>", "events": ["SHOPPING", "ON_WEB_ORDER"]}}
+        self.st.extra_accts = [self.ACCT]; self.st.launch_on = True; self.login(); path = "/account/tiktok/" + acct; b = self.cl.req("GET", path)[1]
+        self.assertNotIn('id="o-web"', b)                                                       # مخفي لحد التفعيل (باتش Broker p337)
+        tok = self.cl.csrf(path); body = {"account": acct, "csrf": tok, "objective": "conversions", "codes": "AbCdEf123456789", "budget": "10", "currency": "USD", "days": "1", "url": "https://pages.twasuliraq.com/shop-1", "pixel_id": PX, "event": "SHOPPING"}
+        s, b, _ = self.cl.req("POST", "/launch/preview", body); self.assertEqual(s, 400); self.assertIn("غير مفعّل", b); self.assertFalse(getattr(self.st, "pixel_calls", []))
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), app.make_handler(self.st, cookie_secure=True, cfg={**APPCFG, "obj_enabled": "tiktok:conversions"})); srv.daemon_threads = True; threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            c2 = Client(srv.server_address[1]); self.assertEqual(self.login(c2)[0], 302); b = c2.req("GET", path)[1]
+            self.assertIn('id="o-web" value="web"', b); self.assertIn("📈", b); self.assertIn('id="wp" data-acct="%s"' % acct, b); self.assertIn('name="pixel_id"', b); self.assertIn('name="event"', b); self.assertIn("/static/webpx.js", b); self.assertNotIn('name="pixel_id" required', b)
+            tok = c2.csrf(path); body["csrf"] = tok
+            s, b, _ = c2.req("POST", "/launch/preview", body); self.assertEqual(s, 200, b[:300]); self.assertIn("تحويلات موقع ويب", b); self.assertIn("البكسل: بكسل &lt;b&gt;نون&lt;/b&gt; · الحدث: SHOPPING", b); self.assertNotIn("<b>نون</b>", b)
+            self.assertEqual(self.st.pixel_calls[-1][1:], (acct, PX)); n = len(self.st.actions)
+            for bad in ({"pixel_id": "1234567890"}, {"event": "ON_WEB_DETAIL"}, {"event": "BUTTON"}, {"url": "https://wa.me/9647701234567"}, {"url": "http://a.com"}, {"pixel_id": "abc"}):
+                s, b, _ = c2.req("POST", "/launch/preview", {**body, **bad}); self.assertEqual(s, 400, bad); self.assertIn('class="e"', b)
+            self.st.pixel_err = "boom"; s, b, _ = c2.req("POST", "/launch/preview", body); self.assertEqual(s, 400)         # فشل التحقق ← رفض (ما نكمل بدون تحقق)
+            self.assertEqual(len(self.st.actions), n)
+        finally: srv.shutdown(); srv.server_close(); app.pages.OBJ_ENABLED = frozenset()
+        s, js, _ = self.cl.req("GET", "/static/webpx.js"); self.assertEqual(s, 200); self.assertIn("/pixels/search?acct=", js); self.assertNotIn("innerHTML", js); self.assertNotIn("eval(", js)
 
     def test_11r_objective_cards_per_platform_disabled_limited_hidden(self):
         self.st.extra_accts = [self.ACCT, self.MACCT, self.SACCT]; self.st.launch_on = True; self.login()

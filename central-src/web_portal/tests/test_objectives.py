@@ -27,7 +27,7 @@ class TCatalog(unittest.TestCase):
             for k in keys: self.assertIn(k, BUILDER_KEYS[p], (p, k))      # ما نرسل مفتاح لا يعرفه بناة الخطط
         for p in O.PLATFORMS:          # كل هدف قديم شغّال لا يضيع من الكتالوج (توافق رجوعي)
             for k in BUILDER_KEYS[p]:
-                if (p, k) == ("tiktok", "views"): continue
+                if (p, k) == ("tiktok", "views") or (p, k) == ("tiktok", "web"): continue
                 self.assertIn(k, O.LEGACY[p], (p, k))
         self.assertEqual(O.LEGACY["tiktok"]["views"], "video_views")
 
@@ -38,13 +38,13 @@ class TCatalog(unittest.TestCase):
         self.assertEqual(m["sales"], {"tiktok": "limited", "meta": "unsupported", "snapchat": "unsupported"})
         self.assertEqual(m["leads"], {"tiktok": "ready", "meta": "unsupported", "snapchat": "unsupported"})
         self.assertEqual(m["video_views"], {"tiktok": "hidden", "meta": "unsupported", "snapchat": "ready"})
-        for u in ("conversions", "live"): self.assertEqual(set(m[u].values()), {"unsupported"}, u)
+        self.assertEqual(set(m["live"].values()), {"unsupported"}); self.assertEqual(m["conversions"], {"tiktok": "hidden", "meta": "unsupported", "snapchat": "unsupported"})      # v86: تحويلات موقع ويب مبنية بتيك توك لكن مخفية لحد باتش p337 + objectives-enable
         self.assertEqual((m["awareness"]["meta"], m["engagement"]["meta"]), ("ready", "ready"))
 
     def test_05_available_filters_hidden_and_marks_unsupported(self):
         tt = O.available("tiktok"); ids = [x["unified"] for x in tt]
         self.assertNotIn("video_views", ids)                                             # مخفي عن العميل
-        self.assertIn("conversions", ids); self.assertEqual([x for x in tt if x["unified"] == "live"][0]["status"], "unsupported")
+        self.assertNotIn("conversions", ids); self.assertEqual([x for x in tt if x["unified"] == "live"][0]["status"], "unsupported")      # conversions مخفي عن العميل لحد تفعيله
         self.assertNotIn("live", [x["unified"] for x in O.available("tiktok", include_unsupported=False)])
         self.assertIn("video_views", [x["unified"] for x in O.available("tiktok", include_hidden=True)])
         en = O.parse_enabled("tiktok:video_views"); self.assertIn("video_views", [x["unified"] for x in O.available("tiktok", en)])
@@ -58,10 +58,12 @@ class TCatalog(unittest.TestCase):
         c, u, err = O.resolve("tiktok", "whatsapp"); self.assertEqual((c["key"], u), ("whatsapp", "messages"))             # مفتاح قديم يُقبل
         c, u, err = O.resolve("meta", "engagement"); self.assertEqual(c["key"], "engagement")
         c, u, err = O.resolve("snapchat", "trf"); self.assertEqual((c["key"], u), ("trf", "traffic"))
-        for p, o in (("meta", "leads"), ("snapchat", "messages"), ("tiktok", "live"), ("tiktok", "conversions"), ("meta", "sales")):
+        for p, o in (("meta", "leads"), ("snapchat", "messages"), ("tiktok", "live"), ("meta", "conversions"), ("meta", "sales")):
             c, u, err = O.resolve(p, o); self.assertIsNone(c); self.assertIn("غير متاح", err); self.assertIn(O.PLAT_AR[p], err)
         c, u, err = O.resolve("tiktok", "video_views"); self.assertIsNone(c); self.assertIn("غير مفعّل", err)               # مخفي
         c, u, err = O.resolve("tiktok", "video_views", O.parse_enabled("tiktok:video_views")); self.assertEqual(c["key"], "views")
+        c, u, err = O.resolve("tiktok", "conversions"); self.assertIsNone(c); self.assertIn("غير مفعّل", err)                  # v86: مخفي لحد التفعيل
+        c, u, err = O.resolve("tiktok", "conversions", O.parse_enabled("tiktok:conversions")); self.assertEqual((c["key"], u), ("web", "conversions"))
         c, u, err = O.resolve("tiktok", "nonsense"); self.assertIsNone(c); self.assertEqual(err, "هدف غير معروف.")
         c, u, err = O.resolve("tiktok", "awareness"); self.assertIsNone(c)
         self.assertEqual(O.resolve("bogus", "traffic")[2], "منصة غير معروفة.")
@@ -96,6 +98,7 @@ class TPlans(unittest.TestCase):
         ("tiktok", "leads"): {"codes": "AbCdEf123456789", "budget": "25000", "currency": "IQD", "days": "1"},
         ("tiktok", "sales"): {"codes": "AbCdEf123456789", "budget": "25000", "currency": "IQD", "days": "1"},
         ("tiktok", "views"): {"codes": "AbCdEf123456789", "budget": "25000", "currency": "IQD", "days": "1"},
+        ("tiktok", "web"): {"codes": "AbCdEf123456789", "budget": "25000", "currency": "IQD", "days": "1", "url": "https://pages.twasuliraq.com/shop-e9ffd4", "pixel_id": "7716217542079037458", "event": "SHOPPING"},
         ("meta", "whatsapp"): {"post": "https://fb.watch/abcDEF123/", "budget": "5", "currency": "USD", "days": "1", "whatsapp": "07701234567"},
         ("meta", "traffic"): {"post": "https://fb.watch/abcDEF123/", "budget": "5", "currency": "USD", "days": "1", "url": "https://example.com/x"},
         ("meta", "awareness"): {"post": "https://fb.watch/abcDEF123/", "budget": "5", "currency": "USD", "days": "1"},
@@ -107,7 +110,7 @@ class TPlans(unittest.TestCase):
 
     def build(self, plat, key, form):
         f = {**form, "objective": key}
-        if plat == "tiktok": return L.build_plan(f, self.TT, {})
+        if plat == "tiktok": return L.build_plan(f, self.TT, {"pixel": {"id": "7716217542079037458", "name": "PX", "events": ["SHOPPING", "ON_WEB_ORDER", "PAGE_VIEW"]}} if key == "web" else {})
         if plat == "meta": return L.build_meta_plan(f, self.ME, {"pages": [{"id": "109876543210", "name": "صفحة"}]})
         return L.build_snap_plan(f, self.SN, self.SOPTS)
 

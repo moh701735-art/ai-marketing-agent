@@ -263,6 +263,7 @@ def cmd_install(a, out=print):
     if os.path.exists(os.path.join(ROOT, "db/119_web_growth.sql")): psql(open(os.path.join(ROOT, "db/119_web_growth.sql"), encoding="utf-8").read())      # منظومة النمو: الفحص المجاني + التقارير العامة + القياس (v84a): كل شي مطفي افتراضياً
     if os.path.exists(os.path.join(ROOT, "db/120_web_referrals.sql")): psql(open(os.path.join(ROOT, "db/120_web_referrals.sql"), encoding="utf-8").read())      # الإحالات (v84b): مطفية افتراضياً، المكافآت صفر حتى تضبطها
     if os.path.exists(os.path.join(ROOT, "db/121_web_growth_stats.sql")): psql(open(os.path.join(ROOT, "db/121_web_growth_stats.sql"), encoding="utf-8").read())      # قياس النمو + مصدر الملخص اليومي (v84c/d)
+    if os.path.exists(os.path.join(ROOT, "db/122_web_pixel_get.sql")): psql(open(os.path.join(ROOT, "db/122_web_pixel_get.sql"), encoding="utf-8").read())      # تحقق بكسل المستخدم لحملة تحويلات موقع ويب (v86)
     env = read_env()
     if not env.get("WEB_DB_DSN"):
         pw = secrets.token_urlsafe(32)
