@@ -177,6 +177,8 @@ form:not(:has(#k-IQ:checked)) .f-prov{display:none!important}
 #o-sales:focus-visible~.seg label[for=o-sales]{outline:3px solid #fff}
 #o-views:checked~.seg label[for=o-views]{background:linear-gradient(90deg,#ff3d8b66,#7c3aed66);border-color:var(--pink2);box-shadow:0 8px 22px -10px var(--pink)}
 #o-views:focus-visible~.seg label[for=o-views]{outline:3px solid #fff}
+#o-web:checked~.seg label[for=o-web]{background:linear-gradient(90deg,#ff3d8b66,#7c3aed66);border-color:var(--pink2);box-shadow:0 8px 22px -10px var(--pink)}
+#o-web:focus-visible~.seg label[for=o-web]{outline:3px solid #fff}
 #o-awareness:checked~.seg label[for=o-awareness]{background:linear-gradient(90deg,#ff3d8b66,#7c3aed66);border-color:var(--pink2);box-shadow:0 8px 22px -10px var(--pink)}
 #o-awareness:focus-visible~.seg label[for=o-awareness]{outline:3px solid #fff}
 #o-engagement:checked~.seg label[for=o-engagement]{background:linear-gradient(90deg,#ff3d8b66,#7c3aed66);border-color:var(--pink2);box-shadow:0 8px 22px -10px var(--pink)}

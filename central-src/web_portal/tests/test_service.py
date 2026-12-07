@@ -934,7 +934,7 @@ class T(unittest.TestCase):
         srv = ThreadingHTTPServer(("127.0.0.1", 0), app.make_handler(self.st, cookie_secure=True, cfg={**APPCFG, "obj_enabled": "tiktok:conversions"})); srv.daemon_threads = True; threading.Thread(target=srv.serve_forever, daemon=True).start()
         try:
             c2 = Client(srv.server_address[1]); self.assertEqual(self.login(c2)[0], 302); b = c2.req("GET", path)[1]
-            self.assertIn('id="o-web" value="web"', b); self.assertIn("📈", b); self.assertIn('id="wp" data-acct="%s"' % acct, b); self.assertIn('name="pixel_id"', b); self.assertIn('name="event"', b); self.assertIn("/static/webpx.js", b); self.assertNotIn('name="pixel_id" required', b)
+            self.assertIn('id="o-web" value="web"', b); self.assertIn("📈", b); self.assertIn("#o-web:checked~.seg label[for=o-web]", b); self.assertIn('id="wp" data-acct="%s"' % acct, b); self.assertIn('name="pixel_id"', b); self.assertIn('name="event"', b); self.assertIn("/static/webpx.js", b); self.assertNotIn('name="pixel_id" required', b)
             tok = c2.csrf(path); body["csrf"] = tok
             s, b, _ = c2.req("POST", "/launch/preview", body); self.assertEqual(s, 200, b[:300]); self.assertIn("تحويلات موقع ويب", b); self.assertIn("البكسل: بكسل &lt;b&gt;نون&lt;/b&gt; · الحدث: SHOPPING", b); self.assertNotIn("<b>نون</b>", b)
             self.assertEqual(self.st.pixel_calls[-1][1:], (acct, PX)); n = len(self.st.actions)
