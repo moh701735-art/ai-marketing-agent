@@ -260,6 +260,17 @@ class T(unittest.TestCase):
         s, b, _ = anon.req("GET", "/m/%s/p/%s" % (slug, it)); self.assertIn("غير متوفر حالياً", b); self.assertNotIn('name="gov"', b)
         sid3 = self.new("مطعم ثاني") if False else None
 
+    def test_10b_gallery_full_image_thumbs_lightbox_no_script(self):
+        from web_portal.service.lp_render import gallery_html
+        g = gallery_html(["/i/1?v=1", "/i/2?v=1", "/i/3?v=1", "/i/4?v=1", "/i/5?v=1"], "فستان <b>x</b>")                                                     # أقصى 4
+        self.assertEqual(g.count('class="gt"'), 1); self.assertEqual(len(re.findall(r'<div class="lb" id="gz[1-4]"', g)), 4); self.assertNotIn("gz5", g)
+        self.assertEqual(len(re.findall(r'<a href="#gz[1-4]"><img', g)), 8)                                                                                 # 4 بالمنصة + 4 مصغّرات
+        for x in ("object-fit:contain", "@keyframes glf", "grid-template-columns:repeat(4,1fr)", "animation:glf 12s infinite", "prefers-reduced-motion", 'href="#gz4" aria-label="السابقة"', 'href="#gz2" aria-label="التالية"', ":target{display:flex}"): self.assertIn(x, g)
+        self.assertNotIn("object-fit:cover", g); self.assertNotIn("<script", g); self.assertNotIn("<b>x</b>", g); self.assertIn("&lt;b&gt;x&lt;/b&gt;", g)
+        one = gallery_html(["/i/1?v=1"], "x"); self.assertIn('class="gs one"', one); self.assertNotIn('class="gt"', one); self.assertNotIn("@keyframes", one); self.assertNotIn('class="nx"', one)
+        self.assertEqual(gallery_html([], "x"), ""); sid, it, slug, t = self._store()
+        b = Client(self.port).req("GET", "/m/%s/p/%s" % (slug, it))[1]; self.assertIn('id="gl"', b); self.assertNotIn("scroll-snap", b); self.assertNotIn("height:420px", b)
+
     def test_11_anonymous_order_post_rules(self):
         sid, it, slug, t = self._store(); anon = Client(self.port); T = "/m/%s/order" % slug
         ok = {"item": it, "name": "زينب <i>علي</i>", "phone": "٠٧٧٠١٢٣٤٥٦٧", "gov": "بغداد", "district": "الكرادة", "notes": "اتصلوا قبل", "qty": "2", "size": "M", "color": "أحمر", "ref": "ab" * 16,

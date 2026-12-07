@@ -37,6 +37,29 @@ PX_JS = r"""(function () {
 """
 
 
+def gallery_html(urls, alt=""):
+    """معرض صور المنتج (v85) بدون سكربت: منصة تقلب الصور تلقائياً (الصورة كاملة contain) + شريط مصغّرات تبيّن كل الصور + ضغطة تفتح العارض بكامل الشاشة (CSS :target) بأسهم. صورة وحدة = بلا مصغّرات وبلا قلب."""
+    urls = [str(u) for u in (urls or [])][:4]; n = len(urls); a = E(alt)
+    if not n: return ""
+    css = ("#gl{position:relative}#gl .gs{position:relative;width:100%;aspect-ratio:3/4;max-height:72vh;overflow:hidden;background:#00000012}"
+           "#gl .gs a{position:absolute;inset:0;display:block;opacity:0;visibility:hidden}#gl .gs img{width:100%;height:100%;object-fit:contain;display:block}#gl .gs.one a{opacity:1;visibility:visible}"
+           "#gl .gt{display:grid;gap:6px;padding:8px 12px 0;grid-template-columns:repeat(" + str(n) + ",1fr)}#gl .gt a{display:block;border-radius:8px;overflow:hidden;border:1px solid #00000022;background:#00000012}#gl .gt img{display:block;width:100%;aspect-ratio:3/4;object-fit:contain}"
+           "#gl .lb{display:none;position:fixed;inset:0;z-index:99;background:#000000fa;align-items:center;justify-content:center}#gl .lb:target{display:flex}#gl .lb img{max-width:100vw;max-height:100vh;object-fit:contain;display:block}"
+           "#gl .lb .x,#gl .lb .pv,#gl .lb .nx{position:absolute;color:#fff;text-decoration:none;font-size:2.4rem;line-height:1;padding:12px 16px;background:#00000066;border-radius:12px}"
+           "#gl .lb .x{top:10px;right:10px}#gl .lb .pv{right:6px;top:50%;transform:translateY(-50%)}#gl .lb .nx{left:6px;top:50%;transform:translateY(-50%)}")
+    if n > 1:
+        p = 100.0 / n
+        css += ("@keyframes glf{0%%{opacity:0;visibility:visible}3%%{opacity:1;visibility:visible}%.2f%%{opacity:1;visibility:visible}%.2f%%{opacity:0;visibility:hidden}100%%{opacity:0;visibility:hidden}}"
+                "#gl .gs a{animation:glf %ds infinite}" % (p - 3, p, 3 * n)
+                + "".join("#gl .gs a:nth-child(%d){animation-delay:%ds}" % (i + 1, 3 * i) for i in range(n))
+                + "@media (prefers-reduced-motion:reduce){#gl .gs a{animation:none}#gl .gs a:first-child{opacity:1;visibility:visible}}")
+    stage = "".join('<a href="#gz%d"><img src="%s" alt="%s" loading="%s"></a>' % (i + 1, E(u), a, "eager" if i == 0 else "lazy") for i, u in enumerate(urls))
+    thumbs = ('<div class="gt">%s</div>' % "".join('<a href="#gz%d"><img src="%s" alt="%s" loading="lazy"></a>' % (i + 1, E(u), a) for i, u in enumerate(urls))) if n > 1 else ""
+    boxes = "".join('<div class="lb" id="gz%d"><a class="x" href="#gl" aria-label="إغلاق">×</a>%s<img src="%s" alt="%s" loading="lazy">%s</div>' % (
+        i + 1, ('<a class="pv" href="#gz%d" aria-label="السابقة">›</a>' % (n if i == 0 else i)) if n > 1 else "", E(u), a, ('<a class="nx" href="#gz%d" aria-label="التالية">‹</a>' % (1 if i == n - 1 else i + 2)) if n > 1 else "") for i, u in enumerate(urls))
+    return '<style>%s</style><div id="gl"><div class="gs%s">%s</div>%s%s</div>' % (css, " one" if n == 1 else "", stage, thumbs, boxes)
+
+
 def px_tag(code, evt="view", oid="", cid="", val=0):
     """وسم سكربت البكسل (ملف من نفس الموقع /_px.js؛ الكود يتحقق منه الشكل). بلا كود صالح = نص فاضي (الصفحة بلا أي سكربت). cid = slug الصفحة (معرّف المحتوى)، val = قيمة بالدينار (من السعر المخزّن). لا نرسل أي بيانات شخصية للبكسل."""
     c = str(code or "")
@@ -53,7 +76,7 @@ def render_page(slug, page, params=None, ref="", host="", img_base=None, action=
     c, params = page["content"], params or {}
     bg, fg, ac, card, mu = THEMES.get(c.get("tpl", 1), THEMES[1]); v = page.get("v", 0)
     base = img_base if img_base is not None else "/%s/img/" % slug
-    imgs = "".join('<img src="%s%d?v=%s" alt="%s" loading="%s">' % (E(base), m["idx"], v, E(c["title"]), "eager" if m["idx"] == page["images"][0]["idx"] else "lazy") for m in page["images"])
+    imgs = gallery_html(["%s%d?v=%s" % (base, m["idx"], v) for m in page["images"]], c["title"])
     disc = ""
     if c.get("old_price"): disc = '<s class="old">%s</s> <b class="off">-%d%%</b>' % (money(c["old_price"]), round((c["old_price"] - c["price"]) * 100 / c["old_price"]))
     bullets = "".join("<li>%s</li>" % E(b) for b in c["bullets"])
@@ -67,13 +90,12 @@ def render_page(slug, page, params=None, ref="", host="", img_base=None, action=
             '<title>%(title)s</title><meta property="og:title" content="%(title)s"><meta property="og:description" content="%(descm)s">%(ogimg)s'
             '<style>*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;background:%(bg)s;color:%(fg)s;line-height:1.7}'
             '.w{max-width:560px;margin:0 auto;padding:0 0 40px}.top{padding:14px 16px;font-weight:700;text-align:center;border-bottom:1px solid %(mu)s33}'
-            '.g{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;gap:0;background:%(card)s}.g img{flex:0 0 100%%;width:100%%;max-height:420px;object-fit:cover;scroll-snap-align:center}'
             '.b{padding:16px}h1{font-size:1.4rem;margin:.2em 0}.p{font-size:1.5rem;font-weight:800;color:%(ac)s}.old{color:%(mu)s;font-size:1rem;font-weight:400}.off{background:%(ac)s;color:#fff;border-radius:6px;padding:1px 8px;font-size:.85rem}'
             'ul{padding-inline-start:20px}.d{color:%(mu)s}.f{margin:18px 16px;background:%(card)s;border:1px solid %(mu)s33;border-radius:14px;padding:16px}'
             'label{display:block;margin:10px 0 4px;font-size:.92rem}input,select,textarea{width:100%%;padding:12px;border-radius:10px;border:1px solid %(mu)s66;font:inherit;background:%(bg)s;color:%(fg)s}'
             'button{width:100%%;margin-top:16px;padding:14px;border:0;border-radius:12px;background:%(ac)s;color:#fff;font:inherit;font-weight:800;font-size:1.1rem;cursor:pointer}'
             '.hp{position:absolute;opacity:0;width:0;height:0;padding:0;border:0;pointer-events:none}.fo{text-align:center;color:%(mu)s;font-size:.85rem;padding:0 16px}.wa{display:inline-block;margin:8px 0;color:%(ac)s}.cod{font-size:.9rem;color:%(mu)s;margin-top:8px}</style></head><body><div class="w">'
-            '%(banner)s<div class="top">%(biz)s</div><div class="g">%(imgs)s</div><div class="b"><h1>%(title)s</h1><div class="p">%(price)s %(disc)s</div>'
+            '%(banner)s<div class="top">%(biz)s</div>%(imgs)s<div class="b"><h1>%(title)s</h1><div class="p">%(price)s %(disc)s</div>'
             '%(bul)s<p>%(desc)s</p><p class="d">%(delivery)s</p></div>'
             '<form class="f" method="post" action="%(action)s" id="order"><b>%(cta)s</b>%(hidden)s<input class="hp" name="website" tabindex="-1" autocomplete="off">'
             '<label>الاسم الكامل<input name="name" required minlength="2" maxlength="80" autocomplete="name"></label>'
