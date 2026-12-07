@@ -1372,6 +1372,23 @@ class T84(B.WebDB):
             self.file("113_web_page_videos.sql"); self.assertEqual(self.sql("SELECT count(*) FROM web.reads WHERE kind = 'page_videos'"), "1")   # إعادة تطبيق آمنة
         finally: self.sql("DELETE FROM web.reads WHERE kind = 'page_videos'; DELETE FROM core.pages_stub")
 
+    def test_zz_tutorial_videos_list_public_approved_only_for_real(self):
+        """هجرة 123 (v89): web.videos_list ترجّع المعتمد فقط مرتب (sort,id) بحقول id/title/descr/yt_id فقط (بلا بيانات مستخدم)، حد 12، معرّف يوتيوب/عنوان غلط مرفوض بالـCHECK، web_rt ما يقرأ الجدول مباشرة، إعادة تطبيق آمنة وrollback."""
+        self.file("123_web_videos.sql"); self.enable()
+        try:
+            self.assertEqual(self.sql("SELECT web.videos_list()", "web_rt"), "[]")
+            self.sql("INSERT INTO web.tutorial_videos (title, descr, yt_id, sort) VALUES ('ثاني فيديو', 'وصف', 'bbbbbbbbbbb', 20), ('أول فيديو', '', 'aaaaaaaaaaa', 10), ('مخفي', '', 'ccccccccccc', 5)")
+            self.sql("UPDATE web.tutorial_videos SET status = 'hidden' WHERE yt_id = 'ccccccccccc'")
+            v = json.loads(self.sql("SELECT web.videos_list()", "web_rt")); self.assertEqual([x["yt_id"] for x in v], ["aaaaaaaaaaa", "bbbbbbbbbbb"]); self.assertEqual(sorted(v[0]), ["descr", "id", "title", "yt_id"])
+            for bad in ("INSERT INTO web.tutorial_videos (title, yt_id) VALUES ('عنوان', 'short')", "INSERT INTO web.tutorial_videos (title, yt_id) VALUES ('عنوان', 'aaaa aaaaaa')", "INSERT INTO web.tutorial_videos (title, yt_id) VALUES ('ab', 'aaaaaaaaaaa')",
+                        "INSERT INTO web.tutorial_videos (title, yt_id, status) VALUES ('عنوان', 'aaaaaaaaaaa', 'x')", "INSERT INTO web.tutorial_videos (title, yt_id, sort) VALUES ('عنوان', 'aaaaaaaaaaa', -1)"): self.raises(bad, "violates check constraint", "postgres")
+            self.sql("INSERT INTO web.tutorial_videos (title, yt_id, sort) SELECT 'فيديو ' || g, 'v' || lpad(g::text, 10, '0'), 100 + g FROM generate_series(1, 20) g")
+            self.assertEqual(len(json.loads(self.sql("SELECT web.videos_list()", "web_rt"))), 12)                                          # حد 12
+            self.raises("SELECT count(*) FROM web.tutorial_videos", "permission denied", "web_rt")                                          # الجدول مغلق على web_rt
+            self.file("123_web_videos.sql"); self.assertEqual(len(json.loads(self.sql("SELECT web.videos_list()", "web_rt"))), 12)         # إعادة تطبيق آمنة (ما تمسح بيانات)
+            self.file("123_web_videos_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND p.proname = 'videos_list'"), "0")
+        finally: self.sql("DROP TABLE IF EXISTS web.tutorial_videos; DROP FUNCTION IF EXISTS web.videos_list()")
+
     def test_zz_pixel_get_only_own_fresh_done_read_for_real(self):
         """هجرة 122 (v86): web.pixel_get يرجّع بكسل المستخدم نفسه من آخر قراءة ناجحة (24 ساعة) فقط؛ غيره/قديم/فاشل/صيغة غلط = NULL. إعادة التطبيق آمنة."""
         self.file("117_web_pixels.sql"); self.file("122_web_pixel_get.sql"); self.enable()

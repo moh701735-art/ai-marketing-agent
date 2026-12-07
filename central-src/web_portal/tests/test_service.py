@@ -85,6 +85,9 @@ class FakeStore:
     def review_summary(self):
         if getattr(self, "rev_down", False): raise RuntimeError("rev down")
         return getattr(self, "rev", {"count": 0, "avg": None, "items": []})
+    def videos_list(self):
+        if getattr(self, "vid_down", False): raise RuntimeError("vid down")
+        return getattr(self, "vids", [])
     def review_mine(self, uid): return getattr(self, "rev_mine", None)
     def review_submit(self, uid, stars, body):
         if getattr(self, "rev_err", None): raise RuntimeError(self.rev_err)
@@ -522,6 +525,25 @@ class T(unittest.TestCase):
             self.assertEqual(len(re.findall(r"<script(?![^>]*\bsrc=)", b)), 0); self.assertIn("default-src 'none'", h["content-security-policy"])
         self.assertIn("pages_read_engagement", self.cl.req("GET", "/privacy")[1]); self.assertIn("/data-deletion", self.cl.req("GET", "/privacy")[1])
         self.assertEqual(self.cl.req("GET", "/privacy/x")[0] in (404, 302, 200), True)
+
+    def test_11k2_tutorial_videos_block_before_reviews_with_safe_embed(self):
+        """v89: «فيديوهات الشرح» قبل الآراء (ضيف ومسجّل)، معرّف يوتيوب صالح فقط، هروب HTML، فاضي = لا قسم، فشل القراءة ما يكسر الصفحة، CSP فيه frame-src لـnocookie فقط والسكربت من الأصل."""
+        s, b, h = self.cl.req("GET", "/login"); self.assertNotIn("فيديوهات الشرح", b); self.assertNotIn("videos.js", b)                              # بلا فيديوهات: لا قسم
+        self.st.vids = [{"id": 1, "title": "كيف تستخدم الموظف الذكي <b>", "descr": "شرح <script>x</script> كامل", "yt_id": "dQw4w9WgXcQ"},
+                        {"id": 2, "title": "معرّف غلط", "descr": "", "yt_id": "bad id!!"}, {"id": 3, "title": "ترويج تيك توك", "descr": "", "yt_id": "abcdefghijk"}]
+        self.st.rev = {"count": 3, "avg": 4.67, "items": [{"name": "علي", "stars": 5, "body": "ممتاز"}]}
+        for path in ("/login", "/signup"):
+            s, b, h = self.cl.req("GET", path); self.assertEqual(s, 200); self.assertIn("فيديوهات الشرح", b)
+            self.assertLess(b.index("فيديوهات الشرح"), b.index("آراء العملاء")); self.assertLess(b.index("شنو هو الموقع؟"), b.index("فيديوهات الشرح"))          # بعد الشرح وقبل الآراء
+            self.assertIn('data-vid="dQw4w9WgXcQ"', b); self.assertIn('data-vid="abcdefghijk"', b); self.assertNotIn("bad id", b); self.assertEqual(b.count('class="vd"'), 2)
+            self.assertIn("كيف تستخدم الموظف الذكي &lt;b&gt;", b); self.assertNotIn("<script>x", b); self.assertIn('<script src="/static/videos.js" defer></script>', b)
+            self.assertIn('href="https://www.youtube.com/watch?v=dQw4w9WgXcQ"', b); self.assertIn('rel="noopener"', b)                                    # بدون JS: رابط يفتح يوتيوب
+        csp = h["content-security-policy"]; self.assertIn("frame-src https://www.youtube-nocookie.com;", csp); self.assertIn("script-src 'self';", csp); self.assertIn("img-src 'self' blob:;", csp); self.assertNotIn("youtube.com ", csp.replace("nocookie.com", ""))
+        s, js, hh = self.cl.req("GET", "/static/videos.js"); self.assertEqual(s, 200); self.assertIn("youtube-nocookie.com/embed/", js); self.assertIn("A-Za-z0-9_-]{11}", js); self.assertIn("javascript", hh["content-type"])
+        self.st.rev_down = True; s, b, _ = self.cl.req("GET", "/login"); self.assertEqual(s, 200); self.assertIn("فيديوهات الشرح", b); self.assertNotIn("آراء العملاء", b); self.st.rev_down = False      # الآراء فشلت والفيديو يبقى
+        self.st.vid_down = True; s, b, _ = self.cl.req("GET", "/login"); self.assertEqual(s, 200); self.assertNotIn("فيديوهات الشرح", b); self.assertIn("آراء العملاء", b); self.st.vid_down = False
+        self.login(); s, b, _ = self.cl.req("GET", "/"); self.assertEqual(s, 200); self.assertIn("فيديوهات الشرح", b) if "شنو هو الموقع؟" in b else None             # المسجّل: نفس الكتلة حيث تُعرض كتل الموقع
+        self.st.vids = []
 
     def test_11k_about_and_reviews_blocks_real_data_only(self):
         """شرح الموقع دايماً، النجوم/الآراء من المعتمد فقط (بدون رقم جاهز)، نموذج التقييم للمسجّل فقط، هروب HTML، فشل القراءة ما يكسر الصفحة."""

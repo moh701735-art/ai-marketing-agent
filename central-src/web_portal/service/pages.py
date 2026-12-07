@@ -1366,10 +1366,32 @@ def stars_html(n):
     return "<span class=\"st\" aria-label=\"%d من 5\">%s%s</span>" % (k, "★" * k, "☆" * (5 - k))
 
 
+VID_CSS = ("<style>.vds{display:grid;grid-template-columns:1fr;gap:12px}@media(min-width:640px){.vds{grid-template-columns:1fr 1fr}}@media(min-width:1000px){.vds{grid-template-columns:1fr 1fr 1fr}}"
+           ".vd{background:#ffffff0f;border:1px solid #ffffff22;border-radius:14px;padding:10px}.vd b{display:block;margin:8px 4px 2px}.vd span.m{display:block;margin:0 4px 4px;font-size:.88rem}"
+           ".vp,.vf{display:block;position:relative;width:100%;aspect-ratio:16/9;border-radius:10px;overflow:hidden}.vp{background:linear-gradient(135deg,#111B45,#7438C8 60%,#E83EAA);text-decoration:none}"
+           ".vp .pl{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:2.6rem;color:#fff;text-shadow:0 2px 12px #0008}.vp:hover .pl,.vp:focus-visible .pl{transform:scale(1.12)}"
+           ".vf iframe{position:absolute;inset:0;width:100%;height:100%;border:0}</style>")
+
+
+def videos_block(items):
+    """v89: «🎓 فيديوهات الشرح» (يوتيوب غير مدرج). تُرسم فقط معرّفات يوتيوب الصحيحة (11 حرف)؛ الضغط يشغّل iframe من youtube-nocookie عبر /static/videos.js وبدونه رابط يفتح يوتيوب. فاضي = لا قسم."""
+    cards = []
+    for v in (items if isinstance(items, list) else [])[:12]:
+        if not isinstance(v, dict): continue
+        yid = str(v.get("yt_id") or "")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{11}", yid): continue
+        title = esc(str(v.get("title") or "")[:80]); desc = esc(str(v.get("descr") or "")[:200])
+        cards.append("<div class=\"vd\"><a class=\"vp\" href=\"https://www.youtube.com/watch?v=%s\" target=\"_blank\" rel=\"noopener\" data-vid=\"%s\" aria-label=\"%s\"><span class=\"pl\">▶</span></a><b>%s</b>%s</div>"
+                     % (yid, yid, title, title, "<span class=\"m\">%s</span>" % desc if desc else ""))
+    if not cards: return ""
+    return VID_CSS + "<div class=\"c\" id=\"videos\"><h2>🎓 فيديوهات الشرح</h2><div class=\"vds\">%s</div></div><script src=\"/static/videos.js\" defer></script>" % "".join(cards)
+
+
 def site_blocks(rev, csrf, logged):
     """شرح مختصر + آراء العملاء (يدخلها المالك فقط؛ ما في نموذج تقييم بالموقع). rev = {'summary': {...}, 'mine': {...}|None} أو None (فشل القراءة: ما ينعرض شي ويشتغل الموقع)."""
     about = "<div class=\"c\"><h2>شنو هو الموقع؟</h2><div class=\"about\">%s</div></div>" % "".join("<div><b>%s %s</b><span>%s</span></div>" % (i, esc(t), esc(d)) for i, t, d in ABOUT)
-    if not isinstance(rev, dict) or not isinstance(rev.get("summary"), dict): return about
+    vids = videos_block(rev.get("videos")) if isinstance(rev, dict) else ""            # v89: قبل قسم الآراء
+    if not isinstance(rev, dict) or not isinstance(rev.get("summary"), dict): return about + vids
     s = rev["summary"]
     try: cnt = max(0, int(s.get("count") or 0))
     except Exception: cnt = 0
@@ -1380,8 +1402,8 @@ def site_blocks(rev, csrf, logged):
         except Exception: avg = 0.0
         body += "<div class=\"avg\"><b>%.1f</b>%s<span class=\"m\">من 5 · %d تقييم</span></div>" % (avg, stars_html(avg), cnt)
     if items: body += "<div class=\"rvs\">%s</div>" % "".join("<div class=\"rv\">%s<p>%s</p><span class=\"m\">%s</span></div>" % (stars_html(x.get("stars")) if x.get("stars") else "", esc(str(x.get("body"))[:300]), esc(x.get("name") or "عميل")) for x in items[:6])      # بلا نجوم لو العميل ما ذكر تقييم (ما نخترع نجوم)
-    if not body: return about
-    return about + "<div class=\"c\" id=\"reviews\"><h2>آراء العملاء</h2>%s</div>" % body
+    if not body: return about + vids
+    return about + vids + "<div class=\"c\" id=\"reviews\"><h2>آراء العملاء</h2>%s</div>" % body
 
 
 SHARE_STAT = {"pending": "بالانتظار", "checking": "جاري التحقق", "awaiting": "بانتظار موافقة الإدارة", "approved": "تم التحقق، جاري الربط", "linking": "جاري الربط", "done": "تم الربط", "failed": "فشل", "rejected": "رفضته الإدارة", "expired": "انتهى"}

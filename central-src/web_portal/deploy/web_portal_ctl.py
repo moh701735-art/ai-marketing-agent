@@ -15,6 +15,7 @@
   install-actions    : عامل رفع الحملات (خدمة systemd) للإجراءات المؤكّدة من الموقع. actions-status | actions-down
   users : يعرض مستخدمي الموقع مع أرقام هواتفهم للتواصل (قراءة فقط)
   extend --email E [--days 30] [--plan standard] [--no-launch] : يحوّل حساب تجربة إلى مشترك (يلغي حد الـ3 أيام، يمدّد الاشتراك، ويفعّل الرفع تلقائياً إلا لو --no-launch)
+  video-add --url <رابط يوتيوب> --title T [--desc D] [--order N] | video-list | video-hide --id N [--show] | video-order --id N --order K : فيديوهات الشرح بالموقع (v89، قبل قسم الآراء)
   enable-web-launch --slug S [--off] : الرفع من الموقع مفعّل تلقائياً لكل عميل READY؛ هذا الأمر يطفّيه (--off) أو يرجّعه لعميل واحد (features.web_launch)
   set-countries --slug S (--all | --list IQ,SA,...) : الدول المسموحة لعميل واحد (features.allowed_countries؛ --all = كل دول Broker الـ23)
   down               : يوقف ويحذف الحاوية ويشيل بلوك Caddy (البيانات تبقى؛ التراجع الكامل بـ81_web_portal_down.sql يدوياً)"""
@@ -264,6 +265,7 @@ def cmd_install(a, out=print):
     if os.path.exists(os.path.join(ROOT, "db/120_web_referrals.sql")): psql(open(os.path.join(ROOT, "db/120_web_referrals.sql"), encoding="utf-8").read())      # الإحالات (v84b): مطفية افتراضياً، المكافآت صفر حتى تضبطها
     if os.path.exists(os.path.join(ROOT, "db/121_web_growth_stats.sql")): psql(open(os.path.join(ROOT, "db/121_web_growth_stats.sql"), encoding="utf-8").read())      # قياس النمو + مصدر الملخص اليومي (v84c/d)
     if os.path.exists(os.path.join(ROOT, "db/122_web_pixel_get.sql")): psql(open(os.path.join(ROOT, "db/122_web_pixel_get.sql"), encoding="utf-8").read())      # تحقق بكسل المستخدم لحملة تحويلات موقع ويب (v86)
+    if os.path.exists(os.path.join(ROOT, "db/123_web_videos.sql")): psql(open(os.path.join(ROOT, "db/123_web_videos.sql"), encoding="utf-8").read())      # v89: فيديوهات الشرح
     env = read_env()
     if not env.get("WEB_DB_DSN"):
         pw = secrets.token_urlsafe(32)
@@ -1451,6 +1453,49 @@ def cmd_testimonial_hide(a, out=print):
     out("✅ الرأي رقم %s انخفى." % a.id)
 
 
+YT_ID_RE = re.compile(r"[A-Za-z0-9_-]{11}")
+
+
+def yt_id_of(v):
+    """يستخرج معرّف يوتيوب (11 حرف) من رابط watch?v= / youtu.be / shorts / embed / live أو من المعرّف نفسه؛ غير ذلك None."""
+    v = str(v or "").strip()
+    if YT_ID_RE.fullmatch(v): return v
+    m = re.fullmatch(r"https?://(?:www\.|m\.)?(?:youtube(?:-nocookie)?\.com/(?:watch\?(?:[^#\s]*&)?v=|shorts/|embed/|live/|v/)|youtu\.be/)([A-Za-z0-9_-]{11})(?:[?&#/][^\s]*)?", v)
+    return m.group(1) if m else None
+
+
+def cmd_video_add(a, out=print):
+    """v89: يضيف فيديو شرح (يوتيوب غير مدرج) يظهر بالموقع قبل الآراء. --url رابط يوتيوب أو المعرّف."""
+    yid = yt_id_of(a.url); title = " ".join((a.title or "").split()); desc = " ".join((a.desc or "").split())
+    if not yid: raise Fail("FAIL: رابط يوتيوب غير مفهوم (انسخ رابط الفيديو من يوتيوب مباشرة)")
+    if not 3 <= len(title) <= 80 or len(desc) > 200: raise Fail("FAIL: العنوان 3-80 حرف والوصف حتى 200")
+    order = int(getattr(a, "order", 100) or 100)
+    if not 0 <= order <= 100000: raise Fail("FAIL: الترتيب 0..100000")
+    rc, o, e = psql("INSERT INTO web.tutorial_videos (title, descr, yt_id, sort) VALUES (:'t', :'d', :'y', :'o'::int) RETURNING id;", {"t": title, "d": desc, "y": yid, "o": str(order)}, check=False)
+    if rc or not o.strip().isdigit(): raise Fail("FAIL: ما انضاف (%s)" % (e or o).strip()[-160:])
+    out("✅ انضاف فيديو رقم %s «%s» (ترتيب %d). يظهر بالموقع بقسم «فيديوهات الشرح» قبل الآراء." % (o.strip(), title, order))
+
+
+def cmd_video_list(a, out=print):
+    rc, o, e = psql("SELECT id || ' | ' || status || ' | ' || sort || ' | ' || yt_id || ' | ' || title FROM web.tutorial_videos ORDER BY sort, id LIMIT 40;", check=False)
+    if rc: raise Fail("FAIL: " + (e or o).strip()[-200:])
+    out(o.strip() or "ما في فيديوهات مضافة.")
+
+
+def cmd_video_hide(a, out=print):
+    if not re.fullmatch(r"[0-9]{1,9}", str(a.id or "")): raise Fail("FAIL: bad id")
+    rc, o, e = psql("UPDATE web.tutorial_videos SET status = :'st' WHERE id = :'id'::bigint RETURNING id;", {"id": str(a.id), "st": "approved" if getattr(a, "show", False) else "hidden"}, check=False)
+    if rc or not o.strip(): raise Fail("FAIL: ما لقيت الفيديو رقم %s" % a.id)
+    out("✅ الفيديو رقم %s %s." % (a.id, "رجع يظهر" if getattr(a, "show", False) else "انخفى"))
+
+
+def cmd_video_order(a, out=print):
+    if not re.fullmatch(r"[0-9]{1,9}", str(a.id or "")) or not 0 <= int(a.order) <= 100000: raise Fail("FAIL: bad id/order")
+    rc, o, e = psql("UPDATE web.tutorial_videos SET sort = :'o'::int WHERE id = :'id'::bigint RETURNING id;", {"id": str(a.id), "o": str(int(a.order))}, check=False)
+    if rc or not o.strip(): raise Fail("FAIL: ما لقيت الفيديو رقم %s" % a.id)
+    out("✅ ترتيب الفيديو %s صار %d." % (a.id, int(a.order)))
+
+
 def cmd_review_approve(a, out=print): cmd_review_set(a, "approved", out)
 def cmd_review_hide(a, out=print): cmd_review_set(a, "hidden", out)
 
@@ -1647,6 +1692,8 @@ def main(argv=None):
     at_ = s.add_parser("attach-user"); at_.add_argument("--email", required=True); at_.add_argument("--slug", required=True); at_.add_argument("--yes", action="store_true"); at_.add_argument("--force", action="store_true")
     sp = s.add_parser("set-phone"); sp.add_argument("--email", required=True); sp.add_argument("--phone", required=True)
     s.add_parser("reviews"); s.add_parser("users"); ob = s.add_parser("onboarding-report"); ob.add_argument("--days", type=int, default=7); ob.add_argument("--email", default=""); ra = s.add_parser("review-approve"); ra.add_argument("--email", required=True); rh = s.add_parser("review-hide"); rh.add_argument("--email", required=True)
+    va = s.add_parser("video-add"); va.add_argument("--url", required=True); va.add_argument("--title", required=True); va.add_argument("--desc", default=""); va.add_argument("--order", type=int, default=100)
+    s.add_parser("video-list"); vh = s.add_parser("video-hide"); vh.add_argument("--id", required=True); vh.add_argument("--show", action="store_true"); vo = s.add_parser("video-order"); vo.add_argument("--id", required=True); vo.add_argument("--order", type=int, required=True)
     ta = s.add_parser("testimonial-add"); ta.add_argument("--name", required=True); ta.add_argument("--text", required=True); ta.add_argument("--stars", type=int, default=None); ta.add_argument("--real", action="store_true")
     s.add_parser("testimonial-list"); th = s.add_parser("testimonial-hide"); th.add_argument("--id", required=True)
     fa = s.add_parser("install-fb-agency"); fa.add_argument("--label", default=""); fa.add_argument("--profile", default=""); s.add_parser("fb-agency-status"); fs = s.add_parser("fb-shares"); fs.add_argument("--all", action="store_true")
@@ -1657,7 +1704,7 @@ def main(argv=None):
     ct = s.add_parser("create-tenant"); ct.add_argument("--slug", required=True); ct.add_argument("--name", required=True); ct.add_argument("--currency", default="IQD"); ct.add_argument("--days", type=int, default=30)
     ct.add_argument("--tz", default="Asia/Baghdad"); ct.add_argument("--plan", default="standard")
     i = s.add_parser("invite"); i.add_argument("--slug", required=True); i.add_argument("--email", required=True); i.add_argument("--hours", type=int, default=72)
-    a = p.parse_args(argv); {"growth": cmd_growth, "install-growth": cmd_install_growth, "growth-status": cmd_growth_status, "growth-down": cmd_growth_down, "onboarding-report": cmd_onboarding_report, "fb-perm-check": cmd_fb_perm_check, "fb-perm-level": cmd_fb_perm_level, "install-mail": cmd_install_mail, "mail-test": cmd_mail_test, "mail-status": cmd_mail_status, "reset-link": cmd_reset_link, "install-waha": cmd_install_waha, "waha-status": cmd_waha_status, "install-wa": cmd_install_wa, "wa-test": cmd_wa_test, "wa-status": cmd_wa_status, "install": cmd_install, "objectives-enable": cmd_objectives_enable, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "reviews": cmd_reviews, "self-check": cmd_self_check, "fb-agency-business": cmd_fb_agency_business, "fb-help-video": cmd_fb_help_video, "install-pages": cmd_install_pages, "pages-status": cmd_pages_status, "pages-retry": cmd_pages_retry, "set-plan": cmd_set_plan, "pages-review": cmd_pages_review, "wa-numbers": cmd_wa_numbers, "set-phone": cmd_set_phone, "delete-users": cmd_delete_users, "assistant-notes-import": cmd_notes_import, "readiness-why": cmd_readiness_why, "pages-publish-drafts": cmd_pages_publish_drafts, "client-memory": cmd_client_memory, "account-owner": cmd_account_owner, "attach-user": cmd_attach_user, "make-admin": cmd_make_admin, "users": cmd_users, "install-fb-agency": cmd_install_fb_agency, "fb-agency-email": cmd_fb_agency_email, "fb-agency-probe": cmd_fb_agency_probe, "fb-agency-status": cmd_fb_agency_status, "fb-shares": cmd_fb_shares, "fb-approve": cmd_fb_approve, "fb-reject": cmd_fb_reject, "fb-auto": cmd_fb_auto, "testimonial-add": cmd_testimonial_add, "testimonial-list": cmd_testimonial_list, "testimonial-hide": cmd_testimonial_hide, "review-approve": cmd_review_approve, "review-hide": cmd_review_hide, "set-countries": cmd_set_countries}[a.cmd](a)
+    a = p.parse_args(argv); {"growth": cmd_growth, "install-growth": cmd_install_growth, "growth-status": cmd_growth_status, "growth-down": cmd_growth_down, "onboarding-report": cmd_onboarding_report, "fb-perm-check": cmd_fb_perm_check, "fb-perm-level": cmd_fb_perm_level, "install-mail": cmd_install_mail, "mail-test": cmd_mail_test, "mail-status": cmd_mail_status, "reset-link": cmd_reset_link, "install-waha": cmd_install_waha, "waha-status": cmd_waha_status, "install-wa": cmd_install_wa, "wa-test": cmd_wa_test, "wa-status": cmd_wa_status, "install": cmd_install, "objectives-enable": cmd_objectives_enable, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "reviews": cmd_reviews, "self-check": cmd_self_check, "fb-agency-business": cmd_fb_agency_business, "fb-help-video": cmd_fb_help_video, "install-pages": cmd_install_pages, "pages-status": cmd_pages_status, "pages-retry": cmd_pages_retry, "set-plan": cmd_set_plan, "pages-review": cmd_pages_review, "wa-numbers": cmd_wa_numbers, "set-phone": cmd_set_phone, "delete-users": cmd_delete_users, "assistant-notes-import": cmd_notes_import, "readiness-why": cmd_readiness_why, "pages-publish-drafts": cmd_pages_publish_drafts, "client-memory": cmd_client_memory, "account-owner": cmd_account_owner, "attach-user": cmd_attach_user, "make-admin": cmd_make_admin, "users": cmd_users, "install-fb-agency": cmd_install_fb_agency, "fb-agency-email": cmd_fb_agency_email, "fb-agency-probe": cmd_fb_agency_probe, "fb-agency-status": cmd_fb_agency_status, "fb-shares": cmd_fb_shares, "fb-approve": cmd_fb_approve, "fb-reject": cmd_fb_reject, "fb-auto": cmd_fb_auto, "testimonial-add": cmd_testimonial_add, "testimonial-list": cmd_testimonial_list, "testimonial-hide": cmd_testimonial_hide, "video-add": cmd_video_add, "video-list": cmd_video_list, "video-hide": cmd_video_hide, "video-order": cmd_video_order, "review-approve": cmd_review_approve, "review-hide": cmd_review_hide, "set-countries": cmd_set_countries}[a.cmd](a)
 
 
 if __name__ == "__main__":

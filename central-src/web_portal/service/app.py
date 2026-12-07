@@ -46,6 +46,8 @@ try: LP_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "stat
 except OSError: LP_JS = ""
 try: LPPX_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "lppx.js"), encoding="utf-8").read()
 except OSError: LPPX_JS = ""
+try: VIDEOS_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "videos.js"), encoding="utf-8").read()      # v89: تشغيل فيديوهات الشرح عند الضغط
+except OSError: VIDEOS_JS = ""
 try: WEBPX_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "webpx.js"), encoding="utf-8").read()      # v86: بكسل/حدث تحويلات موقع ويب بنموذج تيك توك
 except OSError: WEBPX_JS = ""
 try: SHOP_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "shop.js"), encoding="utf-8").read()
@@ -70,7 +72,7 @@ OFFLINE_HTML = ("<!doctype html><html lang=\"ar\" dir=\"rtl\"><head><meta charse
                 "h1{font-size:1.4rem}p{opacity:.8}a{display:inline-block;margin-top:14px;padding:12px 24px;border-radius:12px;background:linear-gradient(90deg,#E83EAA,#7438C8);color:#fff;text-decoration:none}</style></head>"
                 "<body><div><h1>📡 لا يوجد اتصال بالإنترنت</h1><p>تأكد من الشبكة وحاول من جديد.</p><a href=\"/\">إعادة المحاولة</a></div></body></html>")
 HEADERS = {
-    "Content-Security-Policy": "default-src 'none'; script-src 'self'; img-src 'self' blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; img-src 'self' blob:; connect-src 'self'; frame-src https://www.youtube-nocookie.com; manifest-src 'self'; worker-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
     "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store", "X-Frame-Options": "DENY",
     "Strict-Transport-Security": "max-age=31536000",
 }
@@ -267,6 +269,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/static/ord.js": return self.send(200 if ORD_JS else 404, ORD_JS, "application/javascript; charset=utf-8")
             if path == "/static/lp.js": return self.send(200 if LP_JS else 404, LP_JS, "application/javascript; charset=utf-8")
             if path == "/static/lppx.js": return self.send(200 if LPPX_JS else 404, LPPX_JS, "application/javascript; charset=utf-8")
+            if path == "/static/videos.js": return self.send(200 if VIDEOS_JS else 404, VIDEOS_JS, "application/javascript; charset=utf-8")
             if path == "/static/webpx.js": return self.send(200 if WEBPX_JS else 404, WEBPX_JS, "application/javascript; charset=utf-8")
             if path == "/static/shop.js": return self.send(200 if SHOP_JS else 404, SHOP_JS, "application/javascript; charset=utf-8")
             if path in ("/forgot", "/forgot/reset"): return pwd_routes.get(self, store, path)      # v74: نسيت كلمة السر (عامة بلا دخول)
@@ -459,9 +462,12 @@ def make_handler(store, cookie_secure=True, cfg=None):
 
         def rev_of(self, uid=None):
             """ملخص الآراء المعتمدة (+ تقييم المستخدم نفسه). أي فشل = None (الصفحة تنعرض بلا قسم الآراء)."""
-            try: return {"summary": store.review_summary()}
-            except Exception as e:
-                log("review_read_error %s" % type(e).__name__); return None
+            out = {}
+            try: out["summary"] = store.review_summary()
+            except Exception as e: log("review_read_error %s" % type(e).__name__)
+            try: out["videos"] = store.videos_list()           # v89: فيديوهات الشرح (فشلها ما يكسر الصفحة)
+            except Exception as e: log("videos_read_error %s" % type(e).__name__)
+            return out or None
 
         def client_ip(self):
             xff = self.headers.get("X-Forwarded-For", "")           # Caddy يضع IP الزائر (آخر قيمة)؛ بدونه نستعمل عنوان الاتصال

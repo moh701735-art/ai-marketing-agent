@@ -132,6 +132,9 @@ class Store:
     def interest_valid(self, uid, ids): return self._js(self._one("SELECT web.interest_valid(%s::uuid, %s::text[])", (uid, list(ids)))) or []
     def pixel_get(self, uid, acct, pixel): return self._js(self._one("SELECT web.pixel_get(%s::uuid, %s, %s)", (uid, acct, pixel)))      # v86: بكسل المستخدم (من آخر قراءة له) أو None
 
+    # ---- فيديوهات الشرح (هجرة 123)
+    def videos_list(self): return self._js(self._one("SELECT web.videos_list()")) or []
+
     # ---- آراء العملاء (هجرة 89)
     def review_summary(self): return self._js(self._one("SELECT web.review_summary()")) or {"count": 0, "avg": None, "items": []}
     def review_mine(self, uid): return self._js(self._one("SELECT web.review_mine(%s::uuid)", (uid,)))

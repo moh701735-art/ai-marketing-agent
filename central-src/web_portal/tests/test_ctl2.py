@@ -347,6 +347,29 @@ class T(unittest.TestCase):
         a.email = "x@y.co"; ctl.psql = lambda sql, v=None, check=True: (0, "", "")
         with self.assertRaises(ctl.Fail): ctl.cmd_review_approve(a, self.p)                                                              # ما في رأي: فشل صريح
 
+    def test_91b_video_commands_parse_youtube_links_and_validate(self):
+        """v89: video-add يستخرج معرّف يوتيوب من أي صيغة رابط ويرفض غير المفهوم/العنوان القصير؛ hide/order يتحققون من الرقم؛ كله بمعاملات psql مرتبطة."""
+        ok = {"https://www.youtube.com/watch?v=dQw4w9WgXcQ": "dQw4w9WgXcQ", "https://youtu.be/dQw4w9WgXcQ?t=30": "dQw4w9WgXcQ", "https://youtube.com/watch?feature=share&v=dQw4w9WgXcQ&t=1s": "dQw4w9WgXcQ",
+              "https://www.youtube.com/shorts/dQw4w9WgXcQ": "dQw4w9WgXcQ", "https://www.youtube.com/embed/dQw4w9WgXcQ": "dQw4w9WgXcQ", "https://m.youtube.com/watch?v=dQw4w9WgXcQ": "dQw4w9WgXcQ", "dQw4w9WgXcQ": "dQw4w9WgXcQ", "  https://youtu.be/dQw4w9WgXcQ  ": "dQw4w9WgXcQ"}
+        for u, y in ok.items(): self.assertEqual(ctl.yt_id_of(u), y, u)
+        for bad in ("", "https://example.com/watch?v=dQw4w9WgXcQ", "https://www.youtube.com/watch?v=short", "https://youtu.be/", "javascript:alert(1)", "https://www.youtube.com/@channel", "dQw4w9WgXcQ'; drop table x;--", "https://www.youtube.com.evil.com/watch?v=dQw4w9WgXcQ"): self.assertIsNone(ctl.yt_id_of(bad), bad)
+        calls = []
+        def ps(sql, v=None, check=True): calls.append((sql, dict(v or {}))); return 0, "5\n", ""
+        ctl.psql = ps
+        a = self.A(); a.url = "https://youtu.be/dQw4w9WgXcQ"; a.title = "  كيف   تروّج تيك توك "; a.desc = " شرح\nكامل "; a.order = 20
+        ctl.cmd_video_add(a, self.p); self.assertEqual(calls[-1][1], {"t": "كيف تروّج تيك توك", "d": "شرح كامل", "y": "dQw4w9WgXcQ", "o": "20"}); self.assertIn("فيديو رقم 5", self.out[-1])
+        n = len(calls)
+        for k, v in (("url", "https://x.com/a"), ("title", "ab"), ("title", "x" * 81), ("desc", "ي" * 201), ("order", -1), ("order", 100001)):
+            b = self.A(); b.url = "https://youtu.be/dQw4w9WgXcQ"; b.title = "عنوان صحيح"; b.desc = ""; b.order = 100; setattr(b, k, v)
+            with self.assertRaises(ctl.Fail): ctl.cmd_video_add(b, self.p)
+        self.assertEqual(len(calls), n)                                                                                                   # المرفوض ما وصل psql
+        h = self.A(); h.id = "7"; h.show = False; ctl.cmd_video_hide(h, self.p); self.assertEqual(calls[-1][1], {"id": "7", "st": "hidden"}); h.show = True; ctl.cmd_video_hide(h, self.p); self.assertEqual(calls[-1][1]["st"], "approved")
+        o = self.A(); o.id = "7"; o.order = 3; ctl.cmd_video_order(o, self.p); self.assertEqual(calls[-1][1], {"id": "7", "o": "3"})
+        for bad_id in ("x", "7; drop", ""):
+            h.id = bad_id
+            with self.assertRaises(ctl.Fail): ctl.cmd_video_hide(h, self.p)
+        ctl.psql = lambda sql, v=None, check=True: (0, "", ""); l = self.A(); ctl.cmd_video_list(l, self.p); self.assertIn("ما في فيديوهات", self.out[-1])
+
     def test_91_testimonial_commands_require_real_and_never_invent_stars(self):
         a = self.A(); a.name = "  علي   حسين "; a.text = "جزاك الله خير\nوشغلك مضبوط"; a.stars = None; a.real = False; calls = []
         def ps(sql, v=None, check=True): calls.append((sql, dict(v or {}))); return 0, "7\n", ""
