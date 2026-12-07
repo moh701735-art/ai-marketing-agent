@@ -6,6 +6,7 @@
   function done() { busy = false; b.disabled = false; }
   function draw(items) {
     list.textContent = '';
+    items = items.filter(function (p) { return p && p.code; });      // صفحة الهبوط تحتاج الكود العام؛ البكسل بلا كود يظهر فقط بنموذج الحملة
     items.forEach(function (p) {
       var d = document.createElement('button'); d.type = 'button'; d.className = 'b g'; d.style.margin = '4px 4px 0 0';
       d.textContent = (p.name || 'بكسل') + ' · ' + p.code + (p.events && p.events.length ? ' (' + p.events.length + ' حدث)' : '');

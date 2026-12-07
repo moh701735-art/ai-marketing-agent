@@ -618,8 +618,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
                          for x in ((res or {}).get("items") or []) if isinstance(x, dict) and re.fullmatch(r"[0-9]{5,25}", str(x.get("id"))) and launch.POST_RE.fullmatch(str(x.get("url") or ""))][:10] if isinstance(res, dict) else []
                 return self.send(200, json.dumps({"status": g.get("status"), "items": items, "message": str(g.get("message") or "")[:200]}, ensure_ascii=False), "application/json; charset=utf-8")
             if g.get("kind") == "pixels":      # JSON بلا HTML: JS يرسمها بـtextContent؛ الكود يتحقق منه الخادم بنفس قاعدة القاعدة (حروف كبيرة وأرقام 8–32)
-                items = [{"id": str(x.get("id")), "name": str(x.get("name") or "")[:60], "code": str(x.get("code") or ""), "events": [str(e)[:40] for e in (x.get("events") or []) if isinstance(e, str)][:20]}
-                         for x in ((res or {}).get("items") or []) if isinstance(x, dict) and re.fullmatch(r"[0-9]{5,25}", str(x.get("id"))) and re.fullmatch(r"[A-Z0-9]{8,32}", str(x.get("code") or ""))][:60] if isinstance(res, dict) else []
+                items = [{"id": str(x.get("id")), "name": str(x.get("name") or "")[:60], "code": (str(x.get("code") or "") if re.fullmatch(r"[A-Z0-9]{8,32}", str(x.get("code") or "")) else ""), "events": [str(e)[:40] for e in (x.get("events") or []) if isinstance(e, str)][:20]}
+                         for x in ((res or {}).get("items") or []) if isinstance(x, dict) and re.fullmatch(r"[0-9]{5,25}", str(x.get("id")))][:60] if isinstance(res, dict) else []      # v86: البكسل بلا كود عام يبقى بالقائمة (تحويلات موقع ويب تحتاج الرقم فقط)؛ صفحة الهبوط (lppx.js) تتجاهل اللي بلا كود
                 return self.send(200, json.dumps({"status": g.get("status"), "items": items, "message": str(g.get("message") or "")[:200]}, ensure_ascii=False), "application/json; charset=utf-8")
             if g.get("kind") in ("snaptarget", "snapmedia"):      # حقول نموذج سناب (HTML جاهز: اختيارات من قراءة سناب فقط)
                 fld = pages.snap_target_field if g.get("kind") == "snaptarget" else pages.snap_media_field

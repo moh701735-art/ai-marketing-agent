@@ -319,7 +319,8 @@ class T(unittest.TestCase):
             {"id": "7687919237667176469", "name": "<b>بكسل</b>", "code": "CABCDEFGH1234567XYZ9", "events": ["ON_WEB_ORDER", 5, "BUTTON"]},
             {"id": "123", "name": "قصير", "code": "CABCDEFGH1234567XYZ9"}, {"id": "7687919237667176470", "name": "بلا كود", "code": ""}, {"id": "7687919237667176471", "name": "سيء", "code": "abc<script>"}, "x", {"id": "7687919237667176472", "name": "ثاني", "code": "ZZZZZZZZ"}]}}}
         s, b, h = self.cl.req("GET", "/read/status?id=" + self.PXR); j = json.loads(b); self.assertEqual(s, 200); self.assertIn("application/json", h["content-type"])
-        self.assertEqual([x["code"] for x in j["items"]], ["CABCDEFGH1234567XYZ9", "ZZZZZZZZ"]); self.assertEqual(j["items"][0]["events"], ["ON_WEB_ORDER", "BUTTON"]); self.assertEqual(j["items"][0]["name"], "<b>بكسل</b>")      # JSON خام: JS يرسمها textContent
+        self.assertEqual([(x["id"][-2:], x["code"]) for x in j["items"]], [("69", "CABCDEFGH1234567XYZ9"), ("70", ""), ("71", ""), ("72", "ZZZZZZZZ")]);      # v86: بلا كود/كود سيء يبقى بالقائمة بكود فاضي (JS صفحة الهبوط يتجاهله)
+        self.assertEqual(j["items"][0]["events"], ["ON_WEB_ORDER", "BUTTON"]); self.assertEqual(j["items"][0]["name"], "<b>بكسل</b>")      # JSON خام: JS يرسمها textContent
         self.assertNotIn("html", j); self.st.reads[(self.uid, self.PXR)] = {"status": "failed", "message": "تعذّرت القراءة", "result": None}
         j = json.loads(self.cl.req("GET", "/read/status?id=" + self.PXR)[1]); self.assertEqual((j["status"], j["items"]), ("failed", [])); self.assertIn("تعذّرت", j["message"])
 
