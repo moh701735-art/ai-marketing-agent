@@ -1,0 +1,1 @@
+cd /opt/central && SA_SLUG=mohm SA_NAME_HEX=d8a8d98ad983d8b3d98420d986d988d986 python3 ops/tt-campaign-dump.py 2>&1 | LC_ALL=C sed -E 's/[^ -~]/?/g'
