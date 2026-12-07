@@ -1,0 +1,1 @@
+cd /opt/central && python3 ops/backup-inventory.py 2>&1 | LC_ALL=C sed -E 's/[^ -~]/?/g'

@@ -161,3 +161,7 @@
 - 2026-12-06 v84a (منظومة النمو، المرحلة 1): مبنية ومختبرة محلياً (ALL TESTS OK) ومدفوعة للفرع، **غير منشورة**. بانتظار موافقة المالك على اللقطات (central-src/web_portal/tests/smoke_growth.*) قبل إرسال `out/p305s.txt` (changed=130) ← `install` ← `growth --on analyzer`. Step 0 على المضيف: `python3 -c "from PIL import features; print(features.check('raqm'))"` + وجود `fonts-dejavu-core` (لبطاقة الصورة فقط).
 - 2026-12-06 v84b (الإحالات): مبنية ومختبرة (ALL TESTS OK) ومدفوعة للفرع، **غير منشورة**. هجرة 120 + عامل process_ref + /referrals + قسم الإحالات بـ/admin/growth. الحزمة `out/p305s.txt` (changed=132) بانتظار موافقة المالك مع v84a. بعد النشر: `growth --on referrals` ثم ضبط ref_days/ref_credit_usd/ref_discount_pct من /admin/growth (كلها صفر افتراضياً).
 - 2026-12-07 v84c+v84d (القياس + الملخص اليومي): مبنية ومختبرة (ALL TESTS OK) ومدفوعة للفرع، **غير منشورة**. هجرة 121. الحزمة `out/p305s.txt` (changed=135) تشمل v84a+b+c+d وبانتظار موافقة المالك. بعد النشر: `install` ← `install-growth` (اختياري: AI/صورة/إحالات/قياس) ← `growth --on analyzer --on reports` ثم `--on referrals`/`--on digest` حسب الرغبة.
+
+## 2026-12-07 (v87) نسخ احتياطي خارجي — الخطوة 1
+- أداة جرد قراءة فقط `ops/backup-inventory.py` (p340، تشخيص حمل المعالج + أسماء الحاويات/الـvolumes/الوحدات/ملفات env بلا قيم). بانتظار ناتجها من المالك.
+- بعدها: بناء `backup_central`/`restore_central` (p341) + تجربة استرجاع على VPS مؤقت. المطلوب من المالك لاحقاً: حساب تخزين S3 (B2/R2)، عبارة سر النسخ (تُحفظ خارج السيرفر)، DNS.
