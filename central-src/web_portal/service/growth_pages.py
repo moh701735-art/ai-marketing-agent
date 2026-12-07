@@ -178,6 +178,11 @@ def _rule_txt(rule):
     return " + ".join(parts)
 
 
+def check_card():
+    return ("<a class=\"c\" href=\"/check\" style=\"display:block;text-decoration:none;color:inherit\"><div style=\"display:flex;gap:12px;align-items:center\"><span style=\"font-size:2rem\">🔍</span>"
+            "<div><b>اختبر حملتك: ناجحة أم فاشلة؟</b><br><span class=\"m\">دخّل أرقام حملتك ونقيّمها لك بالأرقام</span></div></div></a>")
+
+
 def ref_card():
     return ("<a class=\"c\" href=\"/referrals\" style=\"display:block;text-decoration:none;color:inherit\"><div style=\"display:flex;gap:12px;align-items:center\"><span style=\"font-size:2rem\">🎁</span>"
             "<div><b>ادعُ أصدقاءك واكسب مكافأة</b><br><span class=\"m\">رابطك الخاص + متابعة دعواتك</span></div></div></a>")

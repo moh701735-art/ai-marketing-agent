@@ -237,6 +237,12 @@ class T(unittest.TestCase):
         self.st.note_fail = True; c2 = Client(self.port); s, b, h = self.signup_post(c2, email="q@x.co"); self.assertEqual((s, h["location"]), (302, "/signup/wait"))      # فشل القياس ما يعطّل التسجيل
         self.st.note_fail = False; c3 = Client(self.port); self.signup_post(c3, email="w@x.co"); self.assertEqual(self.st.notes[-1][1], "")                                  # زائر بلا كوكي: gv فاضي
 
+    def test_16_dashboard_check_button_only_when_analyzer_on(self):
+        self.login_as(); self.st.admin = {"fb_waiting": [], "totals": {"users": 1}, "users": []}
+        self.st.cfg["analyzer_on"] = False; growth_routes.clear_cache(); self.assertNotIn("اختبر حملتك", self.cl.req("GET", "/")[1])
+        self.st.cfg["analyzer_on"] = True; growth_routes.clear_cache(); b = self.cl.req("GET", "/")[1]
+        self.assertIn("اختبر حملتك: ناجحة أم فاشلة؟", b); self.assertIn('href="/check"', b)
+
     def test_14_dashboard_digest_card_only_when_on_and_fresh(self):
         from tests.test_growth_digest import C
         self.login_as(); self.st.admin = {"fb_waiting": [], "totals": {"users": 1}, "users": []}

@@ -173,7 +173,7 @@ def signup_note(h, store, token_hash):
 
 def dash_card(h, store, cfg, uid):
     """بطاقات النمو بلوحة التحكم: ملخص اليوم (فقط والميزة شغّالة وفي بيانات حديثة) + بطاقة الدعوة. فاضية لو الاثنين مطفيين."""
-    f = flags(store); out = ""
+    f = flags(store); out = gp.check_card() if f.get("analyzer_on") else ""
     if f.get("digest_on"):
         try:
             src = store.growth_digest_src(uid) or {}; d = gd.build(src.get("now"), src.get("prev"), int(time.time() // 86400))
