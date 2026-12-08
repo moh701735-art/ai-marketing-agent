@@ -890,9 +890,34 @@ class TFB(unittest.TestCase):
             a.level = bad
             with self.assertRaises(ctl.Fail, msg=bad): ctl.cmd_fb_perm_level(a, self.p)
 
+    def test_05e_request_access_preview_sends_nothing_and_yes_sends_one_post_with_classification(self):
+        open(ctl.LINKER_ENV(), "a").write("FB_AGENCY_TOKEN=%s\n" % FBTOK); open(ctl.ENV, "a").write("FB_AGENCY_BUSINESS_ID=902995544761908\n"); posts = []; gets = []
+        def post(path, q, timeout=20): posts.append((path, dict(q))); return 400, {"error": {"code": 3, "message": "(#3) Application does not have the capability to make this API call. " + FBTOK}}
+        def g(path, q, timeout=20): gets.append(path); return 200, {"data": [{"id": "1", "ad_account_permissions": [{"id": "act_1526606992870077", "access_status": "CLIENT_RESPONSE_PENDING"}]}, {"id": "2"}]}
+        a = self.A(); a.account = "1526606992870077"; a.page = ""; a.yes = False
+        ctl.cmd_fb_request_access(a, self.p, graph=g, post=post); self.assertEqual(posts, []); self.assertEqual(gets, []); self.assertIn("معاينة فقط", "\n".join(self.out))
+        a.yes = True; self.out.clear(); ctl.cmd_fb_request_access(a, self.p, graph=g, post=post); txt = "\n".join(self.out)
+        self.assertEqual(len(posts), 1); self.assertEqual(posts[0][0], "/902995544761908/client_ad_accounts"); self.assertEqual(posts[0][1]["adaccount_id"], "act_1526606992870077"); self.assertEqual(posts[0][1]["permitted_tasks"], "['ADVERTISE','ANALYZE']")
+        self.assertIn("⛔", txt); self.assertIn("code=3", txt); self.assertNotIn(FBTOK, txt); self.assertIn("CLIENT_RESPONSE_PENDING", txt); self.assertEqual(gets, ["/902995544761908/clients"])
+        a.page = "109876543210987"; posts.clear(); self.out.clear(); ctl.cmd_fb_request_access(a, self.p, graph=g, post=post); self.assertEqual([p[0] for p in posts], ["/902995544761908/client_ad_accounts", "/902995544761908/client_pages"]); self.assertEqual(posts[1][1]["page_id"], "109876543210987")
+
+    def test_05f_request_access_validation_and_classes(self):
+        a = self.A(); a.account = "1526606992870077"; a.page = ""; a.yes = True
+        with self.assertRaises(ctl.Fail): ctl.cmd_fb_request_access(a, self.p)                     # لا توكن وكالة
+        open(ctl.LINKER_ENV(), "a").write("FB_AGENCY_TOKEN=%s\n" % FBTOK)
+        with self.assertRaises(ctl.Fail): ctl.cmd_fb_request_access(a, self.p)                     # لا Business ID
+        open(ctl.ENV, "a").write("FB_AGENCY_BUSINESS_ID=902995544761908\n")
+        for bad in ("bad;id", "123", "act_1,act_2", ""):
+            a.account = bad
+            with self.assertRaises(ctl.Fail, msg=bad): ctl.cmd_fb_request_access(a, self.p)
+        a.account = "act_1526606992870077"; a.page = "x"
+        with self.assertRaises(ctl.Fail): ctl.cmd_fb_request_access(a, self.p)
+        self.assertEqual(ctl._req_class(200, {"success": True}), "ok"); self.assertEqual(ctl._req_class(400, {"error": {"code": 200, "message": "Requires business_management permission"}}), "perm")
+        self.assertEqual(ctl._req_class(400, {"error": {"code": 3, "message": "x"}}), "limited"); self.assertEqual(ctl._req_class(500, {}), "unknown")
+
     def test_06_parser_has_new_commands(self):
         src = open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read()
-        for c in ("install-fb-agency", "fb-agency-email", "fb-agency-probe", "fb-perm-check", "fb-perm-level", "fb-agency-status", "fb-shares", "fb-approve", "fb-reject", "fb-auto"): self.assertIn('"%s": cmd_' % c, src, c)
+        for c in ("install-fb-agency", "fb-agency-email", "fb-agency-probe", "fb-request-access", "fb-perm-check", "fb-perm-level", "fb-agency-status", "fb-shares", "fb-approve", "fb-reject", "fb-auto"): self.assertIn('"%s": cmd_' % c, src, c)
         self.assertIn("93_web_fb_shares.sql", src)
 
 
