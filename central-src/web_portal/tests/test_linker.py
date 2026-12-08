@@ -41,6 +41,25 @@ class TKick(unittest.TestCase):
         d = Deps(); d.kick_readiness = lambda out=print: (_ for _ in ()).throw(RuntimeError("boom")); r, out, ids = run(d); self.assertEqual(d.finish()[0][0], "done"); self.assertTrue([o for o in out if "kick error" in o])   # فشل التشغيل ما يكسر الربط
         d = Deps(); r, out, ids = run(d); self.assertEqual(d.finish()[0][0], "done")                                                                                           # deps بلا الدالة (اختبارات/نسخ قديمة)
 
+    def test_v91_platform_features_synced_before_readiness_kick_only_on_success(self):
+        """v91: بعد ربط ناجح نضبط features المنصات (تيك توك ينطفي لو ما عنده حساب) قبل فحص الجاهزية؛ الفشل ما يضبط شي؛ فشل الضبط ما يكسر الربط."""
+        sync = lambda d: [(s, v) for s, v in d.log if s.startswith("UPDATE core.tenants t SET features")]
+        d = Deps(); order = []; orig = d.psql
+        d.psql = lambda sql, v=None: (order.append("sync") if sql.startswith("UPDATE core.tenants t SET features") else None, orig(sql, v))[1]
+        d.kick_readiness = lambda out=print: order.append("kick"); r, out, ids = run(d)
+        self.assertEqual(order, ["sync", "kick"]); self.assertEqual([v for s, v in sync(d)], [{"tid": TID, "plat": "tiktok"}])      # الضبط قبل الفحص وبنفس العميل
+        d = Deps(); r, out, ids = run(d, exch_err="خطأ"); self.assertEqual(sync(d), [])                                                  # فشل الربط ← لا ضبط
+        class Boom(Deps):
+            def psql(s, sql, v=None):
+                if sql.startswith("UPDATE core.tenants t SET features"): raise RuntimeError("db down")
+                return Deps.psql(s, sql, v)
+        d = Boom(); d.kicks = []; d.kick_readiness = lambda out=print: d.kicks.append(1); r, out, ids = run(d)
+        self.assertEqual((d.finish()[0][0], d.kicks), ("done", [1])); self.assertTrue([o for o in out if "platform sync error" in o])      # الربط والفحص يكملون
+        d = Deps(); self.assertFalse(wl.sync_platforms(d, "not-a-uuid", "meta")); self.assertEqual(d.log, [])                          # tid غير صالح
+        d = Deps(); wl.sync_platforms(d, TID, "evil"); self.assertEqual(d.log[0][1], {"tid": TID, "plat": ""})                         # منصة غير معروفة ما تُفعَّل
+        for frag in ("web_only", "unlinked_at IS NULL", "'{}'::jsonb END"): self.assertIn(frag, wl.SYNC_PLATFORMS_SQL)                    # عملاء الموقع فقط، ما نمس غير المنصات
+        self.assertNotIn("status", wl.SYNC_PLATFORMS_SQL.split("SET features")[0].replace("UPDATE core.tenants t ", ""))                  # ما نلمس حالة العميل ولا guard_ready
+
     def test_live_kick_script_cooldown_and_missing_script(self):
         import tempfile, subprocess as sp
         root = tempfile.mkdtemp(); os.makedirs(root + "/deploy"); live = wl.Live.__new__(wl.Live); log = []

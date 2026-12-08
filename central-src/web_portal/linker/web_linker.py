@@ -451,8 +451,25 @@ def alert_link_failed(deps, tid, msg, out=print, platform="تيك توك"):
     except Exception as e: out("link alert failed: %s" % type(e).__name__)
 
 
-def kick(deps, out=print):
-    """تشغيل فحص الجاهزية بعد الربط (إن وُجدت الدالة بالـdeps). أي فشل = تجاهل."""
+PLATFORMS = ("tiktok", "meta", "snapchat")
+# v91: عميل الموقع يُجهَّز بـfeatures.tiktok=true؛ لو ربط فيسبوك/سناب فقط يفشل R05 («no tiktok ad account linked») ويعلق TESTING. بعد كل ربط ناجح: المنصة اللي ما عندها أي حساب مربوط تُطفّأ (false) والمنصة المربوطة الحين تُفعّل (true)؛ لعملاء الموقع فقط (web_only)، ولا نرفع منصة ثانية لها حسابات (حتى ما نلغي تعطيلاً يدوياً مقصوداً). ما نلمس الجاهزية ولا guard_ready.
+SYNC_PLATFORMS_SQL = ("UPDATE core.tenants t SET features = coalesce(t.features, '{}'::jsonb) "
+                      "|| (SELECT coalesce(jsonb_object_agg(p, false), '{}'::jsonb) FROM unnest(ARRAY['tiktok','meta','snapchat']) AS p "
+                      "WHERE NOT EXISTS (SELECT 1 FROM core.ad_accounts a WHERE a.tenant_id = t.tenant_id AND a.platform::text = p AND a.unlinked_at IS NULL)) "
+                      "|| CASE WHEN :'plat' IN ('tiktok', 'meta', 'snapchat') THEN jsonb_build_object(:'plat'::text, true) ELSE '{}'::jsonb END "
+                      "WHERE t.tenant_id = :'tid'::uuid AND coalesce((t.features->>'web_only')::boolean, false);")
+
+
+def sync_platforms(deps, tid, platform, out=print):
+    """v91: يضبط features المنصات بعد ربط ناجح (انظر SYNC_PLATFORMS_SQL). أي فشل = تجاهل (ما يكسر الربط)."""
+    if not (tid and UUID_RE.fullmatch(str(tid))): return False
+    try: deps.psql(SYNC_PLATFORMS_SQL, {"tid": str(tid), "plat": str(platform or "") if str(platform or "") in PLATFORMS else ""}); return True
+    except Exception as e: out("platform sync error: %s" % type(e).__name__); return False
+
+
+def kick(deps, out=print, tid=None, platform=None):
+    """تشغيل فحص الجاهزية بعد الربط (إن وُجدت الدالة بالـdeps). أي فشل = تجاهل. v91: قبل الفحص نزامن features المنصات (لو معروف tid)."""
+    if tid: sync_platforms(deps, tid, platform, out)
     f = getattr(deps, "kick_readiness", None)
     if f:
         try: f(out)
@@ -470,7 +487,7 @@ def process_one(deps, cfg, out=print, exch=exchange, info_fn=account_info, snap_
     platform = parts[5] if len(parts) > 5 else "tiktok"
     def done(status, msg, res=None):
         deps.psql(FINISH_SQL, {"st": status, "msg": msg, "res": json.dumps(res or {}, ensure_ascii=False), "rid": rid})
-        if status == "done": kick(deps, out)
+        if status == "done": kick(deps, out, tid, platform)
     if platform == "snapchat": return process_snap(deps, cfg, rid, tid, code, slug, cur, out, done, snap_ex, snap_list)
     if platform == "meta": return process_meta(deps, cfg, rid, tid, code, slug, cur, out, done, meta_ex, meta_list)
     if platform != "tiktok":
@@ -660,7 +677,7 @@ def process_share(deps, cfg, out=print, call=graph_get, now=time.time, post=grap
 
     def fin(st, msg, res=None):
         deps.psql(SHARE_FINISH_SQL, {"st": st, "msg": msg[:400], "sid": sid, "res": json.dumps(res, ensure_ascii=False) if res is not None else ""})
-        if st == "done": kick(deps, out)
+        if st == "done": kick(deps, out, str(row.get("tenant_id") or ""), "meta")
     try:
         acct, pages, notes, tok, uid = share_check(deps, cfg, row, call, now, post)
         pend = {"account": acct, "pages": [{"id": p["id"], "name": p["name"]} for p in pages], "notes": notes}

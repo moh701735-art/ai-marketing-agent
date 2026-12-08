@@ -360,6 +360,27 @@ class T84(B.WebDB):
         self.assertEqual(self.sql("SELECT count(*) FROM core.ad_accounts WHERE external_id = 'act_9000001' AND unlinked_at IS NULL"), "1"); self.assertEqual(self.sql("SELECT count(*) FROM core.pages WHERE page_id = '55501' AND unlinked_at IS NULL"), "1")
         self.sql("DELETE FROM core.pages; DELETE FROM core.ad_accounts WHERE platform IN ('snapchat','meta') AND external_id NOT IN ('act_1143673748321865'); DELETE FROM core.platform_connections")
 
+    def test_30b_sync_platforms_sql_runs_for_real_web_only_tenants_only(self):
+        """v91: بعد ربط ناجح تُطفّأ المنصة اللي ما عندها حساب (حتى ما يعلق R05)، المنصة المربوطة الحين تُفعّل، لعملاء الموقع فقط، بدون إلغاء تعطيل يدوي."""
+        spec = importlib.util.spec_from_file_location("wl", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "linker", "web_linker.py")); wl = importlib.util.module_from_spec(spec); spec.loader.exec_module(wl)
+        def feat(): return json.loads(self.sql("SELECT features FROM core.tenants WHERE tenant_id = '%s'" % B.TA))
+        def run(plat): self.run_sql(wl.SYNC_PLATFORMS_SQL, {"tid": B.TA, "plat": plat})
+        self.sql("UPDATE core.tenants SET features = '{\"web_only\": true, \"tiktok\": true, \"trial\": true}'::jsonb WHERE tenant_id = '%s'" % B.TA)
+        run("meta"); f = feat()                                                   # acme عنده تيك توك وفيسبوك مربوطين، سناب لا
+        self.assertEqual((f.get("tiktok"), f.get("meta"), f.get("snapchat"), f.get("trial"), f.get("web_only")), (True, True, False, True, True))
+        run("meta"); self.assertEqual(feat(), f)                                  # idempotent
+        self.sql("UPDATE core.ad_accounts SET unlinked_at = now() WHERE tenant_id = '%s' AND platform = 'tiktok'" % B.TA)
+        try:
+            run("meta"); f = feat(); self.assertEqual((f.get("tiktok"), f.get("meta")), (False, True))      # فيسبوك فقط ← تيك توك ينطفي (هذا اللي كان يعلق R05)
+            self.sql("UPDATE core.tenants SET features = features - 'meta' WHERE tenant_id = '%s'" % B.TA); run("")
+            self.assertNotIn("meta", feat()); self.assertEqual(feat().get("tiktok"), False)              # منصة غير معروفة/فاضية: ما يُفعَّل شي
+        finally: self.sql("UPDATE core.ad_accounts SET unlinked_at = NULL WHERE tenant_id = '%s' AND platform = 'tiktok'" % B.TA)
+        run("tiktok"); f = feat(); self.assertEqual((f.get("tiktok"), f.get("snapchat")), (True, False))       # ربط تيك توك لاحقاً يرجّعه
+        self.sql("UPDATE core.tenants SET features = features || '{\"meta\": false}'::jsonb WHERE tenant_id = '%s'" % B.TA); run("tiktok")
+        self.assertIs(feat().get("meta"), False)                                  # تعطيل يدوي مقصود (علي) ما يُلغى بربط منصة ثانية
+        self.sql("UPDATE core.tenants SET features = '{\"tiktok\": true, \"trial\": true}'::jsonb WHERE tenant_id = '%s'" % B.TA); run("meta")
+        self.assertEqual(feat(), {"tiktok": True, "trial": True})                 # عميل بوت (بلا web_only): ما يتغير شي
+
     def test_31_guard_notifications_sql_and_unread_run_for_real(self):
         """هجرة 88 + NOTIFY_SQL/RESET/SEND على Postgres حقيقي: حملات انرفعت من الموقع فقط، مرة وحدة لكل حالة، إعادة التفعيل تصفّر، عزل المستخدمين، غير المقروء."""
         self.enable(); self.enable("beta")
