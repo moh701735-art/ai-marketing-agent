@@ -890,6 +890,21 @@ class TFB(unittest.TestCase):
             a.level = bad
             with self.assertRaises(ctl.Fail, msg=bad): ctl.cmd_fb_perm_level(a, self.p)
 
+    def test_05d2_probe_page_check_finds_shared_page_and_instagram_read_only(self):
+        open(ctl.LINKER_ENV(), "a").write("FB_AGENCY_TOKEN=%s\n" % FBTOK); open(ctl.ENV, "a").write("FB_AGENCY_BUSINESS_ID=902995544761908\n"); calls = []
+        def g(path, q, timeout=20):
+            calls.append(path)
+            if path == "/debug_token": return 200, {"data": {"is_valid": True, "expires_at": 0, "user_id": "1", "scopes": [], "granular_scopes": []}}
+            if path in ("/me/adaccounts", "/me/businesses"): return 200, {"data": []}
+            if path.endswith("/client_pages") and "902995544761908" in path: return 200, {"data": [{"id": "111", "name": "x"}, {"id": "136965426169925", "name": "احتراف الترويج " + FBTOK}]}
+            if path.endswith("/owned_pages"): return 200, {"data": [{"id": "222", "name": "y"}]}
+            if path == "/136965426169925": return 200, {"id": "136965426169925", "name": "احتراف الترويج", "instagram_business_account": {"id": "9", "username": "juod"}}
+            return None
+        a = self.A(); a.account = ""; a.page = "136965426169925"; ctl.cmd_fb_agency_probe(a, self.p, graph=g, now=self.now); txt = "\n".join(self.out)
+        self.assertIn("client_pages: 2 صفحة بالقائمة، ✅ موجودة: احتراف الترويج ***", txt); self.assertIn("owned_pages: 1 صفحة بالقائمة، ❌ مو موجودة", txt); self.assertIn("إنستغرام: {\"id\": \"9\", \"username\": \"juod\"}", txt); self.assertNotIn(FBTOK, txt)
+        a.page = "bad;id"
+        with self.assertRaises(ctl.Fail): ctl.cmd_fb_agency_probe(a, self.p, graph=g, now=self.now)
+
     def test_05e_request_access_preview_sends_nothing_and_yes_sends_one_post_with_classification(self):
         open(ctl.LINKER_ENV(), "a").write("FB_AGENCY_TOKEN=%s\n" % FBTOK); open(ctl.ENV, "a").write("FB_AGENCY_BUSINESS_ID=902995544761908\n"); posts = []; gets = []
         def post(path, q, timeout=20): posts.append((path, dict(q))); return 400, {"error": {"code": 3, "message": "(#3) Application does not have the capability to make this API call. " + FBTOK}}

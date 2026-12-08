@@ -923,6 +923,24 @@ def cmd_fb_agency_probe(a, out=print, graph=None, now=time.time):
         acct = acct if acct.startswith("act_") else "act_" + acct
         st, d = graph("/" + acct, {"fields": "id,name,currency,account_status", "access_token": tok}); er = (d or {}).get("error") or {}
         out("قراءة %s: http %s %s" % (acct, st, ("OK " + safe(d.get("name") or "")) if st == 200 else "code=%s sub=%s msg=%s" % (er.get("code"), er.get("error_subcode"), safe(er.get("message") or ""))))
+    page = str(getattr(a, "page", "") or "").strip()
+    if page:                                                                        # v95: فحص صفحة محددة (قراءة فقط): هل مشاركة مع بزنس الوكالة وهل يقراها التوكن وهل إلها إنستغرام
+        if not re.fullmatch(r"[0-9]{5,25}", page): raise Fail("FAIL: رقم الصفحة غير صالح.")
+        out("فحص الصفحة %s:" % page)
+        for edge in ("client_pages", "owned_pages"):
+            if not re.fullmatch(r"[0-9]{5,25}", bid): out("  %s: رقم الشريك غير مضبوط، تخطيت." % edge); continue
+            r = graph("/%s/%s" % (bid, edge), {"limit": 200, "fields": "id,name", "access_token": tok}); st, d = r if r else (0, {}); d = d or {}; er = d.get("error") or {}; rows = [x for x in (d.get("data") or []) if isinstance(x, dict)]
+            if st != 200: out("  %s: http %s code=%s msg=%s" % (edge, st, er.get("code"), safe(er.get("message") or ""))); continue
+            hit = [x for x in rows if str(x.get("id")) == page]
+            out("  %s: %d صفحة بالقائمة، %s" % (edge, len(rows), ("✅ موجودة: " + safe(hit[0].get("name") or "")) if hit else "❌ مو موجودة"))
+        r = graph("/" + page, {"fields": "id,name,instagram_business_account{id,username},connected_instagram_account{id,username}", "access_token": tok}); st, d = r if r else (0, {}); d = d or {}; er = d.get("error") or {}
+        if st == 200: out("  قراءة الصفحة بالتوكن: OK %s | إنستغرام: %s" % (safe(d.get("name") or ""), safe(json_dumps_short(d.get("instagram_business_account") or d.get("connected_instagram_account")))))
+        else: out("  قراءة الصفحة بالتوكن: http %s code=%s sub=%s msg=%s" % (st, er.get("code"), er.get("error_subcode"), safe(er.get("message") or "")))
+
+
+def json_dumps_short(x):
+    import json as _j
+    return _j.dumps(x, ensure_ascii=False)[:120] if x else "لا"
 
 
 def _graph_post(path, params, timeout=20):
@@ -1755,7 +1773,7 @@ def main(argv=None):
     s.add_parser("testimonial-list"); th = s.add_parser("testimonial-hide"); th.add_argument("--id", required=True)
     fa = s.add_parser("install-fb-agency"); fa.add_argument("--label", default=""); fa.add_argument("--profile", default=""); s.add_parser("fb-agency-status"); fs = s.add_parser("fb-shares"); fs.add_argument("--all", action="store_true")
     for nm in ("fb-approve", "fb-reject"): x = s.add_parser(nm); x.add_argument("--id", required=True)
-    s.choices["fb-reject"].add_argument("--reason", default=""); fp = s.add_parser("fb-agency-probe"); fp.add_argument("--account", default=""); fq = s.add_parser("fb-request-access"); fq.add_argument("--account", required=True); fq.add_argument("--page", default=""); fq.add_argument("--yes", action="store_true"); fe = s.add_parser("fb-agency-email"); fe.add_argument("--email", default=""); fe.add_argument("--clear", action="store_true"); au = s.add_parser("fb-auto"); au.add_argument("--slug", required=True); au.add_argument("--off", action="store_true")
+    s.choices["fb-reject"].add_argument("--reason", default=""); fp = s.add_parser("fb-agency-probe"); fp.add_argument("--account", default=""); fp.add_argument("--page", default=""); fq = s.add_parser("fb-request-access"); fq.add_argument("--account", required=True); fq.add_argument("--page", default=""); fq.add_argument("--yes", action="store_true"); fe = s.add_parser("fb-agency-email"); fe.add_argument("--email", default=""); fe.add_argument("--clear", action="store_true"); au = s.add_parser("fb-auto"); au.add_argument("--slug", required=True); au.add_argument("--off", action="store_true")
     el = s.add_parser("enable-web-launch"); el.add_argument("--slug", required=True); el.add_argument("--off", action="store_true")
     e = s.add_parser("enable-web-tenants"); e.add_argument("--yes", action="store_true")
     ct = s.add_parser("create-tenant"); ct.add_argument("--slug", required=True); ct.add_argument("--name", required=True); ct.add_argument("--currency", default="IQD"); ct.add_argument("--days", type=int, default=30)
