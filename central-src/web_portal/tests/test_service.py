@@ -526,6 +526,16 @@ class T(unittest.TestCase):
         self.assertIn("pages_read_engagement", self.cl.req("GET", "/privacy")[1]); self.assertIn("/data-deletion", self.cl.req("GET", "/privacy")[1])
         self.assertEqual(self.cl.req("GET", "/privacy/x")[0] in (404, 302, 200), True)
 
+    def test_11j2_company_identity_on_about_and_public_footers_for_meta_business_verification(self):
+        """v92: فيسبوك يطابق «التحقق من النشاط التجاري» مع الموقع: صفحة /about عامة فيها الاسم القانوني حرفياً كما بالشهادة + رقم التسجيل، وتذييل كل صفحة عامة، بدون سكربت، والصفحات الداخلية بلا تذييل."""
+        name = "شركة تواصل للدعاية والاعلان محدودة المسؤولية"
+        s, b, h = self.cl.req("GET", "/about"); self.assertEqual(s, 200); self.assertIn(name, b); self.assertIn("996286", b); self.assertIn("07811317191", b); self.assertIn("Erbil", b)
+        self.assertEqual(len(re.findall(r"<script(?![^>]*\bsrc=)", b)), 0); self.assertIn("default-src 'none'", h["content-security-policy"])
+        for path in ("/login", "/signup", "/privacy", "/terms", "/data-deletion", "/about"):
+            b = self.cl.req("GET", path)[1]; self.assertIn(name, b, path); self.assertIn('href="/about"', b, path)               # التذييل أو الرابط موجود بكل صفحة عامة
+        self.assertIn("من نحن", self.cl.req("GET", "/privacy")[1])
+        for bad in ("999999", "902257075"): self.assertNotIn(bad, self.cl.req("GET", "/about")[1])                                       # لا أرقام ضريبية ولا بيانات غير لازمة
+
     def test_11k2_tutorial_videos_block_before_reviews_with_safe_embed(self):
         """v89: «فيديوهات الشرح» قبل الآراء (ضيف ومسجّل)، معرّف يوتيوب صالح فقط، هروب HTML، فاضي = لا قسم، فشل القراءة ما يكسر الصفحة، CSP فيه frame-src لـnocookie فقط والسكربت من الأصل."""
         s, b, h = self.cl.req("GET", "/login"); self.assertNotIn("فيديوهات الشرح", b); self.assertNotIn("videos.js", b)                              # بلا فيديوهات: لا قسم

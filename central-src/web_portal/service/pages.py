@@ -368,8 +368,17 @@ def page(title, body, nav="", public=False):
     return ("<!doctype html><html lang=\"ar\" dir=\"rtl\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\">"
             "<meta name=\"theme-color\" content=\"#111B45\"><link rel=\"manifest\" href=\"/manifest.webmanifest\"><link rel=\"apple-touch-icon\" href=\"/icons/apple-touch-icon.png\"><meta name=\"apple-mobile-web-app-capable\" content=\"yes\"><meta name=\"mobile-web-app-capable\" content=\"yes\">"
             "<meta name=\"apple-mobile-web-app-title\" content=\"الإعلانات\"><meta name=\"apple-mobile-web-app-status-bar-style\" content=\"black-translucent\">"
-            "%s<title>%s</title><style>%s</style></head><body><div class=\"bg\"><span></span><span></span><span></span></div>%s<div class=\"w\">%s%s</div>%s<script src=\"/static/pwa.js\" defer></script></body></html>"
-            % (meta, esc(title), CSS + ui.UI_CSS, SUPPORT, nav, body, menu_html()))
+            "%s<title>%s</title><style>%s</style></head><body><div class=\"bg\"><span></span><span></span><span></span></div>%s<div class=\"w\">%s%s%s</div>%s<script src=\"/static/pwa.js\" defer></script></body></html>"
+            % (meta, esc(title), CSS + ui.UI_CSS, SUPPORT, nav, body, company_footer() if public else "", menu_html()))
+
+
+# v92: الجهة القانونية المشغِّلة للموقع (تظهر بتذييل كل صفحة عامة وبصفحة /about): فيسبوك يطابق «التحقق من النشاط التجاري» مع ما يظهر بالموقع. الاسم حرفياً كما بشهادة تأسيس الشركة (وزارة التجارة، دائرة تسجيل الشركات).
+COMPANY_AR = "شركة تواصل للدعاية والاعلان محدودة المسؤولية"
+COMPANY_REG = "996286"
+
+
+def company_footer():
+    return ("<p class=\"m\" style=\"text-align:center;margin-top:18px\">© %s · شركة مسجّلة في العراق (رقم التسجيل %s) · أربيل · <a href=\"/about\">من نحن</a> · <a href=\"/privacy\">الخصوصية</a> · <a href=\"/terms\">الشروط</a></p>" % (esc(COMPANY_AR), esc(COMPANY_REG)))
 
 
 def how_block():
@@ -1484,7 +1493,7 @@ def fb_share_page(csrf, last, label, profile, note="", email="", video="", busin
 # ---------- صفحات قانونية عامة (بلا تسجيل دخول): مطلوبة بإعدادات تطبيق فيسبوك (سياسة الخصوصية، الشروط، تعليمات حذف البيانات) وقبل مراجعة التطبيق ----------
 LEGAL = {
     "privacy": ("سياسة الخصوصية", "Privacy Policy", [
-        ("من نحن", "هذا الموقع (app.mohammedai.tech) أداة تساعد أصحاب الأعمال على ربط حساباتهم الإعلانية (تيك توك، فيسبوك/إنستغرام، سناب شات) ومتابعة حملاتهم ورفعها بإذنهم. للتواصل: واتساب 07811317191."),
+        ("من نحن", "هذا الموقع (app.mohammedai.tech) تشغّله «شركة تواصل للدعاية والاعلان محدودة المسؤولية» (شركة مسجّلة في العراق)، وهو أداة تساعد أصحاب الأعمال على ربط حساباتهم الإعلانية (تيك توك، فيسبوك/إنستغرام، سناب شات) ومتابعة حملاتهم ورفعها بإذنهم. للتواصل: واتساب 07811317191."),
         ("شنو نقرأ من حساباتك", "عند ربط فيسبوك/إنستغرام بموافقتك فقط: أسماء وأرقام حساباتك الإعلانية وعملتها وحالتها، وأسماء وأرقام الصفحات المرتبطة، وإحصاءات الحملات (الصرف، النتائج، التكلفة). نستعمل أذونات ads_management وads_read وbusiness_management وpages_show_list وpages_read_engagement لهذا الغرض فقط. ما نقرأ رسائلك الشخصية ولا أصدقاءك ولا منشوراتك الخاصة."),
         ("كيف نستعمل البيانات", "لعرض حساباتك وحملاتك لك، ولرفع أو إيقاف الحملات فقط بطلبك وتأكيدك، ولتنبيهك بحالة الصرف والنتائج. ما نبيع بياناتك ولا نشاركها مع أي طرف ثالث غير المنصات الإعلانية نفسها."),
         ("التخزين والأمان", "رمز الوصول الذي تمنحه المنصة يُحفظ على خوادمنا في مخزن أسرار مقيّد، ولا يظهر بالموقع ولا بالمحادثات. الوصول للموقع بكلمة سر خاصة بك."),
@@ -1497,6 +1506,12 @@ LEGAL = {
         ("التجربة المجانية والاشتراك", "الحساب المجاني يتيح ربط حساباتك وتصفح الموقع ورفع أول 3 حملات (على كل المنصات) وإنشاء أول صفحة هبوط. بعدها لرفع حملات إضافية تحتاج اشتراك عبر واتساب الدعم 07811317191؛ حملاتك الحالية تبقى شغالة ومراقبة."),
         ("إنهاء الخدمة", "تقدر تفصل ربط حساباتك وتطلب حذف بياناتك بأي وقت (/data-deletion). نحتفظ بحق إيقاف الحسابات التي تسيء استعمال الخدمة."),
         ("Summary (English)", "You are responsible for your advertising accounts, budgets and content and for complying with each platform's policies. Campaigns are created only on your request and confirmation; the ad platforms spend and bill, and we guarantee no results. The free trial lasts 3 days (connect, view, assistant; no campaign launching). You may disconnect and request deletion at any time. Contact: WhatsApp +964 781 131 7191."),
+    ]),
+    "about": ("من نحن", "About Us", [
+        ("الشركة", "هذا الموقع (app.mohammedai.tech) تشغّله «شركة تواصل للدعاية والاعلان محدودة المسؤولية»، شركة مسجّلة في جمهورية العراق لدى وزارة التجارة (دائرة تسجيل الشركات)، رقم التسجيل (م.م.ا.): 996286. المقر: أربيل، العراق."),
+        ("شنو نقدّم", "منصة تساعد أصحاب الأعمال على ربط حساباتهم الإعلانية بتيك توك وفيسبوك/إنستغرام وسناب شات، ورفع حملاتهم ومتابعتها وإيقافها من مكان واحد، مع موظف ذكي وحارس صرف يوقف الحملة تلقائياً، وصفحات هبوط وقوائم (منيو) للمحلات."),
+        ("التواصل", "واتساب الدعم: 07811317191 (+964 781 131 7191). سياسة الخصوصية: /privacy · الشروط: /terms · حذف البيانات: /data-deletion."),
+        ("Summary (English)", "This website (app.mohammedai.tech) is operated by شركة تواصل للدعاية والاعلان محدودة المسؤولية (Twasul Advertising and Promotion Company, LLC), a limited liability company registered in the Republic of Iraq with the Ministry of Trade, Registrar of Companies (registration no. 996286). Location: Erbil, Iraq. We help business owners connect their own advertising accounts (TikTok, Facebook/Instagram, Snapchat) and launch, monitor and pause campaigns. Contact: WhatsApp +964 781 131 7191."),
     ]),
     "data-deletion": ("تعليمات حذف البيانات", "Data Deletion Instructions", [
         ("الطريقة الأولى: من فيسبوك مباشرة", "ادخل فيسبوك ← الإعدادات والخصوصية ← الإعدادات ← «التطبيقات والمواقع» (Apps and Websites)، اختر التطبيق (mnh09) واضغط «إزالة». هذا يلغي صلاحية الوصول فوراً."),
@@ -1511,6 +1526,6 @@ def legal_page(kind):
     t = LEGAL.get(kind)
     if not t: return message_page("غير موجود", "الصفحة غير موجودة.")
     ar, en, secs = t
-    body = "<div class=\"c\"><h1>%s</h1><p class=\"m\" dir=\"ltr\">%s</p>%s<p class=\"m\"><a href=\"/privacy\">الخصوصية</a> · <a href=\"/terms\">الشروط</a> · <a href=\"/data-deletion\">حذف البيانات</a> · <a href=\"/login\">الدخول</a></p></div>" % (
+    body = "<div class=\"c\"><h1>%s</h1><p class=\"m\" dir=\"ltr\">%s</p>%s<p class=\"m\"><a href=\"/about\">من نحن</a> · <a href=\"/privacy\">الخصوصية</a> · <a href=\"/terms\">الشروط</a> · <a href=\"/data-deletion\">حذف البيانات</a> · <a href=\"/login\">الدخول</a></p></div>" % (
         esc(ar), esc(en), "".join("<h2>%s</h2><p%s>%s</p>" % (esc(h), " dir=\"ltr\"" if "English" in h else "", esc(x)) for h, x in secs))
     return page(ar, body, public=True)

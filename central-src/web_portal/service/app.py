@@ -289,7 +289,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/signup":
                 csrf, ck = self.csrf_cookie(); return self.send(200, pages.signup_page(csrf, rev=self.rev_of()), cookies=ck)
             if path == "/signup/wait": return self.signup_wait()
-            if path in ("/privacy", "/terms", "/data-deletion"): return self.send(200, pages.legal_page(path[1:]))      # عامة بلا دخول (مطلوبة بإعدادات تطبيق فيسبوك)
+            if path in ("/about", "/privacy", "/terms", "/data-deletion"): return self.send(200, pages.legal_page(path[1:]))      # عامة بلا دخول (مطلوبة بإعدادات تطبيق فيسبوك)
             if path == "/invite":
                 qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
                 if "code" not in qs: return self.send(200, pages.invite_code_page())
