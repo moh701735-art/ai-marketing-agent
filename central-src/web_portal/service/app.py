@@ -213,7 +213,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query); step = int((qs.get("s") or ["0"])[0]) if re.fullmatch(r"[0-9]{1,2}", (qs.get("s") or ["0"])[0]) else 0; mode = (qs.get("b") or [""])[0]
             pg = (qs.get("page") or [""])[0]; pg = pg if re.fullmatch(r"[0-9]{5,25}", pg) else ""      # v80: رقم صفحة معبّى مسبقاً من بطاقة الخطأ
             csrf, ck = self.csrf_cookie()
-            return self.send(code, pages.fb_share_page(csrf, last, cfg.get("fb_agency_label"), cfg.get("fb_agency_profile"), note, cfg.get("fb_agency_email"), cfg.get("fb_help_video"), cfg.get("fb_agency_business"), step, mode, pg), cookies=ck)
+            return self.send(code, pages.fb_share_page(csrf, last, cfg.get("fb_agency_label"), cfg.get("fb_agency_profile"), note, cfg.get("fb_agency_email"), cfg.get("fb_help_video"), cfg.get("fb_agency_business"), step, mode, pg, cfg.get("fb_partners_url")), cookies=ck)
 
         def share_post(self, f):
             who = self.session()
@@ -226,7 +226,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 m = str(e); k = next((k for k in self.SHARE_ERR if k in m), "")
                 log("share_begin_error %s" % (k or type(e).__name__))
                 return self.share_page(self.SHARE_ERR.get(k, "تعذّر إرسال الطلب. حاول بعد شوي."), 400 if k else 503)
-            return self.send(302, "", location="/link/facebook-share?s=2")
+            return self.send(302, "", location="/link/facebook-share")
 
         def share_cancel_post(self):
             who = self.session()
@@ -1193,7 +1193,7 @@ def main():
     from .store import Store
     port = int(os.environ.get("WEB_PORT", "8090"))
     cfg = {"app_id": os.environ.get("TIKTOK_APP_ID", ""), "base_url": os.environ.get("WEB_BASE_URL", ""), "redirect_uri": os.environ.get("TIKTOK_REDIRECT", ""),
-           "obj_enabled": os.environ.get("OBJ_ENABLED", ""), "wa_enabled": os.environ.get("WA_ENABLED", ""), "pages_enabled": os.environ.get("PAGES_ENABLED", ""), "pages_public_url": os.environ.get("PAGES_PUBLIC_URL", ""), "pages_order_key": os.environ.get("PAGES_ORDER_KEY", ""), "snap_client_id": os.environ.get("SNAP_CLIENT_ID", ""), "snap_redirect": os.environ.get("SNAP_REDIRECT", ""), "meta_app_id": os.environ.get("META_APP_ID", ""), "meta_redirect": os.environ.get("META_REDIRECT", ""), "fb_share": os.environ.get("FB_SHARE", "") == "1", "fb_agency_label": os.environ.get("FB_AGENCY_LABEL", ""), "fb_agency_profile": os.environ.get("FB_AGENCY_PROFILE", ""), "fb_agency_email": os.environ.get("FB_AGENCY_EMAIL", ""), "fb_help_video": os.environ.get("FB_HELP_VIDEO", ""), "fb_agency_business": os.environ.get("FB_AGENCY_BUSINESS_ID", "")}
+           "obj_enabled": os.environ.get("OBJ_ENABLED", ""), "wa_enabled": os.environ.get("WA_ENABLED", ""), "pages_enabled": os.environ.get("PAGES_ENABLED", ""), "pages_public_url": os.environ.get("PAGES_PUBLIC_URL", ""), "pages_order_key": os.environ.get("PAGES_ORDER_KEY", ""), "snap_client_id": os.environ.get("SNAP_CLIENT_ID", ""), "snap_redirect": os.environ.get("SNAP_REDIRECT", ""), "meta_app_id": os.environ.get("META_APP_ID", ""), "meta_redirect": os.environ.get("META_REDIRECT", ""), "fb_share": os.environ.get("FB_SHARE", "") == "1", "fb_agency_label": os.environ.get("FB_AGENCY_LABEL", ""), "fb_agency_profile": os.environ.get("FB_AGENCY_PROFILE", ""), "fb_agency_email": os.environ.get("FB_AGENCY_EMAIL", ""), "fb_help_video": os.environ.get("FB_HELP_VIDEO", ""), "fb_agency_business": os.environ.get("FB_AGENCY_BUSINESS_ID", ""), "fb_partners_url": os.environ.get("FB_PARTNERS_URL", "")}
     srv = ThreadingHTTPServer(("0.0.0.0", port), make_handler(Store(dsn), os.environ.get("WEB_COOKIE_SECURE", "1") != "0", cfg))
     srv.daemon_threads = True
     srv.serve_forever()

@@ -15,7 +15,7 @@ const { chromium } = require('playwright'); const [base, out, snid] = process.ar
   steps.push(['placements: instagram page shows all three', (await vis('label[for=pl-ig]')) && (await vis('label[for=pl-both]')) && (await vis('label[for=pl-fb]')), 200]);
   steps.push(['placements: ig page defaults to both', await pg.evaluate(() => document.getElementById('pl-both').checked), 200]);
   steps.push(['meta interest search box', await vis('#iq[data-plat=meta]') && await vis('#ib'), 200]); await pg.screenshot({ path: `${out}/meta_form.png`, fullPage: true });
-  await go('/account/snapchat/' + snid, 'snapchat', 'سناب'); await go('/privacy', 'privacy', 'الخصوصية'); await go('/link/facebook-share', 'fbshare', 'اربط فيسبوك خطوة خطوة');
+  await go('/account/snapchat/' + snid, 'snapchat', 'سناب'); await go('/privacy', 'privacy', 'الخصوصية'); await go('/link/facebook-share', 'fbshare', 'اربط فيسبوك بـ4 خطوات');
   await b.close();
   for (const s of steps) console.log((s[1] ? 'OK  ' : 'BAD ') + s[0] + ' ' + s[2]); console.log('console errors:', errs.slice(0, 5).length ? errs.slice(0, 5) : 'none');
   process.exit(steps.some(s => !s[1]) || errs.length ? 1 : 0);

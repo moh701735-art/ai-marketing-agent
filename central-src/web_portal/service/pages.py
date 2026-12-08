@@ -1425,39 +1425,19 @@ FB_NUM_HINT = ("<svg viewBox=\"0 0 330 112\" role=\"img\" aria-label=\"مكان 
                "<text x=\"165\" y=\"98\" text-anchor=\"middle\" fill=\"#fff\" font-size=\"13\">هذا رقم حسابك، انسخه</text></svg>")
 
 
-def fb_share_page(csrf, last, label, profile, note="", email="", video="", business_id="", step=0, mode="", prefill_page=""):
-    """«ربط فيسبوك» بمسار الشريك كخطوات: كل شاشة خطوة وحدة واضحة وزر «تابع». 1) رقم الحساب (نموذج) ← 2) هل عندك إدارة أعمال؟ ← خطوات الإنشاء/الإضافة (لمن ما عنده) ← خطوات المشاركة كشريك برقمنا ← تقدّم الربط. بدون كلمة سر ولا صداقة ولا موافقة إدارة."""
+def fb_share_page(csrf, last, label, profile, note="", email="", video="", business_id="", step=0, mode="", prefill_page="", partners_url=""):
+    """«ربط فيسبوك» بمسار الشريك على شاشة وحدة (v96): 1) انسخ رقم الشريك 2) افتح الشركاء وأضفه 3) اختر الحساب والصفحة بتحكم كامل 4) اكتب رقم حسابك واضغط تحقق. بعد الإرسال تنعرض بطاقة تقدّم الربط. step/mode محفوظان بالتوقيع للتوافق فقط (مسارات ?s= القديمة تعرض نفس الشاشة). بدون كلمة سر ولا صداقة ولا موافقة إدارة."""
     bid = str(business_id or "").strip(); bid = bid if re.fullmatch(r"[0-9]{5,25}", bid) else ""
     vid = str(video or "").strip(); vid = vid if re.fullmatch(r"https://[^\s\"'<>]{4,300}", vid) else ""
-    mode = mode if mode in ("yes", "no") else ""
+    pu = str(partners_url or "").strip(); pu = pu if re.fullmatch(r"https://(?:[a-z0-9-]+\.)*facebook\.com/[^\s\"'<>]{0,300}", pu) else "https://business.facebook.com/settings"
     pf = re.sub(r"\D", "", str(prefill_page or "")); pf = pf if re.fullmatch(r"[0-9]{5,25}", pf) else ""      # v80: صفحة معبّاة من بطاقة الخطأ (أرقام فقط)
     cp = lambda txt, what: "<button type=\"button\" class=\"g\" data-copy=\"%s\">نسخ %s</button>" % (esc(txt), esc(what))
     opn = lambda url, txt: "<a class=\"b\" href=\"%s\" target=\"_blank\" rel=\"noopener noreferrer\">%s ↗</a>" % (esc(url), esc(txt))
     last = last if isinstance(last, dict) else None; stt = (last or {}).get("status"); active = stt in ("pending", "checking", "awaiting", "approved", "linking")
     ad = re.sub(r"\D", "", str((last or {}).get("account") or "")); ad = ad if re.fullmatch(r"[0-9]{5,25}", ad) else ""
-    base = "/link/facebook-share"; q = lambda k, m=mode: "%s?s=%d%s" % (base, k, ("&b=" + m) if m else "")
     idbox = ("<div class=\"cprow\"><span>رقم الشريك (Business ID):</span><b class=\"bidnum\" dir=\"ltr\" style=\"font-size:1.25rem;letter-spacing:.04em;user-select:all;color:#fff\">%s</b>%s</div>" % (esc(bid), cp(bid, "الرقم"))) if bid else ""   # ما نعرض مربع نسخ فاضي أبداً
     numbox = ("<div class=\"cprow\"><span>رقم حسابك:</span><code dir=\"ltr\">%s</code>%s</div>" % (esc(ad), cp(ad, "رقم حسابك"))) if ad else ""
-    help_ = "<p class=\"m\">إذا ميتا عرضت لك شاشة مختلفة شوي (تغيّر واجهتها أحياناً)، دزّ لنا لقطة شاشة بزر «الدعم» وندلّك.</p>"
-    form = ("<form method=\"post\" action=\"/link/facebook-share\" autocomplete=\"off\"><input type=\"hidden\" name=\"csrf\" value=\"%s\">%s"
-            "<ol><li>اضغط الزر تحت يفتح <b>مدير الإعلانات</b>.</li><li>إذا عندك أكثر من حساب، اضغط على صندوق اسم الحساب فوق واختر حسابك.</li><li>انسخ الرقم الطويل اللي جنب الاسم، والصقه هنا (أو الصق رابط الصفحة كله، نستخرج الرقم).</li></ol>"
-            "<div class=\"btns\">%s</div><label>رقم حسابك الإعلاني</label><input name=\"account\" dir=\"ltr\" maxlength=\"600\" required placeholder=\"860476659645365\">"
-            "<details%s><summary class=\"m\">أريد أحدد صفحة بنفسي (اختياري، نلقى صفحاتك لحالنا)</summary><label>رقم الصفحة (إذا أكثر من صفحة افصل بفاصلة)</label><input name=\"pages\" dir=\"ltr\" maxlength=\"400\" placeholder=\"109876543210987\"%s>"
-            "<p class=\"m\">رقم الصفحة: إعدادات الصفحة ← <b>شفافية الصفحة</b> ← معرّف الصفحة.</p></details><button>تابع ←</button></form>" % (esc(csrf), "<p>" + FB_NUM_HINT + "</p>", opn("https://adsmanager.facebook.com/adsmanager/manage/accounts", "افتح مدير الإعلانات"), " open" if pf else "", (" value=\"%s\"" % esc(pf)) if pf else ""))
-    s1 = ("رقم حسابك الإعلاني", form if not active else "<p class=\"o\">✅ سجّلنا رقم حسابك:</p><p dir=\"ltr\"><code>%s</code></p>" % esc(str((last or {}).get("account") or "")))
-    choose = ("عندك إدارة أعمال (Business) بفيسبوك؟", "<p>إدارة الأعمال حساب مجاني من ميتا يجمع حساباتك الإعلانية وصفحاتك. إذا ما تدري، اختر «لا» وتخلّصها بدقيقتين.</p>"
-              "<div class=\"btns\"><a class=\"b\" href=\"%s\">نعم، عندي</a><a class=\"b\" href=\"%s\">لا، ما عندي</a></div>" % (esc(q(3, "yes")), esc(q(3, "no"))))
-    create = [("أنشئ إدارة أعمال (مجاناً)", "<p>اضغط الزر تحت ← <b>إنشاء حساب</b> ← اكتب اسم نشاطك واسمك وإيميل العمل ← <b>إرسال</b>. إذا وصلك إيميل تأكيد، أكّده.</p><div class=\"btns\">%s</div>" % opn("https://business.facebook.com/overview", "أنشئ إدارة أعمال")),
-              ("أضف حسابك الإعلاني لإدارة الأعمال", "<p>اضغط <b>إعدادات الأعمال</b> ← من القائمة <b>الحسابات</b> ← <b>الحسابات الإعلانية</b> ← <b>إضافة</b> ← <b>إضافة حساب إعلاني</b> ← الصق رقم حسابك ← <b>تأكيد</b>.</p>%s<div class=\"btns\">%s</div>" % (numbox, opn("https://business.facebook.com/settings", "افتح إعدادات الأعمال"))),
-              ("أضف صفحتك لإدارة الأعمال", "<p>نفس الشي: <b>الحسابات</b> ← <b>الصفحات</b> ← <b>إضافة</b> ← <b>إضافة صفحة</b> ← اختر صفحتك ← تأكيد. (لازم صفحة حتى ترفع حملات فيسبوك.)</p>")] if mode == "no" else []
-    share = [("افتح إعدادات الأعمال", "<p>اضغط الزر تحت، ثم من القائمة اليمين اختر <b>المستخدمون</b> ← <b>الشركاء</b>.</p><div class=\"btns\">%s</div>" % opn("https://business.facebook.com/settings", "افتح إعدادات الأعمال")),
-             ("أضف شريك", "<p>اضغط <b>إضافة</b> ← <b>منح شريك حق الوصول إلى أصولك</b>.</p>"),
-             ("الصق رقم الشريك حقنا", "<p>الصق هذا الرقم بالخانة (اضغط «نسخ الرقم») ← <b>التالي</b>.</p>" + idbox),
-             ("اختر حسابك الإعلاني", "<p>اختر <b>الحسابات الإعلانية</b> ← حسابك ← فعّل <b>التحكم الكامل</b>.</p>" + numbox),
-             ("اختر صفحتك", "<p>اختر <b>الصفحات</b> ← صفحتك ← فعّل <b>التحكم الكامل</b> (لازم صفحة حتى ترفع حملات فيسبوك).</p>"),
-             ("احفظ وخلصت", "<p>اضغط <b>حفظ التغييرات</b>. خلصت! ارجع هنا وتابع التقدّم: ما تحتاج تسوي شي ثاني، ننتظر ونربط حسابك تلقائياً.</p>")]
-    seq = [s1, choose] + (create + share if mode else [])
-    final = "تقدّم الربط"
+    stp = lambda n, title, body: "<div class=\"fs\" style=\"margin:.9rem 0\"><h3 style=\"margin:0 0 .35rem\"><span class=\"n\">%s</span> %s</h3>%s</div>" % (n, esc(title), body)
     pr = {"pending": 1, "checking": 1, "awaiting": 1, "approved": 2, "linking": 2, "done": 3}.get(stt, 0)
     item = lambda text, done, doing: "<li class=\"%s\">%s %s</li>" % ("ok" if done else "", "✅" if done else ("⏳" if doing else "⬜"), text)
     res = (last or {}).get("result") if isinstance((last or {}).get("result"), dict) else {}
@@ -1470,24 +1450,24 @@ def fb_share_page(csrf, last, label, profile, note="", email="", video="", busin
             esc("بانتظار مشاركتك الحساب معنا" if (stt == "awaiting" and res.get("invite")) else SHARE_STAT.get(stt, stt)), esc(last.get("account") or ""), ("<p class=\"%s\">%s</p>" % ("o" if stt == "done" else "m", esc(last.get("message")))) if last.get("message") else "",
             ("<p class=\"m\">الحساب: %s (%s)</p>" % (esc(a.get("name")), esc(a.get("cur")))) if a else "", ("<p class=\"m\">الصفحات: %s</p>" % esc("، ".join(str(x.get("name") or x.get("id")) for x in pg))) if pg else "",
             ("<form method=\"post\" action=\"/link/facebook-share/cancel\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><button class=\"g\">إلغاء الطلب</button></form>" % esc(csrf)) if stt in ("pending", "awaiting") else ""))
-    else: prog += "<p class=\"m\">لسا ما أرسلت طلب. ابدأ من الخطوة 1.</p>"
-    if not active: prog += "<p><a class=\"b\" href=\"/link/facebook-share?s=1\">%s</a></p>" % ("ابدأ ربط حساب ثاني ←" if last else "ابدأ من الخطوة 1 ←")
-    seq = seq + [(final, prog)]
-    total = len(seq)
-    k = step if 1 <= step <= total else (total if stt in ("pending", "checking", "awaiting", "approved", "linking", "done", "failed", "rejected", "expired") else 1)
-    if not last and k > 2: k = 2                                    # بدون طلب (رقم حساب) ما نكمل بعد الاختيار
-    if not mode and k == 3 and total == 3 and stt not in ("pending", "checking", "awaiting", "approved", "linking", "done", "failed", "rejected", "expired"): k = 2         # بلا اختيار (عنده/ما عنده) نرجّعه لسؤال الاختيار
-    title, body = seq[k - 1]
-    dots = "".join("<span style=\"display:inline-block;width:%dpx;height:8px;border-radius:6px;margin:0 2px;background:%s\"></span>" % (22 if n + 1 == k else 10, "#ff7ab6" if n + 1 <= k else "#ffffff40") for n in range(total))
-    prev = ("<a class=\"g\" href=\"%s\">→ رجوع</a>" % esc(q(k - 1))) if k > 1 else ""
-    nxt = ("<a class=\"b\" href=\"%s\">تابع ←</a>" % esc(q(k + 1))) if (k < total and (k > 2 or (k == 1 and active))) else ""
-    refresh = "<meta http-equiv=\"refresh\" content=\"%d\">" % (30 if stt == "awaiting" else 3) if (active and k == total) else ""
-    nob = "<div class=\"c\"><p class=\"e\">الربط بفيسبوك غير جاهز بعد: الإدارة ما ضبطت رقم الشريك (Business ID). دزّ لنا بزر «الدعم» ونجهّزه لك.</p></div>" if (not bid and k > 1) else ""
-    card = ("<div class=\"c stp\"><p class=\"m\">الخطوة %d من %d</p><div>%s</div><h2><span class=\"n\">%d</span>%s</h2>%s<div class=\"btns\" style=\"margin-top:1rem\">%s%s</div>%s</div>" % (k, total, dots, k, esc(title), body, prev, nxt, help_ if 3 <= k < total else ""))
-    head = ("<div class=\"c\">%s<h1>اربط فيسبوك خطوة خطوة</h1><p class=\"m\">بدون كلمة سر ولا صداقة ولا موافقة من أحد: تشاركنا حسابك كـ«شريك»، والنظام يربطه لحاله.</p>%s</div>" % (msg("e", note) if note else "", ("<p>%s</p>" % opn(vid, "▶ شاهد شرح الربط (دقيقة)")) if vid else ""))
-    if not bid and 3 <= k < total:                                  # رقم الشريك غير مضبوط: بدل خطوات بلا رقم نعرض فقط إشعار «غير جاهز» (بلا نسخ ولا «تابع»)
-        card = "<p><a class=\"g\" href=\"%s\">→ رجوع</a></p>" % esc(q(2))
-    return page("ربط فيسبوك بالمشاركة", head + nob + card + "<p><a href=\"/\">رجوع للوحة</a></p><script src=\"/static/fb.js\" defer></script>").replace("<title>", refresh + "<title>", 1)
+    progcard = "<div class=\"c\"><h2>تقدّم الربط</h2>%s</div>" % prog if last else ""
+    form = ("<form method=\"post\" action=\"/link/facebook-share\" autocomplete=\"off\"><input type=\"hidden\" name=\"csrf\" value=\"%s\">"
+            "<p>اضغط الزر تحت يفتح <b>مدير الإعلانات</b>، انسخ الرقم الطويل اللي جنب اسم حسابك (إذا عندك أكثر من حساب اختر حسابك من صندوق الاسم فوق)، والصقه هنا (أو الصق رابط الصفحة كله، نستخرج الرقم).</p><p>%s</p>"
+            "<div class=\"btns\">%s</div><label>رقم حسابك الإعلاني</label><input name=\"account\" dir=\"ltr\" maxlength=\"600\" required placeholder=\"860476659645365\">"
+            "<details%s><summary class=\"m\">أريد أحدد صفحة بنفسي (اختياري، نلقى صفحاتك لحالنا)</summary><label>رقم الصفحة (إذا أكثر من صفحة افصل بفاصلة)</label><input name=\"pages\" dir=\"ltr\" maxlength=\"400\" placeholder=\"109876543210987\"%s>"
+            "<p class=\"m\">رقم الصفحة: إعدادات الصفحة ← <b>شفافية الصفحة</b> ← معرّف الصفحة.</p></details><button>تحقق من الربط ←</button></form>" % (esc(csrf), FB_NUM_HINT, opn("https://adsmanager.facebook.com/adsmanager/manage/accounts", "افتح مدير الإعلانات"), " open" if pf else "", (" value=\"%s\"" % esc(pf)) if pf else ""))
+    nob = "<div class=\"c\"><p class=\"e\">الربط بفيسبوك غير جاهز بعد: الإدارة ما ضبطت رقم الشريك (Business ID). دزّ لنا بزر «الدعم» ونجهّزه لك.</p></div>" if not bid else ""
+    first3 = "" if not bid else (stp(1, "انسخ رقم الشريك", "<p>هذا رقمنا، تلصقه بميتا بالخطوة الجاية.</p>" + idbox)
+                                + stp(2, "افتح الشركاء وأضفنا", "<div class=\"btns\">%s</div><p>اضغط <b>المستخدمون</b> ← <b>الشركاء</b> ← <b>إضافة</b> ← <b>منح شريك حق الوصول إلى أصولك</b> ← الصق الرقم ← <b>التالي</b>.</p>" % opn(pu, "افتح الشركاء"))
+                                + stp(3, "اختر حسابك الإعلاني وصفحتك", "<p>من <b>الحسابات الإعلانية</b> اختر حسابك وفعّل <b>التحكم الكامل</b>، ومن <b>الصفحات</b> اختر صفحتك وفعّل <b>التحكم الكامل</b> (لازم صفحة حتى ترفع حملات فيسبوك) ← <b>حفظ التغييرات</b>.</p>"))
+    nobiz = ("<details style=\"margin-top:.8rem\"><summary class=\"m\">ما عندي إدارة أعمال (Business) بفيسبوك؟</summary>"
+             "<p>مجانية وتخلصها بدقيقتين: <b>1)</b> اضغط <b>إنشاء حساب</b> بالزر تحت واكتب اسم نشاطك وإيميلك ← إرسال. <b>2)</b> <b>إعدادات الأعمال</b> ← <b>الحسابات</b> ← <b>الحسابات الإعلانية</b> ← <b>إضافة</b> ← <b>إضافة حساب إعلاني</b> ← الصق رقم حسابك. <b>3)</b> <b>الحسابات</b> ← <b>الصفحات</b> ← <b>إضافة</b> ← اختر صفحتك. بعدها كمّل الخطوات فوق.</p>%s<div class=\"btns\">%s%s</div></details>"
+             % (numbox, opn("https://business.facebook.com/overview", "أنشئ إدارة أعمال"), opn("https://business.facebook.com/settings", "إعدادات الأعمال")))
+    help_ = "<p class=\"m\">إذا ميتا عرضت لك شاشة مختلفة شوي (تغيّر واجهتها أحياناً)، دزّ لنا لقطة شاشة بزر «الدعم» وندلّك.</p>"
+    stepscard = "" if active else "<div class=\"c stp\"><h2>%s</h2>%s%s%s%s%s</div>" % ("اربط حساب فيسبوك ثاني (4 خطوات)" if last else "اربط حسابك الإعلاني (4 خطوات)", first3, stp(4 if bid else 1, "اكتب رقم حسابك الإعلاني وتحقق", form), nobiz, help_, "")
+    refresh = "<meta http-equiv=\"refresh\" content=\"%d\">" % (30 if stt == "awaiting" else 3) if active else ""
+    head = ("<div class=\"c\">%s<h1>اربط فيسبوك بـ4 خطوات</h1><p class=\"m\">بدون كلمة سر ولا صداقة ولا موافقة من أحد: تشاركنا حسابك كـ«شريك»، والنظام يربطه لحاله.</p>%s</div>" % (msg("e", note) if note else "", ("<p>%s</p>" % opn(vid, "▶ شاهد شرح الربط (دقيقة)")) if vid else ""))
+    return page("ربط فيسبوك بالمشاركة", head + progcard + ("" if active else nob) + stepscard + "<p><a href=\"/\">رجوع للوحة</a></p><script src=\"/static/fb.js\" defer></script>").replace("<title>", refresh + "<title>", 1)
 
 
 # ---------- صفحات قانونية عامة (بلا تسجيل دخول): مطلوبة بإعدادات تطبيق فيسبوك (سياسة الخصوصية، الشروط، تعليمات حذف البيانات) وقبل مراجعة التطبيق ----------
