@@ -974,7 +974,7 @@ class T(unittest.TestCase):
             self.st.pixel_err = "boom"; s, b, _ = c2.req("POST", "/launch/preview", body); self.assertEqual(s, 400)         # فشل التحقق ← رفض (ما نكمل بدون تحقق)
             self.assertEqual(len(self.st.actions), n)
         finally: srv.shutdown(); srv.server_close(); app.pages.OBJ_ENABLED = frozenset()
-        s, js, _ = self.cl.req("GET", "/static/webpx.js"); self.assertEqual(s, 200); self.assertIn("/pixels/search?acct=", js); self.assertNotIn("innerHTML", js); self.assertNotIn("eval(", js)
+        s, js, _ = self.cl.req("GET", "/static/webpx.js"); self.assertEqual(s, 200); self.assertIn("/pixels/search?acct=", js); self.assertNotIn("innerHTML", js); self.assertIn("p355", js); self.assertIn("DEVELOP", js); self.assertNotIn("eval(", js)
 
     def test_11r_objective_cards_per_platform_disabled_limited_hidden(self):
         self.st.extra_accts = [self.ACCT, self.MACCT, self.SACCT]; self.st.launch_on = True; self.login()

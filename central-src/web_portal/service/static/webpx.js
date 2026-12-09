@@ -16,11 +16,12 @@
     list.forEach(function (e) { ev.appendChild(opt(e, e)); });
     ev.value = list.indexOf(wantEv) >= 0 ? wantEv : list[0];
     say('اختار حدث التحويل المناسب (مثل SHOPPING للشراء). لازم موقعك يرسل هذا الحدث.');
+    if (/^DEVELOP/i.test(p.mode || '')) say('⚠️ هذا بكسل بوضع المطوّر (Developer Mode): تيك توك رفض أحداثه سابقاً بخطأ «حدث البكسل غير موجود». الأفضل بكسل بوضع عادي (Standard) له أحداث فعلية بـEvents Manager.');   // p355
   }
   function draw() {
     sel.textContent = '';
     if (!items.length) { sel.appendChild(opt('', 'ما لقينا بكسل')); say('ما لقينا بكسل بحسابك: أنشئ بكسل من تيك توك Events Manager وركّبه بموقعك، وبعدها اضغط «حدّث البكسلات».'); drawEvents(); return; }
-    items.forEach(function (p) { sel.appendChild(opt(p.id, (p.name || 'بكسل') + ' · ' + p.id)); });
+    items.forEach(function (p) { sel.appendChild(opt(p.id, (p.name || 'بكسل') + ' · ' + p.id + (/^DEVELOP/i.test(p.mode || '') ? ' ⚠️ وضع مطوّر' : ''))); });   // p355
     if (want) sel.value = want; if (!sel.value) sel.selectedIndex = 0;
     say('اختار البكسل وحدث التحويل. لازم يكون البكسل مركّب بموقعك ويرسل الحدث.'); drawEvents();
   }
