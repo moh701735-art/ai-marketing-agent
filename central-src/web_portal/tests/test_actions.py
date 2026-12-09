@@ -446,6 +446,7 @@ class SG(unittest.TestCase):
         d = self.D(json.dumps({"req_id": rid}), fail=True, fail_mark=True); self.assertTrue(wa.process_signup(d, lambda m: None))
 
     def test_05_provision_sql_is_closed_by_construction(self):
+        self.assertIn("r.fb_id", wa.PROVISION_SQL)      # v100: دخول فيسبوك الجديد ينقل fb_id للمستخدم
         s = wa.PROVISION_SQL; self.assertIn("BEGIN;", s); self.assertTrue(s.rstrip().endswith("COMMIT;")); self.assertNotIn("web_launch", s); self.assertIn('"telegram\": false', s.replace('\\"', '"')) if False else None
         self.assertIn("1 / (SELECT count(*)", s); self.assertIn("'standard'", s); self.assertNotIn("interval '3 days'", s); self.assertIn("interval '365 days'", s); self.assertIn("'active', NULL, r.phone, true", s); self.assertNotIn("password", s.lower())
 

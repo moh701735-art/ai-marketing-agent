@@ -465,6 +465,18 @@ class TS(unittest.TestCase):
         self.assertIn("META_APP_SECRET=0123456789abcdef0123456789abcdef", le); self.assertIn("META_REDIRECT=https://%s/facebook/callback" % ctl.HOST, le); self.assertEqual(oct(os.stat(ctl.LINKER_ENV()).st_mode & 0o777), "0o600")
         we = open(ctl.ENV).read(); self.assertIn("META_APP_ID=1234567890123", we); self.assertNotIn("0123456789abcdef", we); self.assertNotIn("0123456789abcdef", "\n".join(self.out)); self.assertIn("App Review", "\n".join(self.out))
 
+    def test_04b_install_fb_login_needs_meta_writes_redirect_both_files_and_off_removes_it_v100(self):
+        a = self.A(); a.off = False
+        with self.assertRaises(ctl.Fail): ctl.cmd_install_fb_login(a, self.p)                                                                          # بلا linker.env
+        open(ctl.LINKER_ENV(), "w").write("TIKTOK_APP_ID=1\n"); open(ctl.ENV, "w").write("WEB_DB_DSN=x\n")
+        with self.assertRaises(ctl.Fail): ctl.cmd_install_fb_login(a, self.p)                                                                          # بلا install-meta
+        self.assertNotIn("META_LOGIN", open(ctl.LINKER_ENV()).read())
+        open(ctl.LINKER_ENV(), "w").write("TIKTOK_APP_ID=1\nMETA_APP_ID=1234567890123\nMETA_APP_SECRET=0123456789abcdef0123456789abcdef\n"); os.chmod(ctl.LINKER_ENV(), 0o600)
+        ctl.cmd_install_fb_login(a, self.p); red = "https://%s/auth/facebook/callback" % ctl.HOST
+        self.assertIn("META_LOGIN_REDIRECT=" + red, open(ctl.LINKER_ENV()).read()); self.assertIn("META_LOGIN_REDIRECT=" + red, open(ctl.ENV).read()); self.assertIn("META_APP_SECRET=0123456789abcdef0123456789abcdef", open(ctl.LINKER_ENV()).read())
+        self.assertEqual(oct(os.stat(ctl.LINKER_ENV()).st_mode & 0o777), "0o600"); txt = "\n".join(self.out); self.assertIn(red, txt); self.assertIn("Live", txt); self.assertNotIn("0123456789abcdef", txt)
+        a.off = True; ctl.cmd_install_fb_login(a, self.p); self.assertNotIn("META_LOGIN_REDIRECT", open(ctl.LINKER_ENV()).read()); self.assertNotIn("META_LOGIN_REDIRECT", open(ctl.ENV).read()); self.assertIn("META_APP_ID=1234567890123", open(ctl.LINKER_ENV()).read())
+
     def test_07_install_wa_writes_token_600_enables_flag_and_never_prints_it_wa_test_and_status(self):
         ctl.ROOT = self.d; open(ctl.ENV, "w").write("WEB_DB_DSN=postgresql://x\n"); tok = "WHAPIsecret_token-0123456789"
         a = self.A()

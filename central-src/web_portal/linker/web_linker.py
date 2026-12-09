@@ -787,6 +787,39 @@ def process_funnel(deps, out=print, now=time.time):
     return n
 
 
+FB_LOGIN_CLAIM_SQL = "SELECT f.token_hash || '|' || f.code FROM web.fb_auth_claim() f;"
+FB_LOGIN_FAIL_SQL = "SELECT web.fb_auth_fail(:'tk', :'msg');"
+FB_LOGIN_RESOLVE_SQL = "SELECT web.fb_auth_resolve(:'tk', :'fb', :'nm', :'em');"
+
+
+def process_fb_login(deps, cfg, out=print, call=graph_get):
+    """v100: «المتابعة بفيسبوك» لدخول الموقع. يبدّل الرمز بتوكن، يقرأ /me (id، الاسم، الإيميل) ثم يرمي التوكن (ما يُخزَّن). الحسم بالقاعدة (web.fb_auth_resolve): موجود ← دخول، جديد ← طلب تسجيل يكمّله عامل التجهيز. أي فشل = رمز سبب قصير فقط."""
+    raw = deps.psql(FB_LOGIN_CLAIM_SQL).strip()
+    if not raw: return False
+    tk, _, code = raw.splitlines()[0].partition("|")
+    if not re.fullmatch(r"[0-9a-f]{64}", tk): out("fb login bad claim"); return True
+    try:
+        aid, sec, red = cfg.get("META_APP_ID", ""), cfg.get("META_APP_SECRET", ""), cfg.get("META_LOGIN_REDIRECT", "")
+        if not (aid and sec and red): raise Stop("not_configured")
+        st, j = call("/oauth/access_token", {"client_id": aid, "redirect_uri": red, "client_secret": sec, "code": code})
+        tok = (j or {}).get("access_token") if isinstance(j, dict) else None
+        if st != 200 or not tok: raise Stop("code_rejected")
+        st, me = call("/me", {"fields": "id,name,email", "access_token": tok})
+        fid = str((me or {}).get("id") or "") if isinstance(me, dict) else ""
+        if st != 200 or not re.fullmatch(r"[0-9]{5,25}", fid): raise Stop("me_failed")
+        res = deps.psql(FB_LOGIN_RESOLVE_SQL, {"tk": tk, "fb": fid, "nm": str(me.get("name") or "")[:120], "em": str(me.get("email") or "")[:120]}).strip()
+        out("fb login %s -> %s" % (tk[:8], res[:20]))
+    except Stop as e:
+        try: deps.psql(FB_LOGIN_FAIL_SQL, {"tk": tk, "msg": str(e)[:40]})
+        except Exception: pass
+        out("fb login %s failed: %s" % (tk[:8], str(e)[:40]))
+    except Exception as e:
+        try: deps.psql(FB_LOGIN_FAIL_SQL, {"tk": tk, "msg": "error"})
+        except Exception: pass
+        out("fb login %s error: %s" % (tk[:8], type(e).__name__))
+    return True
+
+
 def main():
     cfg = load_cfg(os.environ); deps = Live(); last_sweep = 0; warm = time.monotonic(); last_health = 0; last_funnel = 0; started = time.time()
     print("web-linker started", flush=True)
@@ -795,6 +828,7 @@ def main():
             if time.time() - last_sweep > 60: deps.psql(SWEEP_SQL); last_sweep = time.time()
             busy = process_one(deps, cfg, out=lambda m: print(m, flush=True))
             if not busy: busy = process_share(deps, cfg, out=lambda m: print(m, flush=True))
+            if not busy: busy = process_fb_login(deps, cfg, out=lambda m: print(m, flush=True))
             if time.time() - last_funnel > FUNNEL_EVERY and time.time() - started > 90:      # v83: المساعد التلقائي لدخول العملاء (كل دقيقتين)
                 last_funnel = time.time()
                 try: process_funnel(deps, out=lambda m: print(m, flush=True))

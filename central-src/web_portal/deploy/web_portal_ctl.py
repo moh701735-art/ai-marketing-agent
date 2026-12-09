@@ -10,6 +10,7 @@
   install-linker     : عامل ربط تيك توك (خدمة systemd): يطلب App Secret بنافذة مخفية، يكتبه بملف 600، ويشغّل الخدمة. linker-status | linker-down
   install-bridge     : جسر Caddy: يخلي رابط تيك توك المسجّل (agent…/tiktok-code) يحوّل طلبات البوابة (state يبدأ w-) لـ app…/tiktok/callback، وغيرها يبقى للصفحة القديمة. يجرّب صيغ Caddy بالترتيب ويتحقق بطلبين اختباريين وإلا يرجّع الملف. bridge-down يشيله
   install-snap [--client-id ID] : يفعّل زر «اربط سناب شات» (Client Secret مخفي بملف 600)؛ يطبع عنوان الرجوع اللي لازم تضيفه بتطبيق سناب
+  install-fb-login [--off] : يفعّل/يطفّي «المتابعة بفيسبوك» لدخول الموقع (بعد install-meta؛ يطبع الإعدادات المطلوبة بتطبيق ميتا) (v100)
   install-meta [--app-id ID] : يفعّل زر «سجّل بفيسبوك» (App Secret مخفي بملف 600)؛ يطبع عنوان الرجوع والمتطلبات بتطبيق ميتا
   growth / install-growth : منظومة النمو (الفحص المجاني + التقارير العامة): growth [--on|--off analyzer|reports|ai|referrals|digest] + عامل web-growth (growth-status | growth-down)
   install-actions    : عامل رفع الحملات (خدمة systemd) للإجراءات المؤكّدة من الموقع. actions-status | actions-down
@@ -266,6 +267,7 @@ def cmd_install(a, out=print):
     if os.path.exists(os.path.join(ROOT, "db/121_web_growth_stats.sql")): psql(open(os.path.join(ROOT, "db/121_web_growth_stats.sql"), encoding="utf-8").read())      # قياس النمو + مصدر الملخص اليومي (v84c/d)
     if os.path.exists(os.path.join(ROOT, "db/122_web_pixel_get.sql")): psql(open(os.path.join(ROOT, "db/122_web_pixel_get.sql"), encoding="utf-8").read())      # تحقق بكسل المستخدم لحملة تحويلات موقع ويب (v86)
     if os.path.exists(os.path.join(ROOT, "db/123_web_videos.sql")): psql(open(os.path.join(ROOT, "db/123_web_videos.sql"), encoding="utf-8").read())      # v89: فيديوهات الشرح
+    if os.path.exists(os.path.join(ROOT, "db/124_web_fb_login.sql")): psql(open(os.path.join(ROOT, "db/124_web_fb_login.sql"), encoding="utf-8").read())      # v100: «المتابعة بفيسبوك» لدخول الموقع (fb_auth + دوال؛ بعد 86)
     env = read_env()
     if not env.get("WEB_DB_DSN"):
         pw = secrets.token_urlsafe(32)
@@ -630,6 +632,28 @@ def cmd_install_meta(a, out=print, hidden=getpass.getpass, ask=input):
     out("✅ فيسبوك: App ID %s، السر بملف 600 (ما انطبع). العامل: %s. الموقع: %s." % (aid, o.strip() or "?", "سليم" if healthy() else "❌ مو سليم (شوف docker logs)"))
     out("بتطبيق ميتا لازم: (1) منتج «Facebook Login» مضاف، (2) Valid OAuth Redirect URIs يحتوي: %s ، (3) الصلاحيات ads_management, ads_read, business_management, pages_show_list, pages_read_engagement" % redirect)
     out("تنبيه ميتا: لحد قبول App Review (الوصول المتقدّم) الزر يشتغل فقط للحسابات المضافة للتطبيق كمطوّر/مختبر (App Roles > Roles).")
+
+
+def cmd_install_fb_login(a, out=print):
+    """v100: يفعّل زر «المتابعة بفيسبوك» لدخول الموقع/تسجيله (public_profile + email فقط). يحتاج install-meta قبله (App ID/Secret). ما يطلب أي سر جديد. --off يطفّيه."""
+    if not os.path.exists(LINKER_ENV()): raise Fail("FAIL: شغّل install-linker ثم install-meta أول (ما لقيت linker.env)")
+    cur = {}
+    for l in open(LINKER_ENV(), encoding="utf-8").read().splitlines():
+        if "=" in l and not l.startswith("#"): k, v = l.split("=", 1); cur[k] = v
+    redirect = "https://%s/auth/facebook/callback" % HOST
+    if getattr(a, "off", False): cur.pop("META_LOGIN_REDIRECT", None)
+    else:
+        if not re.fullmatch(r"[0-9]{5,25}", cur.get("META_APP_ID", "")) or len(cur.get("META_APP_SECRET", "")) < 16: raise Fail("FAIL: شغّل install-meta أول (App ID/Secret).")
+        cur["META_LOGIN_REDIRECT"] = redirect
+    write_secret_file(LINKER_ENV(), "".join("%s=%s\n" % kv for kv in cur.items()))
+    env = read_env()
+    if getattr(a, "off", False): env.pop("META_LOGIN_REDIRECT", None)
+    else: env["META_LOGIN_REDIRECT"] = redirect
+    write_env(env); start_container(); sysctl("restart", "web-linker.service", check=False); time.sleep(2)
+    rc, o, _ = sysctl("is-active", "web-linker.service", check=False)
+    if getattr(a, "off", False): out("✅ انطفى «المتابعة بفيسبوك» (الدخول بالإيميل يبقى). العامل: %s." % (o.strip() or "?")); return
+    out("✅ «المتابعة بفيسبوك» مفعّل. العامل: %s. الموقع: %s." % (o.strip() or "?", "سليم" if healthy() else "❌ مو سليم (شوف docker logs)"))
+    out("بتطبيق ميتا لازم: (1) Facebook Login مضاف، (2) Valid OAuth Redirect URIs يحتوي: %s ، (3) التطبيق بوضع Live (بدونه يشتغل فقط لأصحاب أدوار التطبيق)." % redirect)
 
 
 def cmd_linker_status(a, out=print):
@@ -1751,6 +1775,7 @@ def main(argv=None):
     rl = s.add_parser("reset-link"); rl.add_argument("--email", required=True); rl.add_argument("--minutes", type=int, default=60)
     isn = s.add_parser("install-snap"); isn.add_argument("--client-id", default="")
     imt = s.add_parser("install-meta"); imt.add_argument("--app-id", default="")
+    ifl = s.add_parser("install-fb-login"); ifl.add_argument("--off", action="store_true")
     ex = s.add_parser("extend"); ex.add_argument("--email", required=True); ex.add_argument("--days", type=int, default=30); ex.add_argument("--plan", default="standard"); ex.add_argument("--launch", action="store_true"); ex.add_argument("--no-launch", dest="no_launch", action="store_true")
     pc = s.add_parser("fb-perm-check"); pc.add_argument("--account", required=True); pl = s.add_parser("fb-perm-level"); pl.add_argument("--level", required=True); s.add_parser("self-check"); oe = s.add_parser("objectives-enable"); oe.add_argument("--platform"); oe.add_argument("--objective"); oe.add_argument("--off", action="store_true"); fbb = s.add_parser("fb-agency-business"); fbb.add_argument("--id"); fbb.add_argument("--clear", action="store_true"); hv = s.add_parser("fb-help-video"); hv.add_argument("--url"); hv.add_argument("--clear", action="store_true")
     ma = s.add_parser("make-admin"); ma.add_argument("--email", required=True); ma.add_argument("--off", action="store_true")
@@ -1779,7 +1804,7 @@ def main(argv=None):
     ct = s.add_parser("create-tenant"); ct.add_argument("--slug", required=True); ct.add_argument("--name", required=True); ct.add_argument("--currency", default="IQD"); ct.add_argument("--days", type=int, default=30)
     ct.add_argument("--tz", default="Asia/Baghdad"); ct.add_argument("--plan", default="standard")
     i = s.add_parser("invite"); i.add_argument("--slug", required=True); i.add_argument("--email", required=True); i.add_argument("--hours", type=int, default=72)
-    a = p.parse_args(argv); {"growth": cmd_growth, "install-growth": cmd_install_growth, "growth-status": cmd_growth_status, "growth-down": cmd_growth_down, "onboarding-report": cmd_onboarding_report, "fb-perm-check": cmd_fb_perm_check, "fb-perm-level": cmd_fb_perm_level, "install-mail": cmd_install_mail, "mail-test": cmd_mail_test, "mail-status": cmd_mail_status, "reset-link": cmd_reset_link, "install-waha": cmd_install_waha, "waha-status": cmd_waha_status, "install-wa": cmd_install_wa, "wa-test": cmd_wa_test, "wa-status": cmd_wa_status, "install": cmd_install, "objectives-enable": cmd_objectives_enable, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "reviews": cmd_reviews, "self-check": cmd_self_check, "fb-agency-business": cmd_fb_agency_business, "fb-help-video": cmd_fb_help_video, "install-pages": cmd_install_pages, "pages-status": cmd_pages_status, "pages-retry": cmd_pages_retry, "set-plan": cmd_set_plan, "pages-review": cmd_pages_review, "wa-numbers": cmd_wa_numbers, "set-phone": cmd_set_phone, "delete-users": cmd_delete_users, "assistant-notes-import": cmd_notes_import, "readiness-why": cmd_readiness_why, "pages-publish-drafts": cmd_pages_publish_drafts, "client-memory": cmd_client_memory, "account-owner": cmd_account_owner, "attach-user": cmd_attach_user, "make-admin": cmd_make_admin, "users": cmd_users, "install-fb-agency": cmd_install_fb_agency, "fb-agency-email": cmd_fb_agency_email, "fb-agency-probe": cmd_fb_agency_probe, "fb-request-access": cmd_fb_request_access, "fb-agency-status": cmd_fb_agency_status, "fb-shares": cmd_fb_shares, "fb-approve": cmd_fb_approve, "fb-reject": cmd_fb_reject, "fb-auto": cmd_fb_auto, "testimonial-add": cmd_testimonial_add, "testimonial-list": cmd_testimonial_list, "testimonial-hide": cmd_testimonial_hide, "video-add": cmd_video_add, "video-list": cmd_video_list, "video-hide": cmd_video_hide, "video-order": cmd_video_order, "review-approve": cmd_review_approve, "review-hide": cmd_review_hide, "set-countries": cmd_set_countries}[a.cmd](a)
+    a = p.parse_args(argv); {"install-fb-login": cmd_install_fb_login, "growth": cmd_growth, "install-growth": cmd_install_growth, "growth-status": cmd_growth_status, "growth-down": cmd_growth_down, "onboarding-report": cmd_onboarding_report, "fb-perm-check": cmd_fb_perm_check, "fb-perm-level": cmd_fb_perm_level, "install-mail": cmd_install_mail, "mail-test": cmd_mail_test, "mail-status": cmd_mail_status, "reset-link": cmd_reset_link, "install-waha": cmd_install_waha, "waha-status": cmd_waha_status, "install-wa": cmd_install_wa, "wa-test": cmd_wa_test, "wa-status": cmd_wa_status, "install": cmd_install, "objectives-enable": cmd_objectives_enable, "status": cmd_status, "invite": cmd_invite, "down": cmd_down, "enable-web-tenants": cmd_enable, "create-tenant": cmd_create_tenant, "install-linker": cmd_install_linker, "linker-status": cmd_linker_status, "linker-down": cmd_linker_down, "install-bridge": cmd_install_bridge, "bridge-down": cmd_bridge_down, "install-actions": cmd_install_actions, "install-snap": cmd_install_snap, "install-meta": cmd_install_meta, "actions-status": cmd_actions_status, "actions-down": cmd_actions_down, "enable-web-launch": cmd_enable_launch, "extend": cmd_extend, "reviews": cmd_reviews, "self-check": cmd_self_check, "fb-agency-business": cmd_fb_agency_business, "fb-help-video": cmd_fb_help_video, "install-pages": cmd_install_pages, "pages-status": cmd_pages_status, "pages-retry": cmd_pages_retry, "set-plan": cmd_set_plan, "pages-review": cmd_pages_review, "wa-numbers": cmd_wa_numbers, "set-phone": cmd_set_phone, "delete-users": cmd_delete_users, "assistant-notes-import": cmd_notes_import, "readiness-why": cmd_readiness_why, "pages-publish-drafts": cmd_pages_publish_drafts, "client-memory": cmd_client_memory, "account-owner": cmd_account_owner, "attach-user": cmd_attach_user, "make-admin": cmd_make_admin, "users": cmd_users, "install-fb-agency": cmd_install_fb_agency, "fb-agency-email": cmd_fb_agency_email, "fb-agency-probe": cmd_fb_agency_probe, "fb-request-access": cmd_fb_request_access, "fb-agency-status": cmd_fb_agency_status, "fb-shares": cmd_fb_shares, "fb-approve": cmd_fb_approve, "fb-reject": cmd_fb_reject, "fb-auto": cmd_fb_auto, "testimonial-add": cmd_testimonial_add, "testimonial-list": cmd_testimonial_list, "testimonial-hide": cmd_testimonial_hide, "video-add": cmd_video_add, "video-list": cmd_video_list, "video-hide": cmd_video_hide, "video-order": cmd_video_order, "review-approve": cmd_review_approve, "review-hide": cmd_review_hide, "set-countries": cmd_set_countries}[a.cmd](a)
 
 
 if __name__ == "__main__":

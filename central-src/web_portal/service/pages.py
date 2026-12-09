@@ -395,24 +395,34 @@ def msg(kind, text):
 BIG = "display:block;text-align:center;font-size:1.2rem;padding:18px 22px;margin-top:12px"
 
 
+FB_LOGIN_ON = False      # v100: يضبطه app.make_handler لما يكون «الدخول بفيسبوك» مفعّل (META_LOGIN_REDIRECT)
+
+
+def fb_login_btn(big=False):
+    """زر «المتابعة بفيسبوك» (دخول/تسجيل بضغطتين، بدون كلمة سر). يظهر فقط إذا مفعّل."""
+    if not FB_LOGIN_ON: return ""
+    return ("<div class=\"c\" style=\"text-align:center\"><a class=\"b fb\" style=\"%s\" href=\"/auth/facebook\">%s المتابعة بفيسبوك</a>"
+            "<p class=\"m\">دخول أو تسجيل جديد بضغطتين، بدون كلمة سر. ما نشوف كلمة سرك، وناخذ فقط اسمك وإيميلك.</p></div>") % (BIG if big else "display:block;text-align:center;font-size:1.1rem;padding:14px 20px", LOGO["meta"])
+
+
 def welcome_page(csrf, rev=None, extra=""):
     """v65: بوابة الضيف: زرّان كبيران فقط (إنشاء حساب / تسجيل دخول) + وعد «أول 3 حملات وأول صفحة هبوط مجاناً»."""
     return page("أهلاً بك", "<div class=\"c\" style=\"text-align:center\"><h1>ارفع حملاتك الإعلانية من مكان واحد</h1>"
                 "<p class=\"m\">تيك توك · فيسبوك · إنستغرام · سناب شات<br>أول <b>3 حملات</b> وأول <b>صفحة هبوط</b> مجاناً، بدون بطاقة وبدون التزام.</p>"
                 "<a class=\"b\" style=\"%s\" href=\"/signup\">✨ إنشاء حساب مجاني</a>"
                 "<a class=\"b\" style=\"%s;background:transparent;border:1px solid var(--pink);box-shadow:none\" href=\"/login\">تسجيل دخول</a></div>" % (BIG, BIG)
-                + extra + how_block() + site_blocks(rev, csrf, False), public=True)
+                + fb_login_btn(True) + extra + how_block() + site_blocks(rev, csrf, False), public=True)
 
 
 def login_page(csrf, error="", ok="", rev=None):
-    return page("تسجيل الدخول", "<div class=\"c\"><a class=\"b\" style=\"%s\" href=\"/signup\">✨ إنشاء حساب مجاني (أول 3 حملات + صفحة هبوط)</a></div><div class=\"c\"><h1>تسجيل الدخول</h1>%s%s<form method=\"post\" action=\"/login\" autocomplete=\"on\">"
+    return page("تسجيل الدخول", ("<div class=\"c\"><a class=\"b\" style=\"%s\" href=\"/signup\">✨ إنشاء حساب مجاني (أول 3 حملات + صفحة هبوط)</a></div>" % BIG) + fb_login_btn() + "<div class=\"c\"><h1>تسجيل الدخول</h1>%s%s<form method=\"post\" action=\"/login\" autocomplete=\"on\">"
                 "<input type=\"hidden\" name=\"csrf\" value=\"%s\"><label>البريد الإلكتروني</label><input name=\"email\" type=\"email\" required autocomplete=\"username\">"
                 "<label>كلمة السر</label><input name=\"password\" type=\"password\" required autocomplete=\"current-password\"><button>دخول</button></form>"
-                "<p style=\"text-align:center;margin:.8rem 0 0\"><a href=\"/forgot\">نسيت كلمة السر؟</a></p></div>" % (BIG, msg("e", error), msg("o", ok), esc(csrf)) + how_block() + site_blocks(rev, csrf, False), public=True)
+                "<p style=\"text-align:center;margin:.8rem 0 0\"><a href=\"/forgot\">نسيت كلمة السر؟</a></p></div>" % (msg("e", error), msg("o", ok), esc(csrf)) + how_block() + site_blocks(rev, csrf, False), public=True)
 
 
 def signup_page(csrf, error="", name="", email="", rev=None, phone=""):
-    return page("حساب جديد", "<div class=\"c\"><h1>أنشئ حسابك مجاناً</h1><p class=\"m\">سجّل بالاسم والإيميل وكلمة السر، واربط حساباتك وشوف حملاتك واسأل الموظف الذكي. أول <b>3 حملات</b> (على تيك توك، فيسبوك، إنستغرام، سناب) وأول <b>صفحة هبوط</b> مجاناً، وبعدها للاستمرار اشترك أو تواصل مع الدعم عبر واتساب.</p>%s"
+    return page("حساب جديد", fb_login_btn() + "<div class=\"c\"><h1>أنشئ حسابك مجاناً</h1><p class=\"m\">سجّل بالاسم والإيميل وكلمة السر، واربط حساباتك وشوف حملاتك واسأل الموظف الذكي. أول <b>3 حملات</b> (على تيك توك، فيسبوك، إنستغرام، سناب) وأول <b>صفحة هبوط</b> مجاناً، وبعدها للاستمرار اشترك أو تواصل مع الدعم عبر واتساب.</p>%s"
                 "<form method=\"post\" action=\"/signup\" autocomplete=\"on\"><input type=\"hidden\" name=\"csrf\" value=\"%s\">"
                 "<label>الاسم</label><input name=\"name\" value=\"%s\" maxlength=\"60\" required autocomplete=\"name\">"
                 "<label>البريد الإلكتروني</label><input name=\"email\" type=\"email\" value=\"%s\" maxlength=\"120\" required autocomplete=\"username\">"
@@ -423,8 +433,12 @@ def signup_page(csrf, error="", name="", email="", rev=None, phone=""):
                 "<button>ابدأ التجربة المجانية</button></form><p class=\"m\">عندك حساب؟ <a href=\"/login\">سجّل دخول</a></p></div>" % (msg("e", error), esc(csrf), esc(name), esc(email), esc(phone)) + how_block() + site_blocks(rev, csrf, False), public=True)
 
 
-def signup_wait_page(failed=False):
-    if failed: return page("تعذّر التجهيز", "<div class=\"c\"><h1>تعذّر تجهيز حسابك</h1><p class=\"m\">صار خلل مؤقت. حاول من جديد بعد شوي أو تواصل مع الدعم.</p><a class=\"b\" href=\"/signup\">رجوع</a></div>")
+FB_FAIL = {"no_email": "فيسبوك ما رجّع إيميل لحسابك. سجّل بالإيميل وكلمة السر.", "email_taken": "هذا الإيميل عنده طلب تسجيل شغّال. انتظر دقيقة أو سجّل دخول بالإيميل.", "user_disabled": "هذا الحساب موقوف. تواصل مع الدعم.", "fb_mismatch": "هذا الإيميل مربوط بحساب فيسبوك ثاني. ادخل بالإيميل وكلمة السر.",
+           "signup_rate_limited": "محاولات كثيرة من نفس الجهاز. حاول بعد ساعة.", "signup_busy": "الضغط عالي هسه. حاول بعد شوي.", "signup_closed": "التسجيل المجاني مغلق مؤقتاً.", "code_rejected": "فيسبوك رفض الدخول (انتهت المحاولة). اضغط «المتابعة بفيسبوك» من جديد."}
+
+
+def signup_wait_page(failed=False, why=""):
+    if failed: return page("تعذّر التجهيز", "<div class=\"c\"><h1>تعذّر تجهيز حسابك</h1><p class=\"m\">%s</p><a class=\"b\" href=\"/login\">رجوع</a></div>" % esc(FB_FAIL.get(str(why or ""), "صار خلل مؤقت. حاول من جديد بعد شوي أو تواصل مع الدعم.")))
     return page("جاري التجهيز", "<div class=\"c\"><h1>جاري تجهيز حسابك…</h1><p class=\"m\">ثواني وتدخل لوحة التحكم.</p><span class=\"dots\"><i></i><i></i><i></i></span></div>").replace("<title>", "<meta http-equiv=\"refresh\" content=\"2\"><title>", 1)
 
 

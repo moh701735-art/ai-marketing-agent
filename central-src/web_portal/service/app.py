@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """بوابة الزبائن (نسخة 1: دخول بدعوة + لوحة قراءة فقط). خادم HTTP صغير بدون مكتبات خارجية عدا psycopg.
 متغيرات البيئة: WEB_DB_DSN (إلزامي)، WEB_PORT (8090)، WEB_COOKIE_SECURE (1). يشتغل خلف Caddy فقط (HTTPS يُنهى هناك)."""
-import hashlib, json, os, re, secrets, sys, time, urllib.parse
+import hashlib, hmac, json, os, re, secrets, sys, time, urllib.parse
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -82,6 +82,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
     cfg = cfg or {}
     pages.OBJ_ENABLED = objectives.parse_enabled(cfg.get("obj_enabled"))        # أهداف مخفية فعّلتها الإدارة (قيمة إعداد ثابتة، تُضبط عند بدء الخدمة)
     flags = "; Path=/; HttpOnly; SameSite=Lax" + ("; Secure" if cookie_secure else "")
+    pages.FB_LOGIN_ON = bool(sec.META_ID_RE.fullmatch(cfg.get("meta_app_id") or "") and str(cfg.get("fb_login_redirect") or "").startswith("https://"))      # v100: زر «المتابعة بفيسبوك» يظهر فقط إذا مفعّل
 
     class H(BaseHTTPRequestHandler):
         server_version = "portal"
@@ -289,6 +290,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/signup":
                 csrf, ck = self.csrf_cookie(); return self.send(200, pages.signup_page(csrf, rev=self.rev_of()), cookies=ck)
             if path == "/signup/wait": return self.signup_wait()
+            if path in ("/auth/facebook", "/auth/facebook/callback"): return self.fb_login(path)
             if path in ("/about", "/privacy", "/terms", "/data-deletion"): return self.send(200, pages.legal_page(path[1:]))      # عامة بلا دخول (مطلوبة بإعدادات تطبيق فيسبوك)
             if path == "/invite":
                 qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
@@ -507,7 +509,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             except Exception: return self.send(200, pages.signup_wait_page())
             s = st.get("status")
             if s in ("pending", "processing"): return self.send(200, pages.signup_wait_page())
-            if s == "failed": return self.send(200, pages.signup_wait_page(True), cookies=[clear])
+            if s == "failed": return self.send(200, pages.signup_wait_page(True, st.get("msg")), cookies=[clear])
             uid = st.get("user_id")
             if s == "done" and uid:
                 sid = sec.new_token()
@@ -515,6 +517,29 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 except Exception: return self.send(200, pages.signup_wait_page())
                 return self.send(302, "", location="/", cookies=["sid=%s%s; Max-Age=%d" % (sid, flags, SESSION_HOURS * 3600), clear])
             return self.send(302, "", location="/signup", cookies=[clear])
+
+        def fb_login(self, path):
+            """v100: «المتابعة بفيسبوك» لدخول/تسجيل الموقع (public_profile + email فقط؛ لا ربط حسابات إعلانية). البوابة بلا أسرار: تخزّن الرمز وعامل الربط يبدّله ويحسم الهوية (web.fb_auth_resolve)."""
+            aid, red = cfg.get("meta_app_id") or "", cfg.get("fb_login_redirect") or ""
+            if not (sec.META_ID_RE.fullmatch(aid) and red.startswith("https://")): return self.send(503, pages.message_page("غير مفعّل", "الدخول بفيسبوك غير مفعّل بعد. سجّل بالإيميل وكلمة السر."))
+            if path == "/auth/facebook":
+                state = sec.new_state()
+                url = "https://www.facebook.com/v21.0/dialog/oauth?" + urllib.parse.urlencode({"client_id": aid, "redirect_uri": red, "state": state, "response_type": "code", "scope": "public_profile,email"}, quote_via=urllib.parse.quote)
+                return self.send(302, "", location=url, cookies=["fbs=%s%s; Max-Age=600" % (state, flags)])
+            qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, max_num_fields=12)
+            clear_s = "fbs=; Max-Age=0" + flags
+            if (qs.get("error") or [""])[0]: log("fb_login_denied"); return self.send(400, pages.message_page("ما اكتمل الدخول", "ما وافقت على الدخول عند فيسبوك (أو انلغى). تقدر ترجع وتحاول، أو سجّل بالإيميل."), cookies=[clear_s])
+            code = (qs.get("code") or [""])[0]; state = (qs.get("state") or [""])[0]; want = self.cookies().get("fbs") or ""
+            if not (sec.valid_state(state) and sec.AUTH_CODE_RE.fullmatch(code) and want and hmac.compare_digest(want, state)):
+                log("fb_login_bad_state"); return self.send(400, pages.message_page("ما اكتمل الدخول", "انتهت المحاولة أو الرابط مو صحيح. ارجع واضغط «المتابعة بفيسبوك» من جديد."), cookies=[clear_s])
+            tok = sec.new_token()
+            try: store.fb_auth_begin(sec.token_hash(tok), code, sec.ip_hash(self.client_ip()))
+            except Exception as e:
+                msg = str(e)
+                for k, (st_code, why) in self.SIGNUP_ERR.items():
+                    if k in msg: log("fb_login_refused %s" % k); return self.send(st_code, pages.message_page("ما اكتمل الدخول", why), cookies=[clear_s])
+                log("fb_login_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."), cookies=[clear_s])
+            log("fb_login_requested"); return self.send(302, "", location="/signup/wait", cookies=["sg=%s%s; Max-Age=600" % (tok, flags), clear_s])
 
         def assistant_send(self, f):
             who = self.session()
@@ -1192,7 +1217,7 @@ def main():
     if not dsn: sys.exit("WEB_DB_DSN missing")
     from .store import Store
     port = int(os.environ.get("WEB_PORT", "8090"))
-    cfg = {"app_id": os.environ.get("TIKTOK_APP_ID", ""), "base_url": os.environ.get("WEB_BASE_URL", ""), "redirect_uri": os.environ.get("TIKTOK_REDIRECT", ""),
+    cfg = {"fb_login_redirect": os.environ.get("META_LOGIN_REDIRECT", ""), "app_id": os.environ.get("TIKTOK_APP_ID", ""), "base_url": os.environ.get("WEB_BASE_URL", ""), "redirect_uri": os.environ.get("TIKTOK_REDIRECT", ""),
            "obj_enabled": os.environ.get("OBJ_ENABLED", ""), "wa_enabled": os.environ.get("WA_ENABLED", ""), "pages_enabled": os.environ.get("PAGES_ENABLED", ""), "pages_public_url": os.environ.get("PAGES_PUBLIC_URL", ""), "pages_order_key": os.environ.get("PAGES_ORDER_KEY", ""), "snap_client_id": os.environ.get("SNAP_CLIENT_ID", ""), "snap_redirect": os.environ.get("SNAP_REDIRECT", ""), "meta_app_id": os.environ.get("META_APP_ID", ""), "meta_redirect": os.environ.get("META_REDIRECT", ""), "fb_share": os.environ.get("FB_SHARE", "") == "1", "fb_agency_label": os.environ.get("FB_AGENCY_LABEL", ""), "fb_agency_profile": os.environ.get("FB_AGENCY_PROFILE", ""), "fb_agency_email": os.environ.get("FB_AGENCY_EMAIL", ""), "fb_help_video": os.environ.get("FB_HELP_VIDEO", ""), "fb_agency_business": os.environ.get("FB_AGENCY_BUSINESS_ID", ""), "fb_partners_url": os.environ.get("FB_PARTNERS_URL", "")}
     srv = ThreadingHTTPServer(("0.0.0.0", port), make_handler(Store(dsn), os.environ.get("WEB_COOKIE_SECURE", "1") != "0", cfg))
     srv.daemon_threads = True

@@ -47,6 +47,7 @@ class Store:
     def launch_state(self, uid): return str(self._one("SELECT web.launch_state(%s::uuid)", (uid,)) or "off")      # ok | preparing | off
     def chat_enabled(self, uid): return bool(self._one("SELECT web.chat_enabled(%s::uuid)", (uid,)))
     def signup_create(self, name, email, pwd, ip_hash, token_hash, phone=""): self._one("SELECT web.signup_create(%s, %s, %s, %s, %s, %s)", (name, email, pwd, ip_hash, token_hash, phone))
+    def fb_auth_begin(self, token_hash, code, ip_hash): self._one("SELECT web.fb_auth_begin(%s, %s, %s)", (token_hash, code, ip_hash))
     def signup_state(self, token_hash): return self._js(self._one("SELECT web.signup_state(%s)", (token_hash,))) or {"status": "none"}
     def action_create(self, uid, acct, params, card, usd, cur, idem, chash, kind="tiktok_launch"):
         return self._js(self._one("SELECT web.action_create(%s::uuid, %s, %s, %s::jsonb, %s::jsonb, %s::numeric, %s, %s, %s)", (uid, acct, kind if kind in ("tiktok_launch", "meta_launch", "snap_launch") else "tiktok_launch", json.dumps(params), json.dumps(card), usd, cur, idem, chash)))
