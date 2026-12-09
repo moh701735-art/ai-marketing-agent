@@ -1,0 +1,1 @@
+cd /opt/central && SA_SLUG=mohm python3 ops/tt-spark-video-probe.py 2>&1 | LC_ALL=C sed -E 's/[^ -~]/?/g'
