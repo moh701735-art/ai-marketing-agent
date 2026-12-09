@@ -123,6 +123,7 @@ class Store:
     def share_begin(self, uid, acct, pages): return self._js(self._one("SELECT web.share_begin(%s::uuid, %s, %s::text[])", (uid, acct, list(pages))))
     def share_status(self, uid): return self._js(self._one("SELECT web.share_status(%s::uuid)", (uid,)))
     def share_cancel(self, uid): return self._one("SELECT web.share_cancel(%s::uuid)", (uid,))
+    def share_recheck(self, uid): return self._one("SELECT web.share_recheck(%s::uuid)", (uid,))
 
     # ---- قراءات حية لصفحة الحساب (هجرة 91)
     def read_request(self, uid, kind, key, ttl=120): return self._js(self._one("SELECT web.read_request(%s::uuid, %s, %s, %s)", (uid, kind, key, ttl)))

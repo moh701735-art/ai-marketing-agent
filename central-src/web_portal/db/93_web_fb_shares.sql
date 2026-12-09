@@ -48,10 +48,16 @@ CREATE OR REPLACE FUNCTION web.share_cancel(p_user uuid) RETURNS int
 LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, web AS $$
   WITH u AS (UPDATE web.fb_shares SET status = 'expired', message = 'انلغى منك.', updated_at = now() WHERE user_id = p_user AND status IN ('pending','awaiting') RETURNING 1) SELECT count(*)::int FROM u $$;
 
+-- v101: «تحقق الآن» — العميل يطلب إعادة فحص فورية لطلب ينتظر المشاركة (بدل انتظار دورة الدقيقتين). يقدّم موعد آخر فحص فقط (عامل web-linker هو اللي يفحص ويقرر)، مرة واحدة لكل دورة فحص.
+CREATE OR REPLACE FUNCTION web.share_recheck(p_user uuid) RETURNS int
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, web AS $$
+  WITH u AS (UPDATE web.fb_shares SET updated_at = now() - interval '3 minutes' WHERE user_id = p_user AND status = 'awaiting' AND coalesce(result @> '{"invite": true}'::jsonb, false) AND updated_at > now() - interval '3 minutes' RETURNING 1) SELECT count(*)::int FROM u $$;
+
 ALTER FUNCTION web.share_begin(uuid, text, text[]) OWNER TO app_owner;
+ALTER FUNCTION web.share_recheck(uuid) OWNER TO app_owner;
 ALTER FUNCTION web.share_status(uuid) OWNER TO app_owner;
 ALTER FUNCTION web.share_cancel(uuid) OWNER TO app_owner;
-REVOKE ALL ON FUNCTION web.share_begin(uuid, text, text[]), web.share_status(uuid), web.share_cancel(uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION web.share_begin(uuid, text, text[]), web.share_status(uuid), web.share_cancel(uuid), web.share_recheck(uuid) FROM PUBLIC;
 RESET ROLE;
-GRANT EXECUTE ON FUNCTION web.share_begin(uuid, text, text[]), web.share_status(uuid), web.share_cancel(uuid) TO web_rt;
+GRANT EXECUTE ON FUNCTION web.share_begin(uuid, text, text[]), web.share_status(uuid), web.share_cancel(uuid), web.share_recheck(uuid) TO web_rt;
 -- العامل والمالك (موافقة/رفض) يعدّلون الجدول بصلاحية postgres (docker exec).

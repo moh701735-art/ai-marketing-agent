@@ -542,6 +542,21 @@ class T84(B.WebDB):
         self.run_sql(wl.SHARE_ALERT_SQL, {"slug": "acme", "body": "🔗 طلب"}); self.assertEqual(self.sql("SELECT count(*) FROM web.chat_messages"), "0"); self.enable(); self.run_sql(wl.SHARE_ALERT_SQL, {"slug": "acme", "body": "🔗 طلب"});   # بدون محادثة مفعّلة ما ينرسل شي self.assertEqual(self.sql("SELECT count(*) FROM web.chat_messages WHERE user_id = '%s' AND role = 'assistant' AND payload->>'kind' = 'alert'" % self.ua), "1")
         self.sql("DELETE FROM web.fb_shares; DELETE FROM web.chat_messages; UPDATE core.tenants SET features = '{}'::jsonb")
 
+    def test_36b_share_recheck_nudges_only_awaiting_invite_once_and_is_isolated(self):
+        """v101: «تحقق الآن» يقدّم موعد آخر فحص لطلب awaiting+invite فقط، مرة لكل دورة فحص، ولا يمس طلب مستخدم ثاني ولا حالة ثانية."""
+        self.sql("DELETE FROM web.fb_shares")
+        ins = lambda u, st, res: self.sql("INSERT INTO web.fb_shares (user_id, tenant_id, account_id, status, result) VALUES ('%s','%s','act_1234567890123','%s','%s'::jsonb)" % (u, B.TA if u == self.ua else B.TB, st, res))
+        rc = lambda u: self.sql("SELECT web.share_recheck('%s'::uuid)" % u, "web_rt")
+        age = lambda u: float(self.sql("SELECT extract(epoch FROM now() - updated_at) FROM web.fb_shares WHERE user_id = '%s'" % u))
+        ins(self.ua, "awaiting", '{"invite": true}'); ins(self.ub, "awaiting", '{"invite": true}')
+        self.assertEqual(rc(self.ua), "1"); self.assertGreaterEqual(age(self.ua), 179); self.assertLess(age(self.ub), 60)        # ua فقط تقدّم؛ ub ما انمسّ
+        self.assertEqual(rc(self.ua), "0")                                                                                         # مرة وحدة لكل دورة فحص (ما نقدر نكرّرها لحد ما العامل يلمس الطلب)
+        self.sql("UPDATE web.fb_shares SET updated_at = now() WHERE user_id = '%s'" % self.ua); self.assertEqual(rc(self.ua), "1")      # العامل لمسه (فحص جديد) ← تنفع مرة ثانية
+        for st, res in (("pending", '{"invite": true}'), ("done", '{"invite": true}'), ("failed", "{}"), ("awaiting", '{"x": 1}'), ("awaiting", "null")):
+            self.sql("DELETE FROM web.fb_shares WHERE user_id = '%s'" % self.ua); ins(self.ua, st, res); self.assertEqual(rc(self.ua), "0", (st, res))
+        self.assertEqual(self.sql("SELECT count(*) FROM information_schema.routine_privileges WHERE routine_schema = 'web' AND routine_name = 'share_recheck' AND grantee = 'PUBLIC'"), "0")
+        self.sql("DELETE FROM web.fb_shares")
+
     def test_zz_link_fail_alert_sql_real_postgres_name_email_and_chat_gate(self):
         """v82: تنبيه فشل ربط عميل جديد للمالك: يضيف اسم/إيميل العميل، ما ينرسل بدون محادثة مفعّلة، ولا يلمس رسائل غير المالك."""
         import importlib.util as iu

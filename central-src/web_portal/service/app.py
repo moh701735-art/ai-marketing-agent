@@ -236,6 +236,13 @@ def make_handler(store, cookie_secure=True, cfg=None):
             except Exception as e: log("share_cancel_error %s" % type(e).__name__)
             return self.send(302, "", location="/link/facebook-share")
 
+        def share_recheck_post(self):
+            who = self.session()
+            if not who: return self.send(302, "", location="/login")
+            try: store.share_recheck(who["user_id"])
+            except Exception as e: log("share_recheck_error %s" % type(e).__name__)
+            return self.send(302, "", location="/link/facebook-share")
+
         def recent_link(self, uid, plat, minutes=15):
             """True لو آخر طلب ربط لنفس المنصة انعمل قبل أقل من 15 دقيقة (يعني العودة الثانية من المنصة بعد ما الأولى انحسبت)."""
             import datetime
@@ -375,6 +382,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/assistant/send": return self.assistant_send(f)
             if path == "/link/facebook-share": return self.share_post(f)
             if path == "/link/facebook-share/cancel": return self.share_cancel_post()
+            if path == "/link/facebook-share/recheck": return self.share_recheck_post()
             if path == "/launch/preview": return self.launch_preview(f)
             if path == "/launch/confirm": return self.launch_confirm(f)
             if path == "/campaign/status": return self.campaign_status(f)
