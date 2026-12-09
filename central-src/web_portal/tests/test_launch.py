@@ -73,6 +73,11 @@ class T(unittest.TestCase):
         self.assertIsNone(L.validate_params(pr, p["usd"], "IQD"))
         p, _ = L.build_plan(F(), IQ, self.OPTS); self.assertEqual({k for k in p["params"]} & {"countries", "age_min", "age_max", "gender", "interest_ids", "use_interests"}, set()); self.assertIn("كل الأعمار", " ".join(b for a, b in p["card"])); self.assertIn("بدون اهتمامات", " ".join(b for a, b in p["card"]))
 
+    def test_p353_single_age_bound_is_completed_and_validated(self):
+        for form, want in ((dict(age_min="23"), (23, 65)), (dict(age_max="30"), (18, 30)), (dict(age_min="25", age_max="40"), (25, 40))):
+            p, e = L.build_plan(F(**form), IQ, self.OPTS); self.assertIsNone(e, e); pr = p["params"]; self.assertEqual((pr["age_min"], pr["age_max"]), want); self.assertIsNone(L.validate_params(pr, p["usd"], "IQD"))
+            self.assertIn("من %d إلى %d" % want, " ".join(b for a, b in p["card"]))
+        p, _ = L.build_plan(F(age_min="23"), IQ, self.OPTS); q = dict(p["params"]); del q["age_max"]; self.assertEqual(L.validate_params(q, p["usd"], "IQD"), "age_range")
     def test_11_targeting_rejections(self):
         for bad in (dict(countries=["KW"]), dict(countries="IR"), dict(age_min="17"), dict(age_max="70"), dict(age_min="40", age_max="30"), dict(age_min="2x"), dict(gender="x"), dict(audience="999"), dict(audience="8")):
             p, e = L.build_plan(F(**bad), IQ, self.OPTS); self.assertIsNone(p, bad); self.assertTrue(e, bad)

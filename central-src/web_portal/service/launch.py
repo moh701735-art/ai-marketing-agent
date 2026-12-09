@@ -164,6 +164,7 @@ def build_plan(form, acct, opts=None):
         if raw:
             if not re.fullmatch(r"[0-9]{2}", raw) or not 18 <= int(raw) <= 65: return None, "العمر لازم بين 18 و 65."
             ages[k] = int(raw)
+    if len(ages) == 1: ages.setdefault("age_min", 18); ages.setdefault("age_max", 65)   # p353: الـBroker يطلب الحدين معاً (age_min/age_max: both ints 18..65)
     if len(ages) == 2 and ages["age_min"] > ages["age_max"]: return None, "العمر «من» لازم يكون أصغر أو يساوي «إلى»."
     params.update(ages)
     gender = str(form.get("gender") or "all")
@@ -245,6 +246,7 @@ def validate_params(params, usd, acct_currency):
     for k in ("age_min", "age_max"):
         if k in params and (not isinstance(params[k], int) or isinstance(params[k], bool) or not 18 <= params[k] <= 65): return k
     if "age_min" in params and "age_max" in params and params["age_min"] > params["age_max"]: return "age_range"
+    if ("age_min" in params) != ("age_max" in params): return "age_range"   # p353: حد واحد يرفضه الـBroker
     if "gender" in params and params["gender"] not in ("male", "female"): return "gender"
     ids, names, ui = params.get("interest_ids"), params.get("interest_names"), params.get("use_interests")
     if ids is not None or names is not None or ui is not None:
