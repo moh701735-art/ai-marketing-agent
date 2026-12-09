@@ -1,3 +1,6 @@
+## v97i — السبب الحقيقي لفشل Spark بالفيديو: `_prepare_video` ينادي `self.call(step("cover_suggest"), …)` بدل `step(...)` فيرمي TypeError كلما الفيديو بلا غلاف (Broker p350)
+دليل: رسالة الفشل الجديدة (p349): `TypeError: step() missing 2 required positional arguments: 'op' and 'prm'` بسطر p227 داخل `_prepare_video`. خلل قديم ما ظهر لأن الرفعات كانت تفشل قبله.
+
 ## v97h — fallback الفيديو: `no_video_url keys=` (الرد بلا video_info) => بحث عميق عن رابط الفيديو بأي مكان بالرد + أسماء المفاتيح العليا بالسبب (Broker p348 فوق p346)
 
 ## v97g — «تحويلات موقع ويب» كان يفشل بـ`no_pages` (Broker p347 فوق p337)
