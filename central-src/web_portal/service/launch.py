@@ -143,6 +143,7 @@ def build_plan(form, acct, opts=None):
         if WA_HOST_RE.match(u.split("://", 1)[1].split("/", 1)[0].split("?", 1)[0].split("#", 1)[0].split("@")[-1].split(":", 1)[0]): return None, "رابط واتساب ما يصلح لتحويلات الموقع: اختار «محادثات واتساب» لو تريد رسائل."
         px = str(form.get("pixel_id") or "").strip(); ev = str(form.get("event") or "").strip(); pxo = (opts or {}).get("pixel")
         if not re.fullmatch(r"[0-9]{5,25}", px) or not isinstance(pxo, dict) or str(pxo.get("id")) != px: return None, "اختار بكسل من القائمة (إذا ما ظهر بكسل اضغط «حدّث البكسلات»؛ وإذا ما عندك بكسل أنشئ واحد من تيك توك Events Manager وركّبه بموقعك)."
+        if ev in [str(e) for e in (pxo.get("unmade") or [])]: return None, "حدث «%s» مو منشأ فعلياً بهذا البكسل (تيك توك يعتبره بلا بيانات). اختار حدث له بيانات حقيقية (مثل SHOPPING) أو أنشئه من تيك توك Events Manager وبعدها اضغط «حدّث البكسلات»." % ev   # p356
         if ev not in WEB_EVENTS or ev not in [str(e) for e in (pxo.get("events") or [])]: return None, "اختار حدث تحويل من أحداث هذا البكسل (مثل SHOPPING)؛ إذا القائمة فاضية فالبكسل ما استلم أحداث بعد."
         if "utm_source=" not in u: u += ("&" if "?" in u else "?") + WEB_UTM
         params.update(landing_url=u, pixel_id=px, optimization_event=ev); extra = "البكسل: %s · الحدث: %s" % (clean_text(pxo.get("name") or px, 40), ev)

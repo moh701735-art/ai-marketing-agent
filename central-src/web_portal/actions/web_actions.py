@@ -1001,15 +1001,19 @@ def read_pixels(deps, ctx, acct):
             pid = str(x.get("pixel_id") or "")
             if not re.fullmatch(r"[0-9]{5,25}", pid) or pid in seen: continue
             code = str(x.get("pixel_code") or "").strip().upper()
-            evs = []
+            evs, zero_n, made_n = [], [], []   # p356: حدث event_id=0 = غير منشأ فعلياً بالبكسل (تيك توك يرفضه كتحسين)
             for e in (x.get("events") or [])[:40]:
                 if not isinstance(e, dict): continue
+                zero = e.get("event_id") is not None and str(e.get("event_id")).strip() == "0"
                 for k in PIXEL_EV_KEYS:
                     v = str(e.get(k) or "").strip()
-                    if re.fullmatch(r"[A-Za-z0-9_]{2,40}", v) and v not in evs: evs.append(v)
+                    if re.fullmatch(r"[A-Za-z0-9_]{2,40}", v):
+                        if v not in evs: evs.append(v)
+                        (zero_n if zero else made_n).append(v)
+            unmade = [n for n in dict.fromkeys(zero_n) if n not in made_n]
             seen.add(pid)
             items.append({"id": pid, "name": " ".join(scrub(x.get("pixel_name") or x.get("name") or "", 90).split())[:60], "code": code if PIXEL_CODE_RE.fullmatch(code) else "",
-                          "mode": scrub(x.get("pixel_setup_mode") or "", 30)[:20], "active": scrub(x.get("activity_status") or x.get("status") or "", 30)[:20], "events": evs[:20]})
+                          "mode": scrub(x.get("pixel_setup_mode") or "", 30)[:20], "active": scrub(x.get("activity_status") or x.get("status") or "", 30)[:20], "events": evs[:20], "unmade": unmade[:20]})
         if not lst or len(lst) < 20: break
         page += 1
     return {"acct": acct, "items": items[:60], "total": len(items)}

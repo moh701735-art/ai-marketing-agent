@@ -403,6 +403,11 @@ class WebConv(unittest.TestCase):
         for opts, kw in (({}, {}), ({"pixel": None}, {}), ({"pixel": self.PX}, {"pixel_id": "1111111111"}), ({"pixel": self.PX}, {"pixel_id": "abc"}), ({"pixel": self.PX}, {"event": "LANDING_PAGE_VIEW"}),
                          ({"pixel": self.PX}, {"event": "PAGE_VIEW"}), ({"pixel": self.PX}, {"event": "BUTTON"}), ({"pixel": self.PX}, {"event": ""}), ({"pixel": {**self.PX, "events": []}}, {})):
             p, e = L.build_plan(self.W(**kw), IQ, opts); self.assertIsNone(p, (opts, kw)); self.assertTrue(e, (opts, kw))
+    def test_unmade_event_rejected_before_upload_p356(self):
+        px = {**self.PX, "events": ["SHOPPING", "LANDING_PAGE_VIEW"], "unmade": ["LANDING_PAGE_VIEW"]}
+        p, e = L.build_plan(self.W(event="LANDING_PAGE_VIEW"), IQ, {"pixel": px}); self.assertIsNone(p); self.assertIn("LANDING_PAGE_VIEW", e); self.assertIn("غير منشأ" if False else "منشأ", e)
+        p, e = L.build_plan(self.W(event="SHOPPING"), IQ, {"pixel": px}); self.assertIsNone(e)
+        p, e = L.build_plan(self.W(event="LANDING_PAGE_VIEW"), IQ, {"pixel": {**px, "unmade": []}}); self.assertIsNone(e)      # قراءة قديمة بلا unmade = يمشي (لا نحجب بلا دليل)
     def test_url_rules(self):
         for u in ("", "http://a.com", "https://a b", "javascript:alert(1)", "https://wa.me/9647701234567", "https://api.whatsapp.com/send?phone=1", "https://wa.twasuliraq.com/w/abc", "https://WA.ME/1"):
             p, e = L.build_plan(self.W(url=u), IQ, {"pixel": self.PX}); self.assertIsNone(p, u); self.assertTrue(e, u)

@@ -11,8 +11,9 @@
     var p = null; items.forEach(function (x) { if (x.id === sel.value) p = x; });
     ev.textContent = '';
     if (!p) { ev.appendChild(opt('', 'اختار البكسل أول')); return; }
-    var list = EVENTS.filter(function (e) { return (p.events || []).indexOf(e) >= 0; });
-    if (!list.length) { ev.appendChild(opt('', 'ما فيه أحداث تحويل بهذا البكسل')); say('هذا البكسل ما استلم أحداث تحويل بعد: ركّبه بموقعك وخلّي موقعك يرسل الحدث أول.'); return; }
+    var bad = p.unmade || [];   // p356: أحداث event_id=0 غير منشأة فعلياً (تيك توك يرفضها)
+    var list = EVENTS.filter(function (e) { return (p.events || []).indexOf(e) >= 0 && bad.indexOf(e) < 0; });
+    if (!list.length) { ev.appendChild(opt('', 'ما فيه حدث تحويل صالح بهذا البكسل')); say(bad.length ? 'أحداث هذا البكسل (' + bad.join('، ') + ') غير منشأة فعلياً بتيك توك. أنشئ حدث له بيانات (مثل SHOPPING) من Events Manager، وبعدها اضغط «حدّث البكسلات».' : 'هذا البكسل ما استلم أحداث تحويل بعد: ركّبه بموقعك وخلّي موقعك يرسل الحدث أول.'); return; }
     list.forEach(function (e) { ev.appendChild(opt(e, e)); });
     ev.value = list.indexOf(wantEv) >= 0 ? wantEv : list[0];
     say('اختار حدث التحويل المناسب (مثل SHOPPING للشراء). لازم موقعك يرسل هذا الحدث.');

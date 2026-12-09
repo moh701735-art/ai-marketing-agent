@@ -8,7 +8,7 @@ class T(unittest.TestCase):
             patch = os.path.join(R, "central-src/ops/p355-web-pixel-dev-warning.py.txt")
             env = dict(os.environ, P355_BASE=d + "/")
             r = subprocess.run([sys.executable, patch], env=env, capture_output=True, text=True); self.assertIn("APPLY355_OK changed=1", r.stdout, r.stderr)
-            self.assertEqual(open(f, encoding="utf-8").read(), open(os.path.join(R, "central-src/web_portal/service/static/webpx.js"), encoding="utf-8").read())
+            self.assertEqual(open(f, encoding="utf-8").read(), subprocess.run(["git", "show", "0b9d337:central-src/web_portal/service/static/webpx.js"], cwd=R, capture_output=True, text=True, check=True).stdout)
             self.assertTrue(os.path.exists(f + ".pre355"))
             r2 = subprocess.run([sys.executable, patch], env=env, capture_output=True, text=True); self.assertIn("changed=0", r2.stdout)
     def test_anchor_fail_closed(self):

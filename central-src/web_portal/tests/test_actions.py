@@ -886,6 +886,15 @@ class TI(unittest.TestCase):
         self.assertEqual(it["7687919237667176470"]["code"], ""); self.assertIn("7687919237667176999", it); self.assertNotIn("bad", it); self.assertEqual(r["total"], len(r["items"])); self.assertEqual(r["total"], 18)
         self.assertEqual(wa.ALLOWED_OPS["tiktok.read_pixels"], "tiktok")
 
+    def test_read_pixels_marks_events_with_event_id_zero_as_unmade_p356(self):
+        evs = [{"event_id": "0", "optimization_event": "LANDING_PAGE_VIEW"}, {"event_id": 0, "event_type": "ON_WEB_ORDER"}, {"event_id": "123", "event_type": "SHOPPING"}, {"event_id": "0", "event_type": "SHOPPING"}, {"event_type": "PAGE_VISIT"}]
+        class D:
+            def psql(s, sql, v=None): return ""
+            def broker(s, job): return {"ok": True, "data": {"data": {"pixels": [self._px("7687919237667176469", events=evs)], "page_info": {"total_page": 1}}}}
+        D._px = staticmethod(self._px)
+        it = wa.read_pixels(D(), "ctx", "7593807340588253185")["items"][0]
+        self.assertEqual(it["unmade"], ["LANDING_PAGE_VIEW", "ON_WEB_ORDER"]); self.assertIn("SHOPPING", it["events"]); self.assertNotIn("PAGE_VISIT", it["unmade"])
+
     def test_read_pixels_stops_on_short_page_caps_three_pages_and_surfaces_errors(self):
         calls = []
         class D:
