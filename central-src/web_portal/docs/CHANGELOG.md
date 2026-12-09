@@ -1,3 +1,6 @@
+## v97j — p351: تصليح استدعاءين قديمين لـ`step` بمسار الفيديو (غلاف مقترح + رفع الغلاف الثاني) بدل أن يرميان TypeError
+تدقيق شامل (v99) لقى بعد p350 نمطين من p227 لسا يستعملان `self.call(step("…"), …)`؛ الباتش يحوّل أي استدعاء بهالنمط (1–8 مواضع، فشل مغلق، `.pre351`) إلى `await step(label, op, params[, idem])`، ولا يلمس شي لو ما لقى نمطاً.
+
 ## v97i — السبب الحقيقي لفشل Spark بالفيديو: `_prepare_video` ينادي `self.call(step("cover_suggest"), …)` بدل `step(...)` فيرمي TypeError كلما الفيديو بلا غلاف (Broker p350)
 دليل: رسالة الفشل الجديدة (p349): `TypeError: step() missing 2 required positional arguments: 'op' and 'prm'` بسطر p227 داخل `_prepare_video`. خلل قديم ما ظهر لأن الرفعات كانت تفشل قبله.
 
