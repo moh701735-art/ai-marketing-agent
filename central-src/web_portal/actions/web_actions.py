@@ -99,6 +99,7 @@ def interpret(resp, snap=False, expected=None):
             if not data.get("ad_id"): msg += " ⚠️ الإعلان (الفيديو) ما انبنى: الحملة والمجموعة موجودين بدون إعلان، أكمله من Snap Ads Manager."
             return "done", msg + ((" " + vtxt) if vtxt else ""), data
         msg = "تيك توك قبل الإنشاء (%s)." % "، ".join(ids)
+        if data.get("ad_source") == "video_fallback": msg += " ملاحظة: الفيديو عليه إضافات تفاعلية (ملصقات/هاشتاغات) وتيك توك ما يقبلها مع هدف الرسائل، فرفعناه كفيديو عادي بدل المنشور (بدون لايكات وتعليقات المنشور الأصلي)."
         if data.get("activation_error"): msg += " لكن التفعيل ما تم: " + scrub(data["activation_error"], 200)
         elif str(data.get("status") or "").upper() == "PAUSED": msg += " بس الحملة بقت متوقفة (ما تفعّلت). فعّلها من Ads Manager إذا تريد."
         return "done", msg + ((" " + vtxt) if vtxt else ""), data

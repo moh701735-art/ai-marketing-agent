@@ -1389,6 +1389,12 @@ class TReadback(unittest.TestCase):
     def mod(self):
         import importlib; return importlib.import_module("actions.web_actions")
 
+    def test_v97_video_fallback_note_only_when_broker_reports_it(self):
+        wa = self.mod(); base = {"campaign_id": "123", "adgroup_id": "5", "ad_ids": ["1"]}
+        st, msg, res = wa.interpret({"ok": True, "data": {**base, "ad_source": "video_fallback", "spark_addons": True}}); self.assertEqual(st, "done"); self.assertIn("إضافات تفاعلية", msg); self.assertIn("فيديو عادي", msg); self.assertEqual(res["ad_source"], "video_fallback")
+        st, msg, _ = wa.interpret({"ok": True, "data": base}); self.assertNotIn("إضافات تفاعلية", msg)
+        st, msg, _ = wa.interpret({"ok": True, "data": {**base, "ad_source": "something_else"}}); self.assertNotIn("فيديو عادي", msg)
+
     def test_01_verified_requires_platform_readback(self):
         wa = self.mod(); ok = {"ok": True, "data": {"campaign_id": "123", "adset_id": "9", "readback": {"objective": "OUTCOME_TRAFFIC", "effective_status": "PAUSED"}}}
         exp = {"platform_objective": "OUTCOME_TRAFFIC"}
