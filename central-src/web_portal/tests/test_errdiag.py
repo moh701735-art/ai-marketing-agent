@@ -12,6 +12,8 @@ CASES = [  # (رسالة، result، التصنيف المتوقع) — أغلب�
     ("رفض: post_has_no_video_or_not_on_your_pages [invalid_params]", {"budget_usd": 10, "currency": "USD"}, "page"),      # حقل الميزانية بالنتيجة ما يضلل التشخيص
     ("رفض: video subcode 33 (#10) permission pages_read_engagement", {}, "page"),
     ("رفض: [bad_request] platform_code 40002 Due to system maintenance", {}, "temp"),
+    ("رفض: This pixel event type does not exist. Please make sure that you have created the pixel event in Events Manager. [bad_request]", {"created_before_failure": {"campaign_id": "1"}}, "pixel_event"),
+    ("رفض: [bad_request] platform_code 40002 Due to system maintenance", {"age_min": 23, "location_ids": ["99237"], "interests": 3}, "temp"),   # p354: أسماء مفاتيح النتيجة ما تضلل
     ("رفض: Invalid parameter (subcode 1885316)", {}, "account"),
     ("رفض: E3017 AdSquad ineligible for PIXEL_PURCHASE", {}, "account"),
     ("رفض: ADVERTISER_ACCOUNT_PUNISH", {}, "account"),

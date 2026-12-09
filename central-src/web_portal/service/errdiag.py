@@ -11,6 +11,7 @@ COUNTRY_AR = getattr(_L, "COUNTRY_AR", {}) if _L else {}
 # (تصنيف، أيقونة، عنوان، المعنى، الحل، رابط الإجراء: edit|plans|link|none، regex على النص الصغير)
 RULES = [
     ("spark", "🎬", "الفيديو عليه إضافات تفاعلية (Interactive add-ons)", "تيك توك رفض إنشاء الإعلان لأن فيديو كود Spark عليه إضافات تفاعلية، وهدف الحملة (رسائل/واتساب) ما يدعمها. الحملة والمجموعة انخلقوا متوقفين بس الإعلان ما انخلق، وما انصرف شي.", "استعمل فيديو بدون إضافات تفاعلية: افتح المنشور بتيك توك وشيل الإضافة التفاعلية منه (أو انشر نسخة نظيفة)، ثم ولّد كود Spark جديد وأعد الرفع. وافتح «حملاتي» وأطفئ/احذف الحملة الناقصة.", "edit", r"interactive add-?ons?|interactive_add_on"),
+    ("pixel_event", "📈", "حدث البكسل غير موجود", "تيك توك يقول إن الحدث اللي اخترته مو منشأ لهذا البكسل بـEvents Manager. بعض البكسلات (وضع المطوّر) تعرض أحداثاً جاهزة بس تيك توك ما يقبلها للتحسين. الحملة والمجموعة ما اكتملوا ولا انصرف شي.", "اختر بكسل ثاني (مثل البكسل اللي نجح معك قبل) أو حدث ثاني، أو أنشئ الحدث من TikTok Events Manager ← بكسلك ← Events، بعدها اضغط «حدّث» بالنموذج وأعد الرفع. وافتح «حملاتي» واحذف الحملة الناقصة.", "edit", r"pixel event type does not exist|created the pixel event|pixel_event_not"),
     ("plan", "💎", "حد الباقة", "هذا الإجراء مو ضمن باقتك الحالية أو وصلت حدها.", "افتح صفحة «الباقات» وقارن، أو تواصل مع الدعم للترقية.", "plans", r"plan_platform|plan_instagram|plan_pages|plan_wa|trial_limit|وصلت الحد"),
     ("adperm", "🔐", "صلاحية الحساب الإعلاني ناقصة", "ميتا رفضت إنشاء الإعلان لأن حسابك الإعلاني مشارك معنا بصلاحية ما تكفي للإنشاء (قراءة فقط، أو الصلاحية ما اكتملت). الرابط والصفحة سليمين، والمشكلة بصلاحيات الحساب نفسه عند ميتا. ما انخلقت حملة ولا انصرف شي.", "افتح إعدادات الأعمال بميتا ← الحسابات ← الحسابات الإعلانية ← اختر حسابك ← الشركاء، وأعطِ شريكنا صلاحية «إدارة الحملات» (تحكم كامل) على الحساب، ونفس الشي للصفحة. بعدها أعد الرفع. إذا نفس الخطأ تكرر، ابعث رقم الرفعة للدعم.", "none", r"ad account owner has not grant|has not grant ads_management|ads_read permission|permissions error|permission_denied|ensure api token includes ads_management|دور \"?معلن"),
     ("photo", "🖼️", "الرابط منشور صورة", "الحملة من الموقع تحتاج منشور فيديو أو ريل، وفيسبوك ما يقبل ترويج منشور صورة بهذا الشكل. ما انخلقت حملة ولا انصرف شي.", "افتح الريل أو الفيديو من صفحتك، اضغط مشاركة ← نسخ الرابط (يبدأ بـ facebook.com/reel أو /videos أو /share/r أو fb.watch)، أو استعمل زر «اعرض فيديوهات الصفحة» واختر منه.", "edit", r"photo_post_not_supported|photo post"),
@@ -27,8 +28,16 @@ RULES = [
 OTHER = ("other", "❓", "خطأ غير مصنّف", "المنصة رفضت الطلب وما قدرنا نحدد السبب بالضبط من ردّها.", "جرّب مرة ثانية، وإذا نفس الشي ابعث رقم الرفعة للدعم حتى نراجعها.", "none")
 
 
+def _vals(o, d=0):
+    """p354: قيم النتيجة فقط (مو أسماء مفاتيحها): مفتاح مثل location_ids/age_min بالنتيجة ما لازم يخلّي الخطأ «مشكلة استهداف»."""
+    if d > 4: return []
+    if isinstance(o, dict): return [x for v in o.values() for x in _vals(v, d + 1)]
+    if isinstance(o, (list, tuple)): return [x for v in list(o)[:40] for x in _vals(v, d + 1)]
+    return [] if o is None or isinstance(o, bool) else [str(o)]
+
+
 def _hay(message, result):
-    try: r = json.dumps(result, ensure_ascii=False, default=str) if result else ""
+    try: r = " ".join(_vals(result)) if result else ""
     except Exception: r = str(result)
     return ("%s %s" % (message or "", r)).lower()
 

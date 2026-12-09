@@ -1,0 +1,17 @@
+import os, shutil, sys
+BASE = os.environ.get('P354_BASE', '/opt/central/')
+P = 'web_portal/service/errdiag.py'
+s = open(BASE + P, encoding='utf-8').read()
+if 'p354' in s: print('APPLY354_OK changed=0 (already applied)'); sys.exit(0)
+def fail(m): sys.exit('PATCH FAIL (nothing written): ' + m)
+A = 'def _hay(message, result):\n    try: r = json.dumps(result, ensure_ascii=False, default=str) if result else ""\n    except Exception: r = str(result)\n    return ("%s %s" % (message or "", r)).lower()\n'
+NEW = 'def _vals(o, d=0):\n    """p354: قيم النتيجة فقط (مو أسماء مفاتيحها): مفتاح مثل location_ids/age_min بالنتيجة ما لازم يخلّي الخطأ «مشكلة استهداف»."""\n    if d > 4: return []\n    if isinstance(o, dict): return [x for v in o.values() for x in _vals(v, d + 1)]\n    if isinstance(o, (list, tuple)): return [x for v in list(o)[:40] for x in _vals(v, d + 1)]\n    return [] if o is None or isinstance(o, bool) else [str(o)]\n\n\ndef _hay(message, result):\n    try: r = " ".join(_vals(result)) if result else ""\n    except Exception: r = str(result)\n    return ("%s %s" % (message or "", r)).lower()\n'
+K = '    ("plan", "💎", "حد الباقة"'
+PIX = '    ("pixel_event", "📈", "حدث البكسل غير موجود", "تيك توك يقول إن الحدث اللي اخترته مو منشأ لهذا البكسل بـEvents Manager. بعض البكسلات (وضع المطوّر) تعرض أحداثاً جاهزة بس تيك توك ما يقبلها للتحسين. الحملة والمجموعة ما اكتملوا ولا انصرف شي.", "اختر بكسل ثاني (مثل البكسل اللي نجح معك قبل) أو حدث ثاني، أو أنشئ الحدث من TikTok Events Manager ← بكسلك ← Events، بعدها اضغط «حدّث» بالنموذج وأعد الرفع. وافتح «حملاتي» واحذف الحملة الناقصة.", "edit", r"pixel event type does not exist|created the pixel event|pixel_event_not"),\n'
+if s.count(A) != 1: fail('_hay anchor count=%d' % s.count(A))
+if s.count(K) != 1: fail('plan rule anchor count=%d' % s.count(K))
+new = s.replace(A, NEW.rstrip('\n') + '\n').replace(K, PIX + K)
+try: compile(new, P, 'exec')
+except SyntaxError as e: fail('syntax %s' % e)
+shutil.copy(BASE + P, BASE + P + '.pre354'); open(BASE + P, 'w', encoding='utf-8').write(new)
+print('APPLY354_OK changed=1 (errdiag: pixel-event card + result keys no longer mislead)')
