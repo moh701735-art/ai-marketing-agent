@@ -1,3 +1,8 @@
+## v97c — الـfallback يختار هوية صاحب منشور Spark تلقائياً ويظهر سبب أي فشل (Broker p343 فوق p342)
+- السبب (من سجل Broker + كود `_dm_identity`): بعد p342 كان الفيديو يُرفع ويُقرأ لكن الإعلان ما ينشأ لأن الحساب عنده عدة هويات ولا اسم يطابق → `dm_identity_ambiguous`، والفشل كان يُخفى.
+- التعديل: `_p341_video_fallback` يمرّر `user_info.tiktok_name` (ثم المعرّف) كـ`identity_name`؛ المحاولة الثانية بالاسم البديل فقط عند فشل الهوية؛ عند أي فشل يبقى خطأ تيك توك الأصلي مع إضافة `[video-fallback: السبب | wanted | available]` (≤900 حرف، بلا أكواد/أسرار).
+- الاختبارات: `spark_fallback/tests/test_p343.py` (11) + test_p342 (10). `out/p343s.txt`. غير مجرَّب حياً.
+
 ## v97b — كود Spark عليه «إضافات تفاعلية» يُرفع تلقائياً كفيديو عادي (Broker p342 + ملاحظة بالموقع)
 **السبب:** تيك توك يرفض إعلان Spark لهدف رسائل واتساب إذا المنشور عليه ملصقات/هاشتاغات (`Optimization location doesn't support interactive add-ons`) فكانت الرفعة تفشل وتترك حملة ناقصة. فحص p341 أثبت أن `read_video_info` يعطي `video_id` و`preview_url` للفيديو.
 **التغيير:** Broker (`out/p342s.txt`، `service.py`، `.pre342`، فشل مغلق): بمرحلة الإعلان من `_launch_spark`، إذا فشل `create_ad` بهذا الخطأ (وليس مسار `/video` ولا DM): نعيد قراءة كل كود Spark (حتى 3)، نرفع فيديوه من `preview_url` بـ`_prepare_video` الموجودة (اسم ملف فريد p224، غلاف، هوية معتمدة) بمفتاح idempotency مختلف لكل فيديو، وننشئ إعلان `create_ad_video` على **نفس المجموعة** (بدون إعادة إنشاء الحملة). النتيجة تحمل `ad_source=video_fallback` و`spark_addons=true`. أي مشكلة بالـfallback ← يبقى الفشل الأصلي كما هو (بطاقة errdiag v70). الموقع: `interpret` يضيف ملاحظة «رفعناه كفيديو عادي بدل المنشور (بدون لايكات وتعليقات المنشور الأصلي)» فقط عند `ad_source=video_fallback`.
