@@ -35,7 +35,7 @@ class T(unittest.TestCase):
 
     def test_enabled_buttons_on_login_signup_welcome_and_start_redirect(self):
         self.srv(ON)
-        for p in ("/login", "/signup", "/"): s, b, _ = self.cl.req("GET", p); self.assertEqual(s, 200, p); self.assertIn('href="/auth/facebook"', b, p); self.assertIn("المتابعة بفيسبوك", b)
+        for p in ("/login", "/signup", "/"): s, b, _ = self.cl.req("GET", p); self.assertEqual(s, 200, p); self.assertIn('href="/auth/facebook"', b, p); self.assertIn("المتابعة بفيسبوك", b); self.assertIn('width="26" height="26"', b)      # الأيقونة بحجم ثابت (ما تتمدد)
         s, b, h = self.cl.req("GET", "/auth/facebook"); self.assertEqual(s, 302)
         u = urllib.parse.urlsplit(h["location"]); q = urllib.parse.parse_qs(u.query)
         self.assertEqual((u.netloc, u.path), ("www.facebook.com", "/v21.0/dialog/oauth")); self.assertEqual(q["client_id"], [ON["meta_app_id"]]); self.assertEqual(q["redirect_uri"], [ON["fb_login_redirect"]]); self.assertEqual(q["scope"], ["public_profile,email"]); self.assertEqual(q["response_type"], ["code"])

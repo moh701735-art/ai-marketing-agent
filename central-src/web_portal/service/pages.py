@@ -401,8 +401,8 @@ FB_LOGIN_ON = False      # v100: يضبطه app.make_handler لما يكون «�
 def fb_login_btn(big=False):
     """زر «المتابعة بفيسبوك» (دخول/تسجيل بضغطتين، بدون كلمة سر). يظهر فقط إذا مفعّل."""
     if not FB_LOGIN_ON: return ""
-    return ("<div class=\"c\" style=\"text-align:center\"><a class=\"b fb\" style=\"%s\" href=\"/auth/facebook\">%s المتابعة بفيسبوك</a>"
-            "<p class=\"m\">دخول أو تسجيل جديد بضغطتين، بدون كلمة سر. ما نشوف كلمة سرك، وناخذ فقط اسمك وإيميلك.</p></div>") % (BIG if big else "display:block;text-align:center;font-size:1.1rem;padding:14px 20px", LOGO["meta"])
+    return ("<div class=\"c\" style=\"text-align:center\"><a class=\"b fb\" style=\"%s\" href=\"/auth/facebook\"><span class=\"fbi\">%s</span> المتابعة بفيسبوك</a>"
+            "<p class=\"m\">دخول أو تسجيل جديد بضغطتين، بدون كلمة سر. ما نشوف كلمة سرك، وناخذ فقط اسمك وإيميلك.</p></div>") % (BIG if big else "display:block;text-align:center;font-size:1.1rem;padding:14px 20px", LOGO["meta"].replace("<svg ", "<svg width=\"26\" height=\"26\" style=\"vertical-align:middle;margin-left:8px\" ", 1))
 
 
 def welcome_page(csrf, rev=None, extra=""):
