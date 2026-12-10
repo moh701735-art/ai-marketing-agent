@@ -356,7 +356,7 @@ class T(unittest.TestCase):
         finally: app.log = orig
 
     def test_09i_link_hidden_when_already_linked_or_disabled(self):
-        self.login(); s, b, _ = self.cl.req("GET", "/link"); self.assertIn("عندك حساب تيك توك مربوط", b); self.assertNotIn("/link/tiktok", b)   # FakeStore.dashboard فيه حساب تيك توك
+        self.login(); s, b, _ = self.cl.req("GET", "/link"); self.assertIn("عندك حسابات تيك توك مربوطة", b); self.assertIn("/link/tiktok", b)   # v102: الربط الإضافي مسموح؛ FakeStore.dashboard فيه حساب تيك توك
         srv = ThreadingHTTPServer(("127.0.0.1", 0), app.make_handler(self.st, cookie_secure=True, cfg={})); srv.daemon_threads = True; threading.Thread(target=srv.serve_forever, daemon=True).start()
         try:
             c2 = Client(srv.server_address[1]); self.login(c2); s, b, _ = c2.req("GET", "/link"); self.assertIn("غير متاح", b); self.assertEqual(c2.req("GET", "/link/tiktok")[0], 503)
@@ -473,6 +473,13 @@ class T(unittest.TestCase):
         self.assertNotIn("SnapAcc", b.split('panel p-tt c')[1].split('panel p-sn')[0])                                                                     # كل منصة بلوحتها بس
         self.st.dashboard = lambda uid: {"status": "READY", "accounts": [], "campaigns": []}; s, b, _ = self.cl.req("GET", "/")
         self.assertIn("ابدأ بربط حساباتك", b); self.assertIn('href="/link"', b)                                                                            # عميل جديد: بطاقة بداية
+
+    def test_11i2_second_tiktok_agency_button_and_link_page_allowed(self):      # v102
+        self.login(); s, b, _ = self.cl.req("GET", "/"); tt = b.split('panel p-tt c')[1].split('panel p-sn')[0]
+        self.assertIn("ربط وكالة تيك توك إضافية", tt); self.assertIn('href="/link"', tt)
+        s, b, _ = self.cl.req("GET", "/link"); self.assertEqual(s, 200); self.assertIn("وكالة ثانية", b); self.assertIn("href=\"/link/tiktok\"", b)
+        self.st.dashboard = lambda uid: {"status": "READY", "accounts": [], "campaigns": []}; s, b, _ = self.cl.req("GET", "/")
+        self.assertNotIn("ربط وكالة تيك توك إضافية", b)      # بلا حسابات: زر الربط العادي بس
 
     def test_12_open_signup_trial_flow_limits_and_gate(self):
         s, b, h = self.cl.req("GET", "/signup"); self.assertEqual(s, 200); self.assertIn('name="phone" type="tel"', b); self.assertIn('input[type=tel]', b); self.assertIn("required", b.split('name="phone"')[1].split(">")[0]); self.assertIn('action="/signup"', b); self.assertIn('name="hp_field"', b); self.assertNotIn('left:-9999px', b); self.assertIn('class="hp"', b); self.assertIn("أنشئ حسابك مجاناً", b); self.assertIn("3 حملات", b); self.assertNotIn("3 أيام", b)

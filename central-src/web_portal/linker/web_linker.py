@@ -3,7 +3,7 @@
 """عامل ربط تيك توك لبوابة الويب (مثبّت كـ ops/web-linker.py، يشتغل على السيرفر نفسه كخدمة systemd؛ مو مكشوف للإنترنت).
 يقرأ طلبات web.link_requests (رمز تفويض لمرة وحدة كتبه الموقع)، يبدّل الرمز بتوكن عند تيك توك، ويستعمل دوال الربط المجرّبة بـops/link-tiktok-agency.py (do_link: حفظ التوكن
 بالخزنة + الاتصال + الحسابات + تفعيل تيك توك). الموقع ما يمسك توكن ولا مفتاح. التوكن ما ينطبع ولا ينكتب بأي مكان غير الخزنة.
-قواعد الأمان: (1) ما يربط حساب مربوط أصلاً عند أي زبون (حماية الاستيلاء)، (2) ما يربط حساب عملته مختلفة عن عملة الزبون، (3) زبون عنده تيك توك مربوط ما يعيد الربط من الموقع (إعادة التفويض تبطل التوكنات القديمة)،
+قواعد الأمان: (1) ما يربط حساب مربوط أصلاً عند أي زبون (حماية الاستيلاء)، (2) ما يربط حساب عملته مختلفة عن عملة الزبون، (3) ربط وكالة إضافية لزبون عنده تيك توك مسموح، لكن تفويض يتقاطع مع حساباته المربوطة (نفس الوكالة) يُرفض (إعادة التفويض تبطل التوكنات القديمة)،
 (4) فشل أي خطوة = طلب failed برسالة واضحة، بدون أي تغيير جزئي (do_link يلغي التوكن لو فشلت الكتابة)."""
 import json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 
@@ -496,9 +496,11 @@ def process_one(deps, cfg, out=print, exch=exchange, info_fn=account_info, snap_
     try:
         if not (UUID_RE.fullmatch(rid) and UUID_RE.fullmatch(tid) and SLUG_RE.fullmatch(slug) and CODE_RE.fullmatch(code)): raise Stop("طلب غير صالح.")
         already = deps.psql("SELECT count(*) FROM core.ad_accounts WHERE tenant_id = :'tid'::uuid AND platform = 'tiktok' AND unlinked_at IS NULL;", {"tid": tid}).strip()
-        if already != "0": raise Stop("عندك حساب تيك توك مربوط أصلاً وما تحتاج تربطه مرة ثانية (إعادة التفويض تبطل التوكن الحالي).")
         token, granted = exch(cfg["TIKTOK_APP_ID"], cfg["TIKTOK_APP_SECRET"], code)
         if not granted: raise Stop(NO_ACCOUNTS_MSG)
+        if already != "0":      # v102: ربط وكالة إضافية مسموح؛ إذا التفويض يشمل حسابات مربوطة عنده أصلاً = نفس الوكالة/إعادة تفويض (تبطل التوكن القديم) فنرفض بلا كتابة
+            mine = set(deps.psql("SELECT a.external_id FROM core.ad_accounts a WHERE a.tenant_id = :'tid'::uuid AND a.platform = 'tiktok' AND a.unlinked_at IS NULL;", {"tid": tid}).split())
+            if mine & set(granted): raise Stop("هذا التفويض يشمل حسابات مربوطة عندك أصلاً (نفس الوكالة). لربط وكالة ثانية سجّل بحساب تيك توك مختلف للوكالة الثانية.")
         info = info_fn(token, granted)
         readable = [a for a in granted if a in info]
         taken = set(deps.psql("SELECT external_id FROM core.ad_accounts WHERE platform = 'tiktok' AND unlinked_at IS NULL;").split())

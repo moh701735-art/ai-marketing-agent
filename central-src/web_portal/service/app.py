@@ -162,8 +162,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 en = {"tiktok": enabled, "meta": bool(base and sec.META_ID_RE.fullmatch(cfg.get("meta_app_id") or "")), "snapchat": bool(base and sec.SNAP_ID_RE.fullmatch(cfg.get("snap_client_id") or ""))}
                 linked = bool(lp == "tiktok" and dash and any(a.get("platform") == "tiktok" for a in (dash.get("accounts") or [])))
                 busy = bool(last and last.get("status") in ("pending", "processing"))
-                note = "عندك حساب تيك توك مربوط وما تحتاج تربطه مرة ثانية." if linked else ""
-                return self.send(200, pages.link_page(csrf, last, not linked and not busy, en[lp], note), cookies=ck)           # زر إعادة المحاولة يتبع منصة آخر طلب (فيسبوك/سناب مو دائماً تيك توك)
+                note = "عندك حسابات تيك توك مربوطة. لربط وكالة ثانية سجّل بحساب تيك توك مختلف (مو نفس حساب الوكالة الأولى)." if linked else ""      # v102: الربط الإضافي مسموح
+                return self.send(200, pages.link_page(csrf, last, not busy, en[lp], note), cookies=ck)           # زر إعادة المحاولة يتبع منصة آخر طلب (فيسبوك/سناب مو دائماً تيك توك)
             snap_id, meta_id = cfg.get("snap_client_id") or "", cfg.get("meta_app_id") or ""
             on = {"tiktok": enabled, "snapchat": bool(base and sec.SNAP_ID_RE.fullmatch(snap_id)), "meta": bool(base and sec.META_ID_RE.fullmatch(meta_id))}
             START = {"/link/tiktok": "tiktok", "/link/snapchat": "snapchat", "/link/facebook": "meta"}; CALLBACK = {"/tiktok/callback": "tiktok", "/snap/callback": "snapchat", "/facebook/callback": "meta"}

@@ -639,6 +639,9 @@ def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None, links=Non
             return sh
         if not links.get("meta"): return "" if have else soon("ربط فيسبوك وإنستغرام")
         return ("<p class=\"m\">تسجّل بحسابك بفيسبوك، تختار حساباتك الإعلانية وصفحاتك، ونربطها. ما نشوف كلمة سرك.</p><a class=\"b fb\" href=\"%s\">%s</a>" % (esc(links["meta"]), "إضافة / تحديث الربط بفيسبوك" if have else "سجّل بفيسبوك"))
+    def tt_btn(have):      # v102: ربط وكالة تيك توك إضافية (بحساب تيك توك مختلف)
+        if not have or not links.get("tiktok"): return ""
+        return "<p class=\"m\">عندك وكالة ثانية؟ سجّل بحساب تيك توك مختلف (مو نفس الوكالة الأولى) ونضيف حساباتها.</p><a class=\"b\" href=\"%s\">➕ ربط وكالة تيك توك إضافية</a>" % esc(links["tiktok"])
     def sn_btn(have):
         if not links.get("snapchat"): return "" if have else soon("ربط سناب شات")
         return ("<p class=\"m\">تسجّل بحساب سناب شات، تختار حساباتك الإعلانية، ونربطها. ما نشوف كلمة سرك.</p><a class=\"b snap\" href=\"%s\">%s</a>" % (esc(links["snapchat"]), "إضافة / تحديث الربط بسناب" if have else "اربط سناب شات"))
@@ -646,11 +649,11 @@ def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None, links=Non
               "<div class=\"panel p-all c\"><h2>كل الحسابات الإعلانية</h2>%s</div>"
               "<div class=\"panel p-ig c\"><h2>إنستغرام</h2><p class=\"m\">إنستغرام يشتغل عبر حسابك الإعلاني بفيسبوك (ميتا): نفس الحساب ونفس الميزانية، والإعلان يطلع على إنستغرام وفيسبوك حسب اختيارك.</p>%s%s</div>"
               "<div class=\"panel p-meta c\"><h2>فيسبوك</h2>%s%s</div>"
-              "<div class=\"panel p-tt c\"><h2>تيك توك</h2>%s</div>"
+              "<div class=\"panel p-tt c\"><h2>تيك توك</h2>%s%s</div>"
               "<div class=\"panel p-sn c\"><h2>سناب شات</h2>%s%s</div>"
               "<div class=\"panel p-camp c\"><h2>الحملات</h2><p><a class=\"b\" href=\"/campaigns\">حملاتي: إيقاف وتشغيل ومتابعة ‹</a></p>%s</div></div>" % (
                   _acct_rows(accounts), _acct_rows(fb), fb_btn(bool(fb)), _acct_rows(fb), fb_btn(bool(fb)),
-                  _acct_rows(tt), _acct_rows(sn), sn_btn(bool(sn)), camp))
+                  _acct_rows(tt), tt_btn(bool(tt)), _acct_rows(sn), sn_btn(bool(sn)), camp))
     radios = "".join("<input class=\"r\" type=\"radio\" name=\"tab\" id=\"%s\">" % i for i in ("t-all", "t-ig", "t-meta", "t-tt", "t-sn", "t-camp"))      # ولا وحدة محددة: الحسابات تنخفي لحد ما العميل يضغط أيقونة
     start = "" if accounts else ("<div class=\"c\"><h2>ابدأ بربط حساباتك</h2><p class=\"m\">اربط منصاتك حتى يقدر الموظف الذكي يرفع ويتابع حملاتك.</p>"
                                    "<div class=\"two plats\"><div>%s <b>تيك توك</b><br><a class=\"b\" href=\"/link\">اربط تيك توك</a></div><div>%s <b>فيسبوك وإنستغرام</b><br>%s</div><div>%s <b>سناب شات</b><br>%s</div></div></div>" % (

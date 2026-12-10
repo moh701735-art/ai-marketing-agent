@@ -8,12 +8,13 @@ TOKEN = "TOKEN_abcdefghijklmnopqrstuv"
 
 
 class Deps:
-    def __init__(self, claim=None, already="0", taken=""):
-        self.claim = claim if claim is not None else "%s|%s|%s|web-demo|IQD" % (RID, TID, CODE); self.already = already; self.taken = taken; self.log = []; self.linked = None; self.fail_link = None
+    def __init__(self, claim=None, already="0", taken="", mine=""):
+        self.mine = mine; self.claim = claim if claim is not None else "%s|%s|%s|web-demo|IQD" % (RID, TID, CODE); self.already = already; self.taken = taken; self.log = []; self.linked = None; self.fail_link = None
     def psql(self, sql, v=None):
         self.log.append((sql, dict(v or {})))
         if sql.startswith("UPDATE web.link_requests r SET status = 'processing'"): return self.claim
         if "count(*) FROM core.ad_accounts" in sql: return self.already + "\n"
+        if "SELECT a.external_id FROM core.ad_accounts a WHERE a.tenant_id" in sql: return self.mine
         if "SELECT external_id FROM core.ad_accounts" in sql: return self.taken
         return ""
     def do_link(self, slug, tid, token, chosen, info):
@@ -178,9 +179,13 @@ class T(unittest.TestCase):
     def test_03_claim_with_command_tag_line(self):
         d = Deps(claim="%s|%s|%s|web-demo|IQD\nUPDATE 1" % (RID, TID, CODE)); r, out, ids = run(d); self.assertEqual(d.finish()[0][0], "done")
 
-    def test_04_already_linked_blocks_and_never_calls_tiktok(self):
-        d = Deps(already="2"); called = []; r = wl.process_one(d, CFG, lambda m: None, lambda *a: called.append(1) or (TOKEN, []), lambda t, i: {})
-        st, msg, _ = d.finish()[0]; self.assertEqual(st, "failed"); self.assertIn("مربوط أصلاً", msg); self.assertEqual(called, []); self.assertIsNone(d.linked)
+    def test_04_second_agency_links_when_no_overlap(self):      # v102: عميل عنده حسابات تيك توك يقدر يربط وكالة ثانية (حسابات مختلفة)
+        d = Deps(already="2", mine="55550000001 55550000002"); r, out, ids = run(d); st, msg, res = d.finish()[0]
+        self.assertEqual(st, "done"); self.assertEqual(d.linked[3], ids); self.assertEqual([a["id"] for a in res["linked"]], ids)
+
+    def test_04b_same_agency_overlap_refused_without_writing(self):      # التفويض يشمل حساباً مربوطاً أصلاً = نفس الوكالة: رفض بلا كتابة
+        d = Deps(already="2", mine="70010000001\n99"); r, out, ids = run(d); st, msg, _ = d.finish()[0]
+        self.assertEqual(st, "failed"); self.assertIn("نفس الوكالة", msg); self.assertIsNone(d.linked)
 
     def test_05_taken_accounts_are_skipped_never_linked(self):
         d = Deps(taken="70010000001\n99999\n"); r, out, ids = run(d); st, msg, res = d.finish()[0]; self.assertEqual(st, "done"); self.assertEqual(d.linked[3], [ids[1]]); self.assertEqual(res["skipped_taken"], 1); self.assertIn("مربوطة بحساب ثاني", msg)
