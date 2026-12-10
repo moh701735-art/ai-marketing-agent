@@ -254,7 +254,8 @@ const CAP=[
 [52.5,54.5,"سجّل الحين وجرّب…",[]],
 [54.5,56,"app.mohammedai.tech",[0]]
 ];
-function render(t){
+function render(t,tc){
+ tc=(tc===undefined)?t:tc;const CAPS=window.CAPS||CAP;
  let svg='';
  for(const sc of SC){
   if(t>=sc.a-.01&&t<sc.b){
@@ -266,9 +267,9 @@ function render(t){
  }
  document.getElementById('sv').innerHTML=svg;
  const cap=document.getElementById('cap');let h='';
- for(const c of CAP){if(t>=c[0]&&t<c[1]){
-  const ws=c[2].split(' ');const fade=Math.min(seg(t,c[0],c[0]+.2),1-seg(t,c[1]-.15,c[1]));
-  ws.forEach((w,i)=>{const p=clamp((t-c[0]-i*.22)/.18);h+=`<span class="w${c[3].includes(i)?' hl':''}" style="opacity:${(p*fade).toFixed(2)};transform:translateY(${((1-p)*10).toFixed(1)}px)">${w}</span>`});
+ for(const c of CAPS){if(tc>=c[0]&&tc<c[1]){
+  const ws=c[2].split(' ');const fade=Math.min(seg(tc,c[0],c[0]+.2),1-seg(tc,c[1]-.15,c[1]));
+  ws.forEach((w,i)=>{const p=clamp((tc-c[0]-i*.22)/.18);h+=`<span class="w${c[3].includes(i)?' hl':''}" style="opacity:${(p*fade).toFixed(2)};transform:translateY(${((1-p)*10).toFixed(1)}px)">${w}</span>`});
  }}
  cap.innerHTML=h;
 }
