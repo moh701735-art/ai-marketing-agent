@@ -18,7 +18,7 @@
   extend --email E [--days 30] [--plan standard] [--no-launch] : يحوّل حساب تجربة إلى مشترك (يلغي حد الـ3 أيام، يمدّد الاشتراك، ويفعّل الرفع تلقائياً إلا لو --no-launch)
   video-add --url <رابط يوتيوب> --title T [--desc D] [--order N] | video-list | video-hide --id N [--show] | video-order --id N --order K : فيديوهات الشرح بالموقع (v89، قبل قسم الآراء)
   enable-web-launch --slug S [--off] : الرفع من الموقع مفعّل تلقائياً لكل عميل READY؛ هذا الأمر يطفّيه (--off) أو يرجّعه لعميل واحد (features.web_launch)
-  set-countries --slug S (--all | --list IQ,SA,...) : الدول المسموحة لعميل واحد (features.allowed_countries؛ --all = كل دول Broker الـ23)
+  set-countries (--slug S | --all-web) (--all | --list IQ,SA,...) : الدول المسموحة لعميل واحد (features.allowed_countries؛ --all = كل دول Broker الـ23)
   down               : يوقف ويحذف الحاوية ويشيل بلوك Caddy (البيانات تبقى؛ التراجع الكامل بـ81_web_portal_down.sql يدوياً)"""
 import argparse, getpass, hashlib, json, os, re, secrets, shutil, socket, subprocess, sys, time
 
@@ -1611,10 +1611,17 @@ BROKER_COUNTRIES = ["IQ", "SA", "KW", "AE", "QA", "BH", "OM", "JO", "EG", "LB", 
 
 
 def cmd_set_countries(a, out=print):
-    if not SLUG_RE.fullmatch(a.slug or ""): raise Fail("FAIL: bad slug")
+    allweb = bool(getattr(a, "all_web", False))
+    if allweb == bool(a.slug): raise Fail("FAIL: استعمل --slug S أو --all-web (واحد منهم)")
+    if a.slug and not SLUG_RE.fullmatch(a.slug or ""): raise Fail("FAIL: bad slug")
     cs = BROKER_COUNTRIES if a.all else [x.strip().upper() for x in (a.list or "").split(",") if x.strip()]
     if not cs or any(x not in BROKER_COUNTRIES for x in cs): raise Fail("FAIL: استعمل --all أو --list بدول من: " + ",".join(BROKER_COUNTRIES))
     import json as _j
+    if allweb:      # v103: كل عملاء الموقع الحاليين (features.web_only) بدفعة وحدة؛ عملاء البوت ما ينلمسون
+        rc, o, e = psql("UPDATE core.tenants SET features = coalesce(features, '{}'::jsonb) || jsonb_build_object('allowed_countries', :'cs'::jsonb) WHERE features->>'web_only' = 'true' RETURNING slug;", {"cs": _j.dumps(cs)}, check=False)
+        if rc: raise Fail("FAIL: %s" % (e or o).strip()[-160:])
+        n = len([x for x in o.split() if x.startswith("t-")]) or len(o.split())
+        out("✅ الدول المسموحة لكل عملاء الموقع (%d عميل): %s. (عملاء البوت ما انلمسوا؛ الافتراضي لهم العراق فقط)" % (n, ",".join(cs))); return
     rc, o, e = psql("UPDATE core.tenants SET features = coalesce(features, '{}'::jsonb) || jsonb_build_object('allowed_countries', :'cs'::jsonb) WHERE slug = :'slug' RETURNING slug;", {"slug": a.slug, "cs": _j.dumps(cs)}, check=False)
     if rc or a.slug not in o: raise Fail("FAIL: ما لقيت العميل %s (%s)" % (a.slug, (e or o).strip()[-120:]))
     out("✅ الدول المسموحة للعميل %s: %s. (بقية العملاء ما انلمسوا؛ الافتراضي لهم العراق فقط)" % (a.slug, ",".join(cs)))
@@ -1768,7 +1775,7 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); s = p.add_subparsers(dest="cmd", required=True)
     s.add_parser("install"); s.add_parser("status"); s.add_parser("down")
     s.add_parser("install-linker"); s.add_parser("linker-status"); s.add_parser("linker-down"); s.add_parser("install-bridge"); s.add_parser("bridge-down"); s.add_parser("install-actions"); s.add_parser("actions-status"); s.add_parser("actions-down")
-    sc = s.add_parser("set-countries"); sc.add_argument("--slug", required=True); sc.add_argument("--all", action="store_true"); sc.add_argument("--list")
+    sc = s.add_parser("set-countries"); sc.add_argument("--slug"); sc.add_argument("--all-web", dest="all_web", action="store_true"); sc.add_argument("--all", action="store_true"); sc.add_argument("--list")
     iw = s.add_parser("install-wa"); iw.add_argument("--provider", choices=("waha", "whapi"), default="waha"); iw.add_argument("--base", default=""); iw.add_argument("--session", default="default"); s.add_parser("wa-status"); wt = s.add_parser("wa-test"); wt.add_argument("--phone", required=True)
     iwh = s.add_parser("install-waha"); iwh.add_argument("--host", default=""); iwh.add_argument("--engine", default="WEBJS"); iwh.add_argument("--rotate", action="store_true"); iwh.add_argument("--remove", action="store_true"); s.add_parser("waha-status")
     im = s.add_parser("install-mail"); im.add_argument("--host", default=""); im.add_argument("--port", default=""); im.add_argument("--user", default=""); im.add_argument("--sender", default=""); im.add_argument("--name", default=""); s.add_parser("mail-status"); mt = s.add_parser("mail-test"); mt.add_argument("--to", required=True)

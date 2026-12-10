@@ -33,6 +33,13 @@ class T(unittest.TestCase):
         for bad in (dict(slug="mohm", all=False, list=""), dict(slug="mohm", all=False, list="IQ,ZZ"), dict(slug="Bad;", all=True, list=None)):
             with self.assertRaises(SystemExit): ctl.cmd_set_countries(self.ns(**bad), self.o)
 
+    def test_01c_set_countries_all_web(self):      # v103
+        self.psql_out = "t-aaaaaaaaaa\nt-bbbbbbbbbb\nUPDATE 2"; self.cmds.clear(); lines = []
+        ctl.cmd_set_countries(self.ns(slug=None, all_web=True, all=True, list=None), lines.append); sql = " ".join(" ".join(c[0]) + " " + str(c[1]) for c in self.cmds)
+        self.assertIn("web_only", sql); self.assertNotIn("slug =", sql); self.assertIn('"KM"', sql); self.assertIn("2 عميل", lines[0])
+        for bad in (dict(slug="mohm", all_web=True, all=True, list=None), dict(slug=None, all_web=False, all=True, list=None)):
+            with self.assertRaises(SystemExit): ctl.cmd_set_countries(self.ns(**bad), self.o)
+
     def test_02_install_actions_needs_package_then_writes_unit_and_restarts(self):
         with self.assertRaises(SystemExit): ctl.cmd_install_actions(None, self.o)
         open(self.d + "/ops/web-actions.py", "w").write("x")

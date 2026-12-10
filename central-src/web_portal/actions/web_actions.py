@@ -334,12 +334,14 @@ SIGNUP_SWEEP_SQL = "UPDATE web.signup_requests SET status = 'failed', message = 
 SIGNUP_CLAIM_SQL = ("UPDATE web.signup_requests r SET status = 'processing', updated_at = now() WHERE r.req_id = (SELECT q.req_id FROM web.signup_requests q WHERE q.status = 'pending' ORDER BY q.created_at LIMIT 1 FOR UPDATE SKIP LOCKED) "
                     "RETURNING jsonb_build_object('req_id', r.req_id)::text;")
 SIGNUP_FAIL_SQL = "UPDATE web.signup_requests SET status = 'failed', message = :'msg', updated_at = now() WHERE req_id = :'rid'::uuid AND status = 'processing';"
+# v103: عملاء الموقع الجدد يشوفون كل دول Broker (23) بنماذج تيك توك؛ عملاء البوت يبقون عراق فقط (قفل p207 افتراضي)
+WEB_COUNTRIES_JSON = '["IQ", "SA", "KW", "AE", "QA", "BH", "OM", "JO", "EG", "LB", "TR", "SY", "YE", "LY", "MA", "DZ", "TN", "SD", "PS", "MR", "SO", "DJ", "KM"]'
 PROVISION_SQL = ("SELECT gen_random_uuid()::text AS tid \\gset\n"
                  "SELECT 't-' || substr(md5(random()::text || clock_timestamp()::text), 1, 10) AS slug \\gset\n"
                  "BEGIN;\n"
                  "SELECT 1 / (SELECT count(*) FROM web.signup_requests WHERE req_id = :'rid'::uuid AND status = 'processing');\n"      # الطلب لازم يكون محجوز (processing) وإلا خطأ فوري (قسمة على صفر) = rollback بدون أثر
                  "INSERT INTO core.tenants (tenant_id, slug, display_name, status, timezone, currency, features) SELECT :'tid', :'slug', r.name, 'CONFIGURATION_REQUIRED', 'Asia/Baghdad', 'USD', "
-                 "'{\"web_only\": true, \"telegram\": false, \"tiktok\": true, \"schedule\": true, \"trial\": true, \"web_chat\": true}'::jsonb FROM web.signup_requests r WHERE r.req_id = :'rid'::uuid AND r.status = 'processing';\n"
+                 "'{\"web_only\": true, \"telegram\": false, \"tiktok\": true, \"schedule\": true, \"trial\": true, \"web_chat\": true, \"allowed_countries\": " + WEB_COUNTRIES_JSON + "}'::jsonb FROM web.signup_requests r WHERE r.req_id = :'rid'::uuid AND r.status = 'processing';\n"
                  "INSERT INTO core.config_versions (tenant_id, version, config, author, reason) VALUES (:'tid', 1, jsonb_build_object('lang', 'ar'), 'web-signup', 'initial');\n"
                  "UPDATE core.tenants SET active_config_version = 1, status = 'TESTING' WHERE tenant_id = :'tid';\n"
                  "SELECT api_admin.set_subscription(:'tid'::uuid, 'standard', 'active', now() + interval '365 days', 3, '{}'::jsonb);\n"
