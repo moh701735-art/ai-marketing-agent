@@ -913,6 +913,36 @@ def read_interests(deps, ctx, acct, q, workers=4):
     return {"query": q[:40], "market": label, "seeds": seeds, "items": items[:60], "total": len(items)}
 
 
+def _ikey(x):
+    return re.sub(r"[^0-9a-z\u0600-\u06FF]", "", str(x or "").lower())
+
+
+def lookup_interests(deps, ctx, acct, names, workers=4):
+    """v106: الموظف الذكي يترجم أسماء الاهتمامات (من رسالة العميل) لمعرّفات تيك توك: بحث tiktok.recommend_interests لكل اسم (قراءة فقط) ونقبل المطابق الحرفي فقط (بعد توحيد الحروف/المسافات)
+    وبحالة EFFECTIVE. اللي ما تطابق = missing (ما نخمّن). فشل كل النداءات = خطأ صريح."""
+    from concurrent.futures import ThreadPoolExecutor
+    names = [str(x) for x in names][:20]
+
+    def one(nm):
+        lang = "ar" if re.search(r"[\u0600-\u06FF]", nm) else "en"
+        try: return _call(deps, ctx, "tiktok.recommend_interests", acct, {"keywords": [nm], "language": lang, "limit": 12}), None
+        except Exception as e: return {}, e
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as ex: outs = list(ex.map(one, names))
+    found, missing, seen = [], [], set()
+    for nm, (body, err) in zip(names, outs):
+        hit = None
+        for x in (body.get("recommended_keywords") or []):
+            if not isinstance(x, dict): continue
+            i = str(x.get("keyword_id") or ""); st = str(x.get("status") or "")
+            if not re.fullmatch(r"[0-9]{3,25}", i) or (st and st != "EFFECTIVE"): continue
+            kn = scrub(x.get("keyword") or "", 60).strip()
+            if kn and _ikey(kn) == _ikey(nm): hit = {"id": i, "name": kn}; break
+        if hit and hit["id"] not in seen: seen.add(hit["id"]); found.append(hit)
+        elif not hit: missing.append(nm)
+    if not found and outs and all(e is not None for _, e in outs): raise outs[0][1]
+    return {"found": found, "missing": missing}
+
+
 def read_meta_interests(deps, ctx, acct, q):
     """بحث اهتمامات فيسبوك (meta.suggest_interests، قراءة فقط): Broker يوسّع الكلمة (Gemini) ويبحث adinterest ويرجّع حتى 30 {id,name,size}. نسوي نداء ثاني بكلمات السوق (قاموس
     تيك توك نفسه: كوزمتيك → makeup, skin care…) لنزيد الخيارات، وندمج بلا تكرار. ما نرجّع إلا معرفات رقمية رجعها فيسبوك، وفشل أحد النداءين ما يوقف الثاني."""
@@ -1389,7 +1419,8 @@ def process_chat(deps, out=print, spawn=_spawn):
         keep = lambda body, payload=None, state=None, st="done": reply(body, payload, state if state is not None else cur_state, st)      # v69: ردود الاقتراحات ما تمسح حملة قيد التجهيز
         try: return handle_proposal(deps, ctx, uid, tid, rv, props, keep, spawn, out)
         except Exception as e: out("proposal error %s" % type(e).__name__); reply("صار خطأ بتنفيذ ردّك. جرّب من جديد أو اكتب الأمر كامل.", st="failed"); return True
-    try: r = assistant.handle(j.get("text"), ctx.get("accounts") or [], {**(ctx.get("opts") or {}), "obj_enabled": read_obj_enabled()}, ctx.get("state"))
+    def _ilk(acct, names): return lookup_interests(deps, read_ctx(deps, tid), acct, names)      # كسول: يُستدعى فقط لما العميل يكتب اهتمامات
+    try: r = assistant.handle(j.get("text"), ctx.get("accounts") or [], {**(ctx.get("opts") or {}), "obj_enabled": read_obj_enabled(), "interest_lookup": _ilk}, ctx.get("state"))
     except Exception as e: out("assistant error %s" % type(e).__name__); reply("صار خطأ بفهم الرسالة. اكتبها من جديد أو اكتب «إلغاء».", st="failed"); return True
     if (r.get("launch") or r.get("pause")) and not can_launch:
         reply(TRIAL_NO_LAUNCH, None, None); return True
@@ -1403,7 +1434,7 @@ def process_chat(deps, out=print, spawn=_spawn):
         except Exception as e:
             msg = str(e); why = next((v for k, v in ACT_ERR.items() if k in msg), "ما قدرت أجهّز المسودة. حاول بعد شوي.")
             reply("⚠️ " + why, state=r.get("state") if r.get("state") else None); return True
-        reply(r["reply"], {"confirm": {"action_id": aid, "token": token}, "card": pl["card"]}, None); out("assistant draft %s" % aid[:8]); return True
+        reply(r["reply"], {"confirm": {"action_id": aid, "token": token}, "card": pl["card"]}, r.get("state") or None); out("assistant draft %s" % aid[:8]); return True      # v106: الحالة تبقى بعد البطاقة حتى التعديلات («ميزانية 30») تنطبق
     if r.get("pause"):
         pz = r["pause"]; idem = "wc-" + secrets.token_hex(15)
         reply(r["reply"], None, None)

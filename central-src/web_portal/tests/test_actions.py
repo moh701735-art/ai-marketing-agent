@@ -239,7 +239,7 @@ class TC(unittest.TestCase):
         d = self.run1("ارفع حملة على حساب boostpro13 محادثات واتساب 07701234567 ميزانية 25000 دينار يوم واحد " + CODE); (r,) = d.replies; (c,) = d.created
         self.assertEqual((c["acct"], c["cur"], c["u"]), (ACCTS[0]["id"], "IQD", UID)); pr = json.loads(c["params"]); self.assertEqual((pr["budget"], pr["days"], pr["objective"], pr["activate_now"], pr["whatsapp_number"]), (25000, 1, "whatsapp", True, "07701234567")); self.assertEqual(pr["spark_codes"], [CODE])
         pay = json.loads(r["payload"]); self.assertEqual(pay["confirm"]["action_id"], AID); self.assertEqual(hashlib.sha256(pay["confirm"]["token"].encode()).hexdigest(), c["hash"]); self.assertRegex(c["idem"], r"^wa-[0-9a-f]{30}$"); self.assertTrue(pay["card"]); self.assertEqual(d.jobs, [])
-        self.assertEqual(r["state"], "")          # الحوار يتصفّر بعد تجهيز المسودة
+        st = json.loads(r["state"]); self.assertEqual(st.get("drafted"), 1); self.assertEqual(st["form"]["budget"], 25000.0)          # v106: الحالة تبقى بعد البطاقة حتى التعديلات («ميزانية 30») تنطبق؛ كود جديد/«حملة جديدة» يبدأ حملة ثانية
 
     def test_05_multi_turn_completion(self):
         d1 = self.run1("ارفع حملة زيارات على poost"); st = d1.replies[0]["state"]
