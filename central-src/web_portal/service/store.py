@@ -52,6 +52,7 @@ class Store:
     def action_create(self, uid, acct, params, card, usd, cur, idem, chash, kind="tiktok_launch"):
         return self._js(self._one("SELECT web.action_create(%s::uuid, %s, %s, %s::jsonb, %s::jsonb, %s::numeric, %s, %s, %s)", (uid, acct, kind if kind in ("tiktok_launch", "meta_launch", "snap_launch") else "tiktok_launch", json.dumps(params), json.dumps(card), usd, cur, idem, chash)))
     def action_confirm(self, uid, aid, chash): return self._js(self._one("SELECT web.action_confirm(%s::uuid, %s::uuid, %s)", (uid, aid, chash)))
+    def action_replay_src(self, uid, aid): return self._js(self._one("SELECT web.action_replay_src(%s::uuid, %s::uuid)", (uid, aid)))      # v107: معاملات رفعة تيك توك فاشلة لصاحبها فقط
     def action_get(self, uid, aid): return self._js(self._one("SELECT web.action_get(%s::uuid, %s::uuid)", (uid, aid)))
     def actions_recent(self, uid, acct, n=8): return self._js(self._one("SELECT web.actions_recent(%s::uuid, %s, %s)", (uid, acct, n))) or []
     def campaign_status_create(self, uid, src, status, idem, chash): return self._js(self._one("SELECT web.campaign_status_create(%s::uuid, %s::uuid, %s, %s, %s)", (uid, src, status, idem, chash)))

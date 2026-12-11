@@ -978,8 +978,13 @@ def action_page(a, csrf="", who=None):
         aid = str(a.get("action_id") or "")[:8]
         wa = "https://wa.me/%s?text=%s" % (SUPPORT_WA, urllib.parse.quote("السلام عليكم، فشلت عندي رفعة حملة (%s - رقم الرفعة %s). أريد مساعدة." % (d["title"], aid), safe=""))
         part = "<p class=\"m\"><b>تنبيه:</b> انخلق جزء من الحملة قبل الفشل (متوقف). افتح «حملاتي» أو منصة الإعلانات وأكملها أو احذفها؛ ما نحذف شي تلقائياً.</p>" if d["partial"] else ""
-        diag = ("<div class=\"c diag\"><h2>%s %s</h2><p><b>معناه:</b> %s</p><p><b>شنو تسوي:</b> %s</p>%s<div class=\"btns\">%s<a href=\"%s\" target=\"_blank\" rel=\"noopener noreferrer\">💬 تواصل مع الدعم</a></div></div>" % (
-            d["icon"], esc(d["title"]), esc(d["why"]), esc(d["fix"]), part, again, wa))
+        plain = ""
+        if d.get("plain_ok") and csrf and a.get("kind") == "tiktok_launch" and re.fullmatch(r"[0-9a-f-]{36}", str(a.get("action_id") or "")):      # v107: بدل التحويل التلقائي: العميل يوافق صراحةً
+            plain = ("<form method=\"post\" action=\"/launch/plain\" class=\"inl\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><input type=\"hidden\" name=\"action_id\" value=\"%s\">"
+                     "<button class=\"b yes\" type=\"submit\">🎞 ارفعها كفيديو عادي (بموافقتي)</button></form>" % (esc(csrf), esc(a["action_id"])))
+            part += "<p class=\"m\"><b>خيار بموافقتك:</b> نرفع نفس الفيديو كفيديو عادي بدل منشور Spark (يخسر لايكات وتعليقات وإضافات المنشور الأصلي). ما يصير شي إلا إذا ضغطت الزر وراجعت البطاقة وأكدت. كودك ما انحذف ولا انغيّر.</p>"
+        diag = ("<div class=\"c diag\"><h2>%s %s</h2><p><b>معناه:</b> %s</p><p><b>شنو تسوي:</b> %s</p>%s<div class=\"btns\">%s%s<a href=\"%s\" target=\"_blank\" rel=\"noopener noreferrer\">💬 تواصل مع الدعم</a></div></div>" % (
+            d["icon"], esc(d["title"]), esc(d["why"]), esc(d["fix"]), part, plain, again, wa))
         tech = "<details><summary>تفاصيل تقنية (للدعم)</summary><p class=\"m\" dir=\"ltr\">%s</p>%s</details>" % (esc(a.get("message") or ""), ("<dl>%s</dl>" % det) if det else "")
         stline = "<p class=\"e\"><b>%s</b> — %s %s</p>" % (esc(ACT_STAT.get(st, st)), d["icon"], esc(d["title"]))
         body = ("<div class=\"c card\"><h1>%s</h1>%s%s<dl>%s</dl>%s<p><a href=\"/campaigns\">حملاتي</a> · <a href=\"/\">‹ رجوع للوحة</a></p></div>" % (ttl, stline, diag, rows, tech))

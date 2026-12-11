@@ -25,6 +25,11 @@ class Deps:
         if sql.startswith("SELECT (SELECT ctx"): return self.k.get("ctx", "ctx-abc|true")
         return ""
     def broker(self, job):
+        if job.get("op") == "tiktok.read_video_info":      # v107: الفحص المسبق (قراءة فقط) ما يُحسب مع نداءات الرفع
+            self.reads = getattr(self, "reads", []) + [job]
+            vi = self.k.get("vinfo", {"ok": True, "data": {"video_info": {"video_id": "v"}}})
+            if isinstance(vi, Exception): raise vi
+            return vi
         self.jobs.append(job)
         if isinstance(self.k.get("resp"), Exception): raise self.k["resp"]
         return self.k.get("resp", {"ok": True, "data": {"campaign_id": "1883", "adgroup_id": "2", "ad_id": "3"}})

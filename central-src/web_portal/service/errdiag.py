@@ -78,9 +78,9 @@ def diagnose(message, result=None, kind=None):
         if re.search(rx, hay, re.I):
             if cat == "country": why, fix = _country_text(result)
             if cat == "page": why, fix = _page_text(result, why, fix)
-            return {"cat": cat, "icon": icon, "title": title, "why": why, "fix": fix, "action": action, "partial": _partial(message, result), "page_id": _page_id(result) if cat == "page" else ""}
+            return {"cat": cat, "icon": icon, "title": title, "why": why, "fix": fix, "action": action, "partial": _partial(message, result), "page_id": _page_id(result) if cat == "page" else "", "plain_ok": cat == "spark" and "Interactive" in title}      # v107: يعرض زر «ارفعها كفيديو عادي» (بموافقة العميل)
     cat, icon, title, why, fix, action = OTHER
-    return {"cat": cat, "icon": icon, "title": title, "why": why, "fix": fix, "action": action, "partial": _partial(message, result), "page_id": ""}
+    return {"cat": cat, "icon": icon, "title": title, "why": why, "fix": fix, "action": action, "partial": _partial(message, result), "page_id": "", "plain_ok": False}
 
 
 def _partial(message, result):

@@ -10,7 +10,7 @@ import hashlib, json, os, re, secrets, subprocess, sys, threading, time
 ROOT = os.environ.get("WEB_ACTIONS_ROOT", "/opt/central")
 sys.path.insert(0, os.path.join(ROOT, "web_portal"))
 ALLOWED_OPS = {"tiktok.read_pixels": "tiktok", "meta.list_page_videos": "meta", "meta.list_page_posts": "meta", "meta.page_media": "meta", "tiktok.read_bc_balance": "tiktok", "meta.read_account": "meta", "tiktok.read_advertiser": "tiktok", "tiktok.launch_spark": "tiktok", "tiktok.pause_by_name": "tiktok", "meta.launch_whatsapp": "meta", "llm.assist": "llm", "tiktok.read_campaigns": "tiktok", "tiktok.read_report": "tiktok", "tiktok.read_instant_pages": "tiktok", "tiktok.recommend_interests": "tiktok", "meta.read_insights": "meta", "meta.suggest_interests": "meta", "meta.read_campaigns": "meta", "meta.get_object": "meta", "meta.set_status": "meta", "snapchat.launch_draft": "snapchat", "snapchat.t_regions": "snapchat", "snapchat.t_interests": "snapchat", "snapchat.media_list": "snapchat", "snapchat.set_status": "snapchat", "snapchat.stats": "snapchat", "tiktok.set_campaign_status": "tiktok", "tiktok.read_message_event_set": "tiktok"}   # العملية → المنصة (قائمة بيضاء بالكود فقط)
-from service import launch, objectives   # noqa: E402  (وحدات نقية بدون شبكة)
+from service import launch, objectives, prevalidate   # noqa: E402  (وحدات نقية بدون شبكة)
 from actions import assistant, mailer, pages_pub, review, wa_gateway, wa_numbers   # noqa: E402
 
 PG = os.environ.get("PG_CONTAINER", "central-stg-pg")
@@ -176,6 +176,15 @@ def _register_guard_one(deps, ctx, j, meta, res, msg, out=print, suffix=""):
     return msg + " وتسجّلت بالحارس: تنبيه عند سعر رسالة 0.30$ ثم 0.40$، وإيقاف تلقائي عند صرف 0.50$ بدون أي نتيجة.", {**res, "guard": "watching"}
 
 
+def precheck_tiktok(deps, ctx, j):
+    """v107: يقرأ معلومات كل كود Spark (tiktok.read_video_info، قراءة فقط) ويرجع فحوص prevalidate.video_check. ما يرمي: أي فشل قراءة = unknown (الرفع يكمل وردّ تيك توك الحرفي يظهر لو رفض)."""
+    p = j.get("params") or {}; infos = []
+    for code in [c for c in (p.get("spark_codes") or []) if isinstance(c, str)][:5]:
+        try: infos.append((code, _call(deps, ctx, "tiktok.read_video_info", str(j.get("ad_account") or ""), {"auth_code": code}), ""))
+        except Exception as e: infos.append((code, None, str(e)))
+    return prevalidate.video_check(p, infos) if infos else []
+
+
 def process_one(deps, out=print):
     """يعالج إجراء مؤكَّد واحد. يرجع True لو لقى شي يشتغل عليه."""
     deps.psql(SWEEP_SQL)
@@ -200,6 +209,11 @@ def process_one(deps, out=print):
     if not sep: ctx, flag = "", ""
     if not ctx.strip() or flag == "false":      # مفعّل تلقائياً للعميل READY؛ يوقفه فقط web_launch=false
         finish(deps, aid, "failed", "الحساب مو جاهز أو الرفع من الموقع انوقف وقت التنفيذ. ما انرفع شي.", {}); out("not ready %s" % aid[:8]); return True
+    if j.get("kind") == "tiktok_launch":      # v107: فحص مسبق (قراءة فقط) قبل أي نداء كتابة: تفويض Spark + الإضافات التفاعلية. الفشل هنا = لا حملة يتيمة ولا صرف، والبطاقة تعرض الحل
+        try: pc = precheck_tiktok(deps, ctx.strip(), j)
+        except Exception as e: pc = []; out("precheck skipped %s" % type(e).__name__)
+        if prevalidate.blocking(pc):
+            finish(deps, aid, "failed", prevalidate.failure_text(pc)[:900], {"precheck": pc, "addons": any(c["name"] == "الإضافات التفاعلية" for c in prevalidate.blocking(pc))}); out("precheck blocked %s" % aid[:8]); return True
     out("launching %s account=%s usd=%s" % (aid[:8], j["ad_account"], j["usd"]))
     try: resp = deps.broker({"ctx": ctx.strip(), "host": HOST, "acct": "" if snap else j["ad_account"], "params": j["params"], "idem": j["idem"], "platform": "snapchat" if snap else "meta" if meta else "tiktok", "op": "snapchat.launch_draft" if snap else "meta.launch_whatsapp" if meta else "tiktok.launch_spark"})
     except subprocess.TimeoutExpired: finish(deps, aid, "failed", "انتهت مهلة الانتظار قبل ما نعرف النتيجة. ممكن الحملة انرفعت: تأكد من %s قبل ما ترفع ثانية." % ("Snap Ads Manager" if snap else "تيك توك Ads Manager"), {}); return True

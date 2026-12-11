@@ -5,7 +5,7 @@ import hashlib, hmac, json, os, re, secrets, sys, time, urllib.parse
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import growth_routes, launch, lp_pages, lp_render, objectives, pages, pwd_routes, security as sec, shop_routes, wa_pages
+from . import errdiag, growth_routes, launch, lp_pages, lp_render, objectives, pages, pwd_routes, security as sec, shop_routes, wa_pages
 
 MAX_BODY = 16384
 LP_ID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"; LP_IMG_RE = re.compile("/pages/(" + LP_ID + ")/image"); LP_ID_RE = re.compile(LP_ID)
@@ -385,6 +385,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/link/facebook-share/recheck": return self.share_recheck_post()
             if path == "/launch/preview": return self.launch_preview(f)
             if path == "/launch/confirm": return self.launch_confirm(f)
+            if path == "/launch/plain": return self.launch_plain(f)
             if path == "/campaign/status": return self.campaign_status(f)
             if path in ("/admin/note", "/admin/note/off"): return self.admin_note(path, f)
             if path == "/admin/message": return self.admin_message(f)
@@ -1178,6 +1179,31 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if to == "pause": return self.send(302, "", location="/action/" + str(r["action_id"]))
             csrf, ck = self.csrf_cookie()
             return self.send(200, pages.status_confirm_page(csrf, r.get("name"), r.get("platform"), r["action_id"], token), cookies=ck)
+
+        def launch_plain(self, f):
+            """v107: رفعة تيك توك فشلت بسبب الإضافات التفاعلية ← العميل يوافق صراحةً على رفعها كفيديو عادي: مسودة جديدة (allow_plain_video=True) ببطاقة مراجعة وتأكيد؛ ما ينرفع شي بدون تأكيده."""
+            who = self.session()
+            if not who: return self.send(302, "", location="/login")
+            uid = who["user_id"]; aid = str(f.get("action_id", ""))
+            if not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", aid): return self.send(400, pages.message_page("ما تم", "طلب غير صالح."))
+            try:
+                src = store.action_replay_src(uid, aid)
+                if not src: return self.send(404, pages.message_page("غير موجود", "ما لقيت هذي الرفعة."))
+                d = errdiag.diagnose(src.get("message"), src.get("result"), src.get("kind"))
+                if not d.get("plain_ok"): return self.send(400, pages.message_page("ما تم", "هذي الرفعة ما فشلت بسبب الإضافات التفاعلية."))
+                acct_id = str(src.get("ad_account") or ""); acct = self.tiktok_account(who, acct_id, "tiktok") if re.fullmatch(r"[0-9]{5,25}", acct_id) else None
+                if not acct: return self.send(404, pages.message_page("غير موجود", "هذا الحساب مو من حساباتك."))
+                if not store.launch_enabled(uid): return self.send(403, pages.message_page("غير مفعّل", "الرفع من الموقع غير مفعّل لحسابك بعد."))
+            except Exception as e: return self.act_error(e)
+            acct_in = {"id": acct_id, "name": acct.get("name"), "currency": acct.get("currency")}
+            plan, err = launch.rebuild_plan("tiktok_launch", src.get("params"), acct_in, self.opts_of(uid), {"allow_plain_video": True})
+            if err: return self.send(400, pages.message_page("ما تم", err))
+            token = secrets.token_hex(16); idem = "wa-" + secrets.token_hex(15)
+            try: r = store.action_create(uid, acct_id, plan["params"], plan["card"], plan["usd"], plan["currency"], idem, sec.token_hash(token), plan.get("kind", "tiktok_launch"))
+            except Exception as e: return self.act_error(e)
+            log("launch_plain_draft %s" % str(r.get("action_id"))[:8])
+            csrf, ck = self.csrf_cookie()
+            return self.send(200, pages.preview_page(csrf, acct, plan, r["action_id"], token), cookies=ck)
 
         def launch_confirm(self, f):
             who = self.session()

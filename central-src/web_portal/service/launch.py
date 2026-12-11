@@ -4,6 +4,9 @@
 المبلغ يُكتب مع عملته صراحةً (بلا تخمين) ويُحوَّل لعملة حساب الإعلان، والوجهات: واتساب/زيارات/عملاء محتملين/مبيعات.
 الاستهداف (العراق + العربية...) يُفرض داخل Broker (spark.validate) ولا نعيد تنفيذه هنا."""
 import re
+try: from . import prevalidate as _pre
+except ImportError:      # تشغيل من خارج الحزمة
+    import prevalidate as _pre
 
 FX = 1555
 CAP_USD = 300        # سقف الموقع لكل رفع (Broker سقفه 1000$؛ تليجرام يطلب تأكيداً فوق 300$)
@@ -22,7 +25,7 @@ WEB_EVENTS = ("SHOPPING", "ON_WEB_ORDER", "ON_WEB_DETAIL", "LANDING_PAGE_VIEW", 
 WEB_UTM = "utm_source=tiktok&utm_id=__CAMPAIGN_ID__&utm_campaign=__CAMPAIGN_NAME__&utm_medium=paid"      # ماكروهات تيك توك (نفس رابط الحملة المرجعية)
 WA_HOST_RE = re.compile(r"^(wa\..+|api\.whatsapp\.com|whatsapp\.com|www\.whatsapp\.com|wa\.me)$", re.I)
 ALLOWED_PARAMS = {"objective", "budget", "budget_mode", "days", "spark_codes", "campaign_name", "activate_now", "whatsapp_number", "landing_url",
-                  "countries", "age_min", "age_max", "gender", "interest_ids", "interest_names", "use_interests", "page_name", "smart", "pixel_id", "optimization_event"}
+                  "countries", "age_min", "age_max", "gender", "interest_ids", "interest_names", "use_interests", "page_name", "smart", "pixel_id", "optimization_event", "allow_plain_video"}
 COUNTRY_AR = {"IQ": "العراق", "SA": "السعودية", "KW": "الكويت", "AE": "الإمارات", "QA": "قطر", "BH": "البحرين", "OM": "عُمان", "JO": "الأردن", "EG": "مصر", "SY": "سوريا", "LB": "لبنان", "YE": "اليمن", "TR": "تركيا", "IR": "إيران", "PS": "فلسطين", "LY": "ليبيا", "TN": "تونس", "DZ": "الجزائر", "MA": "المغرب", "SD": "السودان", "MR": "موريتانيا", "SO": "الصومال", "DJ": "جيبوتي", "KM": "جزر القمر"}
 GENDERS = {"all": "الكل", "male": "ذكور", "female": "إناث"}
 
@@ -124,7 +127,8 @@ def build_plan(form, acct, opts=None):
     if ucur == acur: budget = round(v) if acur == "IQD" else round(v, 2)
     elif acur == "IQD": budget = round(usd * FX)      # المبلغ بالدولار ← حساب دينار
     else: budget = round(v / FX, 2)                   # المبلغ بالدينار ← حساب دولار
-    params = {"objective": obj, "budget": budget, "budget_mode": "total", "days": days, "spark_codes": codes, "campaign_name": name, "activate_now": True}
+    params = {"objective": obj, "budget": budget, "budget_mode": "total", "days": days, "spark_codes": codes, "campaign_name": name, "activate_now": True,
+              "allow_plain_video": form.get("allow_plain_video") is True}      # v107: التحويل لفيديو عادي (عند رفض تيك توك للإضافات التفاعلية) فقط بموافقة صريحة من العميل؛ الافتراضي False صراحةً
     extra = ""
     if obj == "whatsapp":
         wa = wa_local(form.get("whatsapp"))
@@ -210,6 +214,8 @@ def build_plan(form, acct, opts=None):
     card.append(("الجنس", GENDERS[gender]))
     if pick: card.append(("الاستهداف التفصيلي", "%d اهتمام من تيك توك: %s%s" % (len(pick), "، ".join(clean_text(n, 40) for n in names[:5]), " …" if len(pick) > 5 else "")))
     else: card.append(("الجمهور", ("%s (%d اهتمام)" % (aud[2], aud[3])) if aud else "بدون اهتمامات (استهداف عام)"))
+    card.append(("الفحص المسبق", _pre.summary_line(_pre.static_checks(params))))
+    if params["allow_plain_video"]: card.append(("الفيديو", "بموافقتك: يُرفع كفيديو عادي (بدون لايكات وتعليقات وإضافات المنشور الأصلي) بدل منشور Spark"))
     card.append(("بعد التأكيد", "تنرفع الحملة وتنفعّل مباشرة وتبدأ تصرف. اللغة: العربية (يفرضها النظام)."))
     return {"params": params, "usd": usd, "currency": acur, "card": card}, None
 
@@ -241,6 +247,7 @@ def validate_params(params, usd, acct_currency):
     if params["objective"] not in ("traffic", "web") and "landing_url" in params: return "landing_url"      # الرابط للزيارات وتحويلات الموقع فقط (Broker يرفضه لغيرها)
     if params["objective"] != "web" and ("pixel_id" in params or "optimization_event" in params): return "pixel"
     if "smart" in params and (params["smart"] is not True or params["objective"] != "whatsapp"): return "smart"
+    if "allow_plain_video" in params and not isinstance(params["allow_plain_video"], bool): return "allow_plain_video"
     if "page_name" in params and (params["objective"] not in ("sales", "leads") or not isinstance(params["page_name"], str) or not 1 <= len(params["page_name"]) <= 80 or CTRL.search(params["page_name"])): return "page_name"
     cs = params.get("countries")
     if cs is not None and (not isinstance(cs, list) or not 1 <= len(cs) <= 12 or any(not isinstance(c, str) or not re.fullmatch(r"[A-Z]{2}", c) for c in cs)): return "countries"
@@ -594,7 +601,7 @@ def form_from_params(kind, params, acur):
     ids = [str(x) for x in (p.get("interest_ids") or [])]; names = [str(x) for x in (p.get("interest_names") or [])]
     form = {"objective": s("objective"), "codes": "\n".join(str(c) for c in (p.get("spark_codes") or [])), "budget": s("budget"), "currency": acur, "days": s("days"), "name": s("campaign_name"),
             "whatsapp": s("whatsapp_number"), "url": s("landing_url"), "page_name": s("page_name"), "countries": list(p.get("countries") or []), "age_min": s("age_min"), "age_max": s("age_max"),
-            "gender": s("gender") or "all", "mode": "smart" if p.get("smart") else "manual", "interest_pick": ids}
+            "gender": s("gender") or "all", "mode": "smart" if p.get("smart") else "manual", "interest_pick": ids, "allow_plain_video": p.get("allow_plain_video") is True}
     return form, {"picked": [{"id": i, "name": names[k] if k < len(names) else ""} for k, i in enumerate(ids)]}
 
 

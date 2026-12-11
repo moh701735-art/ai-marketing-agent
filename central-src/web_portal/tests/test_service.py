@@ -115,6 +115,9 @@ class FakeStore:
     def action_get(self, uid, aid):
         a = getattr(self, "actions", {}).get(aid)
         return {"action_id": aid, "kind": a["kind"], "status": a["status"], "message": a["message"], "result": a["result"], "card": a["card"], "usd_total": a["usd"]} if a and a["user"] == uid else None
+    def action_replay_src(self, uid, aid):
+        a = getattr(self, "actions", {}).get(aid)
+        return {"kind": a["kind"], "ad_account": a["acct"], "currency": a["cur"], "params": a["params"], "message": a["message"], "result": a["result"]} if a and a["user"] == uid and a["kind"] == "tiktok_launch" and a["status"] == "failed" else None
     def campaign_status_create(self, uid, src, status, idem, chash):
         self._chk(); self.actions = getattr(self, "actions", {}); a = self.actions.get(src)
         if getattr(self, "act_err", None): raise RuntimeError(self.act_err)
@@ -394,6 +397,23 @@ class T(unittest.TestCase):
         self.assertEqual(getattr(self.st, "actions", {}), {})
         self.assertEqual(self.cl.req("POST", "/launch/preview", {**self.FORM})[0], 403)                                  # بلا CSRF
         self.assertEqual(self.cl.req("POST", "/launch/preview", {**self.FORM, "account": "7593807340588259999", "csrf": tok})[0], 404)
+
+    def test_11d2_plain_video_needs_explicit_consent_and_creates_new_draft_only(self):
+        """v107: فشل الإضافات التفاعلية ← زر موافقة؛ الضغط ينشئ مسودة جديدة (allow_plain_video=True) تحتاج تأكيد، ولا شي ينرفع بدون تأكيد."""
+        tok = self.launch_ready(); self.cl.req("POST", "/launch/preview", {**self.FORM, "csrf": tok}); (aid, a), = self.st.actions.items()
+        self.assertIs(a["params"]["allow_plain_video"], False)
+        a["status"] = "failed"; a["message"] = "Optimization location doesn't support interactive add-ons"; a["result"] = {}
+        s, b, _ = self.cl.req("GET", "/action/" + aid); self.assertIn('action="/launch/plain"', b); self.assertIn("ارفعها كفيديو عادي", b); self.assertIn("ما يصير شي إلا إذا ضغطت", b)
+        self.assertEqual(self.cl.req("POST", "/launch/plain", {"action_id": aid})[0], 403)                      # بلا CSRF
+        self.assertEqual(self.cl.req("POST", "/launch/plain", {"csrf": tok, "action_id": "bad"})[0], 400)
+        n0 = len(self.st.actions); s, b, _ = self.cl.req("POST", "/launch/plain", {"csrf": tok, "action_id": aid}); self.assertEqual(s, 200)
+        self.assertEqual(len(self.st.actions), n0 + 1); (nid, na), = [(k, v) for k, v in self.st.actions.items() if k != aid]
+        self.assertEqual(na["status"], "draft"); self.assertIs(na["params"]["allow_plain_video"], True); self.assertIn("بموافقتك", b); self.assertIn("تأكيد وارفع", b)
+        self.assertEqual({k: v for k, v in na["params"].items() if k != "allow_plain_video"}, {k: v for k, v in a["params"].items() if k != "allow_plain_video"})      # كل شي ثاني نفسه (الكود محفوظ)
+        self.assertEqual(self.st.actions[aid]["status"], "failed")                                              # القديمة ما تتغير
+        a["message"] = "الكود غير صالح"; self.assertEqual(self.cl.req("POST", "/launch/plain", {"csrf": tok, "action_id": aid})[0], 400)      # فشل غير الإضافات: ما في خيار
+        a["status"] = "done"; self.assertEqual(self.cl.req("POST", "/launch/plain", {"csrf": tok, "action_id": aid})[0], 404)               # مو failed
+        a["status"] = "failed"; a["message"] = "interactive add-ons"; a["user"] = "someone-else"; self.assertEqual(self.cl.req("POST", "/launch/plain", {"csrf": tok, "action_id": aid})[0], 404)      # عزل المستخدمين
 
     def test_11d_preview_then_confirm_flow_and_status_page(self):
         tok = self.launch_ready(); s, b, _ = self.cl.req("POST", "/launch/preview", {**self.FORM, "csrf": tok}); self.assertEqual(s, 200)
