@@ -121,6 +121,11 @@ class VideoLink(unittest.TestCase):
         for u in ("http://cdn.example.com/a.mp4", "ftp://x/a.mp4", "https://wa.me/9647701234567", "javascript:alert(1)", "https://x y.com/a.mp4"):
             _, err = self.build(video_url=u, vsrc="link"); self.assertTrue(err, u)
 
+    def test_33b_page_links_refused_with_clear_reason(self):       # v108b: رابط vt.tiktok.com رفضه تيك توك «text-based media» حياً
+        for u in ("https://vt.tiktok.com/ZSG2GMFMH/", "https://www.tiktok.com/@a/video/1", "https://www.facebook.com/reel/1", "https://fb.watch/abc/", "https://youtu.be/abcdefghijk", "https://www.instagram.com/reel/x/"):
+            _, err = self.build(video_url=u, vsrc="link"); self.assertIn("مو ملف فيديو", err or "", u)
+        _, err = self.build(video_url="https://cdn.example.com/x.mp4", vsrc="link"); self.assertIsNone(err)       # الروابط المباشرة تمر
+
     def test_34_validate_params_exclusive(self):
         pl, _ = self.build(video_url="https://cdn.example.com/a.mp4", vsrc="link"); p = dict(pl["params"])
         p["spark_codes"] = [CODE]; self.assertEqual(L.validate_params(p, pl["usd"], "IQD"), "video_url")

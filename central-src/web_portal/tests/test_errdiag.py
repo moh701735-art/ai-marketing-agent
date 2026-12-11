@@ -23,6 +23,8 @@ CASES = [  # (رسالة، result، التصنيف المتوقع) — أغلب�
     ("رفض: [auth_expired]", {}, "auth"),
     ("رفض: tenant_not_ready", {}, "auth"),
     ("رفض: Ad sets that use daily budget must run 24 hours (subcode 1487793)", {}, "budget"),
+    ("رفض: Invalid media format or content. The given input is a text-based media. [bad_request]", {"stage": "video_upload"}, "video_link"),          # v108b: رابط vt.tiktok.com (صفحة مو ملف)
+    ("رفض: Optimization location doesn't support interactive add-ons [video-fallback: read_video_info_failed: Post has been deleted because it violated community guidelines.] [bad_request]", {"stage": "ad"}, "spark_gone"),
     ("رفض: كل الاهتمامات المحفوظة ما عادت متوفرة عند تيك توك", {}, "targeting"),
     ("plan_platform", {}, "plan"),
     ("رفض: شي غريب جداً 500000", {}, "other"),                                   # أرقام عادية ما تنقلب «خطأ مؤقت»

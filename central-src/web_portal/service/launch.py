@@ -23,6 +23,7 @@ AR_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "012345678
 # المفاتيح المسموح بها فقط بطلب Broker (العامل يرفض غيرها)
 WEB_EVENTS = ("SHOPPING", "ON_WEB_ORDER", "ON_WEB_DETAIL", "LANDING_PAGE_VIEW", "ENGAGED_SESSION", "ON_WEB_SUBSCRIBE", "ADD_PAYMENT_INFO", "PAGE_VISIT")      # أحداث تحويل الويب اللي يقبلها Broker (v86، من أحداث بكسل حقيقي)
 WEB_UTM = "utm_source=tiktok&utm_id=__CAMPAIGN_ID__&utm_campaign=__CAMPAIGN_NAME__&utm_medium=paid"      # ماكروهات تيك توك (نفس رابط الحملة المرجعية)
+PAGE_HOST_RE = re.compile(r"(^|\.)(tiktok\.com|facebook\.com|fb\.watch|fb\.com|instagram\.com|youtube\.com|youtu\.be|snapchat\.com|t\.me|twitter\.com|x\.com)$", re.I)   # v108b: روابط صفحات/منشورات مو ملفات فيديو
 WA_HOST_RE = re.compile(r"^(wa\..+|api\.whatsapp\.com|whatsapp\.com|www\.whatsapp\.com|wa\.me)$", re.I)
 ALLOWED_PARAMS = {"objective", "budget", "budget_mode", "days", "spark_codes", "campaign_name", "activate_now", "whatsapp_number", "landing_url",
                   "countries", "age_min", "age_max", "gender", "interest_ids", "interest_names", "use_interests", "page_name", "smart", "pixel_id", "optimization_event", "allow_plain_video", "video_url"}
@@ -114,7 +115,9 @@ def build_plan(form, acct, opts=None):
     elif codes and vurl: return None, "اختار واحد بس: كود Spark أو رابط فيديو (مو الاثنين)."
     if vurl:
         if not URL_RE.fullmatch(vurl): return None, "رابط الفيديو لازم يبدأ بـ https:// ويكون رابط مباشر لملف الفيديو."
-        if WA_HOST_RE.match(vurl.split("://", 1)[1].split("/", 1)[0].split("?", 1)[0].split("#", 1)[0].split("@")[-1].split(":", 1)[0]): return None, "هذا رابط واتساب مو رابط فيديو."
+        vhost = vurl.split("://", 1)[1].split("/", 1)[0].split("?", 1)[0].split("#", 1)[0].split("@")[-1].split(":", 1)[0]
+        if WA_HOST_RE.match(vhost): return None, "هذا رابط واتساب مو رابط فيديو."
+        if PAGE_HOST_RE.search(vhost): return None, "هذا رابط صفحة/منشور (تيك توك، فيسبوك، يوتيوب…) مو ملف فيديو، وتيك توك يرفضه. استعمل رابط مباشر لملف الفيديو (ينتهي غالباً بـ .mp4) أو كود Spark للمنشور."
     elif not codes: return None, "ألصق كود Spark، أو اختار «رابط فيديو» وحط رابط الفيديو."
     if len(codes) > MAX_CODES: return None, "الحد %d أكواد بالرفعة الواحدة (عندك %d)." % (MAX_CODES, len(codes))
     for i, c in enumerate(codes, 1):
