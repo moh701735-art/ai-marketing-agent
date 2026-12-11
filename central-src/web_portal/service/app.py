@@ -390,7 +390,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/admin/message": return self.admin_message(f)
             if path == "/admin/sub": return self.admin_sub(f)
             if path in ("/whatsapp/code", "/whatsapp/verify", "/whatsapp/save"): return self.wa_post(path, f)
-            if path in ("/pages/save", "/orders/status") or (path.startswith("/pages/") and path.count("/") in (3, 4)): return self.lp_post(path, f)
+            if path in ("/pages/save", "/orders/status", "/orders/delete") or (path.startswith("/pages/") and path.count("/") in (3, 4)): return self.lp_post(path, f)
             if path == "/admin/pages/decide": return self.lp_admin_decide(f)
             if path == "/admin/shops/off": return shop_routes.admin_post(self, store, f)
             if path == "/shops/new" or path.startswith("/shops/"): return shop_routes.owner_post(self, store, cfg, path, f)
@@ -1061,6 +1061,10 @@ def make_handler(store, cookie_secure=True, cfg=None):
                         lm = "plan" if "plan_pages" in msg else "limit" if "limit_reached" in msg else ""
                         return back(lm or ("nf" if "not_found" in msg else "err"), pid or "") if pid else back(lm or "err")
                     return back("saved", r["page_id"])
+                if path == "/orders/delete":      # v105: حذف نهائي، لصاحب الطلب فقط (الدالة تتحقق user_id)
+                    oid = str(f.get("order_id", ""))
+                    ok = bool(LP_ID_RE.fullmatch(oid) and str(f.get("confirm", "")) == "1" and store.order_delete(uid, oid))
+                    return self.send(302, "", location="/orders?m=" + ("deleted" if ok else "delfail"))
                 if path == "/orders/status":
                     oid, stt = str(f.get("order_id", "")), str(f.get("status", ""))
                     if LP_ID_RE.fullmatch(oid) and stt in lp_pages.ORD_STAT: store.order_set_status(uid, oid, stt)

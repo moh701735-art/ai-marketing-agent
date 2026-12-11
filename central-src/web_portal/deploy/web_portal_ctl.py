@@ -268,6 +268,7 @@ def cmd_install(a, out=print):
     if os.path.exists(os.path.join(ROOT, "db/122_web_pixel_get.sql")): psql(open(os.path.join(ROOT, "db/122_web_pixel_get.sql"), encoding="utf-8").read())      # تحقق بكسل المستخدم لحملة تحويلات موقع ويب (v86)
     if os.path.exists(os.path.join(ROOT, "db/123_web_videos.sql")): psql(open(os.path.join(ROOT, "db/123_web_videos.sql"), encoding="utf-8").read())      # v89: فيديوهات الشرح
     if os.path.exists(os.path.join(ROOT, "db/124_web_fb_login.sql")): psql(open(os.path.join(ROOT, "db/124_web_fb_login.sql"), encoding="utf-8").read())      # v100: «المتابعة بفيسبوك» لدخول الموقع (fb_auth + دوال؛ بعد 86)
+    if os.path.exists(os.path.join(ROOT, "db/125_web_order_delete.sql")): psql(open(os.path.join(ROOT, "db/125_web_order_delete.sql"), encoding="utf-8").read())      # v105: حذف الطلبات
     env = read_env()
     if not env.get("WEB_DB_DSN"):
         pw = secrets.token_urlsafe(32)

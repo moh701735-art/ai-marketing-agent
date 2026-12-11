@@ -50,6 +50,7 @@ class LpStore(FakeStore):
         self.last_list = (status, source)
         return {"counts": {"new": 2, "confirmed": 1}, "sources": {"tiktok": 2, "direct": 1}, "rows": [{"order_id": OID, "title": "فستان <i>x</i>", "slug": "dress-abc123", "name": "علي <b>", "phone": "07701234567", "gov": "بغداد", "district": "الكرادة", "notes": "<script>1</script>", "qty": 2, "price": 25000, "src": "tiktok", "campaign": "c1", "status": "new", "created_at": "2026-12-01T10:00:00+00:00"}]}
     def order_set_status(self, uid, order, status): self.status_set.append((order, status)); return True
+    def order_delete(self, uid, order): self.deleted = getattr(self, "deleted", []) + [order]; return True
     def plan_info(self, uid): return getattr(self, "plan", {})
     def order_new_count(self, uid): self.badge_calls = getattr(self, "badge_calls", 0) + 1; return getattr(self, "new_n", 0)
     def order_export(self, uid, status="", source=""):
@@ -150,6 +151,11 @@ class T(unittest.TestCase):
         self.cl.req("GET", "/orders?status=evil&source=<x>"); self.assertEqual(self.st.last_list, ("", ""))
         self.cl.req("POST", "/orders/status", {"csrf": t, "order_id": OID, "status": "confirmed"}); self.cl.req("POST", "/orders/status", {"csrf": t, "order_id": OID, "status": "weird"}); self.cl.req("POST", "/orders/status", {"csrf": t, "order_id": "no", "status": "new"})
         self.assertEqual(self.st.status_set, [(OID, "confirmed")])
+        self.assertIn("/orders/delete", b); self.assertIn("تأكيد الحذف النهائي", b)      # v105
+        self.cl.req("POST", "/orders/delete", {"csrf": t, "order_id": OID}); self.assertFalse(getattr(self.st, "deleted", []))                      # بلا confirm ما يحذف
+        self.cl.req("POST", "/orders/delete", {"csrf": t, "order_id": "no", "confirm": "1"}); self.assertFalse(getattr(self.st, "deleted", []))   # معرّف غير صالح
+        s2, b2, h2 = self.cl.req("POST", "/orders/delete", {"csrf": t, "order_id": OID, "confirm": "1"}); self.assertEqual((s2, h2["location"]), (302, "/orders?m=deleted")); self.assertEqual(self.st.deleted, [OID])
+        self.assertEqual(self.cl.req("POST", "/orders/delete", {"order_id": OID, "confirm": "1"})[0], 403)      # بلا CSRF
 
     def test_13_plans_locks_in_ui_menu_pages_whatsapp_launch_and_unknown_means_open(self):
         P1 = {"tier": "p1", "pages": 0, "snapchat": True, "instagram": False, "chat": False, "wa": False}; P2 = {"tier": "p2", "pages": 3, "snapchat": False, "instagram": True, "chat": True, "wa": True}

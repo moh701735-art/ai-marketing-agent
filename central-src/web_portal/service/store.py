@@ -112,6 +112,7 @@ class Store:
     def order_new_count(self, uid): return int(self._one("SELECT web.order_new_count(%s::uuid)", (uid,)) or 0)      # شعار أيقونة الطلبات
     def order_export(self, uid, status="", source=""): return self._js(self._one("SELECT web.order_export(%s::uuid, %s, %s)", (uid, status or None, source or None))) or []
     def order_set_status(self, uid, order, status): return bool(self._one("SELECT web.order_set_status(%s::uuid, %s::uuid, %s)", (uid, order, status)))
+    def order_delete(self, uid, order): return bool(self._one("SELECT web.order_delete(%s::uuid, %s::uuid)", (uid, order)))      # v105
     def objective_usage(self, uid): return self._js(self._one("SELECT web.objective_usage(%s::uuid)", (uid,)))      # None = مو مدير
     def my_campaigns(self, uid): return self._js(self._one("SELECT web.my_campaigns(%s::uuid)", (uid,))) or []
     def targeting_options(self, uid): return self._js(self._one("SELECT web.targeting_options(%s::uuid)", (uid,))) or {"countries": ["IQ"], "audiences": []}
