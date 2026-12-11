@@ -415,6 +415,18 @@ class T(unittest.TestCase):
         a["status"] = "done"; self.assertEqual(self.cl.req("POST", "/launch/plain", {"csrf": tok, "action_id": aid})[0], 404)               # مو failed
         a["status"] = "failed"; a["message"] = "interactive add-ons"; a["user"] = "someone-else"; self.assertEqual(self.cl.req("POST", "/launch/plain", {"csrf": tok, "action_id": aid})[0], 404)      # عزل المستخدمين
 
+    def test_11d3_video_source_choice_code_or_link(self):
+        """v108: نموذج تيك توك: اختيار «كود Spark» أو «رابط فيديو» (واحد)؛ الرابط يمر بمراجعة وتأكيد كالمعتاد."""
+        tok = self.launch_ready(); acct = self.FORM["account"]
+        s_, b, _ = self.cl.req("GET", "/account/tiktok/" + acct); self.assertEqual(s_, 200)
+        for w in ('id="vs-code"', 'id="vs-link"', 'name="video_url"', 'name="codes"', "🔗 رابط فيديو", "#vs-link:checked~.f-vlink"): self.assertIn(w, b, w)
+        self.assertNotIn('name="codes" rows="3" dir="ltr" required', b)      # ما نفرض الكود لأن الحقل مخفي بخيار الرابط
+        f = {**self.FORM, "csrf": tok, "codes": "", "vsrc": "link", "video_url": "https://cdn.example.com/ad.mp4"}
+        s_, b, _ = self.cl.req("POST", "/launch/preview", f); self.assertEqual(s_, 200); self.assertIn("رابط الفيديو", b); self.assertIn("cdn.example.com", b)
+        (aid, a), = self.st.actions.items(); self.assertEqual(a["params"]["video_url"], "https://cdn.example.com/ad.mp4"); self.assertNotIn("spark_codes", a["params"])
+        s_, b, _ = self.cl.req("POST", "/launch/preview", {**f, "codes": "AbCdEf1234567890xyz==", "vsrc": ""}); self.assertEqual(s_, 400); self.assertIn("واحد بس", b)
+        s_, b, _ = self.cl.req("POST", "/launch/preview", {**f, "video_url": "http://x/a.mp4"}); self.assertEqual(s_, 400)
+
     def test_11d_preview_then_confirm_flow_and_status_page(self):
         tok = self.launch_ready(); s, b, _ = self.cl.req("POST", "/launch/preview", {**self.FORM, "csrf": tok}); self.assertEqual(s, 200)
         for w in ("راجع الحملة", "25,000", "💬 رسائل", "هذا الهدف سيتحوّل إلى إعدادات تيك توك المناسبة", "تأكيد وارفع", "تنفعّل مباشرة"): self.assertIn(w, b, w)

@@ -25,7 +25,7 @@ WEB_EVENTS = ("SHOPPING", "ON_WEB_ORDER", "ON_WEB_DETAIL", "LANDING_PAGE_VIEW", 
 WEB_UTM = "utm_source=tiktok&utm_id=__CAMPAIGN_ID__&utm_campaign=__CAMPAIGN_NAME__&utm_medium=paid"      # ماكروهات تيك توك (نفس رابط الحملة المرجعية)
 WA_HOST_RE = re.compile(r"^(wa\..+|api\.whatsapp\.com|whatsapp\.com|www\.whatsapp\.com|wa\.me)$", re.I)
 ALLOWED_PARAMS = {"objective", "budget", "budget_mode", "days", "spark_codes", "campaign_name", "activate_now", "whatsapp_number", "landing_url",
-                  "countries", "age_min", "age_max", "gender", "interest_ids", "interest_names", "use_interests", "page_name", "smart", "pixel_id", "optimization_event", "allow_plain_video"}
+                  "countries", "age_min", "age_max", "gender", "interest_ids", "interest_names", "use_interests", "page_name", "smart", "pixel_id", "optimization_event", "allow_plain_video", "video_url"}
 COUNTRY_AR = {"IQ": "العراق", "SA": "السعودية", "KW": "الكويت", "AE": "الإمارات", "QA": "قطر", "BH": "البحرين", "OM": "عُمان", "JO": "الأردن", "EG": "مصر", "SY": "سوريا", "LB": "لبنان", "YE": "اليمن", "TR": "تركيا", "IR": "إيران", "PS": "فلسطين", "LY": "ليبيا", "TN": "تونس", "DZ": "الجزائر", "MA": "المغرب", "SD": "السودان", "MR": "موريتانيا", "SO": "الصومال", "DJ": "جيبوتي", "KM": "جزر القمر"}
 GENDERS = {"all": "الكل", "male": "ذكور", "female": "إناث"}
 
@@ -108,8 +108,14 @@ def build_plan(form, acct, opts=None):
     if acur not in ("USD", "IQD"): return None, "عملة هذا الحساب (%s) غير مدعومة للرفع من الموقع." % (acur or "؟")
     obj = str(form.get("objective") or "")
     if obj not in OBJECTIVES: return None, "اختار هدف الحملة."
-    codes = split_codes(form.get("codes"))
-    if not codes: return None, "ألصق كود Spark واحد على الأقل (كود المنشور من تيك توك)."
+    codes = split_codes(form.get("codes")); vurl = str(form.get("video_url") or "").strip(); vsrc = str(form.get("vsrc") or "")
+    if vsrc == "link": codes = []                 # v108: العميل يختار مصدر الفيديو: كود Spark أو رابط فيديو (واحد منهم)؛ المصدر المختار هو المعتمد
+    elif vsrc == "code": vurl = ""
+    elif codes and vurl: return None, "اختار واحد بس: كود Spark أو رابط فيديو (مو الاثنين)."
+    if vurl:
+        if not URL_RE.fullmatch(vurl): return None, "رابط الفيديو لازم يبدأ بـ https:// ويكون رابط مباشر لملف الفيديو."
+        if WA_HOST_RE.match(vurl.split("://", 1)[1].split("/", 1)[0].split("?", 1)[0].split("#", 1)[0].split("@")[-1].split(":", 1)[0]): return None, "هذا رابط واتساب مو رابط فيديو."
+    elif not codes: return None, "ألصق كود Spark، أو اختار «رابط فيديو» وحط رابط الفيديو."
     if len(codes) > MAX_CODES: return None, "الحد %d أكواد بالرفعة الواحدة (عندك %d)." % (MAX_CODES, len(codes))
     for i, c in enumerate(codes, 1):
         if not CODE_RE.fullmatch(c): return None, "الكود رقم %d (%s) غير صالح: لازم 12 إلى 300 حرف من الحروف والأرقام و + / = _ - . بدون مسافات. الصق كل كود بسطر لحاله." % (i, mask(c))
@@ -127,8 +133,10 @@ def build_plan(form, acct, opts=None):
     if ucur == acur: budget = round(v) if acur == "IQD" else round(v, 2)
     elif acur == "IQD": budget = round(usd * FX)      # المبلغ بالدولار ← حساب دينار
     else: budget = round(v / FX, 2)                   # المبلغ بالدينار ← حساب دولار
-    params = {"objective": obj, "budget": budget, "budget_mode": "total", "days": days, "spark_codes": codes, "campaign_name": name, "activate_now": True,
+    params = {"objective": obj, "budget": budget, "budget_mode": "total", "days": days, "campaign_name": name, "activate_now": True,
               "allow_plain_video": form.get("allow_plain_video") is True}      # v107: التحويل لفيديو عادي (عند رفض تيك توك للإضافات التفاعلية) فقط بموافقة صريحة من العميل؛ الافتراضي False صراحةً
+    if vurl: params["video_url"] = vurl
+    else: params["spark_codes"] = codes
     extra = ""
     if obj == "whatsapp":
         wa = wa_local(form.get("whatsapp"))
@@ -203,7 +211,7 @@ def build_plan(form, acct, opts=None):
         ("الميزانية الإجمالية", "%s %s ≈ %.2f$ (إجمالي، مو يومي)" % (("{:,}".format(int(round(v))) if ucur == "IQD" else "%.2f" % v), "دينار" if ucur == "IQD" else "دولار", usd)),
         ("بعملة الحساب", "%s %s" % (("{:,}".format(int(budget)) if acur == "IQD" else "%.2f" % budget), acur)),
         ("المدة", "%d يوم" % days),
-        ("أكواد Spark", "%d: %s" % (len(codes), "، ".join(mask(c) for c in codes))),
+        (("رابط الفيديو", clean_text(vurl, 120)) if vurl else ("أكواد Spark", "%d: %s" % (len(codes), "، ".join(mask(c) for c in codes)))),
         ("الاسم", name),
     ]
     if extra: card.append(("التفاصيل", extra))
@@ -238,8 +246,10 @@ def validate_params(params, usd, acct_currency):
     if acct_currency not in ("USD", "IQD"): return "عملة"
     d = params.get("days")
     if not isinstance(d, int) or isinstance(d, bool) or not 1 <= d <= 30: return "days"
-    c = params.get("spark_codes")
-    if not isinstance(c, list) or not 1 <= len(c) <= MAX_CODES or any(not isinstance(x, str) or not CODE_RE.fullmatch(x) for x in c): return "spark_codes"
+    c = params.get("spark_codes"); vu = params.get("video_url")
+    if vu is not None:      # v108: رابط فيديو بدل كود Spark (حصرياً)
+        if c is not None or not isinstance(vu, str) or not URL_RE.fullmatch(vu): return "video_url"
+    elif not isinstance(c, list) or not 1 <= len(c) <= MAX_CODES or any(not isinstance(x, str) or not CODE_RE.fullmatch(x) for x in c): return "spark_codes"
     if not isinstance(params.get("campaign_name"), str) or not 1 <= len(params["campaign_name"]) <= 120 or CTRL.search(params["campaign_name"]): return "campaign_name"
     if params["objective"] == "whatsapp" and not re.fullmatch(r"07[3-9][0-9]{8}", str(params.get("whatsapp_number") or "")): return "whatsapp_number"
     if params["objective"] == "traffic" and not URL_RE.fullmatch(str(params.get("landing_url") or "")): return "landing_url"
@@ -599,7 +609,7 @@ def form_from_params(kind, params, acur):
                 "gender": _INV_GENDER_SNAP.get(p.get("gender"), "all"), "lang": s("lang")}
         return form, {"snap_media": [{"id": s("media_id"), "name": "v"}], "snap_regions": [{"id": r, "name": r} for r in (p.get("regions") or [])], "snap_interests": [{"id": i, "name": i} for i in (p.get("interests") or [])]}
     ids = [str(x) for x in (p.get("interest_ids") or [])]; names = [str(x) for x in (p.get("interest_names") or [])]
-    form = {"objective": s("objective"), "codes": "\n".join(str(c) for c in (p.get("spark_codes") or [])), "budget": s("budget"), "currency": acur, "days": s("days"), "name": s("campaign_name"),
+    form = {"objective": s("objective"), "codes": "\n".join(str(c) for c in (p.get("spark_codes") or [])), "video_url": s("video_url"), "vsrc": "link" if p.get("video_url") else "code", "budget": s("budget"), "currency": acur, "days": s("days"), "name": s("campaign_name"),
             "whatsapp": s("whatsapp_number"), "url": s("landing_url"), "page_name": s("page_name"), "countries": list(p.get("countries") or []), "age_min": s("age_min"), "age_max": s("age_max"),
             "gender": s("gender") or "all", "mode": "smart" if p.get("smart") else "manual", "interest_pick": ids, "allow_plain_video": p.get("allow_plain_video") is True}
     return form, {"picked": [{"id": i, "name": names[k] if k < len(names) else ""} for k, i in enumerate(ids)]}

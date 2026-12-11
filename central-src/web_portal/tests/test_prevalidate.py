@@ -96,4 +96,43 @@ class Isolation(unittest.TestCase):
         a = dict(p2["params"]); b = dict(src); self.assertIs(a.pop("allow_plain_video"), True); b.pop("allow_plain_video"); self.assertEqual(a, b)
 
 
+class VideoLink(unittest.TestCase):
+    """v108: مصدر الفيديو = كود Spark أو رابط فيديو (حصرياً)."""
+    F = {"budget": "25000", "currency": "IQD", "days": "1", "name": "t", "objective": "traffic", "url": "https://t.me/+abcdefgh"}
+
+    def build(self, **k):
+        return L.build_plan({**self.F, **k}, ACCT, {"countries": ["IQ"]})
+
+    def test_30_link_only_builds_plan_without_codes(self):
+        pl, err = self.build(video_url="https://cdn.example.com/v/ad.mp4"); self.assertIsNone(err, err); p = pl["params"]
+        self.assertEqual(p["video_url"], "https://cdn.example.com/v/ad.mp4"); self.assertNotIn("spark_codes", p); self.assertIsNone(L.validate_params(p, pl["usd"], "IQD"))
+        c = dict(pl["card"]); self.assertIn("رابط الفيديو", c); self.assertNotIn("أكواد Spark", c)
+
+    def test_31_code_only_unchanged(self):
+        pl, err = self.build(codes=CODE); self.assertIsNone(err); self.assertEqual(pl["params"]["spark_codes"], [CODE]); self.assertNotIn("video_url", pl["params"])
+
+    def test_32_both_or_neither_refused_unless_source_selected(self):
+        _, err = self.build(codes=CODE, video_url="https://cdn.example.com/a.mp4"); self.assertIn("واحد بس", err)
+        _, err = self.build(); self.assertIn("كود Spark", err)
+        pl, err = self.build(codes=CODE, video_url="https://cdn.example.com/a.mp4", vsrc="link"); self.assertIsNone(err); self.assertIn("video_url", pl["params"]); self.assertNotIn("spark_codes", pl["params"])      # الراديو المختار هو المعتمد
+        pl, err = self.build(codes=CODE, video_url="https://cdn.example.com/a.mp4", vsrc="code"); self.assertIsNone(err); self.assertIn("spark_codes", pl["params"]); self.assertNotIn("video_url", pl["params"])
+
+    def test_33_bad_links_refused(self):
+        for u in ("http://cdn.example.com/a.mp4", "ftp://x/a.mp4", "https://wa.me/9647701234567", "javascript:alert(1)", "https://x y.com/a.mp4"):
+            _, err = self.build(video_url=u, vsrc="link"); self.assertTrue(err, u)
+
+    def test_34_validate_params_exclusive(self):
+        pl, _ = self.build(video_url="https://cdn.example.com/a.mp4", vsrc="link"); p = dict(pl["params"])
+        p["spark_codes"] = [CODE]; self.assertEqual(L.validate_params(p, pl["usd"], "IQD"), "video_url")
+        p = dict(pl["params"]); p["video_url"] = "http://x/a.mp4"; self.assertEqual(L.validate_params(p, pl["usd"], "IQD"), "video_url")
+
+    def test_35_worker_link_launch_skips_spark_precheck_and_reaches_broker(self):
+        pl, _ = self.build(video_url="https://cdn.example.com/a.mp4", vsrc="link"); d = TA.Deps(); d.k["claim"] = d.row(pl["params"], usd=pl["usd"]); TA.wa.process_one(d, lambda m: None)
+        self.assertEqual(len(d.jobs), 1); self.assertEqual(d.jobs[0]["params"]["video_url"], "https://cdn.example.com/a.mp4"); self.assertNotIn("spark_codes", d.jobs[0]["params"]); self.assertFalse(getattr(d, "reads", []))
+
+    def test_36_rebuild_keeps_link_source(self):
+        pl, _ = self.build(video_url="https://cdn.example.com/a.mp4", vsrc="link")
+        p2, err = L.rebuild_plan("tiktok_launch", pl["params"], ACCT, {"countries": ["IQ"]}, {"allow_plain_video": True}); self.assertIsNone(err, err); self.assertEqual(p2["params"]["video_url"], "https://cdn.example.com/a.mp4"); self.assertNotIn("spark_codes", p2["params"])
+
+
 if __name__ == "__main__": unittest.main()

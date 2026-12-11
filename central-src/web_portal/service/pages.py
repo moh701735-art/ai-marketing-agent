@@ -76,6 +76,8 @@ select option{color:#111}textarea:focus,select:focus{border-color:var(--pink);bo
 #o-traffic:checked~.f-nw,#o-awareness:checked~.f-nw,#o-engagement:checked~.f-nw{display:block}
 #o-whatsapp:checked~.f-wa,#o-whatsapp:checked~.f-sm,#o-traffic:checked~.f-url,#o-sales:checked~.f-pg,#o-leads:checked~.f-pg,#o-web:checked~.f-url,#o-web:checked~.f-web{display:block}
 form:not(:has(#k-IQ:checked)) .f-prov{display:none!important}
+.vsb{display:none}#vs-code:checked~.f-vcode,#vs-link:checked~.f-vlink{display:block}
+#vs-code:checked~.vss label[for=vs-code],#vs-link:checked~.vss label[for=vs-link]{background:linear-gradient(90deg,#ff3d8b66,#7c3aed66);border-color:var(--pink2);box-shadow:0 8px 22px -10px var(--pink)}
 #o-whatsapp:checked~.seg label[for=o-whatsapp],#o-traffic:checked~.seg label[for=o-traffic],#o-leads:checked~.seg label[for=o-leads],#o-sales:checked~.seg label[for=o-sales],#o-views:checked~.seg label[for=o-views]{background:linear-gradient(90deg,#ff3d8b66,#7c3aed66);border-color:var(--pink2);box-shadow:0 8px 22px -10px var(--pink)}
 #o-video:checked~.seg label[for=o-video]{background:linear-gradient(90deg,#ff3d8b66,#7c3aed66);border-color:var(--pink2);box-shadow:0 8px 22px -10px var(--pink)}
 #o-video:focus-visible~.seg label[for=o-video]{outline:3px solid #fff}
@@ -746,6 +748,13 @@ def web_fields(acct_id, v):
             "<button type=\"button\" class=\"b g\" id=\"wref\">🔄 حدّث البكسلات</button></div>") % (esc(acct_id), esc(v.get("pixel_id", "")), esc(v.get("event", "")))
 
 
+def vsrc_ui(v):
+    """v108: اختيار مصدر الفيديو: كود Spark أو رابط فيديو (راديو مخفي + أزرار؛ CSS يبدّل الحقل)."""
+    link = (v.get("vsrc") == "link") or (not v.get("vsrc") and v.get("video_url") and not v.get("codes"))
+    return ("<input class=\"r\" type=\"radio\" name=\"vsrc\" id=\"vs-code\" value=\"code\"%s><input class=\"r\" type=\"radio\" name=\"vsrc\" id=\"vs-link\" value=\"link\"%s>"
+            "<div class=\"seg vss\"><label for=\"vs-code\">🔑 كود Spark</label><label for=\"vs-link\">🔗 رابط فيديو</label></div>") % ("" if link else " checked", " checked" if link else "")
+
+
 def account_page(csrf, who, acct, enabled, recent, note="", v=None, opts=None, chat=None, camps=None, acct_id="", pgs=None):
     v = v or {}; opts = opts or {"countries": ["IQ"], "audiences": []}
     g = lambda k, d="": esc(v.get(k, d))
@@ -769,7 +778,9 @@ def account_page(csrf, who, acct, enabled, recent, note="", v=None, opts=None, c
                 "<div id=\"ires\" class=\"chips\"></div><div class=\"cap\" id=\"icnt\"></div><div id=\"isel\" class=\"chips sel\"></div></div>")
         form = ("<div class=\"c\"><h2>رفع حملة جديدة</h2>%s<form method=\"post\" action=\"/launch/preview\" autocomplete=\"off\">%s<input type=\"hidden\" name=\"csrf\" value=\"%s\"><input type=\"hidden\" name=\"account\" value=\"%s\">"
                 "<label>الهدف</label>%s"
-                "<label>أكواد Spark (كود بكل سطر)</label><textarea name=\"codes\" rows=\"3\" dir=\"ltr\" required placeholder=\"AbCdEf123456\">%s</textarea>"
+                "<label>مصدر الفيديو (واحد منهم)</label>%s"
+                "<div class=\"fld vsb f-vcode\"><label>أكواد Spark (كود بكل سطر)</label><textarea name=\"codes\" rows=\"3\" dir=\"ltr\" placeholder=\"AbCdEf123456\">%s</textarea></div>"
+                "<div class=\"fld vsb f-vlink\"><label>رابط الفيديو (https مباشر لملف الفيديو)</label><input name=\"video_url\" inputmode=\"url\" dir=\"ltr\" value=\"%s\" placeholder=\"https://.../video.mp4\"><div class=\"cap\">بدل كود Spark: نرفع الفيديو من الرابط كإعلان عادي (بدون لايكات وتعليقات منشور). لازم الرابط يفتح الملف مباشرة. إذا اخترت «رابط فيديو» ما نستعمل الكود، والعكس.</div></div>"
                 "<div class=\"two\"><div><label>الميزانية الإجمالية (أرقام فقط)</label><input name=\"budget\" inputmode=\"decimal\" required dir=\"ltr\" value=\"%s\" placeholder=\"25000\"></div><div><label>العملة</label>%s</div></div>"
                 "<div class=\"two\"><div><label>عدد الأيام (1 إلى 30)</label><input name=\"days\" inputmode=\"numeric\" required dir=\"ltr\" value=\"%s\" placeholder=\"1\"></div><div><label>اسم الحملة (اختياري)</label><input name=\"name\" maxlength=\"120\" value=\"%s\"></div></div>"
                 "<!--WAP-->"
@@ -784,7 +795,7 @@ def account_page(csrf, who, acct, enabled, recent, note="", v=None, opts=None, c
                 "<!--WEB-->"
                 "<div class=\"fld only f-url\"><label>رابط الوجهة (للزيارات) / رابط موقعك (لتحويلات الموقع)</label><input name=\"url\" inputmode=\"url\" dir=\"ltr\" value=\"%s\" placeholder=\"https://...\"><div class=\"cap\">عندك صفحة هبوط من «صفحات الهبوط»؟ حط رابطها هنا ونضيف مصدر الحملة تلقائياً لتعرف من وين جت الطلبات.</div></div>"
                 "<p class=\"cap\">الميزانية إجمالية للحملة كلها (مو يومية). حد الموقع 300$ للرفعة. اللغة: العربية. راح تشوف بطاقة مراجعة قبل أي صرف.</p>"
-                "<button>مراجعة الحملة</button></form></div>" % (msg("e", note), radios, esc(csrf), esc(acct.get("external_id")), seg, g("codes"), g("budget"), curseg, g("days", "1"), g("name"), g("whatsapp"), ages("age_min"), ages("age_max"), gseg, cseg, asel, g("url")))
+                "<button>مراجعة الحملة</button></form></div>" % (msg("e", note), radios, esc(csrf), esc(acct.get("external_id")), seg, vsrc_ui(v), g("codes"), g("video_url"), g("budget"), curseg, g("days", "1"), g("name"), g("whatsapp"), ages("age_min"), ages("age_max"), gseg, cseg, asel, g("url")))
     form = form.replace("<!--WAP-->", wa_picker(opts.get("wa_numbers")))
     form = form.replace("<!--WEB-->", web_fields(acct_id or acct.get("external_id"), v))
     form = form.replace("<!--PG-->", "<div class=\"fld only f-pg\"><label>صفحة الهبوط (من صفحات هذا الحساب)</label>%s</div>" % pages_field(pgs, acct_id or acct.get("external_id"), v.get("page_name")))

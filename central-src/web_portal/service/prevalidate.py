@@ -39,7 +39,8 @@ def static_checks(params):
     out.append({"name": "الهدف وموقع التحسين", "status": "warn" if obj in MSG_OBJECTIVES else "ok",
                 "msg": ("هدف رسائل/نماذج: تيك توك ما يقبل منشور فيه إضافات تفاعلية بهذا الهدف (نتأكد من كودك قبل الرفع)" if obj in MSG_OBJECTIVES else "الهدف يدعمه النظام")})
     codes = p.get("spark_codes") or []
-    out.append({"name": "كود Spark", "status": "ok" if codes and all(isinstance(c, str) and re.fullmatch(r"[A-Za-z0-9+/=_\-#.]{12,300}", c) for c in codes) else "fail", "msg": "شكل الكود سليم (%d)" % len(codes) if codes else "ما في كود"})
+    if p.get("video_url"): out.append({"name": "مصدر الفيديو", "status": "ok", "msg": "رابط فيديو مباشر (بدون كود Spark؛ ما فيه إضافات منشور)"})
+    else: out.append({"name": "كود Spark", "status": "ok" if codes and all(isinstance(c, str) and re.fullmatch(r"[A-Za-z0-9+/=_\-#.]{12,300}", c) for c in codes) else "fail", "msg": "شكل الكود سليم (%d)" % len(codes) if codes else "ما في كود"})
     bad = [k for k in FORBIDDEN_KEYS if k in p]
     out.append({"name": "توافق الإعلان (CTA/الإضافات)", "status": "fail" if bad else "ok", "msg": ("حقول غير مدعومة بالطلب: " + "، ".join(bad)) if bad else "زر الدعوة: %s، ولا نرسل أي إضافات تفاعلية بالطلب" % CTA.get(obj, "CONTACT_US")})
     return out
