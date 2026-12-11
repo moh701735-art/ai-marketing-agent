@@ -1,8 +1,8 @@
 import os, re, shutil, sys
-BASE = os.environ.get('P348_BASE', '/opt/central/')
+BASE = os.environ.get('P357_BASE', '/opt/central/')
 PS, PK = 'broker/app/service.py', 'broker/app/spark.py'
 s = open(BASE + PS, encoding='utf-8').read(); k = open(BASE + PK, encoding='utf-8').read()
-if 'p348' in s and 'allow_plain_video' in k: print('APPLY348_OK changed=0 (already applied)'); sys.exit(0)
+if ('p357' in s or 'allow_plain_video' in s) and 'allow_plain_video' in k: print('APPLY357_OK changed=0 (already applied)'); sys.exit(0)
 def fail(m): sys.exit('PATCH FAIL (nothing written): ' + m)
 if 'p342' not in s or '_p341_is_addon' not in s: fail('p342 is not applied (apply p342..p346 first)')
 A = 'self._p341_is_addon(f):'
@@ -11,8 +11,8 @@ ra = list(re.finditer(r'(?<!get\()"interest_names"(?![\s]*:)', k))
 rb = list(re.finditer(r'(?m)^    iid = params\.get\("interest_ids"\)\n', k))
 if len(ra) != 1: fail('spark allowed-set anchor count=%d; lines: %s' % (len(ra), ' | '.join(ascii(l.strip()[:140]) for l in k.split('\n') if '"interest_names"' in l)[:400] or 'none'))
 if len(rb) != 1: fail('spark iid anchor count=%d' % len(rb))
-ns = s.replace(A, 'self._p341_is_addon(f) and p.get("allow_plain_video") is not False:   # p348: الموقع يرسل allow_plain_video=False صراحةً (فيديو عادي فقط بموافقة العميل)؛ تليجرام ما يرسل الحقل فيبقى السلوك القديم  |', 1)
-VAL = ('    apv = params.get("allow_plain_video")   # p348\n'
+ns = s.replace(A, 'self._p341_is_addon(f) and p.get("allow_plain_video") is not False:   # p357: الموقع يرسل allow_plain_video=False صراحةً (فيديو عادي فقط بموافقة العميل)؛ تليجرام ما يرسل الحقل فيبقى السلوك القديم  |', 1)
+VAL = ('    apv = params.get("allow_plain_video")   # p357\n'
        '    if apv is not None and not isinstance(apv, bool):\n'
        '        return None, "allow_plain_video must be a boolean"\n')
 nk = k[:ra[0].start()] + '"interest_names", "allow_plain_video"' + k[ra[0].end():]
@@ -21,6 +21,6 @@ nk = nk[:rb2[0].start()] + VAL + nk[rb2[0].start():]
 for t, n in ((ns, PS), (nk, PK)):
     try: compile(t, n, 'exec')
     except SyntaxError as e: fail('syntax %s: %s' % (n, e))
-shutil.copy(BASE + PS, BASE + PS + '.pre348'); shutil.copy(BASE + PK, BASE + PK + '.pre348')
+shutil.copy(BASE + PS, BASE + PS + '.pre357'); shutil.copy(BASE + PK, BASE + PK + '.pre357')
 open(BASE + PS, 'w', encoding='utf-8').write(ns); open(BASE + PK, 'w', encoding='utf-8').write(nk)
-print('APPLY348_OK plain-video fallback now needs allow_plain_video != False (site sends it explicitly; legacy callers unchanged)')
+print('APPLY357_OK plain-video fallback now needs allow_plain_video != False (site sends it explicitly; legacy callers unchanged)')
