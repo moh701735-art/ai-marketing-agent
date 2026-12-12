@@ -294,23 +294,25 @@ def wa_page(csrf, st, active=True, note="", ok=""):
     if not isinstance(st, dict) or not st.get("phone"):
         return page("تقارير واتساب", "<div class=\"c\">%s%s<p class=\"e\">رقم واتساب غير مسجّل بحسابك. كلّم الدعم لإضافته.</p><p><a href=\"/\">‹ رجوع</a></p></div>" % (head, msg))
     ph = "<span dir=\"ltr\">%s</span>" % esc(st.get("phone")); c = esc(csrf)
+    forget = ("<details class=\"fg\"><summary>🗑 احذف رقمي</summary><form method=\"post\" action=\"/whatsapp/forget\" autocomplete=\"off\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><input type=\"hidden\" name=\"confirm\" value=\"1\">"
+              "<p class=\"m\">ينحذف رقمك %s من حسابك ويتوقف التقرير اليومي فوراً. لإضافة رقم من جديد لازم تكلّم الدعم.</p><button class=\"b no\">أكّد حذف رقمي</button></form></details>") % (c, ph)
     if st.get("verified"):
         hours = "".join("<option value=\"%d\"%s>%02d:00</option>" % (h, " selected" if int(st.get("hour") or 9) == h else "", h) for h in range(6, 23))
         on = bool(st.get("enabled"))
         body = ("<p>رقمك %s موثّق. الحالة: <b>%s</b></p><form method=\"post\" action=\"/whatsapp/save\" autocomplete=\"off\"><input type=\"hidden\" name=\"csrf\" value=\"%s\">"
                 "<div class=\"seg\"><input type=\"radio\" name=\"enabled\" id=\"w-on\" value=\"1\"%s><label for=\"w-on\">فعّل التقرير اليومي</label><input type=\"radio\" name=\"enabled\" id=\"w-off\" value=\"0\"%s><label for=\"w-off\">أوقفه</label></div>"
-                "<label>وقت الإرسال (بتوقيت بغداد)</label><select name=\"hour\">%s</select><p class=\"m\">نرسل رسالة وحدة باليوم، وفقط إذا عندك حملات جارية.</p><button>حفظ</button></form>") % (ph, "مفعّل ✅" if on else "موقوف", c, " checked" if on else "", "" if on else " checked", hours)
+                "<label>وقت الإرسال (بتوقيت بغداد)</label><select name=\"hour\">%s</select><p class=\"m\">نرسل رسالة وحدة باليوم، وفقط إذا عندك حملات جارية.</p><button>حفظ</button></form>") % (ph, "مفعّل ✅" if on else "موقوف", c, " checked" if on else "", "" if on else " checked", hours) + forget
     elif st.get("code") in ("pending", "sent"):
         refresh = "<meta http-equiv=\"refresh\" content=\"4\">" if st.get("code") == "pending" else ""
-        if st.get("code") == "pending": body = "<p>جاري إرسال رمز التحقق لرقمك %s على واتساب…</p><p class=\"m\">الصفحة تتحدّث لحالها.</p>" % ph
+        if st.get("code") == "pending": body = "<p>جاري إرسال رمز التحقق لرقمك %s على واتساب…</p><p class=\"m\">الصفحة تتحدّث لحالها.</p>" % ph + forget
         else: body = ("<p>أرسلنا رمز من 6 أرقام لواتساب %s. اكتبه هنا (صالح 10 دقايق):</p><form method=\"post\" action=\"/whatsapp/verify\" autocomplete=\"off\"><input type=\"hidden\" name=\"csrf\" value=\"%s\">"
                       "<input name=\"code\" inputmode=\"numeric\" pattern=\"[0-9]{6}\" maxlength=\"6\" dir=\"ltr\" required autocomplete=\"one-time-code\"><button>تحقّق وفعّل</button></form>"
-                      "<form method=\"post\" action=\"/whatsapp/code\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><button class=\"g\">أعد إرسال الرمز</button></form>") % (ph, c, c)
+                      "<form method=\"post\" action=\"/whatsapp/code\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><button class=\"g\">أعد إرسال الرمز</button></form>") % (ph, c, c) + forget
         out = page("تقارير واتساب", "<div class=\"c\">%s%s%s<p><a href=\"/\">‹ رجوع</a></p></div>" % (head, msg, body))
         return out.replace("<title>", refresh + "<title>", 1) if refresh else out
     else:
         body = ("<p>راح نرسل التقرير لرقمك %s. بالضغط تأكّد أنك توافق تستلم تقارير حملاتك على واتساب (تقدر توقفها بأي وقت)، ونرسل لك رمز تحقق أول.</p>"
-                "<form method=\"post\" action=\"/whatsapp/code\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><button>أوافق وأرسل رمز التحقق</button></form>") % (ph, c)
+                "<form method=\"post\" action=\"/whatsapp/code\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><button>أوافق وأرسل رمز التحقق</button></form>") % (ph, c) + forget
     return page("تقارير واتساب", "<div class=\"c\">%s%s%s<p><a href=\"/\">‹ رجوع</a></p></div>" % (head, msg, body))
 
 

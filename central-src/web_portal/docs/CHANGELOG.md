@@ -1,3 +1,6 @@
+## v109 — «احذف رقمي» من تقارير واتساب اليومية
+طلب المالك: يشيل رقمه المربوط بتقرير واتساب اليومي. رقم التقرير = رقم التسجيل (`web.users.phone`)، فأضفنا: هجرة 127 (`web.wa_forget(uuid)`: مستخدم active فقط، تمسح `wa_codes` و`wa_prefs` وتفرّغ `phone`؛ ما تمس `wa_numbers` ولا الحملات؛ idempotent)، مسار `POST /whatsapp/forget` (CSRF + حقل تأكيد)، وقسم «🗑 احذف رقمي» بكل حالات صفحة `/whatsapp` (موثّق/رمز مرسل/قيد الإرسال/بدون توثيق). بعد الحذف التقرير يتوقف فوراً (العامل يرسل فقط لـenabled+verified)، ولإضافة رقم جديد لازم الدعم (`set-phone`). اختبارات: test_db84 (حذف + عزل + غير active + إعادة تطبيق + down)، test_service (الزر/المسار/CSRF/التأكيد)، test_p305 (changed=150).
+
 ## v108b — رفض روابط الصفحات كـ«رابط فيديو» + تشخيص عربي لفشلين حقيقيين
 من لقطة المالك (حي): (1) رابط `vt.tiktok.com/…` رُفض من تيك توك `Invalid media format … text-based media` (مرحلة video_upload، بلا حملة يتيمة) لأنه صفحة مو ملف فيديو؛ (2) كود Spark منشوره انحذف `Post has been deleted because it violated community guidelines` (الحملة والمجموعة انخلقوا ناقصين). التغيير: `launch.build_plan` يرفض مسبقاً روابط صفحات/منشورات (تيك توك، فيسبوك، يوتيوب، إنستغرام، سناب، t.me…) برسالة واضحة قبل أي رفع؛ `errdiag` قاعدتان جديدتان (`video_link` و`spark_gone`) بدل «غير مصنّف». اختبارات: test_prevalidate 33b، test_errdiag حالتان. ملاحظة: `p357` لم يكن مطبّقاً على السيرفر وقت الفحص (grep=0).
 

@@ -154,6 +154,7 @@ class FakeStore:
         self.wa_reqs = getattr(self, "wa_reqs", []) + [(code, h)]; return {"ok": True}
     def wa_verify(self, uid, h):
         self._chk(); self.wa_vers = getattr(self, "wa_vers", []) + [h]; return bool(getattr(self, "wa_ok", False))
+    def wa_forget(self, uid): self._chk(); self.wa_forgets = getattr(self, "wa_forgets", []) + [uid]; return True
     def wa_set(self, uid, enabled, hour):
         self._chk()
         if getattr(self, "wa_err", None): raise RuntimeError(self.wa_err)
@@ -1105,6 +1106,16 @@ class T(unittest.TestCase):
             self.st.wa_err = "rate_limited"; self.assertEqual(self.cl.req("POST", "/whatsapp/code", {"csrf": tok})[2]["location"], "/whatsapp?m=rate")
             self.st.wa_err = "not_verified"; self.assertEqual(self.cl.req("POST", "/whatsapp/save", {"csrf": tok, "enabled": "1", "hour": "9"})[2]["location"], "/whatsapp?m=nv"); self.st.wa_err = None
             self.assertEqual(self.cl.req("POST", "/whatsapp/code", {"csrf": "bad"})[0], 403); self.assertEqual(Client(self.port).req("POST", "/whatsapp/code", {})[0], 403)           # CSRF/بلا دخول
+            # v109: احذف رقمي (بكل الحالات) — بتأكيد + CSRF، والصفحة بلا رقم ما تعرض الزر
+            for stt in ({"phone": "0770****567", "verified": True, "enabled": True, "hour": 11, "code": None}, {"phone": "0770****567", "verified": False, "enabled": False, "hour": 9, "code": "sent"},
+                        {"phone": "0770****567", "verified": False, "enabled": False, "hour": 9, "code": "pending"}, {"phone": "0770****567", "verified": False, "enabled": False, "hour": 9, "code": None}):
+                self.st.wa = stt; b = self.cl.req("GET", "/whatsapp")[1]
+                for frag in ('action="/whatsapp/forget"', "احذف رقمي", 'name="confirm" value="1"'): self.assertIn(frag, b, frag)
+            n = len(getattr(self.st, "wa_forgets", [])); s, b, h = self.cl.req("POST", "/whatsapp/forget", {"csrf": tok, "confirm": "1"}); self.assertEqual((s, h["location"]), (302, "/whatsapp?m=gone")); self.assertEqual(len(self.st.wa_forgets), n + 1)
+            s, b, h = self.cl.req("POST", "/whatsapp/forget", {"csrf": tok}); self.assertEqual(h["location"], "/whatsapp?m=err"); self.assertEqual(len(self.st.wa_forgets), n + 1)                    # بلا تأكيد ما يحذف
+            self.assertEqual(self.cl.req("POST", "/whatsapp/forget", {"csrf": "bad", "confirm": "1"})[0], 403); self.assertEqual(Client(self.port).req("POST", "/whatsapp/forget", {"confirm": "1"})[0], 403)
+            self.assertIn("انحذف رقمك", self.cl.req("GET", "/whatsapp?m=gone")[1])
+            self.st.wa = {"phone": None, "verified": False, "enabled": False, "hour": 9, "code": None}; self.assertNotIn("/whatsapp/forget", self.cl.req("GET", "/whatsapp")[1])
             self.st.wa = {"phone": None, "verified": False, "enabled": False, "hour": 9, "code": None}; self.assertIn("رقم واتساب غير مسجّل", self.cl.req("GET", "/whatsapp")[1])
             self.st.wa = {"phone": "0770****567", "verified": False, "enabled": False, "hour": 9, "code": None}; self.assertNotIn("<b>", self.cl.req("GET", "/whatsapp?m=%3Cb%3E")[1].split('class="e"')[-1][:0] + "")
         finally: APPCFG.pop("wa_enabled", None)

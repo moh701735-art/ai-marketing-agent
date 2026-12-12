@@ -390,7 +390,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path in ("/admin/note", "/admin/note/off"): return self.admin_note(path, f)
             if path == "/admin/message": return self.admin_message(f)
             if path == "/admin/sub": return self.admin_sub(f)
-            if path in ("/whatsapp/code", "/whatsapp/verify", "/whatsapp/save"): return self.wa_post(path, f)
+            if path in ("/whatsapp/code", "/whatsapp/verify", "/whatsapp/save", "/whatsapp/forget"): return self.wa_post(path, f)
             if path in ("/pages/save", "/orders/status", "/orders/delete") or (path.startswith("/pages/") and path.count("/") in (3, 4)): return self.lp_post(path, f)
             if path == "/admin/pages/decide": return self.lp_admin_decide(f)
             if path == "/admin/shops/off": return shop_routes.admin_post(self, store, f)
@@ -942,7 +942,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             return self.send(200, pages.topup_page(plat), cookies=ck)
 
         WA_MSG = {"ok": ("", "تم."), "sent": ("", "جاري إرسال الرمز لواتساب. اكتبه هنا أول ما يوصل."), "bad": ("الرمز غلط أو انتهت صلاحيته. أعد إرسال رمز جديد.", ""), "rate": ("طلبات كثيرة. انتظر دقيقة وحاول.", ""),
-                  "nv": ("وثّق رقمك أول.", ""), "plan": ("تقارير واتساب متوفرة بباقة Power وTitan. للترقية افتح «الباقات» من القائمة.", ""), "err": ("تعذّر حالياً. حاول بعد قليل.", ""), "off": ("", "انوقف التقرير اليومي."), "on": ("", "انفعّل التقرير اليومي.")}
+                  "nv": ("وثّق رقمك أول.", ""), "plan": ("تقارير واتساب متوفرة بباقة Power وTitan. للترقية افتح «الباقات» من القائمة.", ""), "err": ("تعذّر حالياً. حاول بعد قليل.", ""), "off": ("", "انوقف التقرير اليومي."), "on": ("", "انفعّل التقرير اليومي."), "gone": ("", "انحذف رقمك من حسابك وتوقف التقرير اليومي. لإضافته من جديد كلّم الدعم.")}
 
         def wa_view(self):
             """«تقارير واتساب»: صفحة العميل (موافقة + تحقق + تفعيل/وقت). قيد التحديث إذا البوابة مو مفعّلة (WA_ENABLED)."""
@@ -967,6 +967,9 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 if path == "/whatsapp/code":
                     code = "%06d" % secrets.randbelow(10 ** 6)
                     store.wa_request_code(uid, code, hashlib.sha256(("wa:%s:%s" % (uid, code)).encode()).hexdigest()); res = "sent"
+                elif path == "/whatsapp/forget":
+                    if str(f.get("confirm", "")) != "1": res = "err"
+                    else: res = "gone" if store.wa_forget(uid) else "err"
                 elif path == "/whatsapp/verify":
                     code = re.sub(r"\D", "", str(f.get("code", "")).translate(launch.AR_DIGITS))
                     res = "on" if (re.fullmatch(r"[0-9]{6}", code) and store.wa_verify(uid, hashlib.sha256(("wa:%s:%s" % (uid, code)).encode()).hexdigest())) else "bad"
