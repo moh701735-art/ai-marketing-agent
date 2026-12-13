@@ -1248,8 +1248,9 @@ class T84(B.WebDB):
         import importlib.util
         spec = importlib.util.spec_from_file_location("ttg", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "actions", "tt_guardian.py")); ttg = importlib.util.module_from_spec(spec); spec.loader.exec_module(ttg)
         c1, c2 = "aaaaaaaa-bbbb-cccc-dddd-000000000001", "aaaaaaaa-bbbb-cccc-dddd-000000000002"
-        self.sql("CREATE TABLE IF NOT EXISTS core.platform_connections (connection_id uuid PRIMARY KEY, tenant_id uuid, platform text, status text, secret_ref text, created_at timestamptz DEFAULT now())")
-        self.sql("ALTER TABLE core.ad_accounts ADD COLUMN IF NOT EXISTS connection_id uuid")
+        had_pc = self.sql("SELECT to_regclass('core.platform_connections') IS NOT NULL") == "t"; had_col = self.sql("SELECT count(*) FROM information_schema.columns WHERE table_schema = 'core' AND table_name = 'ad_accounts' AND column_name = 'connection_id'") == "1"
+        if not had_pc: self.sql("CREATE TABLE core.platform_connections (connection_id uuid PRIMARY KEY, tenant_id uuid, platform text, status text, secret_ref text, created_at timestamptz DEFAULT now())")
+        if not had_col: self.sql("ALTER TABLE core.ad_accounts ADD COLUMN connection_id uuid")
         self.sql("DELETE FROM core.platform_connections; DELETE FROM web.tt_health; DELETE FROM web.feature_audit")
         self.sql("INSERT INTO core.platform_connections (connection_id, tenant_id, platform, status, secret_ref) VALUES ('%s','%s','tiktok','active','r1'), ('%s','%s','tiktok','expired','r2')" % (c1, B.TA, c2, B.TA))
         self.sql("INSERT INTO core.ad_accounts (tenant_id, platform, external_id, name, currency, status, enabled, connection_id) VALUES ('%s','tiktok','8000001','P1','IQD','ENABLE',true,'%s'), ('%s','tiktok','8000002','P2','IQD','ENABLE',true,'%s'), ('%s','tiktok','8000003','P3','IQD','ENABLE',true,'%s')" % (B.TA, c1, B.TA, c2, B.TA, c2))
@@ -1278,6 +1279,8 @@ class T84(B.WebDB):
         finally:
             self.sql("DELETE FROM web.tt_health; DELETE FROM web.feature_audit; DELETE FROM core.platform_connections; DELETE FROM core.ad_accounts WHERE external_id IN ('8000001','8000002','8000003')")
             self.sql("UPDATE core.tenants SET status = '%s', features = features - 'tiktok' WHERE tenant_id = '%s'" % (st0, B.TA))
+            if not had_pc: self.sql("DROP TABLE core.platform_connections")
+            if not had_col: self.sql("ALTER TABLE core.ad_accounts DROP COLUMN connection_id")
 
     def test_105d_admin_overview_marks_free_accounts(self):
         self.sql("UPDATE web.users SET is_admin = true, free = true WHERE user_id = '%s'" % self.ua)
