@@ -19,6 +19,8 @@ IMG = os.environ.get("BROKER_IMAGE", "central-broker:prod")
 HOST = os.environ.get("BROKER_HOST", "central-stg-broker")
 SECRETS = os.environ.get("SA_SECRETS", os.path.join(ROOT, "deploy", ".secrets", "broker_secrets.json"))
 CALL_TIMEOUT = int(os.environ.get("WEB_ACTIONS_CALL_TIMEOUT", "240"))
+ACTION_WORKERS = max(1, min(16, int(os.environ.get("WEB_ACTIONS_WORKERS", "8") or 8)))      # v113: عدد خيوط الرفع المتوازية
+BROKER_SEM = threading.BoundedSemaphore(max(1, min(32, int(os.environ.get("WEB_ACTIONS_BROKER_CONC", "12") or 12))))      # سقف تزامن نداءات Broker (حماية QPS تيك توك)
 UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 SWEEP_SQL = ("UPDATE web.actions SET status = 'expired', updated_at = now() WHERE status = 'draft' AND expires_at < now() - interval '5 minutes';\n"
@@ -124,7 +126,8 @@ class Deps:
 
     def broker(self, job):
         if ALLOWED_OPS.get(job.get("op")) != job.get("platform"): raise RuntimeError("op not allowed")
-        rc, o, e = self.sh(["docker", "run", "--rm", "-i", "--network", NET, "-v", SECRETS + ":/s.json:ro", "--entrypoint", "python", IMG, "-c", PY], input=json.dumps(job), timeout=CALL_TIMEOUT)
+        with BROKER_SEM:
+            rc, o, e = self.sh(["docker", "run", "--rm", "-i", "--network", NET, "-v", SECRETS + ":/s.json:ro", "--entrypoint", "python", IMG, "-c", PY], input=json.dumps(job), timeout=CALL_TIMEOUT)
         if rc or not o.strip(): raise RuntimeError("broker call failed: " + scrub(e or o, 200))
         return json.loads(o.strip().splitlines()[-1])
 
@@ -1729,6 +1732,8 @@ def main():
     threading.Thread(target=loop, args=(process_tt_guardian, "ttguard", 300, 30), daemon=True).start()      # حارس تيك توك (v112): فحص ساعي لكل اتصال + تنبيه + منع الإطفاء الصامت + عزل فيسبوك      # تعبئة اسم/عملة الحسابات الناقصة
     threading.Thread(target=loop, args=(process_wa_checks, "wacheck", 6, 1), daemon=True).start()      # فحص أرقام واتساب (v62، قراءة فقط)
     threading.Thread(target=loop, args=(process_reads, "reads", 2.5, 0.2), daemon=True).start()      # قراءة حملات الحساب لصفحة الموقع (بخيطها حتى ما تنتظر رفعة طويلة)      # تنبيهات الحارس بالموقع (قراءة DB فقط)
+    for i in range(ACTION_WORKERS - 1):      # v113: رفعات متوازية (كل خيط يحجز إجراءً بـSKIP LOCKED فما في تداخل)
+        threading.Thread(target=loop, args=(process_one, "actions%d" % (i + 2), 3, 0.5), daemon=True).start()
     loop(process_one, "actions", 3, 0.5)
 
 

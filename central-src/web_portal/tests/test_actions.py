@@ -1485,3 +1485,38 @@ class TProposalChat(unittest.TestCase):
     def test_02_normal_commands_pass_through_when_proposals_open(self):
         d = self.run1("ارفع حملة على حساب poost واتساب"); self.assertIn("ناقصني", d.replies[-1]["body"]); self.assertFalse(getattr(d, "sets", []))
         d = self.run1("نعم"); self.assertEqual(d.sets, ["failed"]); self.assertIn("ما لقيت بيانات رفعة", d.replies[-1]["body"])      # «نعم» مع اقتراح وحيد = قبول: يمر لمسار الاقتراح، وبدون رفعة مصدر يفشل بصدق
+
+
+class Parallel(unittest.TestCase):
+    """v113: رفعات متوازية: كل خيط يحجز إجراءً (SKIP LOCKED) فما في تكرار ولا ضياع؛ فشل واحد ما يوقف الباقي؛ سقف تزامن Broker."""
+    def test_workers_default_and_broker_semaphore_exist(self):
+        self.assertEqual(wa.ACTION_WORKERS, 8); self.assertTrue(hasattr(wa, "BROKER_SEM"))
+
+    def test_20_actions_by_8_threads_each_exactly_once_and_one_failure_does_not_stop_others(self):
+        import threading
+        lock = threading.Lock(); queue = []
+        for i in range(20): queue.append(Deps().row(action_id="11111111-2222-3333-4444-%012d" % i, idem="wa-%030x" % (i + 1)))
+        done = []; running = [0]; peak = [0]
+        class PD(Deps):
+            def psql(self, sql, v=None):
+                if sql.startswith("UPDATE web.actions a SET status = 'processing'"):
+                    with lock: return queue.pop(0) if queue else ""
+                if sql.startswith("UPDATE web.actions SET status = :'st'"): 
+                    with lock: done.append((v["aid"], v["st"]))
+                    return ""
+                return Deps.psql(self, sql, v)
+            def broker(self, job):
+                with lock: running[0] += 1; peak[0] = max(peak[0], running[0])
+                time.sleep(0.02)
+                try:
+                    if job.get("idem") == "wa-%030x" % 5: raise RuntimeError("boom")      # إجراء واحد يفشل
+                    return {"ok": True, "data": {"campaign_id": "1", "adgroup_id": "2", "ad_id": "3"}}
+                finally:
+                    with lock: running[0] -= 1
+        def worker():
+            d = PD()
+            while wa.process_one(d, lambda m: None): pass
+        ths = [threading.Thread(target=worker) for _ in range(8)]; [x.start() for x in ths]; [x.join(30) for x in ths]
+        self.assertEqual(len(done), 20); self.assertEqual(len({a for a, _ in done}), 20)      # كل إجراء مرة وحدة
+        self.assertEqual(sorted(st for _, st in done).count("failed"), 1); self.assertEqual(sorted(st for _, st in done).count("done"), 19)
+        self.assertGreater(peak[0], 1)                                                           # فعلاً بالتوازي
