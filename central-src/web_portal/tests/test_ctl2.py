@@ -594,7 +594,7 @@ class TS(unittest.TestCase):
         try:
             ctl.cmd_set_daily_cap(a, self.p); self.assertEqual(calls[-1][1], {"em": "owner@acme.com", "usd": "8000"}); self.assertIs(calls[-1][0], ctl.DAILY_CAP_SQL); self.assertIn("8000", "\n".join(self.out))
             a.usd = 12500.5; ctl.cmd_set_daily_cap(a, self.p); self.assertEqual(calls[-1][1]["usd"], "12500.5")
-            a.clear = True; a.usd = None; ctl.cmd_set_daily_cap(a, self.p); self.assertEqual(calls[-1][1]["usd"], ""); self.assertIn("5000", self.out[-1])
+            a.clear = True; a.usd = None; ctl.cmd_set_daily_cap(a, self.p); self.assertEqual(calls[-1][1]["usd"], ""); self.assertIn("بلا سقف", self.out[-1])
             a.clear = False
             for bad in (None, 99.0, 200001.0):
                 a.usd = bad

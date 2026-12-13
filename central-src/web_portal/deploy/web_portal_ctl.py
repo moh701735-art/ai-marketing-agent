@@ -274,6 +274,7 @@ def cmd_install(a, out=print):
     if os.path.exists(os.path.join(ROOT, "db/128_web_daily_cap.sql")): psql(open(os.path.join(ROOT, "db/128_web_daily_cap.sql"), encoding="utf-8").read())      # v110: سقف الصرف اليومي 1000$ للمشتركين (يستبدل action_confirm؛ لازم بعد 84)
     if os.path.exists(os.path.join(ROOT, "db/129_web_tt_health.sql")): psql(open(os.path.join(ROOT, "db/129_web_tt_health.sql"), encoding="utf-8").read())      # v112: حارس تيك توك + فحص مسبق قبل الرفع
     if os.path.exists(os.path.join(ROOT, "db/130_web_launch_throughput.sql")): psql(open(os.path.join(ROOT, "db/130_web_launch_throughput.sql"), encoding="utf-8").read())      # v113: رفع بكثافة (حد/دقيقة + سقف 5000$)
+    if os.path.exists(os.path.join(ROOT, "db/131_web_no_daily_cap.sql")): psql(open(os.path.join(ROOT, "db/131_web_no_daily_cap.sql"), encoding="utf-8").read())      # v114: المشترك بلا سقف صرف يومي
     env = read_env()
     if not env.get("WEB_DB_DSN"):
         pw = secrets.token_urlsafe(32)
@@ -1494,7 +1495,7 @@ DAILY_CAP_SQL = ("WITH u AS (SELECT tenant_id FROM web.users WHERE lower(email) 
 
 
 def cmd_set_daily_cap(a, out=print):
-    """v113: سقف الصرف اليومي (مجموع ميزانيات آخر 24 ساعة) لعميل موقع مشترك: --usd 100..200000 أو --clear للرجوع للافتراضي (5000$؛ التجربة 100$ ثابتة)."""
+    """v113: سقف الصرف اليومي (مجموع ميزانيات آخر 24 ساعة) لعميل موقع مشترك: --usd 100..200000 أو --clear للرجوع للافتراضي (بلا سقف يومي للمشترك؛ التجربة 100$ ثابتة)."""
     email = (a.email or "").strip().lower()
     if not re.fullmatch(r"[^@\s'\";]+@[^@\s'\";]+\.[^@\s'\";]{2,20}", email): raise Fail("FAIL: bad email")
     if a.clear: usd = ""
@@ -1503,7 +1504,7 @@ def cmd_set_daily_cap(a, out=print):
         usd = ("%.2f" % float(a.usd)).rstrip("0").rstrip(".")
     rc, o, e = psql(DAILY_CAP_SQL, {"em": email, "usd": usd}, check=False)
     if rc or not o.strip(): raise Fail("FAIL: ما لقيت مستخدم فعّال بهذا الإيميل (%s)" % (e or o).strip()[-120:])
-    out("✅ %s (%s): %s" % (email, o.strip().splitlines()[0], ("السقف اليومي = %s$ (التجربة المجانية تبقى 100$ مهما كان)" % usd) if usd else "رجع للسقف الافتراضي 5000$"))
+    out("✅ %s (%s): %s" % (email, o.strip().splitlines()[0], ("السقف اليومي = %s$ (التجربة المجانية تبقى 100$ مهما كان)" % usd) if usd else "رجع للافتراضي: بلا سقف يومي (التجربة المجانية 100$)"))
 
 
 SELF_CHECK_FUNCS = ("web.action_create", "web.action_confirm", "web.campaign_status_create", "web.my_campaigns", "web.admin_overview", "web.launch_state", "web.read_request", "web.signup_create", "web.chat_list")
