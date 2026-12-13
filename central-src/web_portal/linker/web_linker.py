@@ -387,6 +387,14 @@ class Live:
         except Exception as e: raise Stop("فشل حفظ الربط (%s). ما انربط شي." % type(e).__name__)
 
 
+    def refresh_tiktok(self, tid, refs, token):
+        """v112: نسخة توكن جديدة بنفس مرجع الخزنة لكل اتصال (الحسابات ما تتغير) + الاتصال المنتهي يرجع active. الفشل = Stop بلا تغيير حالة."""
+        try:
+            self.at.vault([{"tenant_id": tid, "kind": "tiktok_token", "secret_ref": ref, "value": token} for _cid, ref in refs])
+            for cid, _ref in refs:
+                self.at.psql(self.db, "UPDATE core.platform_connections SET status = 'active', last_verified_at = now(), alerted_at = NULL WHERE connection_id::text = :'cid' AND tenant_id = :'tid' AND status = 'expired'", {"cid": cid, "tid": tid}, tx=False)
+        except Exception as e: raise Stop("فشل حفظ التوكن الجديد (%s). ما تغيّر شي." % type(e).__name__)
+
     def save_snap(self, slug, tid, tok, chosen, uid):
         """نفس تسلسل ops/link-snapchat-web.py: توكن بالخزنة (kind snap_oauth) ثم اتصال oauth_user + الحسابات + features.snapchat=true بـtransaction واحدة."""
         ref = "snap-" + os.urandom(12).hex()
@@ -476,6 +484,30 @@ def kick(deps, out=print, tid=None, platform=None):
         except Exception as e: out("readiness kick error: %s" % type(e).__name__)
 
 
+REFRESH_MAP_SQL = ("SELECT a.external_id || '|' || c.connection_id::text || '|' || c.secret_ref || '|' || c.status::text FROM core.ad_accounts a JOIN core.platform_connections c ON c.connection_id = a.connection_id "
+                   "WHERE a.tenant_id = :'tid'::uuid AND a.platform::text = 'tiktok' AND a.unlinked_at IS NULL AND a.enabled AND c.platform::text = 'tiktok' AND c.status IN ('active', 'expired') ORDER BY a.external_id;")
+
+
+def refresh_existing(deps, tid, slug, token, granted, info_fn, out, done):
+    """v112: العميل فوّض نفس وكالته من جديد (حساباته مربوطة أصلاً) = تجديد توكن اتصاله، مو رفض. شروط الأمان (نفس p218): كل الحسابات المفعّلة بالاتصالات المتأثرة لازم يغطيها التفويض
+    الجديد وينقرأ بالتوكن الجديد، وإلا نرفض بلا أي كتابة (التوكن الجديد ما يضيّق صلاحية حسابات كانت شغّالة). بعد النجاح: نسخة توكن جديدة بنفس مرجع الخزنة + الاتصال active + تيك توك مفعّل."""
+    rows = [l.split("|") for l in deps.psql(REFRESH_MAP_SQL, {"tid": tid}).splitlines() if l.count("|") >= 3]
+    if not rows: raise Stop("ما لقيت اتصال تيك توك مربوط لتجديده. حاول من جديد أو راسل الدعم.")
+    gset = set(granted); touched = {r[1] for r in rows if r[0] in gset}
+    accts = sorted({r[0] for r in rows if r[1] in touched})
+    missing = [a for a in accts if a not in gset]
+    if missing: raise Stop("التفويض الجديد ما يشمل %d من حساباتك المربوطة. أعد التفويض واختر كل حساباتك (مثل المرة الأولى)؛ ما غيّرت شي." % len(missing))
+    info = info_fn(token, accts); unreadable = [a for a in accts if a not in info]
+    if unreadable: raise Stop("التوكن الجديد ما يقدر يقرأ %d من حساباتك. فعّل كل الصلاحيات بالتفويض وأعد المحاولة؛ ما غيّرت شي." % len(unreadable))
+    refs = sorted({(r[1], r[2]) for r in rows if r[1] in touched})
+    deps.refresh_tiktok(tid, refs, token)
+    res = {"refreshed": len(accts), "connections": len(refs), "renewed": True}
+    done("done", "تم تجديد ربط تيك توك لـ%d حساب (نفس الحسابات، بلا حسابات جديدة). جاري تجهيز حسابك تلقائياً: يصير جاهزاً للرفع خلال دقائق (حدّث اللوحة)." % len(accts), res)
+    out("renewed tiktok slug=%s accounts=%d connections=%d" % (slug, len(accts), len(refs)))
+    return True
+
+
+
 def process_one(deps, cfg, out=print, exch=exchange, info_fn=account_info, snap_ex=snap_exchange, snap_list=snap_accounts, meta_ex=meta_exchange, meta_list=meta_assets):
     """يعالج طلباً واحداً. يرجّع True لو كان فيه طلب (حتى لو فشل)، False لو ما كو شي."""
     raw = deps.psql(CLAIM_SQL).strip()
@@ -500,7 +532,7 @@ def process_one(deps, cfg, out=print, exch=exchange, info_fn=account_info, snap_
         if not granted: raise Stop(NO_ACCOUNTS_MSG)
         if already != "0":      # v102: ربط وكالة إضافية مسموح؛ إذا التفويض يشمل حسابات مربوطة عنده أصلاً = نفس الوكالة/إعادة تفويض (تبطل التوكن القديم) فنرفض بلا كتابة
             mine = set(deps.psql("SELECT a.external_id FROM core.ad_accounts a WHERE a.tenant_id = :'tid'::uuid AND a.platform = 'tiktok' AND a.unlinked_at IS NULL;", {"tid": tid}).split())
-            if mine & set(granted): raise Stop("هذا التفويض يشمل حسابات مربوطة عندك أصلاً (نفس الوكالة). لربط وكالة ثانية سجّل بحساب تيك توك مختلف للوكالة الثانية.")
+            if mine & set(granted): return refresh_existing(deps, tid, slug, token, granted, info_fn, out, done)      # v112: نفس الوكالة = تجديد توكن الاتصال الموجود (بدل الرفض/الفسخ اللي يكسر الربط)
         info = info_fn(token, granted)
         readable = [a for a in granted if a in info]
         taken = set(deps.psql("SELECT external_id FROM core.ad_accounts WHERE platform = 'tiktok' AND unlinked_at IS NULL;").split())

@@ -272,6 +272,7 @@ def cmd_install(a, out=print):
     if os.path.exists(os.path.join(ROOT, "db/126_web_action_replay.sql")): psql(open(os.path.join(ROOT, "db/126_web_action_replay.sql"), encoding="utf-8").read())      # v107: إعادة بناء رفعة فاشلة بموافقة العميل
     if os.path.exists(os.path.join(ROOT, "db/127_web_wa_forget.sql")): psql(open(os.path.join(ROOT, "db/127_web_wa_forget.sql"), encoding="utf-8").read())      # v109: احذف رقمي من تقرير واتساب
     if os.path.exists(os.path.join(ROOT, "db/128_web_daily_cap.sql")): psql(open(os.path.join(ROOT, "db/128_web_daily_cap.sql"), encoding="utf-8").read())      # v110: سقف الصرف اليومي 1000$ للمشتركين (يستبدل action_confirm؛ لازم بعد 84)
+    if os.path.exists(os.path.join(ROOT, "db/129_web_tt_health.sql")): psql(open(os.path.join(ROOT, "db/129_web_tt_health.sql"), encoding="utf-8").read())      # v112: حارس تيك توك + فحص مسبق قبل الرفع
     env = read_env()
     if not env.get("WEB_DB_DSN"):
         pw = secrets.token_urlsafe(32)

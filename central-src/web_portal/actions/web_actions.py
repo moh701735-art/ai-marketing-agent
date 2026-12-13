@@ -11,7 +11,7 @@ ROOT = os.environ.get("WEB_ACTIONS_ROOT", "/opt/central")
 sys.path.insert(0, os.path.join(ROOT, "web_portal"))
 ALLOWED_OPS = {"tiktok.read_pixels": "tiktok", "meta.list_page_videos": "meta", "meta.list_page_posts": "meta", "meta.page_media": "meta", "tiktok.read_bc_balance": "tiktok", "meta.read_account": "meta", "tiktok.read_advertiser": "tiktok", "tiktok.launch_spark": "tiktok", "tiktok.pause_by_name": "tiktok", "meta.launch_whatsapp": "meta", "llm.assist": "llm", "tiktok.read_campaigns": "tiktok", "tiktok.read_report": "tiktok", "tiktok.read_instant_pages": "tiktok", "tiktok.recommend_interests": "tiktok", "meta.read_insights": "meta", "meta.suggest_interests": "meta", "meta.read_campaigns": "meta", "meta.get_object": "meta", "meta.set_status": "meta", "snapchat.launch_draft": "snapchat", "snapchat.t_regions": "snapchat", "snapchat.t_interests": "snapchat", "snapchat.media_list": "snapchat", "snapchat.set_status": "snapchat", "snapchat.stats": "snapchat", "tiktok.set_campaign_status": "tiktok", "tiktok.read_message_event_set": "tiktok"}   # العملية → المنصة (قائمة بيضاء بالكود فقط)
 from service import launch, objectives, prevalidate   # noqa: E402  (وحدات نقية بدون شبكة)
-from actions import assistant, mailer, pages_pub, review, wa_gateway, wa_numbers   # noqa: E402
+from actions import assistant, mailer, pages_pub, review, tt_guardian, wa_gateway, wa_numbers   # noqa: E402
 
 PG = os.environ.get("PG_CONTAINER", "central-stg-pg")
 NET = os.environ.get("BROKER_NETWORK", "central-stg_backend")
@@ -1685,6 +1685,27 @@ def scrub_ctx(deps, tid):
     return ctx.strip()
 
 
+def tt_probe(deps, tid, acct):
+    """v112: حالة المعلن (STATUS_ENABLE/STATUS_LIMIT…) من tiktok.read_advertiser (قراءة فقط). فشل القراءة يرمي RuntimeError برسالة Broker (يصنّفها الحارس)."""
+    return str((_find_adv(_call(deps, read_ctx(deps, tid), "tiktok.read_advertiser", acct, {})) or {}).get("status") or "")
+
+
+def tt_post_client(deps, tid, body):
+    for uid in json.loads(deps.psql(tt_guardian.USERS_SQL, {"tid": tid}) or "[]"):
+        if UUID_RE.fullmatch(str(uid)): _post(deps, str(uid), tid, body)
+
+
+_TTG = {}
+
+
+def process_tt_guardian(deps, out=print):
+    g = _TTG.get("g")
+    if g is None or g.deps is not deps:
+        g = _TTG["g"] = tt_guardian.Guardian(deps, lambda tid, acct: tt_probe(deps, tid, acct), lambda tid, body: tt_post_client(deps, tid, body), kick=lambda: tt_guardian.kick_readiness(ROOT, out), out=out)
+    return g.run()
+
+
+
 def main():
     deps = Deps(); print("web-actions started", flush=True); say = lambda m: print(m, flush=True)
 
@@ -1704,7 +1725,8 @@ def main():
     threading.Thread(target=loop, args=(process_pwd, "pwd", 4, 1), daemon=True).start()      # إيميل رموز «نسيت كلمة السر» (v74)
     threading.Thread(target=loop, args=(process_wa, "wa", 20, 5), daemon=True).start()      # رموز تحقق واتساب + التقرير اليومي (v54)
     threading.Thread(target=loop, args=(process_guard, "guard", 60, 15), daemon=True).start()      # حارس الصرف لحملات فيسبوك من الموقع
-    threading.Thread(target=loop, args=(process_backfill, "backfill", 120, 20), daemon=True).start()      # تعبئة اسم/عملة الحسابات الناقصة
+    threading.Thread(target=loop, args=(process_backfill, "backfill", 120, 20), daemon=True).start()
+    threading.Thread(target=loop, args=(process_tt_guardian, "ttguard", 300, 30), daemon=True).start()      # حارس تيك توك (v112): فحص ساعي لكل اتصال + تنبيه + منع الإطفاء الصامت + عزل فيسبوك      # تعبئة اسم/عملة الحسابات الناقصة
     threading.Thread(target=loop, args=(process_wa_checks, "wacheck", 6, 1), daemon=True).start()      # فحص أرقام واتساب (v62، قراءة فقط)
     threading.Thread(target=loop, args=(process_reads, "reads", 2.5, 0.2), daemon=True).start()      # قراءة حملات الحساب لصفحة الموقع (بخيطها حتى ما تنتظر رفعة طويلة)      # تنبيهات الحارس بالموقع (قراءة DB فقط)
     loop(process_one, "actions", 3, 0.5)

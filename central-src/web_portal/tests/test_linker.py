@@ -13,10 +13,14 @@ class Deps:
     def psql(self, sql, v=None):
         self.log.append((sql, dict(v or {})))
         if sql.startswith("UPDATE web.link_requests r SET status = 'processing'"): return self.claim
+        if "c.status IN ('active', 'expired')" in sql: return getattr(self, "refresh_rows", "")
         if "count(*) FROM core.ad_accounts" in sql: return self.already + "\n"
         if "SELECT a.external_id FROM core.ad_accounts a WHERE a.tenant_id" in sql: return self.mine
         if "SELECT external_id FROM core.ad_accounts" in sql: return self.taken
         return ""
+    def refresh_tiktok(self, tid, refs, token):
+        if getattr(self, "fail_refresh", None): raise self.fail_refresh
+        self.refreshed = (tid, list(refs), token)
     def do_link(self, slug, tid, token, chosen, info):
         if self.fail_link: raise self.fail_link
         self.linked = (slug, tid, token, list(chosen), dict(info))
@@ -183,9 +187,28 @@ class T(unittest.TestCase):
         d = Deps(already="2", mine="55550000001 55550000002"); r, out, ids = run(d); st, msg, res = d.finish()[0]
         self.assertEqual(st, "done"); self.assertEqual(d.linked[3], ids); self.assertEqual([a["id"] for a in res["linked"]], ids)
 
-    def test_04b_same_agency_overlap_refused_without_writing(self):      # التفويض يشمل حساباً مربوطاً أصلاً = نفس الوكالة: رفض بلا كتابة
-        d = Deps(already="2", mine="70010000001\n99"); r, out, ids = run(d); st, msg, _ = d.finish()[0]
-        self.assertEqual(st, "failed"); self.assertIn("نفس الوكالة", msg); self.assertIsNone(d.linked)
+    def test_04b_same_agency_reauth_refreshes_token_not_refused(self):      # v112: نفس الوكالة = تجديد توكن الاتصال الموجود (كان يُرفض وكان العميل ما يقدر يجدد المنتهي)
+        rows = "70010000001|cid-1|ref-acme-tt-1|expired\n70010000002|cid-1|ref-acme-tt-1|expired"
+        d = Deps(already="2", mine="70010000001\n99"); d.refresh_rows = rows; r, out, ids = run(d); st, msg, res = d.finish()[0]
+        self.assertEqual(st, "done"); self.assertIn("تم تجديد ربط تيك توك لـ2 حساب", msg); self.assertIsNone(d.linked)                       # ما انربط شي جديد
+        self.assertEqual(d.refreshed, (TID, [("cid-1", "ref-acme-tt-1")], TOKEN)); self.assertEqual((res["refreshed"], res["connections"]), (2, 1))
+
+    def test_04c_refresh_refused_when_new_grant_misses_a_linked_account_writes_nothing(self):      # التفويض ينقصه حساب مربوط ← رفض بلا كتابة (ما نضيّق صلاحية حسابات شغّالة)
+        rows = "70010000001|cid-1|ref-1|active\n70010000002|cid-1|ref-1|active\n70010000003|cid-1|ref-1|active"
+        d = Deps(already="3", mine="70010000001"); d.refresh_rows = rows; r, out, ids = run(d); st, msg, _ = d.finish()[0]
+        self.assertEqual(st, "failed"); self.assertIn("ما يشمل 1 من حساباتك", msg); self.assertFalse(hasattr(d, "refreshed")); self.assertIsNone(d.linked)
+
+    def test_04d_refresh_refused_when_token_cannot_read_and_when_vault_fails(self):
+        rows = "70010000001|cid-1|ref-1|expired\n70010000002|cid-1|ref-1|expired"
+        d = Deps(already="2", mine="70010000001"); d.refresh_rows = rows; r, out, ids = run(d, info={"70010000001": ("A", "IQD")}); st, msg, _ = d.finish()[0]
+        self.assertEqual(st, "failed"); self.assertIn("ما يقدر يقرأ 1", msg); self.assertFalse(hasattr(d, "refreshed"))
+        d = Deps(already="2", mine="70010000001"); d.refresh_rows = rows; d.fail_refresh = wl.Stop("فشل حفظ التوكن الجديد (X). ما تغيّر شي."); r, out, ids = run(d); st, msg, _ = d.finish()[0]
+        self.assertEqual(st, "failed"); self.assertIn("فشل حفظ", msg)
+        d = Deps(already="2", mine="70010000001"); r, out, ids = run(d); self.assertEqual(d.finish()[0][0], "failed"); self.assertIn("ما لقيت اتصال", d.finish()[0][1])      # لا اتصال ← رسالة واضحة
+
+    def test_04e_two_connections_only_touched_ones_refreshed(self):
+        rows = "70010000001|cid-1|ref-1|expired\n70010000002|cid-1|ref-1|expired\n88880000001|cid-2|ref-2|active"
+        d = Deps(already="3", mine="70010000001"); d.refresh_rows = rows; r, out, ids = run(d); self.assertEqual(d.finish()[0][0], "done"); self.assertEqual(d.refreshed[1], [("cid-1", "ref-1")])      # الاتصال الثاني (وكالة ثانية) ما انمس
 
     def test_05_taken_accounts_are_skipped_never_linked(self):
         d = Deps(taken="70010000001\n99999\n"); r, out, ids = run(d); st, msg, res = d.finish()[0]; self.assertEqual(st, "done"); self.assertEqual(d.linked[3], [ids[1]]); self.assertEqual(res["skipped_taken"], 1); self.assertIn("مربوطة بحساب ثاني", msg)

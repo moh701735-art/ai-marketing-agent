@@ -43,6 +43,10 @@ class FakeStore:
         if getattr(self, "share_err", None): raise RuntimeError(self.share_err)
         self.share = {"status": "pending", "account": "act_" + acct, "pages": list(pages), "message": None, "result": None}; return {"share_id": "s1"}
     def bc_configured(self, uid): self._chk(); return bool(getattr(self, "bc_on", False))
+    def tt_preflight(self, uid, acct):
+        self._chk()
+        if getattr(self, "tt_err", False): raise RuntimeError("db down")
+        return {"state": getattr(self, "tt_state", "ok")}
     def meta_health(self, uid, acct):
         self._chk()
         if getattr(self, "mh_err", False): raise RuntimeError("db down")
@@ -399,6 +403,17 @@ class T(unittest.TestCase):
         self.assertEqual(self.cl.req("POST", "/launch/preview", {**self.FORM})[0], 403)                                  # بلا CSRF
         self.assertEqual(self.cl.req("POST", "/launch/preview", {**self.FORM, "account": "7593807340588259999", "csrf": tok})[0], 404)
 
+    def test_11c2_tiktok_preflight_blocks_with_clear_reason_before_any_draft(self):
+        """v112: الفحص المسبق (قراءة فقط) قبل بناء الخطة: حالة مانعة ← رسالة عربية بالحل وما ينخلق شي؛ limit/ok تمر؛ فشل الفحص نفسه ما يمنع."""
+        tok = self.launch_ready()
+        for stt, frag in (("disabled", "مو مفعّل لحسابك"), ("not_ready", "قيد المراجعة الأمنية"), ("expired", "ربط تيك توك انتهى"), ("auth", "ربط تيك توك انتهى"), ("noperm", "رفض صلاحية بعض حساباتك")):
+            self.st.tt_state = stt; s, b, _ = self.cl.req("POST", "/launch/preview", {**self.FORM, "csrf": tok}); self.assertEqual(s, 400, stt); self.assertIn(frag, b, stt)
+            self.assertEqual(getattr(self.st, "actions", {}), {})
+        for stt in ("ok", "limit"):
+            self.st.tt_state = stt; s, b, _ = self.cl.req("POST", "/launch/preview", {**self.FORM, "csrf": tok}); self.assertEqual(s, 200, stt)
+        self.st.tt_state = "disabled"; self.st.tt_err = True; s, b, _ = self.cl.req("POST", "/launch/preview", {**self.FORM, "csrf": tok}); self.assertEqual(s, 200)      # الفحص انهار ← ما نمنع
+        self.st.tt_err = False; self.st.tt_state = "ok"
+
     def test_11d2_plain_video_needs_explicit_consent_and_creates_new_draft_only(self):
         """v107: فشل الإضافات التفاعلية ← زر موافقة؛ الضغط ينشئ مسودة جديدة (allow_plain_video=True) تحتاج تأكيد، ولا شي ينرفع بدون تأكيد."""
         tok = self.launch_ready(); self.cl.req("POST", "/launch/preview", {**self.FORM, "csrf": tok}); (aid, a), = self.st.actions.items()
@@ -509,10 +524,10 @@ class T(unittest.TestCase):
 
     def test_11i2_second_tiktok_agency_button_and_link_page_allowed(self):      # v102
         self.login(); s, b, _ = self.cl.req("GET", "/"); tt = b.split('panel p-tt c')[1].split('panel p-sn')[0]
-        self.assertIn("ربط وكالة تيك توك إضافية", tt); self.assertIn('href="/link"', tt)
+        self.assertIn("ربط وكالة تيك توك إضافية", tt); self.assertIn("جدّد الربط", tt); self.assertIn("يتجدد تلقائياً", tt); self.assertIn('href="/link"', tt)
         s, b, _ = self.cl.req("GET", "/link"); self.assertEqual(s, 200); self.assertIn("وكالة ثانية", b); self.assertIn("href=\"/link/tiktok\"", b)
         self.st.dashboard = lambda uid: {"status": "READY", "accounts": [], "campaigns": []}; s, b, _ = self.cl.req("GET", "/")
-        self.assertNotIn("ربط وكالة تيك توك إضافية", b)      # بلا حسابات: زر الربط العادي بس
+        self.assertNotIn("جدّد الربط", b)      # بلا حسابات: زر الربط العادي بس
 
     def test_12_open_signup_trial_flow_limits_and_gate(self):
         s, b, h = self.cl.req("GET", "/signup"); self.assertEqual(s, 200); self.assertIn('name="phone" type="tel"', b); self.assertIn('input[type=tel]', b); self.assertIn("required", b.split('name="phone"')[1].split(">")[0]); self.assertIn('action="/signup"', b); self.assertIn('name="hp_field"', b); self.assertNotIn('left:-9999px', b); self.assertIn('class="hp"', b); self.assertIn("أنشئ حسابك مجاناً", b); self.assertIn("3 حملات", b); self.assertNotIn("3 أيام", b)

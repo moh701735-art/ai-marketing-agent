@@ -423,6 +423,11 @@ def make_handler(store, cookie_secure=True, cfg=None):
             pages.CTX.launch_why = s
             return s == "ok"
 
+        def tt_preflight_of(self, uid, acct_id):
+            """v112: حالة فحص تيك توك المسبق (disabled/not_ready/expired/auth/noperm/limit/ok) أو None. أي فشل قراءة = None (ما نمنع بسبب فحص مساعد)."""
+            try: r = store.tt_preflight(uid, acct_id); return (r or {}).get("state") if isinstance(r, dict) else None
+            except Exception as e: log("tt_preflight_error %s" % type(e).__name__); return None
+
         def meta_health_of(self, uid, acct_id):
             """v80b: حالة الفحص الاستباقي لحساب فيسبوك (أو None). أي فشل بالقراءة = None (ما نمنع ولا نعطّل صفحة بسبب فحص مساعد)."""
             try: return store.meta_health(uid, acct_id)
@@ -728,6 +733,9 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 if not acct: return self.send(404, pages.message_page("غير موجود", "هذا الحساب مو من حساباتك."))
                 if not store.launch_enabled(uid): return self.send(403, pages.message_page("غير مفعّل", "الرفع من الموقع غير مفعّل لحسابك بعد."))
             except Exception as e: return self.act_error(e)
+            if not meta and not snap:      # v112: فحص مسبق قبل بناء الخطة: السبب بالعربي قبل التأكيد بدل فشل بعده
+                msg = pages.TT_PREFLIGHT_MSG.get(self.tt_preflight_of(uid, acct_id))
+                if msg: return self.send(400, pages.message_page("حسابك غير جاهز للرفع", msg))
             opts = self.opts_of(uid)
             if not meta and not snap: opts = {**opts, "wa_numbers": self.wa_eligible(uid, acct_id)}      # يرجع نموذج الخطأ بنفس قائمة الأرقام
             if meta:
