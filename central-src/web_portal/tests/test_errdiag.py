@@ -21,7 +21,8 @@ CASES = [  # (رسالة، result، التصنيف المتوقع) — أغلب�
     ("رفض: Permissions error | لإنشاء إعلانات للحساب الإعلاني 3007113012883132 أو تعديلها، يرجى التواصل مع أحد المسؤولين للحصول على إذن بدور \"معلن\" أو أعلى. تأكد من أن رمز واجهة API يتضمن الإذن \"ads_management\"", {}, "adperm"),
     ("رفض: photo_post_not_supported [invalid_params]", {}, "photo"),
     ("رفض: [auth_expired]", {}, "auth"),
-    ("رفض: tenant_not_ready", {}, "auth"),
+    ("رفض: tenant_not_ready", {}, "not_ready"),
+    ("رفض: platform_not_enabled", {}, "not_enabled"),
     ("رفض: Ad sets that use daily budget must run 24 hours (subcode 1487793)", {}, "budget"),
     ("رفض: Invalid media format or content. The given input is a text-based media. [bad_request]", {"stage": "video_upload"}, "video_link"),          # v108b: رابط vt.tiktok.com (صفحة مو ملف)
     ("رفض: Optimization location doesn't support interactive add-ons [video-fallback: read_video_info_failed: Post has been deleted because it violated community guidelines.] [bad_request]", {"stage": "ad"}, "spark_gone"),
