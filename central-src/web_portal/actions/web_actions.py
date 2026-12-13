@@ -11,7 +11,7 @@ ROOT = os.environ.get("WEB_ACTIONS_ROOT", "/opt/central")
 sys.path.insert(0, os.path.join(ROOT, "web_portal"))
 ALLOWED_OPS = {"tiktok.read_pixels": "tiktok", "meta.list_page_videos": "meta", "meta.list_page_posts": "meta", "meta.page_media": "meta", "tiktok.read_bc_balance": "tiktok", "meta.read_account": "meta", "tiktok.read_advertiser": "tiktok", "tiktok.launch_spark": "tiktok", "tiktok.pause_by_name": "tiktok", "meta.launch_whatsapp": "meta", "llm.assist": "llm", "tiktok.read_campaigns": "tiktok", "tiktok.read_report": "tiktok", "tiktok.read_instant_pages": "tiktok", "tiktok.recommend_interests": "tiktok", "meta.read_insights": "meta", "meta.suggest_interests": "meta", "meta.read_campaigns": "meta", "meta.get_object": "meta", "meta.set_status": "meta", "snapchat.launch_draft": "snapchat", "snapchat.t_regions": "snapchat", "snapchat.t_interests": "snapchat", "snapchat.media_list": "snapchat", "snapchat.set_status": "snapchat", "snapchat.stats": "snapchat", "tiktok.set_campaign_status": "tiktok", "tiktok.read_message_event_set": "tiktok"}   # العملية → المنصة (قائمة بيضاء بالكود فقط)
 from service import launch, objectives, prevalidate   # noqa: E402  (وحدات نقية بدون شبكة)
-from actions import assistant, mailer, pages_pub, review, tt_guardian, wa_gateway, wa_numbers   # noqa: E402
+from actions import assistant, campaign_nlu, mailer, pages_pub, review, tt_guardian, wa_gateway, wa_numbers   # noqa: E402
 
 PG = os.environ.get("PG_CONTAINER", "central-stg-pg")
 NET = os.environ.get("BROKER_NETWORK", "central-stg_backend")
@@ -1191,6 +1191,7 @@ def assist_context(ctx):
     if fb: L.append("حسابات فيسبوك (%d): %s" % (len(fb), "، ".join(nm(a) for a in fb[:10])))
     aud = [redact_text(a.get("name"))[:30] for a in ((ctx.get("opts") or {}).get("audiences") or [])[:20] if isinstance(a, dict) and a.get("name")]
     if aud: L.append("جماهير محفوظة: " + "، ".join(aud))
+    if ctx.get("camps_line"): L.append(redact_text(str(ctx["camps_line"]))[:400])
     L.append("قواعد الموقع: رفع تيك توك (محادثات واتساب / زيارات / عملاء محتملين / مبيعات) وفيسبوك (رسائل واتساب / زيارات / وعي / تفاعل). الميزانية إجمالية، الدولار = 1555 دينار، الحد 300$ بالرفعة. كل رفع يمر على بطاقة مراجعة وزر تأكيد. إيقاف الحملات بالاسم لتيك توك فقط.")
     return "\n".join(L)[:1800]
 
@@ -1410,6 +1411,90 @@ def process_admin_cmds(deps, out=print):
 def _spawn(fn): threading.Thread(target=fn, daemon=True).start()
 
 
+def _camp_list(acts):
+    seen, out = set(), []
+    for a in acts:
+        cid = str(a.get("cid") or "")
+        if not cid or cid in seen: continue
+        seen.add(cid); p = a.get("params") if isinstance(a.get("params"), dict) else {}
+        out.append({"name": scrub(p.get("campaign_name") or p.get("name") or "حملة", 60), "act": a})
+    return out
+
+
+def campaign_headline(it):
+    """v116: سطر ملخص حتمي لحملة (كله من الكود): «جوان» · صرف $10 · 24 رسالة · 🟢 نشطة · تنتهي بعد ~6 ساعة."""
+    cur = it.get("cur") or "USD"
+    sp = review.money2(it.get("spend_usd"), cur, it.get("spend_raw")) if it.get("spend_usd") is not None else "غير معروف"
+    rs = it.get("results"); lab = review.RES_LABEL.get(it.get("obj"), "نتيجة")
+    res = ("%s %s" % (review._num(rs), lab)) if rs is not None else "النتائج غير معروفة"
+    st = campaign_nlu.state_word(it); live = it.get("v") not in ("paused", "stopped", "nodata")
+    rem = (" · " + campaign_nlu.remaining_text(it.get("age_h"), it.get("days"))[0]) if live else ""
+    return "«%s» · صرف %s · %s · %s%s" % (it.get("name") or "حملة", sp, res, st, rem)
+
+
+def campaign_chat(deps, ctx, uid, tid, text, cur_state, can_launch, reply, spawn, out=print, now=time.time, sleep=time.sleep):
+    """v116 «الموظف برو ماكس»: أسئلة الحملات بالاسم (حالة/قائمة/إيقاف/تمديد/تشغيل). يرجّع True إذا عالج الرسالة، False = يكمل للمنطق العادي. الأرقام من الكود فقط."""
+    intent = campaign_nlu.parse(text)
+    try: acts = [json.loads(x) for x in deps.psql(REVIEW_ACTIONS_SQL, {"u": uid}).splitlines() if x.strip()]
+    except Exception as e:
+        out("campaign_chat actions failed: %s" % scrub(e, 100)); return False
+    camps = _camp_list(acts)
+    if not intent:
+        if (cur_state or {}).get("form") or not camps: return False
+        hit = campaign_nlu.bare_name(text, [{"name": c["name"]} for c in camps])
+        if not hit: return False
+        intent = {"intent": "status"}
+    kind = intent["intent"]; has_word = bool(re.search(r"حمل[ةه]", campaign_nlu.norm(text)))
+    names = [{"name": c["name"], "c": c} for c in camps]
+    ms = campaign_nlu.match(text, names, strict=(kind == "pause"))
+    anon = not campaign_nlu.toks(text)
+    if kind == "list" or (kind == "status" and not ms and anon and camps):
+        ms, lst = [], True
+    else: lst = False
+    if not ms and not lst:
+        if not has_word: return False                                                    # ما ذكر حملة ولا طابق اسم ← مو سؤال حملات (يكمل للمنطق العادي)
+        if not camps: reply("ما عندك حملات مرفوعة من الموقع بآخر 14 يوم أقدر أقرأها.", None, cur_state); return True
+        reply("ما لقيت حملة بهذا الاسم. حملاتك الأخيرة: %s." % "، ".join("«%s»" % c["name"] for c in camps[:6]), None, cur_state); return True
+    if len(ms) > 1:
+        reply("عندي أكثر من حملة تشبه هذا الاسم: %s. اكتب الاسم كامل." % "، ".join("%d) «%s»" % (i + 1, m["name"]) for i, m in enumerate(ms[:6])), None, cur_state); return True
+    chosen = [ms[0]["c"]] if ms else camps[:20]
+    if kind in ("pause", "resume", "extend") and not ms: return False
+    one = chosen[0] if ms else None
+    if kind == "pause":
+        if not can_launch: reply(TRIAL_NO_LAUNCH, None, None); return True
+        a = one["act"]
+        if a.get("last_status") == "PAUSED": reply("حملة «%s» موقوفة أصلاً." % one["name"], None, cur_state); return True
+        if not UUID_RE.fullmatch(str(a.get("action_id") or "")): reply("ما كدرت أرجع لرفعة هذي الحملة. أوقفها من «حملاتي».", None, cur_state); return True
+        try: pa = _pause_source(deps, uid, str(a["action_id"]))
+        except Exception as e: reply("ما كدرت أطفيها (%s). جرّب من «حملاتي»." % scrub(e, 80), None, cur_state); return True
+        reply("جاري إيقاف «%s»…" % one["name"], None, cur_state)
+
+        def go():
+            st = _await_action(deps, pa, sleep=sleep)
+            _post(deps, uid, tid, ("⏸ طفّيت حملة «%s» (تأكدنا من المنصة)." % one["name"]) if st.get("status") == "done" else "⚠️ إيقاف «%s» لسا ما تأكد (%s). افتح «حملاتي» وتأكد." % (one["name"], scrub(st.get("message") or "قيد التنفيذ", 80)), kind="report")
+        spawn(go); return True
+    if kind == "resume":
+        reply("تشغيل حملة موقوفة يصرف من رصيدك، فيحتاج منك ضغطة تأكيد: افتح «حملاتي» واضغط ▶ تشغيل على حملة «%s»." % one["name"], None, cur_state); return True
+    acts_sel = [c["act"] for c in chosen]
+    try: items = collect_review_items(deps, tid, acts_sel, now(), keep_paused=True)
+    except Exception as e: out("campaign_chat collect failed: %s" % scrub(e, 100)); items = []
+    err = getattr(deps, "last_review_err", "")
+    if not items:
+        reply(("ما كدرت أقرأ حسابك بتيك توك هسه (%s). حاول بعد شوي." % err) if err else "حملة «%s» ما انلقت بحساب المنصة (محذوفة أو منقولة)." % (one["name"] if one else "—"), None, cur_state); return True
+    if lst:
+        n_act = sum(1 for i in items if i.get("v") not in ("paused", "stopped", "nodata")); order = sorted(items, key=lambda c: (review.V_ORDER.get(c["v"], 9), -(c.get("spend_usd") or 0)))
+        body = "📋 حملاتك (آخر 14 يوم): %d حملة · نشطة %d · موقوفة/غير نشطة %d\n\n" % (len(items), n_act, len(items) - n_act) + "\n".join("• " + campaign_headline(c) for c in order[:12])
+        if len(order) > 12: body += "\n… و%d أخرى (افتح «حملاتي»)." % (len(order) - 12)
+        reply(body[:2900], {"kind": "report"}, cur_state); return True
+    it = items[0]; head = campaign_headline(it); k = review.card(it); k["headline"] = head
+    if it.get("v") not in ("paused", "stopped", "nodata"): k["rows"] = (k.get("rows") or [])[:6] + [("المدة المتبقية", campaign_nlu.remaining_text(it.get("age_h"), it.get("days"))[0])]
+    body = head
+    if kind == "extend":
+        body = ("ما أكدر أمدّد مدة حملة «%s» من هنا هسه: التمديد غير مفعّل بالنظام بعد (يحتاج تفعيل من الإدارة) وما أريد أسوي شي وهمي. هذا وضعها الحالي:\n" % it.get("name")) + head + "\n\nتقدر ترفع نسخة جديدة منها بنفس البيانات، أو تكلّم الدعم."
+    reply(body[:2900], {"kind": "report", "rcard": k}, cur_state); return True
+
+
+
 def process_chat(deps, out=print, spawn=_spawn):
     """يعالج رسالة محادثة واحدة. يرجع True لو لقى شي."""
     deps.psql(CHAT_SWEEP_SQL)
@@ -1436,6 +1521,9 @@ def process_chat(deps, out=print, spawn=_spawn):
         keep = lambda body, payload=None, state=None, st="done": reply(body, payload, state if state is not None else cur_state, st)      # v69: ردود الاقتراحات ما تمسح حملة قيد التجهيز
         try: return handle_proposal(deps, ctx, uid, tid, rv, props, keep, spawn, out)
         except Exception as e: out("proposal error %s" % type(e).__name__); reply("صار خطأ بتنفيذ ردّك. جرّب من جديد أو اكتب الأمر كامل.", st="failed"); return True
+    try:      # v116: أسئلة/أوامر الحملات بالاسم (حالة/قائمة/إيقاف/تمديد/تشغيل) قبل منطق رفع حملة جديدة
+        if campaign_chat(deps, ctx, uid, tid, j.get("text"), cur_state, can_launch, reply, spawn, out): return True
+    except Exception as e: out("campaign_chat error %s" % type(e).__name__)
     def _ilk(acct, names): return lookup_interests(deps, read_ctx(deps, tid), acct, names)      # كسول: يُستدعى فقط لما العميل يكتب اهتمامات
     try: r = assistant.handle(j.get("text"), ctx.get("accounts") or [], {**(ctx.get("opts") or {}), "obj_enabled": read_obj_enabled(), "interest_lookup": _ilk}, ctx.get("state"))
     except Exception as e: out("assistant error %s" % type(e).__name__); reply("صار خطأ بفهم الرسالة. اكتبها من جديد أو اكتب «إلغاء».", st="failed"); return True
@@ -1465,6 +1553,10 @@ def process_chat(deps, out=print, spawn=_spawn):
         spawn(do_pause)
         return True
     if r.get("unknown") and ctx.get("assist"):
+        try:      # v116: حملات العميل الأخيرة (أسماء فقط) تدخل سياق الذكاء الاصطناعي حتى يجاوب عن حملاته بدل شرح عام
+            cl = _camp_list([json.loads(x) for x in deps.psql(REVIEW_ACTIONS_SQL, {"u": uid}).splitlines() if x.strip()])
+            if cl: ctx["camps_line"] = "حملاتك الأخيرة من الموقع: " + "، ".join("«%s»" % c["name"] for c in cl[:10]) + ". إذا سأل عن حملة منها اطلب منه يكتب اسمها مع «شلون» أو «شكد صرفت» حتى أعرض له أرقامها الحقيقية؛ لا تخترع أرقام."
+        except Exception: pass
         def do_assist():      # بخيط مستقل: الذكاء الاصطناعي ياخذ ثواني وما لازم يوقّف بقية الرسائل
             txt, ok = ask_assist(deps, uid, tid, mid, j.get("text"), ctx)
             if ok:
@@ -1519,14 +1611,15 @@ def _act_obj(kind, p):
     return (p.get("objective_key") or "whatsapp") if kind == "meta_launch" else (p.get("objective") or "traffic")
 
 
-def collect_review_items(deps, tid, acts, now_ts):
+def collect_review_items(deps, tid, acts, now_ts, keep_paused=False):
     """حملات المستخدم (من إجراءات الرفع الناجحة) مع الصرف والنتائج: تيك توك من قراءة الحساب، فيسبوك/سناب من حالة الحارس المخزّنة (تتحدّث كل 5 دقايق). ما نخترع رقم: غير المقروء = nodata."""
     items, tt, tt_gone, ctx = [], {}, {}, ""
     for a in acts:
         kind = a.get("kind"); plat = {"meta_launch": "meta", "snap_launch": "snapchat"}.get(kind, "tiktok"); p = a.get("params") if isinstance(a.get("params"), dict) else {}
         cid = str(a.get("cid") or ""); obj = _act_obj(kind, p); age = max(0.0, (now_ts - float(a.get("created") or now_ts)) / 3600.0)
-        if a.get("last_status") == "PAUSED": continue                              # أوقفها العميل من الموقع: ما تظهر بالتقرير
-        base = {"cur": str(a.get("currency") or "USD"), "plat": plat, "name": scrub(p.get("campaign_name") or p.get("name") or "حملة", 60), "obj": obj, "age_h": age, "cid": cid, "action": a, "kind": kind, "acct": str(a.get("ad_account") or "")}
+        paused_by_user = a.get("last_status") == "PAUSED"
+        if paused_by_user and not keep_paused: continue                              # أوقفها العميل من الموقع: ما تظهر بالتقرير (v116: تظهر فقط بسؤال الحالة)
+        base = {"days": p.get("days"), "src": str(a.get("action_id") or ""), "paused_by_user": paused_by_user, "cur": str(a.get("currency") or "USD"), "plat": plat, "name": scrub(p.get("campaign_name") or p.get("name") or "حملة", 60), "obj": obj, "age_h": age, "cid": cid, "action": a, "kind": kind, "acct": str(a.get("ad_account") or "")}
         sp = rs = None; running = None; stopped_by = None
         if plat == "tiktok":
             acct = str(a.get("ad_account") or "")
@@ -1549,7 +1642,8 @@ def collect_review_items(deps, tid, acts, now_ts):
             if a.get("g_stopped"): stopped_by = scrub(a.get("g_why") or "أوقفها الحارس", 100)
         ev = review.evaluate({"obj": obj, "spend_usd": sp, "results": rs, "age_h": age, "running": running, "stopped_by": stopped_by})
         base.update(ev); base.update({"spend_usd": sp, "results": rs})
-        if base["v"] in ("paused",) or (base["v"] == "stopped" and age > 48): continue
+        if paused_by_user: base["v"] = "paused"
+        if not keep_paused and (base["v"] in ("paused",) or (base["v"] == "stopped" and age > 48)): continue
         items.append(base)
     return items
 

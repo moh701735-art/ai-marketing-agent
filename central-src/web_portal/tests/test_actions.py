@@ -1397,6 +1397,31 @@ class TST(unittest.TestCase):
         self.assertLessEqual(wa.SNAP_PER_CYCLE, 60)
 
 
+
+class TC116(unittest.TestCase):
+    """v116: process_chat يمرّر أسئلة الحملات بالاسم لـcampaign_chat قبل منطق رفع حملة جديدة؛ والبقية بلا تغيير."""
+    class D(CDeps):
+        def psql(self, sql, v=None):
+            if "FROM web.actions a LEFT JOIN web.camp_guard" in sql:
+                p = dict(PL["params"]); p["campaign_name"] = "جوان"; p["days"] = 1
+                return json.dumps({"action_id": "d0000000-0000-0000-0000-000000000001", "kind": "tiktok_launch", "ad_account": ACCTS[0]["id"], "currency": "IQD", "params": p, "cid": "1883000000000001", "created": int(time.time() - 18 * 3600),
+                                   "g_spend": None, "g_results": None, "g_stopped": False, "g_why": None, "last_status": None, "seq": None, "recent": False, "variants": None})
+            return super().psql(sql, v)
+
+    def setUp(self):
+        self._rc, self._rx = wa.read_campaigns, wa.read_ctx; wa.read_ctx = lambda d, t: "ctx"
+        wa.read_campaigns = lambda d, c, a, cur, **kw: {"items": [{"id": "1883000000000001", "code": "on", "spend": 15550, "results": 24}]}
+
+    def tearDown(self): wa.read_campaigns, wa.read_ctx = self._rc, self._rx
+
+    def test_status_question_gets_headline_card_not_help_or_questions(self):
+        d = self.D("شلون حملة جوان؟"); out = []; self.assertTrue(wa.process_chat(d, out.append, spawn=lambda fn: fn())); (r,) = d.replies
+        self.assertIn("«جوان»", r["body"]); self.assertIn("24 رسالة", r["body"]); self.assertIn("🟢 نشطة", r["body"]); self.assertIn("تنتهي بعد ~6 ساعة", r["body"]); self.assertNotIn("المنصة والحساب", r["body"]); self.assertIn("rcard", r["payload"])
+
+    def test_launch_message_still_goes_to_the_old_launch_logic(self):
+        d = self.D("ارفع حملة على حساب %s ميزانية 20 دولار يوم واحد" % ACCTS[0]["name"]); out = []; self.assertTrue(wa.process_chat(d, out.append, spawn=lambda fn: fn())); self.assertNotIn("«جوان» ·", d.replies[0]["body"])
+
+
 if __name__ == "__main__": unittest.main()
 
 

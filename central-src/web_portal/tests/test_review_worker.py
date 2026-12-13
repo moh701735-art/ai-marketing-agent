@@ -140,6 +140,67 @@ class TProposals(unittest.TestCase):
         d, out = self.run_("بدّل 1 أ", props=pr); self.assertEqual(d.created, []); self.assertIn("ما كدرت أجهّز", out[0][0]); self.assertEqual(d.sets[-1][0], "failed")
 
 
+
+class TCampaignChat(TReview):
+    """v116 «الموظف برو ماكس»: أسئلة/أوامر الحملات بالاسم (حالة/قائمة/إيقاف/تمديد/تشغيل) + بطاقة بسطر ملخص + وقت متبقٍ."""
+    def acts(self):
+        a = TReview.acts(self); a[0]["created"] = int(time.time() - 18 * 3600); return a      # عبايه: يوم واحد، مرّ 18 ساعة ← تنتهي بعد ~6 ساعات
+
+    def run_chat(self, text, acts=None, state=None, can_launch=True, **fk):
+        d = FD(acts if acts is not None else self.acts(), **fk); sent = []
+        reply = lambda body, payload=None, st=None, status="done": sent.append((body, payload, st))
+        r = wa.campaign_chat(d, {}, UID, TID, text, state, can_launch, reply, lambda f: f(), lambda m: None, sleep=lambda s: None)
+        return r, sent, d
+
+    def test_01_status_card_has_headline_spend_results_state_and_remaining(self):
+        r, sent, d = self.run_chat("شكد صرفت عبايه؟"); self.assertTrue(r); (body, pay, _), = sent
+        self.assertIn("«عبايه»", body); self.assertIn("10 رسالة", body); self.assertIn("🟢 نشطة", body); self.assertIn("تنتهي بعد ~6 ساعة", body)
+        rc = pay["rcard"]; self.assertEqual(rc["headline"], body); self.assertIn("المدة المتبقية", [x[0] for x in rc["rows"]])
+
+    def test_02_list_all_campaigns_and_generic_spend_question(self):
+        for q in ("شنو حملاتي الشغالة", "اعرض حملاتي", "شكد صرفت اليوم؟"):
+            r, sent, d = self.run_chat(q); self.assertTrue(r, q); (body, pay, _), = sent; self.assertIn("📋 حملاتك", body); self.assertIn("«عبايه»", body); self.assertIsNone(pay.get("rcard"))
+
+    def test_03_not_found_ambiguous_and_unrelated(self):
+        r, sent, d = self.run_chat("وضع حملة اسمها كذا"); self.assertTrue(r); self.assertIn("ما لقيت حملة بهذا الاسم", sent[0][0]); self.assertIn("«عبايه»", sent[0][0])
+        r, sent, d = self.run_chat("مرحبا شلونك"); self.assertFalse(r); self.assertEqual(sent, [])                       # ما هو سؤال حملات ← يكمل للمنطق العادي
+        r, sent, d = self.run_chat("شلون يشتغل الموقع"); self.assertFalse(r)                                             # «شلون» بدون حملة/اسم مطابق ← ما نعترضها
+        r, sent, d = self.run_chat("ارفع حملة جديدة 20 دولار"); self.assertFalse(r)
+
+    def test_04_bare_campaign_name_is_status_but_not_during_a_launch_form(self):
+        r, sent, d = self.run_chat("عبايه"); self.assertTrue(r); self.assertIn("«عبايه»", sent[0][0])
+        r, sent, d = self.run_chat("عبايه", state={"form": {"budget": 5}}); self.assertFalse(r)
+
+    def test_05_extend_is_honest_not_fake(self):
+        r, sent, d = self.run_chat("مدد لي حملة عبايه 6 ساعات"); self.assertTrue(r); body = sent[0][0]
+        self.assertIn("غير مفعّل", body); self.assertIn("«عبايه»", body); self.assertEqual(d.status_calls, []); self.assertEqual(d.created, [])      # ما انكتب/انرفع شي
+
+    def test_06_pause_by_name_goes_through_status_action_and_reports_real_result(self):
+        d = FD(self.acts()); d.state = {"status": "done", "message": ""}; sent = []; posted = []
+        reply = lambda body, payload=None, st=None, status="done": sent.append(body)
+        wa._post_orig = wa._post; wa._post = lambda dd, u, t, body, kind="alert": posted.append(body)
+        try: r = wa.campaign_chat(d, {}, UID, TID, "وقف عبايه", None, True, reply, lambda f: f(), lambda m: None, sleep=lambda s: None)
+        finally: wa._post = wa._post_orig
+        self.assertTrue(r); self.assertEqual(len(d.status_calls), 1); self.assertIn("جاري إيقاف", sent[0]); self.assertIn("طفّيت حملة «عبايه»", posted[0])
+        d = FD(self.acts()); d.state = {"status": "failed", "message": "Params invalid"}; posted = []; wa._post = lambda dd, u, t, body, kind="alert": posted.append(body)
+        try: wa.campaign_chat(d, {}, UID, TID, "وقف عبايه", None, True, lambda *a, **k: None, lambda f: f(), lambda m: None, sleep=lambda s: None)
+        finally: wa._post = wa._post_orig
+        self.assertIn("لسا ما تأكد", posted[0])                                                                           # الفشل ما يُعرض نجاحاً
+
+    def test_07_pause_blocked_for_trial_and_already_paused_and_resume_points_to_my_campaigns(self):
+        r, sent, d = self.run_chat("وقف عبايه", can_launch=False); self.assertTrue(r); self.assertEqual(d.status_calls, []); self.assertEqual(sent[0][0], wa.TRIAL_NO_LAUNCH)
+        a = self.acts(); a[0]["last_status"] = "PAUSED"; r, sent, d = self.run_chat("وقف عبايه", acts=a); self.assertIn("موقوفة أصلاً", sent[0][0]); self.assertEqual(d.status_calls, [])
+        r, sent, d = self.run_chat("شغل حملة عبايه"); self.assertTrue(r); self.assertIn("حملاتي", sent[0][0]); self.assertEqual(d.status_calls, [])
+
+    def test_08_paused_campaign_is_shown_with_paused_state_only_when_asked(self):
+        a = self.acts(); a[0]["last_status"] = "PAUSED"; r, sent, d = self.run_chat("وضع حملة عبايه", acts=a); self.assertTrue(r); self.assertIn("⏸ موقوفة", sent[0][0]); self.assertNotIn("تنتهي", sent[0][0])
+        d = FD(a); items = wa.collect_review_items(d, TID, a, time.time()); self.assertTrue(all(i["name"] != "عبايه" for i in items))               # التقرير الساعي ما تغيّر: المتوقفة ما تظهر
+
+    def test_09_read_failure_is_explicit_and_no_acts_is_clear(self):
+        r, sent, d = self.run_chat("شكد صرفت عبايه", fail_tt=True); self.assertTrue(r); self.assertIn("ما كدرت أقرأ", sent[0][0])
+        r, sent, d = self.run_chat("وضع حملة جوان", acts=[]); self.assertTrue(r); self.assertIn("ما عندك حملات", sent[0][0])
+
+
 if __name__ == "__main__": unittest.main()
 
 
@@ -186,4 +247,3 @@ class TAssistMemory(unittest.TestCase):
         ctx = self.run_(lambda s, q, v: json.dumps({"note": "اتصل 07811317191", "facts": {"goals": ["https://x.com/a"]}})); self.assertNotIn("07811317191", ctx); self.assertNotIn("x.com", ctx)
         def boom(s, q, v): raise RuntimeError("relation web.client_memory does not exist")
         ctx = self.run_(boom); self.assertNotIn("ذاكرة هذا العميل", ctx)                                    # جدول غير موجود (قبل install) ← الباقي يشتغل
-
