@@ -154,12 +154,12 @@ class TCampaignChat(TReview):
 
     def test_01_status_card_has_headline_spend_results_state_and_remaining(self):
         r, sent, d = self.run_chat("شكد صرفت عبايه؟"); self.assertTrue(r); (body, pay, _), = sent
-        self.assertIn("«عبايه»", body); self.assertIn("10 رسالة", body); self.assertIn("🟢 نشطة", body); self.assertIn("تنتهي بعد ~6 ساعة", body)
+        self.assertIn("🟢 حملة نشطة · «عبايه» · رُفعت", body); self.assertIn("10 رسالة", body); self.assertIn("تنتهي بعد ~6 ساعة", body)
         rc = pay["rcard"]; self.assertEqual(rc["headline"], body); self.assertIn("المدة المتبقية", [x[0] for x in rc["rows"]])
 
     def test_02_list_all_campaigns_and_generic_spend_question(self):
         for q in ("شنو حملاتي الشغالة", "اعرض حملاتي", "شكد صرفت اليوم؟"):
-            r, sent, d = self.run_chat(q); self.assertTrue(r, q); (body, pay, _), = sent; self.assertIn("📋 حملاتك", body); self.assertIn("«عبايه»", body); self.assertIsNone(pay.get("rcard"))
+            r, sent, d = self.run_chat(q); self.assertTrue(r, q); (body, pay, _), = sent; self.assertIn("حملاتك النشطة", body); self.assertIn("«عبايه»", body); self.assertIsNone(pay.get("rcard"))
 
     def test_03_not_found_ambiguous_and_unrelated(self):
         r, sent, d = self.run_chat("وضع حملة اسمها كذا"); self.assertTrue(r); self.assertIn("ما لقيت حملة بهذا الاسم", sent[0][0]); self.assertIn("«عبايه»", sent[0][0])
@@ -193,12 +193,27 @@ class TCampaignChat(TReview):
         r, sent, d = self.run_chat("شغل حملة عبايه"); self.assertTrue(r); self.assertIn("حملاتي", sent[0][0]); self.assertEqual(d.status_calls, [])
 
     def test_08_paused_campaign_is_shown_with_paused_state_only_when_asked(self):
-        a = self.acts(); a[0]["last_status"] = "PAUSED"; r, sent, d = self.run_chat("وضع حملة عبايه", acts=a); self.assertTrue(r); self.assertIn("⏸ موقوفة", sent[0][0]); self.assertNotIn("تنتهي", sent[0][0])
+        a = self.acts(); a[0]["last_status"] = "PAUSED"; r, sent, d = self.run_chat("وضع حملة عبايه", acts=a); self.assertTrue(r); self.assertIn("⏸ حملة موقوفة", sent[0][0]); self.assertNotIn("تنتهي", sent[0][0])
         d = FD(a); items = wa.collect_review_items(d, TID, a, time.time()); self.assertTrue(all(i["name"] != "عبايه" for i in items))               # التقرير الساعي ما تغيّر: المتوقفة ما تظهر
 
     def test_09_read_failure_is_explicit_and_no_acts_is_clear(self):
         r, sent, d = self.run_chat("شكد صرفت عبايه", fail_tt=True); self.assertTrue(r); self.assertIn("ما كدرت أقرأ", sent[0][0])
         r, sent, d = self.run_chat("وضع حملة جوان", acts=[]); self.assertTrue(r); self.assertIn("ما عندك حملات", sent[0][0])
+
+    def test_10_list_shows_only_active_by_default_and_labels_other_states_on_request(self):
+        a = self.acts(); b = act(SRC2, "tiktok_launch", dict(TP_PLAN["params"], campaign_name="جوان"), TT["id"], "IQD", "1883000000000004", age_h=40)       # يوم واحد، مرّ 40 ساعة ← منتهية
+        c = act(SRC3, "tiktok_launch", dict(TP_PLAN["params"], campaign_name="موقوفة1"), TT["id"], "IQD", "1883000000000005", age_h=5); c["last_status"] = "PAUSED"
+        self.camps = [{"id": "1883000000000001", "code": "on", "spend": 7 * 1555, "results": 10}, {"id": "1883000000000004", "code": "on", "spend": 3 * 1555, "results": 2}, {"id": "1883000000000005", "code": "off", "spend": 2 * 1555, "results": 0}]
+        r, sent, d = self.run_chat("شنو اوضاع الحملات", acts=a[:1] + [b, c]); self.assertTrue(r); body = sent[0][0]
+        self.assertIn("«عبايه»", body); self.assertNotIn("«جوان»", body); self.assertNotIn("موقوفة1", body); self.assertIn("غير النشطة (2)", body)                  # المنتهية والموقوفة ما تظهر بالافتراضي
+        r, sent, d = self.run_chat("كل حملاتي", acts=a[:1] + [b, c]); body = sent[0][0]; self.assertIn("🏁 «جوان» (منتهية)", body); self.assertIn("⏸ «موقوفة1» (موقوفة)", body); self.assertIn("🟢 «عبايه» (نشطة)", body)
+        r, sent, d = self.run_chat("الحملات الموقوفة", acts=a[:1] + [b, c]); body = sent[0][0]; self.assertIn("موقوفة1", body); self.assertNotIn("«عبايه»", body)
+        r, sent, d = self.run_chat("وضع حملة جوان", acts=a[:1] + [b, c]); self.assertIn("🏁 حملة منتهية · «جوان»", sent[0][0]); self.assertNotIn("تنتهي بعد", sent[0][0])      # السؤال بالاسم يبيّن حالتها الحقيقية
+
+    def test_11_platform_states_ended_budget_review_waiting(self):
+        for code, label, word in (("done", "انتهت", "🏁 حملة منتهية"), ("warn", "الميزانية خلصت", "💸 حملة الميزانية خلصت"), ("warn", "قيد المراجعة/مرفوضة", "🟡 حملة معلّقة"), ("wait", "لسا ما بدت", "⏳ حملة لسا ما بدت")):
+            self.camps = [{"id": "1883000000000001", "code": code, "label": label, "spend": 7 * 1555, "results": 10}]
+            r, sent, d = self.run_chat("وضع حملة عبايه"); self.assertIn(word, sent[0][0], label)
 
 
 if __name__ == "__main__": unittest.main()

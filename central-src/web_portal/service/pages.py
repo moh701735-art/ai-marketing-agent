@@ -1380,7 +1380,7 @@ def chat_bubble(m, csrf):
     if rc and rc.get("name"):                                                                          # v60: بطاقة حملة بالتقرير الساعي (الحقول مهروبة، الحكم من قائمة بيضاء)
         v = str(rc.get("v")) if str(rc.get("v")) in ("strong", "ok", "weak", "learning", "nodata", "stopped", "paused") else "ok"
         cells = "".join("<div><dt>%s</dt><dd>%s</dd></div>" % (esc(r[0]), _bidi(esc(r[1]))) for r in (rc.get("rows") or [])[:8] if isinstance(r, (list, tuple)) and len(r) == 2)
-        hl = ("<p class=\"rhl\"><b>%s</b></p>" % esc(str(rc.get("headline"))[:300])) if rc.get("headline") else ""
+        hl = ("<p class=\"rhl\"><b>%s</b></p>" % "<br>".join(esc(x) for x in str(rc.get("headline"))[:400].split("\n")[:3])) if rc.get("headline") else ""
         return ("<div class=\"bub a rcb\" data-id=\"%s\"><div class=\"rc v-%s\">%s<div class=\"rh\"><b>%s</b><span class=\"pl\">%s</span><span class=\"vd\">%s</span></div>%s%s%s</div></div>"
                 % (int(m.get("msg_id") or 0), v, hl, esc(str(rc.get("name"))[:60]), esc(str(rc.get("plat") or "")[:30]), esc(str(rc.get("verdict") or "")[:20]), ("<dl class=\"rg\">%s</dl>" % cells) if cells else "",
                    ("<div class=\"ra\">%s</div>" % esc(str(rc.get("hint"))[:400])) if rc.get("hint") else "", _rc_acts(rc, csrf)))

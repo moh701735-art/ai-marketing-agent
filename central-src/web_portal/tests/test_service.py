@@ -324,7 +324,7 @@ class T(unittest.TestCase):
         self.assertIn("&lt;script&gt;", h)
         self.assertIn('class="rc v-ok"', PG.chat_bubble({"role": "assistant", "msg_id": 8, "body": "b", "payload": {"rcard": dict(rc, v="evil\"><x")}}, "c"))      # حكم مجهول ← ok، ما ينحقن
         hl = PG.chat_bubble({"role": "assistant", "msg_id": 10, "body": "b", "payload": {"rcard": dict(rc, headline="«جوان» · صرف $10 · 24 رسالة · 🟢 نشطة · تنتهي بعد ~6 ساعة <i>x</i>", rows=[["r%d" % i, "v"] for i in range(7)])}}, "c")      # v116: سطر الملخص فوق البطاقة (مهروب) + حتى 8 صفوف
-        self.assertIn('class="rhl"', hl); self.assertIn("«جوان» · صرف $10", hl); self.assertIn("&lt;i&gt;x&lt;/i&gt;", hl); self.assertNotIn("<i>x", hl); self.assertIn("r6", hl)
+        self.assertIn("<br>", PG.chat_bubble({"role": "assistant", "msg_id": 12, "body": "b", "payload": {"rcard": dict(rc, headline="سطر1\nسطر2")}}, "c")); self.assertIn('class="rhl"', hl); self.assertIn("«جوان» · صرف $10", hl); self.assertIn("&lt;i&gt;x&lt;/i&gt;", hl); self.assertNotIn("<i>x", hl); self.assertIn("r6", hl)
         self.assertNotIn('class="rhl"', PG.chat_bubble({"role": "assistant", "msg_id": 11, "body": "b", "payload": {"rcard": rc}}, "c"))      # بلا headline: كما كان
         old = PG.chat_bubble({"role": "assistant", "msg_id": 9, "body": "تقرير قديم", "payload": {"kind": "report"}}, "c"); self.assertIn("تقرير قديم", old); self.assertNotIn('class="rc', old)   # رسالة بلا rcard: نص عادي
         self.assertIn(".rc.v-weak", PG.dashboard_page("c", {"name": "a", "email": "a@x.co", "status": "READY"}, [], []))

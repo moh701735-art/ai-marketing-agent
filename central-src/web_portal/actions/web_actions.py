@@ -1421,15 +1421,18 @@ def _camp_list(acts):
     return out
 
 
-def campaign_headline(it):
-    """v116: سطر ملخص حتمي لحملة (كله من الكود): «جوان» · صرف $10 · 24 رسالة · 🟢 نشطة · تنتهي بعد ~6 ساعة."""
-    cur = it.get("cur") or "USD"
-    sp = review.money2(it.get("spend_usd"), cur, it.get("spend_raw")) if it.get("spend_usd") is not None else "غير معروف"
+def campaign_headline(it, compact=False):
+    """v116: ملخص حتمي لحملة (كله من الكود). سطر 1: «🟢 حملة نشطة · «جوان» · رُفعت 13/12 20:15». سطر 2: صرف · نتائج · سعر النتيجة · الوقت المتبقي. compact = سطر واحد للقوائم."""
+    cur = it.get("cur") or "USD"; life = campaign_nlu.lifecycle(it); em, w = campaign_nlu.STATE_AR.get(life, campaign_nlu.STATE_AR["unknown"])
+    sp = review.money2(it.get("spend_usd"), cur, it.get("spend_raw")) if it.get("spend_usd") is not None else "الصرف غير معروف"
     rs = it.get("results"); lab = review.RES_LABEL.get(it.get("obj"), "نتيجة")
     res = ("%s %s" % (review._num(rs), lab)) if rs is not None else "النتائج غير معروفة"
-    st = campaign_nlu.state_word(it); live = it.get("v") not in ("paused", "stopped", "nodata")
-    rem = (" · " + campaign_nlu.remaining_text(it.get("age_h"), it.get("days"))[0]) if live else ""
-    return "«%s» · صرف %s · %s · %s%s" % (it.get("name") or "حملة", sp, res, st, rem)
+    parts = ["صرف " + sp, res]
+    if it.get("cost") is not None: parts.append("سعر ال%s %s" % (lab, review.money2(it.get("cost"), cur)))
+    if life == "active": parts.append(campaign_nlu.remaining_text(it.get("age_h"), it.get("days"))[0])
+    when = campaign_nlu.fmt_when(it.get("created_ts")); name = it.get("name") or "حملة"
+    if compact: return "%s «%s» (%s)%s · %s" % (em, name, w, (" · رُفعت " + when) if when else "", " · ".join(parts))
+    return "%s حملة %s · «%s»%s\n%s" % (em, w, name, (" · رُفعت " + when) if when else "", " · ".join(parts))
 
 
 def campaign_chat(deps, ctx, uid, tid, text, cur_state, can_launch, reply, spawn, out=print, now=time.time, sleep=time.sleep):
@@ -1482,12 +1485,26 @@ def campaign_chat(deps, ctx, uid, tid, text, cur_state, can_launch, reply, spawn
     if not items:
         reply(("ما كدرت أقرأ حسابك بتيك توك هسه (%s). حاول بعد شوي." % err) if err else "حملة «%s» ما انلقت بحساب المنصة (محذوفة أو منقولة)." % (one["name"] if one else "—"), None, cur_state); return True
     if lst:
-        n_act = sum(1 for i in items if i.get("v") not in ("paused", "stopped", "nodata")); order = sorted(items, key=lambda c: (review.V_ORDER.get(c["v"], 9), -(c.get("spend_usd") or 0)))
-        body = "📋 حملاتك (آخر 14 يوم): %d حملة · نشطة %d · موقوفة/غير نشطة %d\n\n" % (len(items), n_act, len(items) - n_act) + "\n".join("• " + campaign_headline(c) for c in order[:12])
-        if len(order) > 12: body += "\n… و%d أخرى (افتح «حملاتي»)." % (len(order) - 12)
+        nz = campaign_nlu.norm(text); life = {it_["name"]: campaign_nlu.lifecycle(it_) for it_ in items}
+        want = None
+        if re.search(r"موقوف|متوقف|موقفه", nz): want = ("paused", "stopped")
+        elif re.search(r"منتهي|خلصت|منتهيه", nz): want = ("ended", "budget")
+        elif re.search(r"معلق|مراجع|لسا ما بدت|بانتظار", nz): want = ("review", "waiting")
+        show_all = bool(re.search(r"\bكل\b|الكل|جميع|كامل", nz)) and not want
+        order = sorted(items, key=lambda c: (review.V_ORDER.get(c["v"], 9), -(c.get("spend_usd") or 0)))
+        sel = [c for c in order if (want and campaign_nlu.lifecycle(c) in want) or (show_all) or (not want and not show_all and campaign_nlu.lifecycle(c) == "active")]
+        hidden = [c for c in order if c not in sel]
+        title = {None: "🟢 حملاتك النشطة (شغّالة وتصرف الحين)"}.get(None) if not want and not show_all else ("📋 كل حملاتك (آخر 14 يوم)" if show_all else "📋 الحملات اللي طلبتها")
+        if not sel:
+            msg = "ما عندك حملات نشطة هسه." if not want and not show_all else "ما لقيت حملات بهالحالة."
+            if hidden: msg += " (عندك %d حملة غير نشطة: موقوفة/منتهية/معلّقة؛ اكتب «كل حملاتي» تشوفها)" % len(hidden)
+            reply(msg, {"kind": "report"}, cur_state); return True
+        body = "%s: %d\n\n" % (title, len(sel)) + "\n".join("• " + campaign_headline(c, compact=True) for c in sel[:12])
+        if len(sel) > 12: body += "\n… و%d أخرى (افتح «حملاتي»)." % (len(sel) - 12)
+        if hidden and not show_all: body += "\n\nغير النشطة (%d) ما انعرضت: اكتب «كل حملاتي» أو «الموقوفة» أو «المنتهية» تشوفها." % len(hidden)
         reply(body[:2900], {"kind": "report"}, cur_state); return True
     it = items[0]; head = campaign_headline(it); k = review.card(it); k["headline"] = head
-    if it.get("v") not in ("paused", "stopped", "nodata"): k["rows"] = (k.get("rows") or [])[:6] + [("المدة المتبقية", campaign_nlu.remaining_text(it.get("age_h"), it.get("days"))[0])]
+    if campaign_nlu.lifecycle(it) == "active": k["rows"] = (k.get("rows") or [])[:6] + [("المدة المتبقية", campaign_nlu.remaining_text(it.get("age_h"), it.get("days"))[0])]
     body = head
     if kind == "extend":
         body = ("ما أكدر أمدّد مدة حملة «%s» من هنا هسه: التمديد غير مفعّل بالنظام بعد (يحتاج تفعيل من الإدارة) وما أريد أسوي شي وهمي. هذا وضعها الحالي:\n" % it.get("name")) + head + "\n\nتقدر ترفع نسخة جديدة منها بنفس البيانات، أو تكلّم الدعم."
@@ -1619,7 +1636,7 @@ def collect_review_items(deps, tid, acts, now_ts, keep_paused=False):
         cid = str(a.get("cid") or ""); obj = _act_obj(kind, p); age = max(0.0, (now_ts - float(a.get("created") or now_ts)) / 3600.0)
         paused_by_user = a.get("last_status") == "PAUSED"
         if paused_by_user and not keep_paused: continue                              # أوقفها العميل من الموقع: ما تظهر بالتقرير (v116: تظهر فقط بسؤال الحالة)
-        base = {"days": p.get("days"), "src": str(a.get("action_id") or ""), "paused_by_user": paused_by_user, "cur": str(a.get("currency") or "USD"), "plat": plat, "name": scrub(p.get("campaign_name") or p.get("name") or "حملة", 60), "obj": obj, "age_h": age, "cid": cid, "action": a, "kind": kind, "acct": str(a.get("ad_account") or "")}
+        base = {"days": p.get("days"), "created_ts": a.get("created"), "src": str(a.get("action_id") or ""), "paused_by_user": paused_by_user, "cur": str(a.get("currency") or "USD"), "plat": plat, "name": scrub(p.get("campaign_name") or p.get("name") or "حملة", 60), "obj": obj, "age_h": age, "cid": cid, "action": a, "kind": kind, "acct": str(a.get("ad_account") or "")}
         sp = rs = None; running = None; stopped_by = None
         if plat == "tiktok":
             acct = str(a.get("ad_account") or "")
@@ -1632,7 +1649,7 @@ def collect_review_items(deps, tid, acts, now_ts, keep_paused=False):
             if m is not None:
                 sp = review.usd(m.get("spend"), a.get("currency")); rs = m.get("results"); running = TT_RUNNING.get(m.get("code"))
                 base.update({"spend_raw": m.get("spend"), "spend_today_raw": m.get("spend_today"), "spend_today_usd": review.usd(m.get("spend_today"), a.get("currency")) if m.get("spend_today") is not None else None})
-                base.update({"impressions": m.get("impressions"), "clicks": m.get("clicks"), "ts_label": m.get("label")})
+                base.update({"impressions": m.get("impressions"), "clicks": m.get("clicks"), "ts_label": m.get("label"), "ts_code": m.get("code")})
                 if sp is None: base["why_nodata"] = "تيك توك ما رجّع لها صرف بعد (غالباً ما صرفت)"
             elif tt.get(acct) is not None: continue                                                     # ما انلقت بحساب تيك توك (محذوفة/منقولة): مو نشطة، ما نعمل لها بطاقة
             else: continue                                                                               # فشلت قراءة الحساب: ما نسوي بطاقة لكل حملة؛ التقرير يذكر العطل بسطر وحد (last_review_err)

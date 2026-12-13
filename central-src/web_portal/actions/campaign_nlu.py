@@ -11,7 +11,7 @@ STOP = set("""حمله حملة الحمله الحملة حملتي حملتن�
 تقرير ملخص تفاصيل اريد أريد ابي أبي اعرف اعطيني دز دزلي""".split())
 
 _STATUS = (r"وين\s+وصل|وصل[تي]|وضع|حال[ةه]|شلون|شنو\s+صار|شو\s+صار|شكد|كم\s+(?:صرف|رسال|رساي|نتيج|نتاي|عميل|زيار|نقر)|صرف(?:ت|ها|نا)?|نتاي?ج|نتيج[ةه]|رس[اأ]ي?ل|تنته[يى]|ينته[يى]|تخلص|يخلص|خلص[ةه]|باقي|متى|شغال[ةه]|نشط[ةه]|ماشي[ةه]|تقرير|ملخص|تفاصيل|اداء|أداء|كفاءه|كفاءة")
-_LIST = (r"(?:حملات[يى]|الحملات|كل\s+حملات|حملاتنا)")
+_LIST = (r"(?:حملات[يى]|الحملات|كل\s+حملات|حملاتنا|اسماء\s+الحملات|أسماء\s+الحملات)")
 _EXTEND = r"(?:م[دّ]+د|مدّد|تمديد|زيد[يى]?|اضف|أضف|زود|طوّل|طول)"
 _PAUSE = r"(?:طف[يى]|اطف[يى]|أطف[يى]|وقف|أوقف|اوقف|وقّف|ايقاف|إيقاف)"
 _RESUME = r"(?:شغّ?ل|شغلي|فعّ?ل|فعلي|رجّ?ع|رجعي|ارجع|أرجع)"
@@ -96,7 +96,7 @@ def parse(text):
     if re.search(_EXTEND, n) and (re.search(r"حمل[ةه]|ساع|يوم|ايام", n) or toks(n)): return {"intent": "extend", "hours": parse_hours(text)}
     if re.search(_RESUME, n) and re.search(r"حمل[ةه]|\bموقوف", n): return {"intent": "resume"}
     if re.search(_PAUSE, n) and re.search(r"حمل[ةه]", n) is None and toks(n): return {"intent": "pause"}      # «وقف جوان» (بدون كلمة حملة؛ «طفّي حملة X» يتولاها المسار القديم)
-    if re.search(_LIST, n) and re.search(r"شنو|اعرض|وريني|ورني|كل|الشغال|النشط|دز|عندي|كم|قائم|قايم|شلون|وضع", n): return {"intent": "list"}
+    if re.search(_LIST, n) and re.search(r"شنو|اعرض|وريني|ورني|كل|الشغال|النشط|دز|عندي|كم|قائم|قايم|شلون|وضع|اوضاع|أوضاع|اسماء|أسماء|منتهي|موقوف", n): return {"intent": "list"}
     if re.search(_STATUS, n) and (re.search(r"حمل[ةه]", n) or toks(n) or re.search(r"صرف|رس[اأ]ي?ل|نتاي?ج|نتيج|تقرير|ملخص|اداء|وضع|حال", n)): return {"intent": "status"}      # بلا اسم/كلمة حملة ← سؤال عام (شكد صرفت اليوم؟) يُجاب بقائمة الحملات
     return None
 
@@ -113,9 +113,34 @@ def remaining_text(age_h, days):
     return "تنتهي بعد ~%.1f يوم (حسب مدة الرفع)" % (left / 24.0), left
 
 
+def lifecycle(item):
+    """دورة حياة الحملة من بيانات المنصة (ts_code/ts_label) + حارسنا + مدة الرفع: active | paused | ended | waiting | review | budget | stopped | unknown.
+    «نشطة» فقط لو فعلاً تشتغل وما انتهت مدتها. حملة فعّالة بالمنصة لكن مدتها خلصت تعتبر منتهية (المنصة تحدّث حالتها بعد قليل)."""
+    code = str(item.get("ts_code") or ""); label = str(item.get("ts_label") or "")
+    if item.get("paused_by_user") or item.get("v") == "paused" and code in ("off", ""): return "paused"
+    if item.get("v") == "stopped": return "stopped"
+    if code == "done": return "ended"
+    if code == "off": return "paused"
+    if code == "warn" and "ميزاني" in label: return "budget"
+    if code == "warn" and ("مراجع" in label or "مرفوض" in label): return "review"
+    if code == "warn": return "review"
+    if code == "wait" and "ما بدت" in label: return "waiting"
+    if item.get("v") == "nodata": return "unknown"
+    _, left = remaining_text(item.get("age_h"), item.get("days"))
+    if left is not None and left <= 0: return "ended"
+    return "active"
+
+
+STATE_AR = {"active": ("🟢", "نشطة"), "paused": ("⏸", "موقوفة"), "ended": ("🏁", "منتهية"), "waiting": ("⏳", "لسا ما بدت"), "review": ("🟡", "معلّقة (قيد مراجعة المنصة)"),
+            "budget": ("💸", "الميزانية خلصت"), "stopped": ("⛔", "أوقفها الحارس"), "unknown": ("❔", "حالتها غير معروفة")}
+
+
 def state_word(item):
-    v = item.get("v")
-    if v == "paused" or item.get("paused_by_user"): return "⏸ موقوفة"
-    if v == "stopped": return "⛔ أوقفها الحارس"
-    if v == "nodata": return "❔ ما رجّعت المنصة بياناتها"
-    return "🟢 نشطة"
+    e, w = STATE_AR.get(lifecycle(item), STATE_AR["unknown"]); return "%s %s" % (e, w)
+
+
+def fmt_when(ts, tz_hours=3):
+    """وقت الرفع بتوقيت بغداد: «13/12 20:15»."""
+    import time as _t
+    try: return _t.strftime("%d/%m %H:%M", _t.gmtime(float(ts) + tz_hours * 3600))
+    except Exception: return ""

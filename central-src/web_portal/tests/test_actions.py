@@ -1416,7 +1416,7 @@ class TC116(unittest.TestCase):
 
     def test_status_question_gets_headline_card_not_help_or_questions(self):
         d = self.D("شلون حملة جوان؟"); out = []; self.assertTrue(wa.process_chat(d, out.append, spawn=lambda fn: fn())); (r,) = d.replies
-        self.assertIn("«جوان»", r["body"]); self.assertIn("24 رسالة", r["body"]); self.assertIn("🟢 نشطة", r["body"]); self.assertIn("تنتهي بعد ~6 ساعة", r["body"]); self.assertNotIn("المنصة والحساب", r["body"]); self.assertIn("rcard", r["payload"])
+        self.assertIn("«جوان»", r["body"]); self.assertIn("24 رسالة", r["body"]); self.assertIn("🟢 حملة نشطة", r["body"]); self.assertIn("تنتهي بعد ~6 ساعة", r["body"]); self.assertNotIn("المنصة والحساب", r["body"]); self.assertIn("rcard", r["payload"])
 
     def test_launch_message_still_goes_to_the_old_launch_logic(self):
         d = self.D("ارفع حملة على حساب %s ميزانية 20 دولار يوم واحد" % ACCTS[0]["name"]); out = []; self.assertTrue(wa.process_chat(d, out.append, spawn=lambda fn: fn())); self.assertNotIn("«جوان» ·", d.replies[0]["body"])
