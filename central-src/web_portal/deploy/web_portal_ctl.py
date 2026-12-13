@@ -1316,7 +1316,8 @@ def cmd_account_owner(a, out=print):
 ATTACH_SHOW_SQL = ("SELECT jsonb_build_object('email', u.email, 'admin', u.is_admin, 'status', u.status, 'cur_slug', coalesce(u.tenant_slug, ''), 'launches', (SELECT count(*) FROM web.actions a WHERE a.user_id = u.user_id AND a.status = 'done' AND a.kind IN ('tiktok_launch','meta_launch','snap_launch')), "
                    "'to_ok', EXISTS (SELECT 1 FROM core.tenants t WHERE t.slug = :'slug'), 'to_status', coalesce((SELECT t.status::text FROM core.tenants t WHERE t.slug = :'slug'), ''), "
                    "'to_accounts', (SELECT count(*) FROM core.ad_accounts a JOIN core.tenants t ON t.tenant_id = a.tenant_id WHERE t.slug = :'slug' AND a.unlinked_at IS NULL AND a.enabled))::text FROM web.users u WHERE lower(u.email) = :'em';")
-ATTACH_SQL = ("UPDATE web.users u SET tenant_id = t.tenant_id, tenant_slug = t.slug FROM core.tenants t WHERE lower(u.email) = :'em' AND t.slug = :'slug' AND NOT u.is_admin RETURNING u.email;")
+ATTACH_SQL = ("UPDATE web.users u SET tenant_id = t.tenant_id, tenant_slug = t.slug, free = CASE WHEN coalesce((t.features->>'trial')::boolean, false) THEN u.free ELSE false END, "
+              "trial_ends_at = CASE WHEN coalesce((t.features->>'trial')::boolean, false) THEN u.trial_ends_at ELSE NULL END FROM core.tenants t WHERE lower(u.email) = :'em' AND t.slug = :'slug' AND NOT u.is_admin RETURNING u.email;")
 
 
 def cmd_attach_user(a, out=print):

@@ -1404,10 +1404,15 @@ class T84(B.WebDB):
         try:
             info = json.loads(self.run_sql(ctl.ATTACH_SHOW_SQL, {"em": eml, "slug": "beta"})); self.assertTrue(info["to_ok"]); self.assertFalse(info["admin"]); self.assertTrue(info["to_status"])
             self.assertEqual(json.loads(self.run_sql(ctl.ATTACH_SHOW_SQL, {"em": eml, "slug": "nope"}))["to_ok"], False)
+            self.sql("UPDATE web.users SET free = true, trial_ends_at = now() + interval '1 day' WHERE user_id = '%s'" % self.ua)
+            self.sql("UPDATE core.tenants SET features = features || '{\"trial\": true}'::jsonb WHERE slug = 'beta'")      # عميل تجربة: يبقى المستخدم free
+            self.assertEqual(self.run_sql(ctl.ATTACH_SQL, {"em": eml, "slug": "beta"}), eml); self.assertEqual(self.sql("SELECT free::text FROM web.users WHERE user_id = '%s'" % self.ua), "true")
+            self.sql("UPDATE web.users SET tenant_id = '%s', tenant_slug = '%s' WHERE user_id = '%s'" % (otid, oslug, self.ua)); self.sql("UPDATE core.tenants SET features = features - 'trial' WHERE slug = 'beta'")
             self.assertEqual(self.run_sql(ctl.ATTACH_SQL, {"em": eml, "slug": "beta"}), eml); self.assertEqual(self.sql("SELECT tenant_slug FROM web.users WHERE user_id = '%s'" % self.ua), "beta")
+            self.assertEqual(self.sql("SELECT free::text || ':' || (trial_ends_at IS NULL)::text FROM web.users WHERE user_id = '%s'" % self.ua), "false:true")      # v115: عميل مشترك ← المستخدم يصير مشترك (ما يطلع شريط «حساب مجاني»)
             self.sql("UPDATE web.users SET tenant_id = '%s', tenant_slug = '%s' WHERE user_id = '%s'" % (otid, oslug, self.ua))
             self.sql("UPDATE web.users SET is_admin = true WHERE user_id = '%s'" % self.ua); self.assertEqual(self.run_sql(ctl.ATTACH_SQL, {"em": eml, "slug": "beta"}), "")       # الأدمن: ما يتغيّر
-        finally: self.sql("UPDATE web.users SET is_admin = false, tenant_id = '%s', tenant_slug = nullif('%s', '') WHERE user_id = '%s'" % (otid, oslug, self.ua))
+        finally: self.sql("UPDATE web.users SET is_admin = false, free = false, trial_ends_at = NULL, tenant_id = '%s', tenant_slug = nullif('%s', '') WHERE user_id = '%s'" % (otid, oslug, self.ua)); self.sql("UPDATE core.tenants SET features = features - 'trial' WHERE slug = 'beta'")
 
     def test_118_client_memory_isolated_per_tenant_web_rt_has_no_access_and_limits_for_real(self):
         """هجرة 110: ذاكرة العميل. عامل المضيف يقرأ بـMEMORY_SQL حسب tenant المستخدم فقط؛ حاوية الموقع (web_rt) ما عندها أي صلاحية؛ القيود (600/2000/كائن)؛ إعادة التطبيق آمنة؛ ctl SQL يشتغل."""
