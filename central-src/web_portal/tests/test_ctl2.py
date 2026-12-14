@@ -534,6 +534,25 @@ class TS(unittest.TestCase):
         t = "\n".join(self.out); self.assertIn("موجود (WAHA)", t); self.assertNotIn(key, t)
         self.assertEqual(ctl.build_parser().parse_args(["install-wa"]).provider if hasattr(ctl, "build_parser") else "waha", "waha")
 
+    def test_08b_install_wa_cloud_provider_v120(self):
+        """v120: install-wa --provider cloud: توكن مخفي + Phone ID + قوالب؛ ملف 600؛ التوكن ما يظهر بالمخرجات؛ مدخلات غلط = ما يكتب شي؛ wa-status يطبع القالب بدون سر."""
+        ctl.ROOT = self.d; open(ctl.ENV, "w").write("WEB_DB_DSN=postgresql://x\n"); tok = "EAAGsecretTOKEN0123456789abcdef"
+        def mk(**kw):
+            b = self.A(); b.provider = "cloud"; b.phone_id = "123456789012345"; b.template = "report_alert"; b.code_template = "verify_code"; b.lang = "ar"
+            for k, v in kw.items(): setattr(b, k, v)
+            return b
+        for bad in (dict(phone_id="abc"), dict(template="Bad Name"), dict(code_template="x y"), dict(lang="arabic")):
+            with self.assertRaises(ctl.Fail): ctl.cmd_install_wa(mk(**bad), self.p, hidden=lambda m: tok, ask=lambda m: "")
+        with self.assertRaises(ctl.Fail): ctl.cmd_install_wa(mk(), self.p, hidden=lambda m: "short", ask=lambda m: "")
+        self.assertFalse(os.path.exists(ctl.WA_ENV()))
+        ctl.cmd_install_wa(mk(), self.p, hidden=lambda m: tok, ask=lambda m: "")
+        self.assertEqual(open(ctl.WA_ENV()).read(), "WA_PROVIDER=cloud\nWA_CLOUD_TOKEN=%s\nWA_CLOUD_PHONE_ID=123456789012345\nWA_CLOUD_TPL=report_alert\nWA_CLOUD_TPL_CODE=verify_code\nWA_CLOUD_LANG=ar\n" % tok)
+        self.assertEqual(oct(os.stat(ctl.WA_ENV()).st_mode & 0o777), "0o600"); self.assertNotIn(tok, open(ctl.ENV).read()); self.assertNotIn(tok, "\n".join(self.out)); self.assertIn("WA_ENABLED=1", open(ctl.ENV).read())
+        old_psql = ctl.psql; ctl.psql = lambda sql, v=None, check=True: (0, "x\n", ""); self.out.clear()
+        try: ctl.cmd_wa_status(mk(), self.p)
+        finally: ctl.psql = old_psql
+        t = "\n".join(self.out); self.assertIn("Cloud API", t); self.assertIn("report_alert", t); self.assertNotIn(tok, t)
+
     def test_09_install_waha_container_caddy_secrets_idempotent_and_status(self):
         ctl.ROOT = self.d; open(ctl.ENV, "w").write("WEB_DB_DSN=postgresql://x\n"); pw = "dashPassw0rd-123"
         cf = os.path.join(self.d, "Caddyfile"); open(cf, "w").write("example.com {\n\trespond 404\n}\n"); old_cf = ctl.CF; ctl.CF = cf

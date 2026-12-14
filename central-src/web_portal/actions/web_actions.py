@@ -1260,8 +1260,11 @@ def process_wa(deps, out=print, send=None):
     """أول: رموز التحقق المعلّقة. ثاني: التقرير اليومي. ما في إعادة محاولة تلقائية للتقرير اليومي (علامة اليوم تنكتب بعد النجاح فقط). يرجع True لو أرسل شي."""
     send = send or wa_gateway.send_text; busy = False
     if not wa_gateway.configured(): return False
-    tok = wa_gateway.load().get("WHAPI_TOKEN", "")
-    scrub = lambda v, n=300: (globals()["scrub"](v, n).replace(tok, "***") if tok else globals()["scrub"](v, n))      # دفاع إضافي: التوكن ما يطلع بأي سجل
+    wcfg = wa_gateway.load(); toks = [t for t in (wcfg.get("WHAPI_TOKEN", ""), wcfg.get("WA_CLOUD_TOKEN", ""), wcfg.get("WAHA_API_KEY", "")) if t]
+    def scrub(v, n=300):                                                                                              # دفاع إضافي: أسرار البوابات (Whapi/Cloud/WAHA) ما تطلع بأي سجل
+        t = globals()["scrub"](v, n)
+        for k in toks: t = t.replace(k, "***")
+        return t
     try: deps.psql(WA_CODE_SWEEP_SQL)
     except Exception as e: out("wa sweep failed: %s" % scrub(e, 120))
     for _ in range(5):

@@ -488,8 +488,17 @@ WA_ENV = lambda: os.path.join(ROOT, "wa.env")
 def cmd_install_wa(a, out=print, hidden=getpass.getpass, ask=input):
     """يفعّل «تقارير واتساب» (v54). المزوّد: waha (مجاني، افتراضي) أو whapi (مدفوع). المفتاح/التوكن (مخفي) ← wa.env (600) على السيرفر فقط؛ WA_ENABLED=1 بـweb.env؛ يعيد تشغيل الموقع والعامل. السر ما ينطبع."""
     prov = (getattr(a, "provider", None) or "whapi").lower()
-    if prov not in ("waha", "whapi"): raise Fail("FAIL: المزوّد waha أو whapi.")
-    if prov == "waha":
+    if prov not in ("waha", "whapi", "cloud"): raise Fail("FAIL: المزوّد waha أو whapi أو cloud.")
+    if prov == "cloud":
+        pid = str(getattr(a, "phone_id", "") or ask("Phone number ID (رقم من لوحة ميتا، مو رقم الهاتف): ")).strip()
+        tpl = str(getattr(a, "template", "") or "report_alert").strip(); tpl_code = str(getattr(a, "code_template", "") or "verify_code").strip(); lang = str(getattr(a, "lang", "") or "ar").strip()
+        if not re.fullmatch(r"[0-9]{5,20}", pid): raise Fail("FAIL: Phone number ID أرقام فقط (5–20 خانة).")
+        if not re.fullmatch(r"[a-z0-9_]{1,100}", tpl) or not re.fullmatch(r"[a-z0-9_]{1,100}", tpl_code): raise Fail("FAIL: اسم القالب حروف إنجليزية صغيرة وأرقام و_ فقط.")
+        if not re.fullmatch(r"[a-z]{2}(_[A-Z]{2})?", lang): raise Fail("FAIL: رمز اللغة مثل ar أو en_US.")
+        key = (hidden("Meta System User Token (مخفي، الصقه ثم Enter): ") or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9_.~-]{16,600}", key): raise Fail("FAIL: التوكن غير صالح (حروف وأرقام فقط). ما انكتب شي.")
+        write_secret_file(WA_ENV(), "WA_PROVIDER=cloud\nWA_CLOUD_TOKEN=%s\nWA_CLOUD_PHONE_ID=%s\nWA_CLOUD_TPL=%s\nWA_CLOUD_TPL_CODE=%s\nWA_CLOUD_LANG=%s\n" % (key, pid, tpl, tpl_code, lang))
+    elif prov == "waha":
         base = str(getattr(a, "base", "") or ask("WAHA Base URL (مثل https://xxxx.up.railway.app): ")).strip().rstrip("/")
         if not re.fullmatch(r"https://[a-z0-9.-]+(:[0-9]{2,5})?|http://(127\.0\.0\.1|localhost|[a-z0-9-]+)(:[0-9]{2,5})?", base): raise Fail("FAIL: عنوان WAHA غير صالح (https://… أو http://localhost:3000). ما انكتب شي.")
         sess = str(getattr(a, "session", "") or "default").strip()
@@ -524,7 +533,9 @@ def cmd_wa_test(a, out=print, send=None):
 def cmd_wa_status(a, out=print):
     txt = open(WA_ENV(), encoding="utf-8").read() if os.path.exists(WA_ENV()) else ""
     waha = bool(re.search(r"^WAHA_API_KEY=\S{16,}", txt, re.M) and re.search(r"^WAHA_BASE=\S+", txt, re.M)); whapi = bool(re.search(r"^WHAPI_TOKEN=\S{16,}", txt, re.M))
-    out("التوكن: %s | WA_ENABLED=%s" % ((("موجود (WAHA)" if waha else "موجود (Whapi)") if (waha or whapi) else "غير مضبوط (install-wa)"), read_env().get("WA_ENABLED", "0")))
+    cloud = bool(re.search(r"^WA_CLOUD_TOKEN=\S{16,}", txt, re.M) and re.search(r"^WA_CLOUD_PHONE_ID=[0-9]{5,20}$", txt, re.M)); cm = re.search(r"^WA_CLOUD_TPL=([a-z0-9_]+)$", txt, re.M)
+    state = ("موجود (Cloud API الرسمي؛ قالب التقارير: %s)" % (cm.group(1) if cm else "?")) if (cloud and not (waha or whapi)) else "موجود (WAHA)" if waha else "موجود (Whapi)" if whapi else "غير مضبوط (install-wa)"
+    out("التوكن: %s | WA_ENABLED=%s" % (state, read_env().get("WA_ENABLED", "0")))
     rc, o, e = psql("SELECT 'مفعّل=' || count(*) FILTER (WHERE enabled) || ' | موثّق=' || count(*) FILTER (WHERE verified_at IS NOT NULL) || ' | أُرسل اليوم=' || count(*) FILTER (WHERE last_sent_on = (now() AT TIME ZONE 'Asia/Baghdad')::date) FROM web.wa_prefs;", check=False)
     out((o.strip() if rc == 0 else "(هجرة 105 غير مطبّقة: شغّل install)"))
 
@@ -1815,7 +1826,7 @@ def main(argv=None):
     s.add_parser("install"); s.add_parser("status"); s.add_parser("down")
     s.add_parser("install-linker"); s.add_parser("linker-status"); s.add_parser("linker-down"); s.add_parser("install-bridge"); s.add_parser("bridge-down"); s.add_parser("install-actions"); s.add_parser("actions-status"); s.add_parser("actions-down")
     sc = s.add_parser("set-countries"); sc.add_argument("--slug"); sc.add_argument("--all-web", dest="all_web", action="store_true"); sc.add_argument("--all", action="store_true"); sc.add_argument("--list")
-    iw = s.add_parser("install-wa"); iw.add_argument("--provider", choices=("waha", "whapi"), default="waha"); iw.add_argument("--base", default=""); iw.add_argument("--session", default="default"); s.add_parser("wa-status"); wt = s.add_parser("wa-test"); wt.add_argument("--phone", required=True)
+    iw = s.add_parser("install-wa"); iw.add_argument("--provider", choices=("waha", "whapi", "cloud"), default="waha"); iw.add_argument("--base", default=""); iw.add_argument("--session", default="default"); iw.add_argument("--phone-id", dest="phone_id", default=""); iw.add_argument("--template", default=""); iw.add_argument("--code-template", dest="code_template", default=""); iw.add_argument("--lang", default=""); s.add_parser("wa-status"); wt = s.add_parser("wa-test"); wt.add_argument("--phone", required=True)
     iwh = s.add_parser("install-waha"); iwh.add_argument("--host", default=""); iwh.add_argument("--engine", default="WEBJS"); iwh.add_argument("--rotate", action="store_true"); iwh.add_argument("--remove", action="store_true"); s.add_parser("waha-status")
     im = s.add_parser("install-mail"); im.add_argument("--host", default=""); im.add_argument("--port", default=""); im.add_argument("--user", default=""); im.add_argument("--sender", default=""); im.add_argument("--name", default=""); s.add_parser("mail-status"); mt = s.add_parser("mail-test"); mt.add_argument("--to", required=True)
     rl = s.add_parser("reset-link"); rl.add_argument("--email", required=True); rl.add_argument("--minutes", type=int, default=60)
