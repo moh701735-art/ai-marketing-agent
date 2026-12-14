@@ -143,6 +143,7 @@ button.yes,button.no,button.edit,button.go,a.b.yes,a.b.no,a.b.edit,a.b.go{color:
 .fab.pro{width:70px;height:70px;padding:0}.fab.pro .emp{width:100%;height:100%;border-radius:50%;object-fit:cover;border:3px solid #ffffffcc;box-sizing:border-box;background:linear-gradient(135deg,var(--violet),var(--pink))}.fab.pro small{bottom:-21px;left:0;right:auto;transform:none;font-size:.68rem}
 .chat.pro .hd .av{width:50px;height:50px;border-radius:50%;overflow:hidden;position:relative;flex:none;background:linear-gradient(135deg,var(--violet),var(--pink))}.chat.pro .hd .av .emp{width:100%;height:100%;object-fit:cover;display:block}
 .chat.pro .hd .who i{display:block;font-style:normal;font-size:.72rem;color:var(--mut);margin:1px 0 2px}
+.chat.pro .hero{flex:none;text-align:center;padding:2px 0 4px}.chat.pro .hero img{width:100%;max-width:290px;height:auto;max-height:200px;object-fit:contain;filter:drop-shadow(0 10px 22px #0008)}
 .qk{display:flex;gap:6px;padding:8px 10px;overflow-x:auto;border-bottom:1px solid var(--line);scrollbar-width:none;-webkit-overflow-scrolling:touch}.qk::-webkit-scrollbar{display:none}
 .qk form{margin:0;flex:none}.qk button{min-height:36px;padding:6px 13px;font-size:.82rem;border-radius:18px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.26);box-shadow:none;white-space:nowrap}
 .qk button:hover{background:rgba(232,62,170,.28);box-shadow:none}.qk button:disabled{opacity:.5}

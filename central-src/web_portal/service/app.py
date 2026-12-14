@@ -283,6 +283,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/static/pwa.js": return self.send(200 if PWA_JS else 404, PWA_JS, "application/javascript; charset=utf-8")
             if path.startswith("/icons/") and path[7:] in ICONS_B64: return self.send(200, _b64.b64decode(ICONS_B64[path[7:]]), "image/png")
             if path == "/static/emp.webp": return self.send(200, emp_img.EMP_WEBP, "image/webp", extra={"Cache-Control": "public, max-age=86400"})      # v119
+            if path == "/static/emp-full.webp": return self.send(200, emp_img.EMP_FULL_WEBP, "image/webp", extra={"Cache-Control": "public, max-age=86400"})      # v119
             if path == "/static/chat.js": return self.send(200 if CHAT_JS else 404, CHAT_JS, "application/javascript; charset=utf-8")
             if path == "/static/ord.js": return self.send(200 if ORD_JS else 404, ORD_JS, "application/javascript; charset=utf-8")
             if path == "/static/lp.js": return self.send(200 if LP_JS else 404, LP_JS, "application/javascript; charset=utf-8")

@@ -79,7 +79,7 @@ class T(unittest.TestCase):
         old = w({"pending": False, "messages": []})
         for frag in ("fab pro", "chat pro", "qk", "emp", "موظف الترويج"): self.assertNotIn(frag, old, frag)
         pro = w({"pending": False, "messages": [], "pro": True})
-        for frag in ('class="fab pro"', 'class="c chat pro"', "موظف الترويج الذكي", "متصل وجاهز للعمل", 'data-idle=', 'class="qk"', 'class="emp"', 'id="ai-st"', "/static/chat.js"): self.assertIn(frag, pro, frag)
+        for frag in ('class="fab pro"', 'class="c chat pro"', "موظف الترويج الذكي", "متصل وجاهز للعمل", 'data-idle=', 'class="qk"', 'class="emp"', 'class="hero"', '/static/emp-full.webp', 'id="ai-st"', "/static/chat.js"): self.assertIn(frag, pro, frag)
         self.assertEqual(pro.count('class="say"'), 6); self.assertEqual(pro.count('action="/assistant/send"'), 7)
         for lab in ("افحص حملاتي", "ارفع حملة جديدة", "تقارير اليوم", "افحص حساباتي الإعلانية", "حل مشاكل الحملات", "شنو تقترح عليّ اليوم؟"): self.assertIn(lab, pro, lab)
         self.assertNotIn("c<x>", pro); self.assertIn("c&lt;x&gt;", pro)

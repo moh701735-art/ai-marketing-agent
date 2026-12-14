@@ -1425,9 +1425,9 @@ def _pro_widget(csrf, items, dot, scls, stxt):
     qk = "".join("<form class=\"say\" method=\"post\" action=\"/assistant/send\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><input type=\"hidden\" name=\"text\" value=\"%s\"><button type=\"submit\">%s %s</button></form>" % (esc(csrf), esc(t), i, esc(l)) for i, l, t in QUICK_TASKS)
     return ("<a class=\"fab pro\" href=\"#assistant\" aria-label=\"موظف الترويج الذكي\">%s%s<small>موظف الترويج الذكي</small></a>"
             "<div id=\"assistant\" class=\"c chat pro\"><div class=\"hd\"><div class=\"who\"><span class=\"av\">%s</span><div><b>موظف الترويج الذكي</b><i>مساعدك لإدارة الحملات</i><span class=\"st %s\" id=\"ai-st\" role=\"status\" aria-live=\"polite\" data-idle=\"%s\">%s</span></div></div><a class=\"x\" href=\"#\" aria-label=\"إغلاق\">%s</a></div>"
-            "<div class=\"qk\" role=\"toolbar\" aria-label=\"مهام سريعة\">%s</div><div class=\"msgs\">%s</div>"
+            "<div class=\"qk\" role=\"toolbar\" aria-label=\"مهام سريعة\">%s</div><div class=\"msgs\">%s<div class=\"hero\"><img src=\"/static/emp-full.webp\" alt=\"موظف الترويج الذكي\" width=\"%d\" height=\"%d\" decoding=\"async\"></div></div>"
             "<form class=\"send\" method=\"post\" action=\"/assistant/send\" autocomplete=\"off\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><textarea name=\"text\" rows=\"2\" maxlength=\"3000\" required placeholder=\"اكتب طلبك…\"></textarea><button aria-label=\"إرسال\">%s<span>إرسال</span></button></form></div>"
-            % (ui.employee_glyph(), dot, ui.employee_glyph(), scls, esc(PRO_IDLE), esc(stxt), ui.icon("x"), qk, "".join(reversed(items)), esc(csrf), ui.icon("send")) + "<script src=\"/static/chat.js\" defer></script>")
+            % (ui.employee_glyph(), dot, ui.employee_glyph(), scls, esc(PRO_IDLE), esc(stxt), ui.icon("x"), qk, "".join(reversed(items)), 520, 468, esc(csrf), ui.icon("send")) + "<script src=\"/static/chat.js\" defer></script>")
 
 
 # ---------- شرح الموقع + آراء العملاء الحقيقية (هجرة 89): الآراء من مستخدمين مسجّلين وبعد موافقة المالك فقط؛ بدون آراء = ما يظهر شي مصطنع ----------
