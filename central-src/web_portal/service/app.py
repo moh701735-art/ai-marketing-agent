@@ -78,6 +78,15 @@ HEADERS = {
 }
 
 
+def agent_pro_on(flag, who):
+    """v119: علم «موظف الترويج الذكي» (AGENT_PRO): فاضي/0 = طافي للجميع (الواجهة القديمة)، «*» = للجميع، وإلا قائمة إيميلات مفصولة بفاصلة. أي شك = طافي."""
+    f = str(flag or "").strip().lower()
+    if not f or f in ("0", "off", "false"): return False
+    if f in ("*", "all", "1"): return True
+    em = str((who or {}).get("email") or "").strip().lower() if isinstance(who, dict) else ""
+    return bool(em) and em in {x.strip() for x in f.split(",") if x.strip()}
+
+
 def make_handler(store, cookie_secure=True, cfg=None):
     cfg = cfg or {}
     pages.OBJ_ENABLED = objectives.parse_enabled(cfg.get("obj_enabled"))        # أهداف مخفية فعّلتها الإدارة (قيمة إعداد ثابتة، تُضبط عند بدء الخدمة)
@@ -472,7 +481,9 @@ def make_handler(store, cookie_secure=True, cfg=None):
             """المحادثة لو الميزة مفعّلة (وإلا None فما يظهر الزر). أي فشل = ما يظهر الزر (الموقع يشتغل بدونه)."""
             try:
                 if not store.chat_enabled(uid): return None
-                return store.chat_list(uid, 30)
+                ch = store.chat_list(uid, 30)
+                if isinstance(ch, dict) and agent_pro_on((cfg or {}).get("agent_pro"), getattr(pages.CTX, "who", None)): ch["pro"] = True      # v119: واجهة موظف الترويج لمن فُعّل له فقط
+                return ch
             except Exception as e:
                 log("chat_list_error %s" % type(e).__name__); return None
 
@@ -1267,7 +1278,7 @@ def main():
     from .store import Store
     port = int(os.environ.get("WEB_PORT", "8090"))
     cfg = {"fb_login_redirect": os.environ.get("META_LOGIN_REDIRECT", ""), "app_id": os.environ.get("TIKTOK_APP_ID", ""), "base_url": os.environ.get("WEB_BASE_URL", ""), "redirect_uri": os.environ.get("TIKTOK_REDIRECT", ""),
-           "obj_enabled": os.environ.get("OBJ_ENABLED", ""), "wa_enabled": os.environ.get("WA_ENABLED", ""), "pages_enabled": os.environ.get("PAGES_ENABLED", ""), "pages_public_url": os.environ.get("PAGES_PUBLIC_URL", ""), "pages_order_key": os.environ.get("PAGES_ORDER_KEY", ""), "snap_client_id": os.environ.get("SNAP_CLIENT_ID", ""), "snap_redirect": os.environ.get("SNAP_REDIRECT", ""), "meta_app_id": os.environ.get("META_APP_ID", ""), "meta_redirect": os.environ.get("META_REDIRECT", ""), "fb_share": os.environ.get("FB_SHARE", "") == "1", "fb_agency_label": os.environ.get("FB_AGENCY_LABEL", ""), "fb_agency_profile": os.environ.get("FB_AGENCY_PROFILE", ""), "fb_agency_email": os.environ.get("FB_AGENCY_EMAIL", ""), "fb_help_video": os.environ.get("FB_HELP_VIDEO", ""), "fb_agency_business": os.environ.get("FB_AGENCY_BUSINESS_ID", ""), "fb_partners_url": os.environ.get("FB_PARTNERS_URL", "")}
+           "obj_enabled": os.environ.get("OBJ_ENABLED", ""), "wa_enabled": os.environ.get("WA_ENABLED", ""), "pages_enabled": os.environ.get("PAGES_ENABLED", ""), "pages_public_url": os.environ.get("PAGES_PUBLIC_URL", ""), "pages_order_key": os.environ.get("PAGES_ORDER_KEY", ""), "snap_client_id": os.environ.get("SNAP_CLIENT_ID", ""), "snap_redirect": os.environ.get("SNAP_REDIRECT", ""), "meta_app_id": os.environ.get("META_APP_ID", ""), "meta_redirect": os.environ.get("META_REDIRECT", ""), "fb_share": os.environ.get("FB_SHARE", "") == "1", "fb_agency_label": os.environ.get("FB_AGENCY_LABEL", ""), "fb_agency_profile": os.environ.get("FB_AGENCY_PROFILE", ""), "fb_agency_email": os.environ.get("FB_AGENCY_EMAIL", ""), "fb_help_video": os.environ.get("FB_HELP_VIDEO", ""), "fb_agency_business": os.environ.get("FB_AGENCY_BUSINESS_ID", ""), "fb_partners_url": os.environ.get("FB_PARTNERS_URL", ""), "agent_pro": os.environ.get("AGENT_PRO", "")}
     srv = ThreadingHTTPServer(("0.0.0.0", port), make_handler(Store(dsn), os.environ.get("WEB_COOKIE_SECURE", "1") != "0", cfg))
     srv.daemon_threads = True
     srv.serve_forever()

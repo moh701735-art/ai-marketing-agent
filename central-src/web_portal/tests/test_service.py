@@ -472,6 +472,15 @@ class T(unittest.TestCase):
         self.st.actions.clear(); tg2 = urllib.parse.urlencode([(k, v) for k, v in {**self.FORM, "csrf": tok}.items()] + [("countries", "KW")]); c.request("POST", "/launch/preview", tg2, {"Content-Type": "application/x-www-form-urlencoded", "Cookie": "; ".join("%s=%s" % kv for kv in self.cl.jar.items())}); r = c.getresponse(); r.read(); self.assertEqual(r.status, 400); self.assertEqual(self.st.actions, {})
         self.st.opts_down = True; s, b, _ = self.cl.req("GET", "/account/tiktok/7593807340588253185"); self.assertEqual(s, 200); self.assertEqual(b.count('name="countries"'), 1)     # فشل الخيارات = العراق فقط، الصفحة تشتغل
 
+    def test_11g2_agent_pro_flag_v119(self):
+        """v119: واجهة موظف الترويج تظهر فقط عند AGENT_PRO (الكل أو إيميلات محددة)؛ بدونه الواجهة القديمة كما هي."""
+        self.st.extra_accts = [self.ACCT]; self.st.launch_on = True; self.login()
+        try:
+            for flag, pro in (("", False), ("0", False), ("*", True), ("nobody@x.co", False)):
+                APPCFG["agent_pro"] = flag; s, b, _ = self.cl.req("GET", "/"); self.assertEqual(s, 200); self.assertEqual('class="fab pro"' in b, pro, flag); self.assertIn('id="assistant"', b)
+            APPCFG["agent_pro"] = "*"; s, b, _ = self.cl.req("GET", "/"); self.assertEqual(b.count('class="say"'), 6); self.assertIn("متصل وجاهز للعمل", b)
+        finally: APPCFG.pop("agent_pro", None)
+
     def test_11g_assistant_widget_send_confirm_and_escaping(self):
         self.st.extra_accts = [self.ACCT]; self.login(); s, b, _ = self.cl.req("GET", "/"); self.assertNotIn('href="#assistant"', b)               # الميزة مطفية: ما يظهر الزر
         self.st.launch_on = True; tok = self.cl.csrf("/"); s, b, _ = self.cl.req("GET", "/"); self.assertIn('class="fab"', b); self.assertIn('id="assistant"', b); self.assertIn('action="/assistant/send"', b); self.assertIn("أهلاً! أنا الموظف الذكي", b)

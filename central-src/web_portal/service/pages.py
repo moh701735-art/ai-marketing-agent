@@ -1403,9 +1403,31 @@ def assistant_widget(csrf, chat):
     allm = chat.get("messages") or []; last = allm[-1] if allm else None
     awaiting = bool(last and last.get("role") != "user" and isinstance(last.get("payload"), dict) and last["payload"].get("confirm"))
     scls, stxt = ("st-work", "يحلل ويجهّز طلبك…") if chat.get("pending") else (("st-wait", "ينتظر موافقتك") if awaiting else ("", "جاهز"))      # فقط الحالات المعروفة من الخادم (ما نخترع مراحل)
+    if chat.get("pro"): return _pro_widget(csrf, items, dot, scls, stxt)
     return ("<a class=\"fab\" href=\"#assistant\" aria-label=\"الموظف الذكي\">%s%s<small>الموظف الذكي</small></a>"
             "<div id=\"assistant\" class=\"c chat\"><div class=\"hd\"><div class=\"who\"><span class=\"av\">%s</span><div><b>الموظف الذكي</b><span class=\"st %s\" id=\"ai-st\" role=\"status\" aria-live=\"polite\">%s</span></div></div><a class=\"x\" href=\"#\" aria-label=\"إغلاق\">%s</a></div><div class=\"msgs\">%s</div>"
             "<form class=\"send\" method=\"post\" action=\"/assistant/send\" autocomplete=\"off\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><textarea name=\"text\" rows=\"2\" maxlength=\"3000\" required placeholder=\"اكتب طلبك…\"></textarea><button aria-label=\"إرسال\">%s<span>إرسال</span></button></form></div>" % (ui.bot_glyph(), dot, ui.icon("bot"), scls, stxt, ui.icon("x"), "".join(reversed(items)), esc(csrf), ui.icon("send")) + "<script src=\"/static/chat.js\" defer></script>")
+
+
+# v119: أزرار المهام السريعة: كل زر يرسل جملة حقيقية لنفس مسار الموظف (قراءة حقيقية أو بطاقة مراجعة؛ لا شي ينفّذ مباشرة)
+QUICK_TASKS = (("🔍", "افحص حملاتي", "شنو وضع حملاتي؟"),
+               ("🚀", "ارفع حملة جديدة", "أريد أرفع حملة جديدة"),
+               ("📊", "تقارير اليوم", "كم صرفت اليوم وشنو نتائج حملاتي؟"),
+               ("🔗", "افحص حساباتي الإعلانية", "شنو وضع ربط حساباتي الإعلانية؟"),
+               ("🛠️", "حل مشاكل الحملات", "ليش حملاتي فشلت أو وقفت؟ شنو المشاكل وشلون أحلها؟"),
+               ("💡", "شنو تقترح عليّ اليوم؟", "شنو تقترح عليّ أسوي اليوم؟"))
+PRO_IDLE = "متصل وجاهز للعمل"
+
+
+def _pro_widget(csrf, items, dot, scls, stxt):
+    """v119: نفس النافذة والمسارات، برأس موظف (رسمة + «موظف الترويج الذكي» + حالة) وشريط مهام سريعة. الحالة الخاملة «متصل وجاهز للعمل»؛ باقي الحالات من الخادم فقط."""
+    stxt = PRO_IDLE if stxt == "جاهز" else stxt
+    qk = "".join("<form class=\"say\" method=\"post\" action=\"/assistant/send\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><input type=\"hidden\" name=\"text\" value=\"%s\"><button type=\"submit\">%s %s</button></form>" % (esc(csrf), esc(t), i, esc(l)) for i, l, t in QUICK_TASKS)
+    return ("<a class=\"fab pro\" href=\"#assistant\" aria-label=\"موظف الترويج الذكي\">%s%s<small>موظف الترويج الذكي</small></a>"
+            "<div id=\"assistant\" class=\"c chat pro\"><div class=\"hd\"><div class=\"who\"><span class=\"av\">%s</span><div><b>موظف الترويج الذكي</b><i>مساعدك لإدارة الحملات</i><span class=\"st %s\" id=\"ai-st\" role=\"status\" aria-live=\"polite\" data-idle=\"%s\">%s</span></div></div><a class=\"x\" href=\"#\" aria-label=\"إغلاق\">%s</a></div>"
+            "<div class=\"qk\" role=\"toolbar\" aria-label=\"مهام سريعة\">%s</div><div class=\"msgs\">%s</div>"
+            "<form class=\"send\" method=\"post\" action=\"/assistant/send\" autocomplete=\"off\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><textarea name=\"text\" rows=\"2\" maxlength=\"3000\" required placeholder=\"اكتب طلبك…\"></textarea><button aria-label=\"إرسال\">%s<span>إرسال</span></button></form></div>"
+            % (ui.employee_glyph(), dot, ui.employee_glyph(), scls, esc(PRO_IDLE), esc(stxt), ui.icon("x"), qk, "".join(reversed(items)), esc(csrf), ui.icon("send")) + "<script src=\"/static/chat.js\" defer></script>")
 
 
 # ---------- شرح الموقع + آراء العملاء الحقيقية (هجرة 89): الآراء من مستخدمين مسجّلين وبعد موافقة المالك فقط؛ بدون آراء = ما يظهر شي مصطنع ----------

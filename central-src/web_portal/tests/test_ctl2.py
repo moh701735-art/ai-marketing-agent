@@ -293,6 +293,20 @@ class T(unittest.TestCase):
         for f in ctl.SELF_CHECK_FUNCS: self.assertIn("FUNCTION " + f + "(", sql, f)
         self.assertIn("redirect_request", open(os.path.join(ROOT, "deploy", "web_portal_ctl.py"), encoding="utf-8").read())      # الفحص ما يتتبع التحويلات
 
+    def test_95b_agent_pro_flag_env_v119(self):
+        """v119: agent-pro يكتب AGENT_PRO فقط (إيميلات صالحة/الكل/إطفاء) ويعيد تشغيل الحاوية؛ إيميل غير صالح = رفض بلا كتابة."""
+        class N: pass
+        envs = []; old = (ctl.read_env, ctl.write_env, ctl.start_container, ctl.healthy); st = {"env": {"X": "1"}}
+        ctl.read_env = lambda: dict(st["env"]); ctl.write_env = lambda d: (envs.append(dict(d)), st.update(env=dict(d))); ctl.start_container = lambda: None; ctl.healthy = lambda: True
+        try:
+            a = N(); a.emails = "A@x.co, b@y.co"; a.all = False; a.off = False; ctl.cmd_agent_pro(a, self.p); self.assertEqual(envs[-1], {"X": "1", "AGENT_PRO": "a@x.co,b@y.co"})
+            a = N(); a.emails = ""; a.all = True; a.off = False; ctl.cmd_agent_pro(a, self.p); self.assertEqual(envs[-1]["AGENT_PRO"], "*")
+            a = N(); a.emails = ""; a.all = False; a.off = True; ctl.cmd_agent_pro(a, self.p); self.assertEqual(envs[-1], {"X": "1"})
+            n = len(envs); a = N(); a.emails = "not-an-email"; a.all = False; a.off = False
+            with self.assertRaises(ctl.Fail): ctl.cmd_agent_pro(a, self.p)
+            self.assertEqual(len(envs), n)
+        finally: ctl.read_env, ctl.write_env, ctl.start_container, ctl.healthy = old
+
     def test_95_fb_help_video_validates_https_and_writes_public_env(self):
         a = self.A(); a.url = "https://youtu.be/abc123"; a.clear = False; envs = []; old = (ctl.read_env, ctl.write_env, ctl.start_container, ctl.time.sleep)
         ctl.read_env = lambda: {"X": "1"}; ctl.write_env = lambda d: envs.append(dict(d)); ctl.start_container = lambda: None; ctl.time.sleep = lambda x: None

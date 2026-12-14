@@ -14,9 +14,9 @@
   }
   function note(t) { var e = document.createElement('div'); e.className = 'bub a'; e.textContent = t; first(e); }
   /* حالة الموظف بالرأس: فقط من إشارات حقيقية (إرسال، انتظار الرد، وجود بطاقة تأكيد، فشل اتصال) */
-  var stEl = document.getElementById('ai-st');
+  var stEl = document.getElementById('ai-st'), idle = (stEl && stEl.getAttribute('data-idle')) || 'جاهز';
   function setSt(cls, txt) { if (!stEl) return; stEl.className = 'st ' + cls; stEl.textContent = txt; }
-  function idleSt() { var n = box.firstElementChild; if (n && n.querySelector && n.querySelector('.rvbtns')) setSt('st-wait', 'ينتظر موافقتك'); else setSt('', 'جاهز'); }
+  function idleSt() { var n = box.firstElementChild; if (n && n.querySelector && n.querySelector('.rvbtns')) setSt('st-wait', 'ينتظر موافقتك'); else setSt('', idle); }
   function release() { busy = false; btn.disabled = false; dots(false); idleSt(); ta.focus(); }
 
   function poll(n) {
@@ -50,6 +50,11 @@
   box.addEventListener('submit', function (e) {
     var fm = e.target; if (!fm || !fm.classList || !fm.classList.contains('say')) return;
     var tx = fm.querySelector('input[name=text]'); if (!tx || busy) { e.preventDefault(); return; }
+    e.preventDefault(); ta.value = tx.value; f.requestSubmit ? f.requestSubmit() : btn.click();
+  });
+  var qk = document.querySelector('#assistant .qk');                                       /* v119: أزرار المهام السريعة (نفس مسار form.say) */
+  if (qk) qk.addEventListener('submit', function (e) {
+    var fm = e.target; if (!fm || !fm.querySelector) return; var tx = fm.querySelector('input[name=text]'); if (!tx || busy) { e.preventDefault(); return; }
     e.preventDefault(); ta.value = tx.value; f.requestSubmit ? f.requestSubmit() : btn.click();
   });
   ta.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); f.requestSubmit ? f.requestSubmit() : btn.click(); } });

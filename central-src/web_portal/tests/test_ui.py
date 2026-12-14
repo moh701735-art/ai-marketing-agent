@@ -73,6 +73,22 @@ class T(unittest.TestCase):
         done = w({"pending": False, "messages": [{"role": "assistant", "msg_id": 1, "body": "x", "payload": {"confirm": {"action_id": UID, "token": TOK}}}, {"role": "user", "msg_id": 2, "body": "y"}]}); self.assertNotIn("st-wait", done)
         self.assertIn('action="/assistant/send"', h); self.assertIn('name="csrf"', h); self.assertIn("/static/chat.js", h); self.assertEqual(w(None), "")
 
+    def test_06b_pro_widget_v119(self):
+        """v119: واجهة «موظف الترويج الذكي» فقط عند chat.pro؛ الواجهة القديمة ما تتغيّر؛ 6 أزرار مهام تُرسل لنفس مسار الإرسال (CSRF + نص مهروب)."""
+        w = lambda chat: P.assistant_widget("c<x>", chat)
+        old = w({"pending": False, "messages": []})
+        for frag in ("fab pro", "chat pro", "qk", "emp", "موظف الترويج"): self.assertNotIn(frag, old, frag)
+        pro = w({"pending": False, "messages": [], "pro": True})
+        for frag in ('class="fab pro"', 'class="c chat pro"', "موظف الترويج الذكي", "متصل وجاهز للعمل", 'data-idle=', 'class="qk"', 'class="emp"', 'id="ai-st"', "/static/chat.js"): self.assertIn(frag, pro, frag)
+        self.assertEqual(pro.count('class="say"'), 6); self.assertEqual(pro.count('action="/assistant/send"'), 7)
+        for lab in ("افحص حملاتي", "ارفع حملة جديدة", "تقارير اليوم", "افحص حساباتي الإعلانية", "حل مشاكل الحملات", "شنو تقترح عليّ اليوم؟"): self.assertIn(lab, pro, lab)
+        self.assertNotIn("c<x>", pro); self.assertIn("c&lt;x&gt;", pro)
+        self.assertIn("st-work", w({"pending": True, "messages": [], "pro": True})); self.assertNotIn("متصل وجاهز للعمل</span>", w({"pending": True, "messages": [], "pro": True}))      # الحالة الخاملة فقط «متصل وجاهز»
+        self.assertNotIn("<script>", pro.replace('<script src="/static/chat.js" defer></script>', ""))
+        from service import app as A
+        self.assertFalse(A.agent_pro_on("", {"email": "a@x.co"})); self.assertFalse(A.agent_pro_on("0", {"email": "a@x.co"})); self.assertTrue(A.agent_pro_on("*", None))
+        self.assertTrue(A.agent_pro_on("a@x.co, B@y.co", {"email": "b@Y.co"})); self.assertFalse(A.agent_pro_on("a@x.co", {"email": "c@x.co"})); self.assertFalse(A.agent_pro_on("a@x.co", None))
+
     def test_07_dashboard_tiles_show_only_confirmed_connection_state(self):
         h = P.dashboard_page("c", {"name": "a", "email": "a@x.co", "status": "READY"}, ACC, [], links={})
         self.assertIn('<span class="tc">متصل</span>', h); self.assertIn('<span class="tc w2">1 غير مفعّل</span>', h)                                   # تيك توك مفعّل، ميتا معطّل
