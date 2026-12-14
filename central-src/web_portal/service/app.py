@@ -5,7 +5,7 @@ import hashlib, hmac, json, os, re, secrets, sys, time, urllib.parse
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import errdiag, growth_routes, launch, lp_pages, lp_render, objectives, pages, pwd_routes, security as sec, shop_routes, wa_pages
+from . import emp_img, errdiag, growth_routes, launch, lp_pages, lp_render, objectives, pages, pwd_routes, security as sec, shop_routes, wa_pages
 
 MAX_BODY = 16384
 LP_ID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"; LP_IMG_RE = re.compile("/pages/(" + LP_ID + ")/image"); LP_ID_RE = re.compile(LP_ID)
@@ -282,6 +282,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/offline": return self.send(200, OFFLINE_HTML)
             if path == "/static/pwa.js": return self.send(200 if PWA_JS else 404, PWA_JS, "application/javascript; charset=utf-8")
             if path.startswith("/icons/") and path[7:] in ICONS_B64: return self.send(200, _b64.b64decode(ICONS_B64[path[7:]]), "image/png")
+            if path == "/static/emp.webp": return self.send(200, emp_img.EMP_WEBP, "image/webp", extra={"Cache-Control": "public, max-age=86400"})      # v119
             if path == "/static/chat.js": return self.send(200 if CHAT_JS else 404, CHAT_JS, "application/javascript; charset=utf-8")
             if path == "/static/ord.js": return self.send(200 if ORD_JS else 404, ORD_JS, "application/javascript; charset=utf-8")
             if path == "/static/lp.js": return self.send(200 if LP_JS else 404, LP_JS, "application/javascript; charset=utf-8")

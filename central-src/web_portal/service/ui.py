@@ -40,26 +40,12 @@ def bot_glyph():
     return icon("bot", "botg")
 
 
-EMP_SVG = ("<svg class=\"emp\" viewBox=\"0 0 120 120\" aria-hidden=\"true\" focusable=\"false\">"
-           "<rect x=\"29\" y=\"36\" width=\"62\" height=\"62\" rx=\"18\" fill=\"#111B45\"/>"                                                    # ظهر الكرسي
-           "<path d=\"M33 112V84q0-15 15-17h24q15 2 15 17v28z\" fill=\"#2B3C9A\"/>"                                                         # بدلة
-           "<path d=\"M52 66l8 14 8-14z\" fill=\"#fff\"/><path d=\"M60 70l-3 5 3 11 3-11z\" fill=\"#E83EAA\"/>"                           # قميص + ربطة
-           "<rect x=\"54\" y=\"56\" width=\"12\" height=\"11\" rx=\"4\" fill=\"#E8A97E\"/>"                                               # رقبة
-           "<ellipse cx=\"60\" cy=\"44\" rx=\"15\" ry=\"17\" fill=\"#F2BC91\"/><ellipse cx=\"45\" cy=\"46\" rx=\"2.6\" ry=\"4\" fill=\"#E8A97E\"/><ellipse cx=\"75\" cy=\"46\" rx=\"2.6\" ry=\"4\" fill=\"#E8A97E\"/>"
-           "<path d=\"M44 42q-1-21 16-21t16 21q-4-10-16-10t-16 10z\" fill=\"#2A1C1A\"/>"                                                    # شعر
-           "<circle cx=\"54\" cy=\"46\" r=\"2\" fill=\"#111B45\"/><circle cx=\"66\" cy=\"46\" r=\"2\" fill=\"#111B45\"/>"
-           "<path d=\"M54 53q6 5 12 0\" fill=\"none\" stroke=\"#A85A3C\" stroke-width=\"2\" stroke-linecap=\"round\"/>"                           # ابتسامة
-           "<path d=\"M42 46q-1-25 18-25t18 25\" fill=\"none\" stroke=\"#E83EAA\" stroke-width=\"3\" stroke-linecap=\"round\"/><rect x=\"39.5\" y=\"43\" width=\"5\" height=\"11\" rx=\"2.5\" fill=\"#E83EAA\"/>"   # سماعة
-           "<path d=\"M42 52q1 9 9 9\" fill=\"none\" stroke=\"#E83EAA\" stroke-width=\"2\" stroke-linecap=\"round\"/><circle cx=\"52\" cy=\"61\" r=\"2.3\" fill=\"#E83EAA\"/>"
-           "<path d=\"M35 82Q31 100 44 104M85 82Q89 100 76 104\" fill=\"none\" stroke=\"#2B3C9A\" stroke-width=\"10\" stroke-linecap=\"round\"/>"      # الذراعين
-           "<rect x=\"27\" y=\"94\" width=\"66\" height=\"20\" rx=\"5\" fill=\"#D4DAF2\"/><rect x=\"27\" y=\"94\" width=\"66\" height=\"5\" rx=\"2.5\" fill=\"#B8C0E6\"/>"   # اللابتوب (ظهر الشاشة)
-           "<path d=\"M60 100l2 4 4 2-4 2-2 4-2-4-4-2 4-2z\" fill=\"#E83EAA\"/>"                                                           # شعار نجمة
-           "</svg>")
+EMP_IMG = "<img class=\"emp\" src=\"/static/emp.webp\" alt=\"\" width=\"96\" height=\"96\" decoding=\"async\">"
 
 
 def employee_glyph():
-    """رسمة «موظف الترويج الذكي»: موظف جالس على كرسي أمام لابتوب (مو روبوت)، خلفية شفافة، ألوان الموقع، واضحة بحجم 28px."""
-    return EMP_SVG
+    """صورة «موظف الترويج الذكي» (موظف حقيقي بالسماعة، مو روبوت) من /static/emp.webp؛ نص بديل فاضي لأن الاسم بجانبها."""
+    return EMP_IMG
 
 
 SCHED_STATES = {"scheduled": ("مجدولة", "s-sched"), "running": ("قيد التنفيذ", "s-run"), "done": ("مكتملة", "s-done"), "canceled": ("ملغاة", "s-cancel"), "failed": ("فشلت", "s-fail")}
@@ -154,8 +140,8 @@ button.yes,button.no,button.edit,button.go,a.b.yes,a.b.no,a.b.edit,a.b.go{color:
 @media (max-width:600px){.chat{height:calc(100dvh - 200px);top:auto}}
 @media (max-width:480px){.w{padding-inline:12px}.tiles{grid-template-columns:repeat(2,1fr)}.rvg{grid-template-columns:1fr}.chat{left:8px;right:8px;width:auto;bottom:calc(86px + env(safe-area-inset-bottom))}}
 /* ---- v119: موظف الترويج الذكي (واجهة احترافية؛ تظهر فقط لمن فُعّل له AGENT_PRO) ---- */
-.fab.pro{width:70px;height:70px}.fab.pro .emp{width:56px;height:56px;margin-top:3px}.fab.pro small{bottom:-21px;left:0;right:auto;transform:none;font-size:.68rem}
-.chat.pro .hd .av{width:48px;height:48px;border-radius:50%;overflow:hidden;position:relative;flex:none}.chat.pro .hd .av .emp{width:46px;height:46px;margin-top:3px}
+.fab.pro{width:70px;height:70px;padding:0}.fab.pro .emp{width:100%;height:100%;border-radius:50%;object-fit:cover;border:3px solid #ffffffcc;box-sizing:border-box;background:linear-gradient(135deg,var(--violet),var(--pink))}.fab.pro small{bottom:-21px;left:0;right:auto;transform:none;font-size:.68rem}
+.chat.pro .hd .av{width:50px;height:50px;border-radius:50%;overflow:hidden;position:relative;flex:none;background:linear-gradient(135deg,var(--violet),var(--pink))}.chat.pro .hd .av .emp{width:100%;height:100%;object-fit:cover;display:block}
 .chat.pro .hd .who i{display:block;font-style:normal;font-size:.72rem;color:var(--mut);margin:1px 0 2px}
 .qk{display:flex;gap:6px;padding:8px 10px;overflow-x:auto;border-bottom:1px solid var(--line);scrollbar-width:none;-webkit-overflow-scrolling:touch}.qk::-webkit-scrollbar{display:none}
 .qk form{margin:0;flex:none}.qk button{min-height:36px;padding:6px 13px;font-size:.82rem;border-radius:18px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.26);box-shadow:none;white-space:nowrap}

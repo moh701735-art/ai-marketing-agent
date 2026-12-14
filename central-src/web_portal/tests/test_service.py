@@ -479,6 +479,7 @@ class T(unittest.TestCase):
             for flag, pro in (("", False), ("0", False), ("*", True), ("nobody@x.co", False)):
                 APPCFG["agent_pro"] = flag; s, b, _ = self.cl.req("GET", "/"); self.assertEqual(s, 200); self.assertEqual('class="fab pro"' in b, pro, flag); self.assertIn('id="assistant"', b)
             APPCFG["agent_pro"] = "*"; s, b, _ = self.cl.req("GET", "/"); self.assertEqual(b.count('class="say"'), 6); self.assertIn("متصل وجاهز للعمل", b)
+            s, b, h = self.cl.req("GET", "/static/emp.webp"); self.assertEqual(s, 200); self.assertEqual(h["content-type"], "image/webp"); self.assertIn("max-age", h["cache-control"])
         finally: APPCFG.pop("agent_pro", None)
 
     def test_11g_assistant_widget_send_confirm_and_escaping(self):
