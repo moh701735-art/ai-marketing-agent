@@ -275,6 +275,7 @@ def cmd_install(a, out=print):
     if os.path.exists(os.path.join(ROOT, "db/129_web_tt_health.sql")): psql(open(os.path.join(ROOT, "db/129_web_tt_health.sql"), encoding="utf-8").read())      # v112: حارس تيك توك + فحص مسبق قبل الرفع
     if os.path.exists(os.path.join(ROOT, "db/130_web_launch_throughput.sql")): psql(open(os.path.join(ROOT, "db/130_web_launch_throughput.sql"), encoding="utf-8").read())      # v113: رفع بكثافة (حد/دقيقة + سقف 5000$)
     if os.path.exists(os.path.join(ROOT, "db/131_web_no_daily_cap.sql")): psql(open(os.path.join(ROOT, "db/131_web_no_daily_cap.sql"), encoding="utf-8").read())      # v114: المشترك بلا سقف صرف يومي
+    if os.path.exists(os.path.join(ROOT, "db/132_web_mail_reports.sql")): psql(open(os.path.join(ROOT, "db/132_web_mail_reports.sql"), encoding="utf-8").read())      # v121: تقارير/تنبيهات على إيميل الحساب
     env = read_env()
     if not env.get("WEB_DB_DSN"):
         pw = secrets.token_urlsafe(32)

@@ -159,6 +159,11 @@ class FakeStore:
     def wa_verify(self, uid, h):
         self._chk(); self.wa_vers = getattr(self, "wa_vers", []) + [h]; return bool(getattr(self, "wa_ok", False))
     def wa_forget(self, uid): self._chk(); self.wa_forgets = getattr(self, "wa_forgets", []) + [uid]; return True
+    def mail_state(self, uid): self._chk(); return getattr(self, "mail", {"email": "c***@acme.com", "enabled": False, "hour": 9, "last_sent_on": None})
+    def mail_set(self, uid, enabled, hour):
+        self._chk()
+        if getattr(self, "mail_err", None): raise RuntimeError(self.mail_err)
+        self.mail_sets = getattr(self, "mail_sets", []) + [(enabled, hour)]; return True
     def wa_set(self, uid, enabled, hour):
         self._chk()
         if getattr(self, "wa_err", None): raise RuntimeError(self.wa_err)
@@ -1110,6 +1115,21 @@ class T(unittest.TestCase):
             self.assertEqual(body.count("<button"), body.count("disabled>")); self.assertNotIn("name=\"card", body); self.assertNotIn("action=", body)    # كل الأزرار معطّلة
         for bad in ("/topup/snap", "/topup/x", "/topup/tiktok/x", "/topup/..", "/topup/TIKTOK"): self.assertEqual(self.cl.req("GET", bad)[0], 404, bad)
         self.assertEqual(self.cl.req("POST", "/topup", {"csrf": self.cl.csrf("/"), "amount": "10"})[0], 404)                                          # ما في معالج دفع
+
+    def test_11y2_email_reports_page_toggle_hour_masked_email_csrf_and_menu_v121(self):
+        self.assertEqual(self.cl.req("GET", "/email-reports")[0], 302); self.login()
+        s, b, _ = self.cl.req("GET", "/email-reports"); self.assertEqual(s, 200)
+        for frag in ("c***@acme.com", 'action="/email-reports/save"', "موقوف", 'name="hour"', "مجاناً", "السبام"): self.assertIn(frag, b, frag)
+        self.assertNotIn("client@acme.com", b.split("<h1>📧")[1].split("‹ رجوع")[0]); self.assertIn('href="/email-reports"', self.cl.req("GET", "/")[1])                               # الإيميل مقنّع + رابط بالقائمة
+        tok = self.cl.csrf("/email-reports")
+        self.assertEqual(self.cl.req("POST", "/email-reports/save", {"enabled": "1", "hour": "8"})[0], 403); self.assertFalse(hasattr(self.st, "mail_sets"))      # بدون CSRF مرفوض
+        s, b, h = self.cl.req("POST", "/email-reports/save", {"csrf": tok, "enabled": "1", "hour": "8"}); self.assertEqual((s, h["location"], self.st.mail_sets[-1]), (302, "/email-reports?m=on", (True, 8)))
+        self.st.mail = {"email": "c***@acme.com", "enabled": True, "hour": 11, "last_sent_on": "2026-12-14"}; b = self.cl.req("GET", "/email-reports?m=on")[1]
+        for frag in ("مفعّل ✅", 'value="11" selected', "انفعّلت التقارير على إيميلك", "آخر تقرير انرسل: 2026-12-14"): self.assertIn(frag, b, frag)
+        s, b, h = self.cl.req("POST", "/email-reports/save", {"csrf": tok, "enabled": "0", "hour": "7"}); self.assertEqual((h["location"], self.st.mail_sets[-1]), ("/email-reports?m=off", (False, 7)))
+        for bad in ("5", "23", "x", ""): n = len(self.st.mail_sets); s, b, h = self.cl.req("POST", "/email-reports/save", {"csrf": tok, "enabled": "1", "hour": bad}); self.assertEqual(h["location"], "/email-reports?m=err"); self.assertEqual(len(self.st.mail_sets), n)
+        self.st.mail_err = "boom"; self.assertEqual(self.cl.req("POST", "/email-reports/save", {"csrf": tok, "enabled": "1", "hour": "9"})[2]["location"], "/email-reports?m=err")
+        self.st.mail_err = None; self.st.down = True; b = self.cl.req("GET", "/email-reports")[1]; self.assertIn("تعذّر", b)
 
     def test_11y_whatsapp_reports_page_states_consent_otp_hashing_csrf_and_coming_soon(self):
         self.assertEqual(self.cl.req("GET", "/whatsapp")[0], 302); self.login()

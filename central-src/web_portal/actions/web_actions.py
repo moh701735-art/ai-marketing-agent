@@ -1306,6 +1306,70 @@ def process_wa(deps, out=print, send=None):
     return busy
 
 
+# ---- تقارير + تنبيهات على إيميل الحساب (هجرة 132، v121): مجانية، opt-in (web.mail_prefs.enabled). نفس منطق process_wa لكن بالإيميل، بدون شرط باقة.
+MAIL_DAILY_SQL = ("SELECT coalesce(jsonb_agg(x), '[]'::jsonb)::text FROM (SELECT jsonb_build_object('uid', u.user_id, 'email', u.email, 'name', coalesce(u.tenant_name, ''), "
+                  "'body', (SELECT string_agg(r.body, E'\\n\\n' ORDER BY r.msg_id) FROM (SELECT body, msg_id FROM web.chat_messages WHERE user_id = u.user_id AND role = 'assistant' AND payload->>'kind' = 'report' AND created_at > now() - interval '3 hours' ORDER BY msg_id DESC LIMIT 3) r)) AS x "
+                  "FROM web.mail_prefs p JOIN web.users u ON u.user_id = p.user_id AND u.status = 'active' "
+                  "WHERE p.enabled AND coalesce(p.last_sent_on, date '2000-01-01') < (now() AT TIME ZONE 'Asia/Baghdad')::date "
+                  "AND extract(hour FROM now() AT TIME ZONE 'Asia/Baghdad') >= p.send_hour AND extract(hour FROM now() AT TIME ZONE 'Asia/Baghdad') < 23 "
+                  "AND EXISTS (SELECT 1 FROM web.chat_messages m WHERE m.user_id = u.user_id AND m.role = 'assistant' AND m.payload->>'kind' = 'report' AND m.created_at > now() - interval '3 hours') LIMIT 20) q;")
+MAIL_ALERT_CLAIM_SQL = ("SELECT coalesce(jsonb_agg(x), '[]'::jsonb)::text FROM (SELECT jsonb_build_object('mid', m.msg_id, 'uid', u.user_id, 'email', u.email, 'body', m.body, 'kind', m.payload->>'kind') AS x "
+                        "FROM web.chat_messages m JOIN web.users u ON u.user_id = m.user_id AND u.status = 'active' JOIN web.mail_prefs p ON p.user_id = u.user_id AND p.enabled "
+                        "WHERE m.role = 'assistant' AND m.payload->>'kind' IN ('stop', 'alert') AND m.mail_sent_at IS NULL AND m.mail_tries < 3 AND m.created_at > now() - interval '2 hours' "
+                        "ORDER BY m.msg_id LIMIT 10) q;")
+MAIL_ALERT_DONE_SQL = "UPDATE web.chat_messages SET mail_sent_at = now() WHERE msg_id = :'mid'::bigint AND mail_sent_at IS NULL;"
+MAIL_ALERT_FAIL_SQL = "UPDATE web.chat_messages SET mail_tries = mail_tries + 1 WHERE msg_id = :'mid'::bigint AND mail_sent_at IS NULL;"
+MAIL_DAILY_MARK_SQL = "UPDATE web.mail_prefs SET last_sent_on = (now() AT TIME ZONE 'Asia/Baghdad')::date, updated_at = now() WHERE user_id = :'uid'::uuid;"
+MAIL_DAILY_SUBJECT = "📊 تقرير حملاتك من الموظف الذكي"
+MAIL_ALERT_SUBJECT = "⚠️ تنبيه من الموظف الذكي"
+MAIL_FOOT = "\n\n— لإيقاف هذي الرسائل: الموقع ← «التقارير على الإيميل»."
+_MAIL_WARNED = []
+
+
+def mail_daily_text(name, body):
+    """نص إيميل التقرير اليومي: عنوان + آخر تقارير الموظف الذكي (مقصوصة) + طريقة الإيقاف. نص عادي بلا روابط."""
+    b = re.sub(r"[ \t]+\n", "\n", str(body or "")).strip()[:3800]
+    return "📊 تقرير حملاتك من الموظف الذكي%s\n\n%s%s" % ((" · " + scrub(name, 40)) if name else "", b, MAIL_FOOT)
+
+
+def mail_alert_text(kind, body):
+    """نص إيميل التنبيه الفوري (إيقاف/تحذير): نص رسالة الموظف نفسها مقصوصة + طريقة الإيقاف."""
+    return re.sub(r"[ \t]+\n", "\n", str(body or "")).strip()[:1500] + MAIL_FOOT
+
+
+def process_mail_reports(deps, out=print, send=None):
+    """يرسل التقرير اليومي (مرة باليوم بعد ساعة العميل) والتنبيهات الفورية على إيميل الحساب لمن فعّل. علامة اليوم تنكتب بعد النجاح فقط؛ بدون إعادة محاولة تلقائية للتقرير. يرجع True لو أرسل شي."""
+    send = send or mailer.send_mail; busy = False
+    if not mailer.configured():
+        if not _MAIL_WARNED: _MAIL_WARNED.append(1); out("mail-reports: إعدادات الإيميل غير مكتملة (mail.env) — تقارير الإيميل معطّلة (شغّل install-mail)")
+        return False
+    try: rows = json.loads(deps.psql(MAIL_DAILY_SQL) or "[]")
+    except Exception as e: out("mail daily read failed: %s" % scrub(e, 140)); return busy
+    for r in rows:
+        uid = str(r.get("uid") or "")
+        if not UUID_RE.fullmatch(uid) or not str(r.get("body") or "").strip(): continue
+        try: send(r.get("email"), MAIL_DAILY_SUBJECT, mail_daily_text(r.get("name"), r.get("body")))
+        except Exception as e: out("mail daily send failed %s: %s" % (uid[:8], scrub(e, 140))); continue
+        busy = True
+        try: deps.psql(MAIL_DAILY_MARK_SQL, {"uid": uid})
+        except Exception as e: out("mail daily mark failed %s: %s" % (uid[:8], scrub(e, 120)))
+    try: alerts = json.loads(deps.psql(MAIL_ALERT_CLAIM_SQL) or "[]")
+    except Exception as e: out("mail alert read failed: %s" % scrub(e, 140)); return busy
+    for r in alerts:
+        uid, mid = str(r.get("uid") or ""), str(r.get("mid") or "")
+        if not UUID_RE.fullmatch(uid) or not mid.isdigit() or not str(r.get("body") or "").strip(): continue
+        try: send(r.get("email"), MAIL_ALERT_SUBJECT, mail_alert_text(r.get("kind"), r.get("body")))
+        except Exception as e:
+            out("mail alert send failed %s: %s" % (uid[:8], scrub(e, 140)))
+            try: deps.psql(MAIL_ALERT_FAIL_SQL, {"mid": mid})
+            except Exception: pass
+            continue
+        busy = True
+        try: deps.psql(MAIL_ALERT_DONE_SQL, {"mid": mid})
+        except Exception as e: out("mail alert mark failed %s: %s" % (mid, scrub(e, 120)))
+    return busy
+
+
 # ---- «نسيت كلمة السر» (هجرة 115، v74): الموقع يكتب طلب الرمز؛ هذا العامل يرسل الإيميل (المرسِل actions/mailer.py، mail.env). فشل الإرسال لا يُكشف للمستخدم (رد محايد) ويُسجَّل بدون أسرار.
 PWD_SWEEP_SQL = "UPDATE web.pwd_resets SET code = NULL, status = CASE WHEN status = 'pending' THEN 'failed' ELSE status END WHERE code IS NOT NULL AND expires_at <= now();"
 PWD_CLAIM_SQL = ("SELECT jsonb_build_object('uid', r.user_id, 'email', u.email, 'code', r.code)::text FROM web.pwd_resets r JOIN web.users u ON u.user_id = r.user_id AND u.status = 'active' "
@@ -1998,6 +2062,7 @@ def main():
     threading.Thread(target=loop, args=(process_admin_cmds, "admin", 10, 1), daemon=True).start()      # أوامر اشتراكات المالك من /admin (v56c)
     threading.Thread(target=loop, args=(process_pwd, "pwd", 4, 1), daemon=True).start()      # إيميل رموز «نسيت كلمة السر» (v74)
     threading.Thread(target=loop, args=(process_wa, "wa", 20, 5), daemon=True).start()      # رموز تحقق واتساب + التقرير اليومي (v54)
+    threading.Thread(target=loop, args=(process_mail_reports, "mailrep", 30, 5), daemon=True).start()      # تقارير + تنبيهات على إيميل الحساب (v121)
     threading.Thread(target=loop, args=(process_guard, "guard", 60, 15), daemon=True).start()      # حارس الصرف لحملات فيسبوك من الموقع
     threading.Thread(target=loop, args=(process_backfill, "backfill", 120, 20), daemon=True).start()
     threading.Thread(target=loop, args=(process_tt_guardian, "ttguard", 300, 30), daemon=True).start()      # حارس تيك توك (v112): فحص ساعي لكل اتصال + تنبيه + منع الإطفاء الصامت + عزل فيسبوك      # تعبئة اسم/عملة الحسابات الناقصة

@@ -316,7 +316,22 @@ def wa_page(csrf, st, active=True, note="", ok=""):
     return page("تقارير واتساب", "<div class=\"c\">%s%s%s<p><a href=\"/\">‹ رجوع</a></p></div>" % (head, msg, body))
 
 
-MENU_ITEMS = (("/", "اللوحة", "dashboard", "pink"), ("/campaigns", "حملاتي", "chart", "blue"), ("/launch", "ابدأ حملة", "rocket", "pink"), ("/whatsapp", "تقارير واتساب", "bell", "green"),
+def mail_page(csrf, st, note="", ok=""):
+    """«التقارير على الإيميل» (v121): مجانية لكل الباقات. تفعيل/إيقاف + ساعة الإرسال (بغداد) على إيميل الحساب نفسه (مقنّع). لا نقول «وصل» إلا حسب آخر إرسال ناجح مسجّل."""
+    msg = ("<p class=\"e\">%s</p>" % esc(note) if note else "") + ("<p class=\"o\">%s</p>" % esc(ok) if ok else "")
+    head = "<h1>📧 التقارير على الإيميل</h1><p class=\"m\">ملخص يومي من الموظف الذكي (كم حملة ناجحة وكم ضعيفة والصرف) + تنبيه لما توقف حملتك أو يرتفع سعر النتيجة، على إيميل حسابك. مجاناً.</p>"
+    if not isinstance(st, dict) or not st.get("email"):
+        return page("التقارير على الإيميل", "<div class=\"c\">%s%s<p class=\"e\">تعذّر قراءة حالتك. حاول بعد قليل.</p><p><a href=\"/\">‹ رجوع</a></p></div>" % (head, msg))
+    on = bool(st.get("enabled")); c = esc(csrf)
+    hours = "".join("<option value=\"%d\"%s>%02d:00</option>" % (h, " selected" if int(st.get("hour") or 9) == h else "", h) for h in range(6, 23))
+    last = ("<p class=\"m\">آخر تقرير انرسل: %s</p>" % esc(st.get("last_sent_on"))) if st.get("last_sent_on") else ""
+    body = ("<p>راح نرسل على إيميل حسابك <span dir=\"ltr\">%s</span>. الحالة: <b>%s</b></p><form method=\"post\" action=\"/email-reports/save\" autocomplete=\"off\"><input type=\"hidden\" name=\"csrf\" value=\"%s\">"
+            "<div class=\"seg\"><input type=\"radio\" name=\"enabled\" id=\"m-on\" value=\"1\"%s><label for=\"m-on\">فعّل التقارير</label><input type=\"radio\" name=\"enabled\" id=\"m-off\" value=\"0\"%s><label for=\"m-off\">أوقفها</label></div>"
+            "<label>وقت التقرير اليومي (بتوقيت بغداد)</label><select name=\"hour\">%s</select><p class=\"m\">رسالة وحدة باليوم، وفقط إذا عندك حملات جارية. تنبيهات الإيقاف تنرسل فوراً. إذا ما وصلتك، شيّك مجلد السبام.</p><button>حفظ</button></form>%s") % (esc(st.get("email")), "مفعّل ✅" if on else "موقوف", c, " checked" if on else "", "" if on else " checked", hours, last)
+    return page("التقارير على الإيميل", "<div class=\"c\">%s%s%s<p><a href=\"/\">‹ رجوع</a></p></div>" % (head, msg, body))
+
+
+MENU_ITEMS = (("/", "اللوحة", "dashboard", "pink"), ("/campaigns", "حملاتي", "chart", "blue"), ("/launch", "ابدأ حملة", "rocket", "pink"), ("/whatsapp", "تقارير واتساب", "bell", "green"), ("/email-reports", "التقارير على الإيميل", "bell", "blue"),
               ("/plans", "الباقات", "gem", "violet"), ("/shops", "المحل الرقمي", "grid", "pink"), ("/pages", "صفحات الهبوط", "panels", "blue"), ("/orders", "الطلبات", "package", "violet"), ("/wa-numbers", "أرقام واتساب", "headset", "green"))
 
 

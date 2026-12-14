@@ -336,6 +336,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path.startswith("/account/") or path.startswith("/action/"): return self.web_pages(path)
             if path == "/campaigns": return self.campaigns_view()
             if path == "/whatsapp": return self.wa_view()
+            if path == "/email-reports": return self.mail_view()
             if path == "/plans": return self.plans_view()
             if path == "/wa-numbers": return self.wa_numbers_view()
             if path in ("/pages", "/pages/new", "/orders", "/orders.csv") or path.startswith("/pages/"): return self.lp_get(path)
@@ -402,6 +403,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/admin/message": return self.admin_message(f)
             if path == "/admin/sub": return self.admin_sub(f)
             if path in ("/whatsapp/code", "/whatsapp/verify", "/whatsapp/save", "/whatsapp/forget"): return self.wa_post(path, f)
+            if path == "/email-reports/save": return self.mail_post(f)
             if path in ("/pages/save", "/orders/status", "/orders/delete") or (path.startswith("/pages/") and path.count("/") in (3, 4)): return self.lp_post(path, f)
             if path == "/admin/pages/decide": return self.lp_admin_decide(f)
             if path == "/admin/shops/off": return shop_routes.admin_post(self, store, f)
@@ -978,6 +980,30 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 except Exception as e: log("wa_state_error %s" % type(e).__name__); note = "تعذّر قراءة حالتك. حاول بعد قليل."
             csrf, ck = self.csrf_cookie(); pages.CTX.who = who; pages.CTX.csrf = csrf
             return self.send(200, pages.wa_page(csrf, st, active, note, ok), cookies=ck)
+
+        MAIL_MSG = {"on": ("", "انفعّلت التقارير على إيميلك."), "off": ("", "انوقفت التقارير على الإيميل."), "err": ("تعذّر حالياً. حاول بعد قليل.", "")}
+
+        def mail_view(self):
+            """«التقارير على الإيميل» (v121): مجانية لكل الباقات؛ الإرسال من عامل المضيف (SMTP)."""
+            who = self.session()
+            if not who: return self.send(302, "", location="/login")
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("m") or [""]; note, ok = self.MAIL_MSG.get(q[0], ("", ""))
+            st = None
+            try: st = store.mail_state(who["user_id"])
+            except Exception as e: log("mail_state_error %s" % type(e).__name__); note = "تعذّر قراءة حالتك. حاول بعد قليل."
+            csrf, ck = self.csrf_cookie(); pages.CTX.who = who; pages.CTX.csrf = csrf
+            return self.send(200, pages.mail_page(csrf, st, note, ok), cookies=ck)
+
+        def mail_post(self, f):
+            who = self.session()
+            if not who: return self.send(302, "", location="/login")
+            res = "err"; hour = str(f.get("hour", "9")).strip()
+            try:
+                if hour.isdigit() and 6 <= int(hour) <= 22:
+                    on = str(f.get("enabled", "")) == "1"
+                    if store.mail_set(who["user_id"], on, int(hour)): res = "on" if on else "off"
+            except Exception as e: log("mail_post_error %s" % type(e).__name__)
+            return self.send(302, "", location="/email-reports?m=" + res)
 
         def wa_post(self, path, f):
             who = self.session()
