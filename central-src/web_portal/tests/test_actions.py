@@ -334,6 +334,7 @@ class ADeps(CDeps):
         if sql.startswith("SELECT coalesce(jsonb_agg(x ORDER BY mid)"): return json.dumps(self.hist)
         return super().psql(sql, v)
     def broker(self, job):
+        if job["op"] == "llm.agent": return {"ok": False, "error": {"class": "unknown_op"}}      # v118: الوكيل غير متاح بهذي الاختبارات ← المساعد القديم
         self.jobs.append(job)
         if isinstance(self.llm, Exception): raise self.llm
         return self.llm if self.llm is not None else {"ok": True, "data": {"reply": "CPM يعني سعر ألف ظهور."}}
@@ -341,7 +342,7 @@ class ADeps(CDeps):
 
 class TA(unittest.TestCase):
     def go(self, text, **k):
-        d = ADeps(text, **k); out = []; q = []
+        wa.AGENT_OFF["until"] = 0.0; d = ADeps(text, **k); out = []; q = []
         self.assertTrue(wa.process_chat(d, out.append, spawn=q.append)); return d, q
 
     def finish(self, q):
@@ -388,7 +389,8 @@ class TA(unittest.TestCase):
         dd = wa.Deps()
         for job in ({"op": "llm.assist", "platform": "tiktok"}, {"op": "llm.chat", "platform": "llm"}, {"op": "llm.parse_command", "platform": "llm"}, {"op": "tiktok.launch_spark", "platform": "llm"}):
             with self.assertRaises(RuntimeError): dd.broker(job)
-        self.assertEqual(wa.ALLOWED_OPS["llm.assist"], "llm")
+        self.assertEqual(wa.ALLOWED_OPS["llm.assist"], "llm"); self.assertEqual(wa.ALLOWED_OPS["llm.agent"], "llm")
+        with self.assertRaises(RuntimeError): dd.broker({"op": "llm.agent", "platform": "tiktok"})
 
     def test_10_pause_command_with_shadda_is_recognised(self):
         """HELP نفسه يكتب «طفّي» بالشدّة؛ كانت ما تنقرى كأمر إيقاف."""

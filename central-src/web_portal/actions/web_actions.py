@@ -9,9 +9,9 @@ import hashlib, json, os, re, secrets, subprocess, sys, threading, time
 
 ROOT = os.environ.get("WEB_ACTIONS_ROOT", "/opt/central")
 sys.path.insert(0, os.path.join(ROOT, "web_portal"))
-ALLOWED_OPS = {"tiktok.read_pixels": "tiktok", "meta.list_page_videos": "meta", "meta.list_page_posts": "meta", "meta.page_media": "meta", "tiktok.read_bc_balance": "tiktok", "meta.read_account": "meta", "tiktok.read_advertiser": "tiktok", "tiktok.launch_spark": "tiktok", "tiktok.pause_by_name": "tiktok", "meta.launch_whatsapp": "meta", "llm.assist": "llm", "tiktok.read_campaigns": "tiktok", "tiktok.read_report": "tiktok", "tiktok.read_instant_pages": "tiktok", "tiktok.recommend_interests": "tiktok", "meta.read_insights": "meta", "meta.suggest_interests": "meta", "meta.read_campaigns": "meta", "meta.get_object": "meta", "meta.set_status": "meta", "snapchat.launch_draft": "snapchat", "snapchat.t_regions": "snapchat", "snapchat.t_interests": "snapchat", "snapchat.media_list": "snapchat", "snapchat.set_status": "snapchat", "snapchat.stats": "snapchat", "tiktok.set_campaign_status": "tiktok", "tiktok.read_message_event_set": "tiktok"}   # العملية → المنصة (قائمة بيضاء بالكود فقط)
-from service import launch, objectives, prevalidate   # noqa: E402  (وحدات نقية بدون شبكة)
-from actions import assistant, campaign_nlu, mailer, pages_pub, review, tt_guardian, wa_gateway, wa_numbers   # noqa: E402
+ALLOWED_OPS = {"tiktok.read_pixels": "tiktok", "meta.list_page_videos": "meta", "meta.list_page_posts": "meta", "meta.page_media": "meta", "tiktok.read_bc_balance": "tiktok", "meta.read_account": "meta", "tiktok.read_advertiser": "tiktok", "tiktok.launch_spark": "tiktok", "tiktok.pause_by_name": "tiktok", "meta.launch_whatsapp": "meta", "llm.assist": "llm", "llm.agent": "llm", "tiktok.read_campaigns": "tiktok", "tiktok.read_report": "tiktok", "tiktok.read_instant_pages": "tiktok", "tiktok.recommend_interests": "tiktok", "meta.read_insights": "meta", "meta.suggest_interests": "meta", "meta.read_campaigns": "meta", "meta.get_object": "meta", "meta.set_status": "meta", "snapchat.launch_draft": "snapchat", "snapchat.t_regions": "snapchat", "snapchat.t_interests": "snapchat", "snapchat.media_list": "snapchat", "snapchat.set_status": "snapchat", "snapchat.stats": "snapchat", "tiktok.set_campaign_status": "tiktok", "tiktok.read_message_event_set": "tiktok"}   # العملية → المنصة (قائمة بيضاء بالكود فقط)
+from service import errdiag, launch, objectives, prevalidate   # noqa: E402  (وحدات نقية بدون شبكة)
+from actions import agent, assistant, campaign_nlu, mailer, pages_pub, review, tt_guardian, wa_gateway, wa_numbers   # noqa: E402
 
 PG = os.environ.get("PG_CONTAINER", "central-stg-pg")
 NET = os.environ.get("BROKER_NETWORK", "central-stg_backend")
@@ -1512,6 +1512,169 @@ def campaign_chat(deps, ctx, uid, tid, text, cur_state, can_launch, reply, spawn
 
 
 
+AGENT_FAILS_SQL = ("SELECT coalesce(jsonb_agg(x), '[]'::jsonb)::text FROM (SELECT jsonb_build_object('m', left(a.message, 300), 'r', a.result, 'k', a.kind, 't', extract(epoch from a.created_at)::bigint) AS x FROM web.actions a "
+                   "WHERE a.user_id = :'u'::uuid AND a.status = 'failed' AND a.kind IN ('tiktok_launch', 'meta_launch', 'snap_launch') AND a.created_at > now() - interval '3 days' ORDER BY a.created_at DESC LIMIT 3) q;")
+AGENT_PREFLIGHT_SQL = "SELECT coalesce(web.tt_preflight(:'u'::uuid, :'a')::text, '{}');"
+AGENT_CONN_AR = {"ok": "سليم ✅", "disabled": "تيك توك مو مفعّل لحسابك بالنظام", "not_ready": "الحساب قيد المراجعة الأمنية (فحص دوري) — ما يحتاج إعادة ربط", "expired": "انتهى الربط — يحتاج تجديد (لوحة التحكم ← 🔄 جدّد الربط)",
+                 "auth": "انتهى الربط — يحتاج تجديد (لوحة التحكم ← 🔄 جدّد الربط)", "noperm": "تيك توك رفض صلاحية بعض حساباتك — جدّد الربط واختر كل حساباتك", "limit": "الحساب الإعلاني عليه حد/تنبيه من تيك توك (الرفع ممكن)"}
+
+
+def _agent_failures(deps, uid):
+    try: rows = json.loads(deps.psql(AGENT_FAILS_SQL, {"u": uid}) or "[]")
+    except Exception: return []
+    out = []
+    for x in rows if isinstance(rows, list) else []:
+        if isinstance(x, dict): out.append({"when": campaign_nlu.fmt_when(x.get("t")), "line": errdiag.one_line(x.get("m"), x.get("r"), x.get("k")), "msg": scrub(x.get("m") or "", 160)})
+    return out
+
+
+def _agent_conn(deps, uid, ctx):
+    acc = next((a for a in (ctx.get("accounts") or []) if a.get("platform") != "meta"), None)
+    if not acc: return None
+    try: st = (json.loads(deps.psql(AGENT_PREFLIGHT_SQL, {"u": uid, "a": str(acc.get("id") or "")}) or "{}") or {}).get("state")
+    except Exception: return None
+    return st if st in AGENT_CONN_AR else None
+
+
+AGENT_OFF = {"until": 0.0}      # Broker بدون llm.agent (قبل p307) أو رافضها: ما نكرر نداءً فاشلاً بكل رسالة (5 دقايق)
+
+
+def agent_chat(deps, ctx, uid, tid, mid, text, cur_state, can_launch, reply, spawn, out=print, now=time.time, sleep=time.sleep):
+    """v118: الوكيل. True = عالج الرسالة (ردّ). False = ما كدر (Broker ما فيه llm.agent/خطأ) فيرجع المنادي للمساعد القديم. الأرقام/التنفيذ من الكود فقط."""
+    if now() < AGENT_OFF["until"]: return False
+    try: hist = json.loads(deps.psql(CHAT_HIST_SQL.format(u=uid, mid=int(mid))) or "[]")
+    except Exception: hist = []
+    h = []
+    for x in hist[-10:] if isinstance(hist, list) else []:
+        if isinstance(x, dict) and x.get("r") in ("u", "a"):
+            tx = redact_text(x.get("t"))[:550]
+            if tx: h.append({"r": x["r"], "t": tx})
+    try: acts = [json.loads(x) for x in deps.psql(REVIEW_ACTIONS_SQL, {"u": uid}).splitlines() if x.strip()]
+    except Exception as e:
+        out("agent actions failed: %s" % scrub(e, 100)); return False
+    camps = _camp_list(acts)[:25]
+    try: items = collect_review_items(deps, tid, [c["act"] for c in camps], now(), keep_paused=True) if camps else []
+    except Exception as e: out("agent collect failed: %s" % scrub(e, 100)); items = []
+    by_name = {it_.get("name"): it_ for it_ in items}
+    live = [c for c in camps if c["name"] in by_name]
+    try: extra = json.loads(deps.psql(ASSIST_EXTRA_SQL, {"u": uid}) or "{}")
+    except Exception: extra = {}
+    try: mem = review.memory_line(json.loads(deps.psql(MEMORY_SQL, {"u": uid}) or "{}"))
+    except Exception: mem = ""
+    base = review.compose_context(assist_context(ctx), str(extra.get("digest") or ""), review.pick_notes(extra.get("notes"), text), mem)
+    fails = _agent_failures(deps, uid); cst = _agent_conn(deps, uid, ctx)
+    when = time.strftime("%Y-%m-%d %H:%M", time.gmtime(now() + 3 * 3600))
+    form = ("حملة قيد التجهيز عند العميل: " + assistant.form_status(cur_state, ctx.get("accounts") or [])) if cur_state and cur_state.get("form") else ""
+    clines = [campaign_headline(by_name[c["name"]], compact=True) for c in live] + ["📋 «%s» (رُفعت، لكن حالتها الحية غير مقروءة)" % c["name"] for c in camps if c["name"] not in by_name]
+    cx = agent.build_context(base, "الآن (بغداد): " + when, clines, ["%s %s" % (f["when"], f["line"]) for f in fails], ("حالة ربط تيك توك: " + AGENT_CONN_AR[cst]) if cst else "", form)
+    params = {"text": redact_text(text)[:1500] or ".", "context": cx}
+    if h: params["history"] = h
+    bctx = scrub_ctx(deps, tid) if ctx.get("launch", True) else service_ctx(deps)
+
+    def call(p):
+        try: return deps.broker({"ctx": bctx, "host": HOST, "acct": "", "params": p, "idem": "wg-" + secrets.token_hex(15), "platform": "llm", "op": "llm.agent"})
+        except Exception as e: return {"ok": False, "error": {"class": "unreachable", "message": scrub(e, 60)}}
+    plan, why = agent.plan_from(call(params))
+    if not plan:
+        out("agent unavailable: %s" % why)
+        if why in ("unknown_op", "invalid_params", "unauthorized", "forbidden"): AGENT_OFF["until"] = now() + 300
+        return False
+    reads, mut, ask = agent.pick(plan["calls"])
+    keep = lambda body, payload=None, st="done": reply(body, payload, cur_state, st)      # ردود الوكيل ما تمسح حملة قيد التجهيز
+
+    def now_items(cs): return [by_name[c["name"]] for c in cs if c["name"] in by_name]
+    blocks, payload, facts = [], None, []
+    for c in reads:
+        t, a = c["tool"], c["args"]
+        if t == "list_campaigns":
+            st = a.get("state") if a.get("state") in agent.LIST_STATES else "active"
+            order = sorted(items, key=lambda c_: (review.V_ORDER.get(c_["v"], 9), -(c_.get("spend_usd") or 0)))
+            want = {"active": ("active",), "paused": ("paused", "stopped"), "ended": ("ended", "budget"), "waiting": ("review", "waiting")}.get(st)
+            sel = [x for x in order if st == "all" or campaign_nlu.lifecycle(x) in want]; hidden = len(order) - len(sel)
+            ttl = {"active": "🟢 حملاتك النشطة", "paused": "⏸ الموقوفة", "ended": "🏁 المنتهية", "waiting": "⏳ المعلّقة", "all": "📋 كل حملاتك (آخر 14 يوم)"}[st]
+            if not sel: b = "ما عندك حملات بهالحالة." + ((" (عندك %d حملة غير نشطة؛ قل «كل حملاتي»)" % hidden) if hidden and st == "active" else "")
+            else:
+                b = "%s: %d\n\n" % (ttl, len(sel)) + "\n".join("• " + campaign_headline(x, compact=True) for x in sel[:12]) + (("\n… و%d أخرى (افتح «حملاتي»)." % (len(sel) - 12)) if len(sel) > 12 else "")
+                if hidden and st == "active": b += "\n\nغير النشطة (%d) ما انعرضت: قل «كل حملاتي»." % hidden
+            blocks.append(b); facts.append("list_campaigns(%s): %d" % (st, len(sel)))
+        elif t == "campaign_status":
+            kind, cm = agent.resolve(a.get("name"), live, text)
+            if kind == "many": keep(agent.ask_many(cm), None); return True
+            if kind == "none": blocks.append("ما لقيت حملة بهذا الاسم. حملاتك: " + ("، ".join("«%s»" % c_["name"] for c_ in live[:8]) or "لا توجد")); continue
+            it = by_name[cm["name"]]; k = review.card(it); k["headline"] = campaign_headline(it)
+            if campaign_nlu.lifecycle(it) == "active": k["rows"] = (k.get("rows") or [])[:6] + [("المدة المتبقية", campaign_nlu.remaining_text(it.get("age_h"), it.get("days"))[0])]
+            blocks.append(campaign_headline(it)); payload = payload or {"kind": "report", "rcard": k}; facts.append("campaign_status: " + cm["name"])
+        elif t == "report":
+            tot = sum(float(x.get("spend_usd") or 0) for x in items); td = [x.get("spend_today_usd") for x in items if x.get("spend_today_usd") is not None]
+            ac = [x for x in items if campaign_nlu.lifecycle(x) == "active"]
+            b = "📊 ملخص حملاتك (من الكود): %d حملة، منها %d نشطة. إجمالي الصرف آخر 14 يوم %s$%s." % (len(items), len(ac), review._num(round(tot, 2)), (" وصرف اليوم %s$" % review._num(round(sum(td), 2))) if td else "")
+            if a.get("range") in ("yesterday", "week"): b += " (تفصيل «أمس/الأسبوع» غير مفصول بالنظام؛ هذا إجمالي آخر 14 يوم)"
+            blocks.append(b); facts.append("report")
+        elif t == "why_failed":
+            if not fails: blocks.append("ما في رفعة فاشلة بآخر 3 أيام ✅")
+            else: blocks.append("آخر رفعات فشلت:\n" + "\n".join("• %s — %s" % (f["when"], f["line"]) for f in fails)); facts.append("why_failed: %d" % len(fails))
+        elif t == "connection_status":
+            blocks.append("🔌 ربط تيك توك: " + (AGENT_CONN_AR[cst] if cst else "ما كدرت أفحصه هسه (ما عندك حساب تيك توك مربوط أو الفحص ما رد).")); facts.append("connection: %s" % cst)
+        elif t == "howto":
+            ht = agent.howto_text(a.get("topic")); blocks.append(ht or "ما عندي دليل جاهز لهذا الموضوع؛ اسألني بكلمات ثانية."); facts.append("howto")
+    pending = None
+    if ask and not blocks and not mut: keep(str(ask["args"].get("question") or plan["say"])[:600] or plan["say"], None); return True
+    if mut:
+        t, a = mut["tool"], mut["args"]
+        if not can_launch: keep(TRIAL_NO_LAUNCH, None); return True
+        if t == "launch_campaign":
+            try: r = assistant.handle(str(a.get("text") or text), ctx.get("accounts") or [], {**(ctx.get("opts") or {}), "obj_enabled": read_obj_enabled()}, cur_state)
+            except Exception as e: out("agent launch parse error %s" % type(e).__name__); keep("ما قدرت أحوّل طلبك لحملة. اكتب التفاصيل (الحساب، الهدف، الميزانية، الأيام).", None); return True
+            if r.get("launch"): create_draft(deps, uid, r, reply, out); return True
+            reply(r.get("reply") or assistant.HELP, None, r.get("state") or cur_state); return True
+        kind, cm = agent.resolve(a.get("name"), live or camps, text, strict=(t == "pause_campaign"))
+        if kind == "many": keep(agent.ask_many(cm), None); return True
+        if kind == "none": keep("ما لقيت حملة بهذا الاسم. حملاتك: " + ("، ".join("«%s»" % c_["name"] for c_ in (live or camps)[:8]) or "لا توجد"), None); return True
+        if t == "extend_campaign":
+            blocks.append("تمديد مدة حملة «%s» غير مفعّل بالنظام بعد (ما أريد أسوي شي وهمي). تقدر ترفع نسخة جديدة منها بنفس البيانات." % cm["name"])
+        elif t == "resume_campaign":
+            blocks.append("تشغيل حملة موقوفة يصرف من رصيدك فيحتاج ضغطة تأكيد منك: افتح «حملاتي» واضغط ▶ تشغيل على حملة «%s»." % cm["name"])
+        elif t == "pause_campaign":
+            a_ = cm["act"]
+            if a_.get("last_status") == "PAUSED": blocks.append("حملة «%s» موقوفة أصلاً." % cm["name"])
+            elif not UUID_RE.fullmatch(str(a_.get("action_id") or "")): blocks.append("ما كدرت أرجع لرفعة هذي الحملة؛ أوقفها من «حملاتي».")
+            else:
+                try: pending = (cm, _pause_source(deps, uid, str(a_["action_id"])))
+                except Exception as e: blocks.append("ما كدرت أطفيها (%s). جرّب من «حملاتي»." % scrub(e, 80))
+                else: blocks.append("جاري إيقاف «%s»…" % cm["name"])
+    final = ""
+    if blocks and (reads or mut):
+        p2 = {**params, "results": agent.results_text(["تم تنفيذ الأدوات بالكود: " + "; ".join(facts or ["action"])] + [b[:900] for b in blocks])}
+        plan2, _w = agent.plan_from(call(p2)); final = (plan2 or {}).get("say") or ""
+    lead = final or plan["say"]
+    lead = assistant.sanitize_assist(lead) or ""
+    body = ("\n\n".join(blocks) + (("\n\n" + lead) if lead and not (pending and not final) else ""))[:2900] if blocks else (lead or assistant.HELP)
+    if not blocks and not lead: return False
+    reply(body, payload, cur_state)
+    if pending:
+        cm, pa = pending
+
+        def go():
+            st_ = _await_action(deps, pa, sleep=sleep)
+            _post(deps, uid, tid, ("⏸ طفّيت حملة «%s» (تأكدنا من المنصة)." % cm["name"]) if st_.get("status") == "done" else "⚠️ إيقاف «%s» لسا ما تأكد (%s). افتح «حملاتي» وتأكد." % (cm["name"], scrub(st_.get("message") or "قيد التنفيذ", 80)), kind="report")
+        spawn(go)
+    return True
+
+
+def create_draft(deps, uid, r, reply, out=print):
+    """مسودة رفع من نتيجة assistant.handle (r['launch']) + بطاقة التأكيد. تُستعمل من المحادثة العادية ومن الوكيل (v118): المبالغ/الدول يحسبها الكود فقط."""
+    pl, acct = r["launch"]["plan"], r["launch"]["account"]
+    token = secrets.token_hex(16); idem = "wa-" + secrets.token_hex(15)
+    try:
+        res = json.loads(deps.psql(CREATE_SQL, {"u": uid, "acct": acct, "kind": pl.get("kind", "tiktok_launch"), "params": json.dumps(pl["params"], ensure_ascii=False), "card": json.dumps(pl["card"], ensure_ascii=False), "usd": str(pl["usd"]), "cur": pl["currency"], "idem": idem, "hash": hashlib.sha256(token.encode()).hexdigest()}) or "{}")
+        aid = str(res.get("action_id") or "")
+        if not UUID_RE.fullmatch(aid): raise RuntimeError("no action id")
+    except Exception as e:
+        msg = str(e); why = next((v for k, v in ACT_ERR.items() if k in msg), "ما قدرت أجهّز المسودة. حاول بعد شوي.")
+        reply("⚠️ " + why, state=r.get("state") if r.get("state") else None); return
+    reply(r["reply"], {"confirm": {"action_id": aid, "token": token}, "card": pl["card"]}, r.get("state") or None); out("assistant draft %s" % aid[:8])      # v106: الحالة تبقى بعد البطاقة حتى التعديلات («ميزانية 30») تنطبق
+
+
 def process_chat(deps, out=print, spawn=_spawn):
     """يعالج رسالة محادثة واحدة. يرجع True لو لقى شي."""
     deps.psql(CHAT_SWEEP_SQL)
@@ -1547,16 +1710,7 @@ def process_chat(deps, out=print, spawn=_spawn):
     if (r.get("launch") or r.get("pause")) and not can_launch:
         reply(TRIAL_NO_LAUNCH, None, None); return True
     if r.get("launch"):
-        pl, acct = r["launch"]["plan"], r["launch"]["account"]
-        token = secrets.token_hex(16); idem = "wa-" + secrets.token_hex(15)
-        try:
-            res = json.loads(deps.psql(CREATE_SQL, {"u": uid, "acct": acct, "kind": pl.get("kind", "tiktok_launch"), "params": json.dumps(pl["params"], ensure_ascii=False), "card": json.dumps(pl["card"], ensure_ascii=False), "usd": str(pl["usd"]), "cur": pl["currency"], "idem": idem, "hash": hashlib.sha256(token.encode()).hexdigest()}) or "{}")
-            aid = str(res.get("action_id") or "")
-            if not UUID_RE.fullmatch(aid): raise RuntimeError("no action id")
-        except Exception as e:
-            msg = str(e); why = next((v for k, v in ACT_ERR.items() if k in msg), "ما قدرت أجهّز المسودة. حاول بعد شوي.")
-            reply("⚠️ " + why, state=r.get("state") if r.get("state") else None); return True
-        reply(r["reply"], {"confirm": {"action_id": aid, "token": token}, "card": pl["card"]}, r.get("state") or None); out("assistant draft %s" % aid[:8]); return True      # v106: الحالة تبقى بعد البطاقة حتى التعديلات («ميزانية 30») تنطبق
+        create_draft(deps, uid, r, reply, out); return True
     if r.get("pause"):
         pz = r["pause"]; idem = "wc-" + secrets.token_hex(15)
         reply(r["reply"], None, None)
@@ -1575,6 +1729,9 @@ def process_chat(deps, out=print, spawn=_spawn):
             if cl: ctx["camps_line"] = "حملاتك الأخيرة من الموقع: " + "، ".join("«%s»" % c["name"] for c in cl[:10]) + ". إذا سأل عن حملة منها اطلب منه يكتب اسمها مع «شلون» أو «شكد صرفت» حتى أعرض له أرقامها الحقيقية؛ لا تخترع أرقام."
         except Exception: pass
         def do_assist():      # بخيط مستقل: الذكاء الاصطناعي ياخذ ثواني وما لازم يوقّف بقية الرسائل
+            try:
+                if agent_chat(deps, ctx, uid, tid, mid, j.get("text"), cur_state, can_launch, reply, spawn, out): return      # v118: الوكيل (يرجع False إذا Broker ما فيه llm.agent/فشل ← المساعد القديم)
+            except Exception as e: out("agent error %s" % type(e).__name__)
             txt, ok = ask_assist(deps, uid, tid, mid, j.get("text"), ctx)
             if ok:
                 txt = assistant.sanitize_assist(txt) or ("ما فهمت سؤالك بالضبط. اكتبه بكلمات ثانية" + ((". وحملتك قيد التجهيز باقية محفوظة: " + assistant.form_status(cur_state, ctx.get("accounts") or [])) if cur_state and cur_state.get("form") else "."))
