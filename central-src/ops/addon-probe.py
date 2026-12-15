@@ -92,6 +92,7 @@ def main():
     ctx = psql("select ctx from api.job_contexts_for_status(ARRAY['TESTING','NEEDS_REVIEW','READY'],100) where tenant_id='%s'" % tid[0]) if tid else []
     if not ctx: sys.exit("tenant/context not found")
     accts = [l.strip() for l in psql("select external_id from api.list_ad_accounts('%s') where platform::text='tiktok' and enabled order by external_id" % ctx[0]) if l.strip()]
+    shown = False
     for a in accts:
         rb, rg = run(ctx[0], [{"op": "tiktok.read_video_info", "acct": a, "params": {"auth_code": code_bad}}, {"op": "tiktok.read_video_info", "acct": a, "params": {"auth_code": code_good}}])
         print("ACCOUNT %s | addon-code ok=%s | clean-code ok=%s" % (a, rb.get("ok"), rg.get("ok")))
@@ -99,7 +100,11 @@ def main():
             print("\n".join(report(rb.get("data"), rg.get("data")))); return 0
         for nm, r in (("addon", rb), ("clean", rg)):
             if not r.get("ok"): print("  %s error: %s" % (nm, json.dumps(r.get("error"), ensure_ascii=False)[:160]))
-    sys.exit("ما قدرت أقرأ الكودين من أي حساب (الكود ينقرأ فقط من الحساب اللي ولّد له)")
+        if rg.get("ok") and not shown:
+            shown = True; print("== شكل رد الكود النظيف:"); print("\n".join("  %s = %s" % (k, show(v)) for k, v in sorted(flatten(rg.get("data")).items())[:60]))
+        exp = [nm for nm, r in (("الإضافات", rb), ("النظيف", rg)) if "40110" in json.dumps(r.get("error") or "") or "expired" in json.dumps(r.get("error") or "")]
+        if exp: sys.exit("الكود (%s) منتهي الصلاحية. ولّد كود Spark جديد من تيك توك وشغّل الأداة فوراً." % " + ".join(exp))
+    sys.exit("ما قدرت أقرأ الكودين من أي حساب")
 
 
 if __name__ == "__main__":
