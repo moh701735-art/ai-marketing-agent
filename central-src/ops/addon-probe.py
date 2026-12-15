@@ -73,6 +73,16 @@ def discriminate(items):
     return out + ["== حقول اسمها يدل على إضافات (%d)" % len(cand)] + ["  ? " + p for p in cand[:30]]
 
 
+def matrix(datas):
+    """بدون معرفة أي كود فيه إضافات: لكل حقل يتغير بين الأكواد يطبع قيمته لكل كود (1..n)."""
+    fl = [flatten(d) for d in datas]; paths = sorted({p for f in fl for p in f}); out = []
+    for p in paths:
+        vs = [json.dumps(f.get(p, "<missing>"), ensure_ascii=False, sort_keys=True) for f in fl]
+        if len(set(vs)) > 1 and len(set(vs)) < len(vs) or (len(set(vs)) > 1 and CAND.search(p.rsplit(".", 1)[-1])):
+            out.append("  %s : %s" % (p, " | ".join("%d=%s" % (i + 1, "—" if v == '"<missing>"' else show(json.loads(v))) for i, v in enumerate(vs))))
+    return ["== حقول تتغير بين الأكواد (قيمة كل كود) (%d)" % len(out)] + out[:60] + ["== كل الحقول موجودة بالكود 1 (للاطلاع): %d حقل" % len(fl[0])] + ["  %s = %s" % (p, show(v)) for p, v in sorted(fl[0].items())[:50]]
+
+
 def guard(calls):
     for c in calls:
         if c["op"] not in ALLOWED: sys.exit("refused: " + c["op"])
@@ -93,9 +103,9 @@ def main():
     try: n = int(input("كم كود عندك (2-8)؟ ").strip())
     except ValueError: sys.exit("رقم غير صالح")
     if not 2 <= n <= 8: sys.exit("العدد بين 2 و8")
-    pat = input("اكتب حالة كل كود بالترتيب بحروف y (عليه إضافات) و n (نظيف) بدون مسافات، مثال لـ4 أكواد: yynn : ").strip().lower()
-    if not re.fullmatch("[yn]{%d}" % n, pat) or "y" not in pat or "n" not in pat: sys.exit("لازم %d حروف y/n، وفيها y واحد على الأقل و n واحد على الأقل" % n)
-    codes = [(ask("الكود %d" % (i + 1)), pat[i] == "y") for i in range(n)]
+    pat = input("إذا تعرف حالة كل كود اكتب y (عليه إضافات) / n (نظيف) بالترتيب مثل yynn. إذا ما تعرف اضغط Enter فقط: ").strip().lower()
+    if pat and (not re.fullmatch("[yn]{%d}" % n, pat) or "y" not in pat or "n" not in pat): sys.exit("لازم %d حروف y/n فيها y و n، أو Enter فقط" % n)
+    codes = [(ask("الكود %d" % (i + 1)), (pat[i] == "y") if pat else None) for i in range(n)]
     pg = os.environ.get("PG_CONTAINER", "central-stg-pg")
     env = {"net": os.environ.get("BROKER_NETWORK", "central-stg_backend"), "img": os.environ.get("BROKER_IMAGE", "central-broker:prod"), "host": os.environ.get("BROKER_HOST", "central-stg-broker"),
            "secrets": os.environ.get("SA_SECRETS", os.path.abspath("deploy/.secrets/broker_secrets.json"))}
@@ -124,6 +134,9 @@ def main():
             elif "40110" in json.dumps(r.get("error") or "") or "expired" in json.dumps(r.get("error") or ""): dead.add(i)
         print("ACCOUNT %s | نجح %d/%d | منتهي %s" % (a, len(got), len(codes), sorted(i + 1 for i in dead) or "—"))
     if dead: print("تنبيه: الأكواد المنتهية %s (ولّد جديدة وشغّل فوراً)" % sorted(i + 1 for i in dead))
+    if not pat:
+        if len(got) < 2: sys.exit("نجح أقل من كودين، ما أقدر أقارن")
+        print("\n".join(matrix([got[i] for i in sorted(got)]))); return 0
     items = [(codes[i][1], got[i]) for i in sorted(got)]
     if not any(a for a, _ in items) or all(a for a, _ in items): sys.exit("ما نجح قراءة كود بإضافات وكود نظيف معاً، ما أقدر أقارن")
     print("\n".join(discriminate(items)))
