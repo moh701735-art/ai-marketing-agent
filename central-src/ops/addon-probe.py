@@ -83,25 +83,19 @@ def main():
     slug = input("slug العميل (مثل mohm): ").strip()
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,48}", slug): sys.exit("slug غير صالح")
     def ask(label):
-        for _ in range(3):
+        for _ in range(30):
             c = re.sub(r"\s+", "", getpass.getpass(label + " (مخفي، الصق واضغط Enter): "))
-            bad = sorted({ch for ch in c if not re.match(r"[A-Za-z0-9+/=_\-#.]", ch)})
+            if not c: continue   # سطر فاضي من اللصق: تجاهله
             if re.fullmatch(r"[A-Za-z0-9+/=_\-#.]{12,300}", c): return c
+            bad = sorted({ch for ch in c if not re.match(r"[A-Za-z0-9+/=_\-#.]", ch)})
             print("  ما انقبل: الطول %d (المطلوب 12-300)، حروف غير مسموحة: %s" % (len(c), " ".join(repr(ch) for ch in bad[:6]) or "لا"))
-        sys.exit("توقفت بعد 3 محاولات")
+        sys.exit("توقفت")
     try: n = int(input("كم كود عندك (2-8)؟ ").strip())
     except ValueError: sys.exit("رقم غير صالح")
     if not 2 <= n <= 8: sys.exit("العدد بين 2 و8")
-    codes = []
-    for i in range(1, n + 1):
-        c = ask("الكود %d" % i); f = ""
-        for _ in range(5):
-            f = input("  الكود %d عليه إضافات تفاعلية؟ اكتب حرف y (نعم) أو n (لا) فقط، مو الكود: " % i).strip().lower()[:1]
-            if f in ("y", "n"): break
-            print("  ما انقبل. اكتب y أو n فقط ثم Enter.")
-        else: sys.exit("توقفت")
-        codes.append((c, f == "y"))
-    if not any(f for _, f in codes) or all(f for _, f in codes): sys.exit("لازم كود واحد على الأقل بإضافات وواحد نظيف")
+    pat = input("اكتب حالة كل كود بالترتيب بحروف y (عليه إضافات) و n (نظيف) بدون مسافات، مثال لـ4 أكواد: yynn : ").strip().lower()
+    if not re.fullmatch("[yn]{%d}" % n, pat) or "y" not in pat or "n" not in pat: sys.exit("لازم %d حروف y/n، وفيها y واحد على الأقل و n واحد على الأقل" % n)
+    codes = [(ask("الكود %d" % (i + 1)), pat[i] == "y") for i in range(n)]
     pg = os.environ.get("PG_CONTAINER", "central-stg-pg")
     env = {"net": os.environ.get("BROKER_NETWORK", "central-stg_backend"), "img": os.environ.get("BROKER_IMAGE", "central-broker:prod"), "host": os.environ.get("BROKER_HOST", "central-stg-broker"),
            "secrets": os.environ.get("SA_SECRETS", os.path.abspath("deploy/.secrets/broker_secrets.json"))}
