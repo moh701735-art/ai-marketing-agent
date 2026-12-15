@@ -1,0 +1,150 @@
+# -*- coding: utf-8 -*-
+"""صفحات «الوكيل» (v122): واجهة العميل (/d/*) ولوحة المالك (/agents). كل نص متغيّر يمر عبر esc().
+واجهة الوكيل تعرض حساباً واحداً فقط، وما تعرض شي من حساب المالك (لا إيميل ولا قائمته ولا حساباته الثانية)."""
+import re
+from . import delegate as dgm
+from .pages import esc, page, LOGO, ACT_STAT, _money, _ago
+
+
+def _m(kind, text): return "<p class=\"%s\">%s</p>" % ("e" if kind == "e" else "o", esc(text)) if text else ""
+
+
+def _hid(csrf, **kv): return "<input type=\"hidden\" name=\"csrf\" value=\"%s\">" % esc(csrf) + "".join("<input type=\"hidden\" name=\"%s\" value=\"%s\">" % (esc(k), esc(v)) for k, v in kv.items())
+
+
+def invalid_page(state="none"):
+    t = {"revoked": "تم إلغاء هذا الرابط من صاحب الحساب.", "expired": "انتهت صلاحية هذا الرابط.", "locked": "محاولات خاطئة كثيرة. جرّب بعد 15 دقيقة."}.get(state, "الرابط غير صحيح أو ملغى. اطلب رابطاً جديداً من صاحب الحساب.")
+    return page("الرابط غير متاح", "<div class=\"c\"><h1>🔒 الرابط غير متاح</h1><p>%s</p></div>" % esc(t))
+
+
+def pwd_page(csrf, token, label, error=""):
+    return page("كلمة السر", "<div class=\"c\"><h1>🔐 %s</h1><p class=\"m\">هذا الرابط محمي بكلمة سر. اكتبها للدخول.</p>%s<form method=\"post\" action=\"/d/login\" autocomplete=\"off\">%s"
+                "<label>كلمة السر</label><input type=\"password\" name=\"password\" maxlength=\"64\" required autocomplete=\"current-password\"><button>دخول</button></form></div>"
+                % (esc(label), _m("e", error), _hid(csrf, t=token)))
+
+
+def menu_html(w, csrf):
+    """قائمة الوكيل المصغّرة: اسمه ودوره فقط + خروج. ما تكشف أي شي عن حساب المالك."""
+    out = "<form method=\"post\" action=\"/d/logout\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><button class=\"g\">خروج</button></form>" % esc(csrf)
+    kv = "<dl class=\"kv\"><dt>الاسم</dt><dd>%s</dd><dt>الصلاحية</dt><dd>%s</dd></dl>" % (esc(w.get("label")), esc(dgm.ROLE_AR.get(w.get("role"), "")))
+    return ("<a class=\"burger\" href=\"#menu\" aria-label=\"القائمة\"><i></i><i></i><i></i></a><div class=\"menu\" id=\"menu\"><a class=\"back\" href=\"#\" aria-label=\"إغلاق\"></a><div class=\"sheet\">"
+            "<div class=\"hd\"><b>القائمة</b><a href=\"#\" aria-label=\"إغلاق\">×</a></div><h3>تنقّل</h3><nav class=\"mnav\"><a class=\"ni k-pink\" href=\"/d\"><span>اللوحة</span></a>%s</nav><h3>حسابي</h3>%s%s</div></div>"
+            % ("<a class=\"ni k-blue\" href=\"/d/launch\"><span>ارفع حملة</span></a>" if w.get("role") == "admin" else "", kv, out))
+
+
+def _allow_line(d):
+    if d.get("role") != "admin": return ""
+    left = max(0.0, float(d.get("allowance") or 0) - float(d.get("spent") or 0))
+    return "<span class=\"chip\">رصيدك للرفع: %s$ من %s$</span>" % (esc("%g" % round(left, 2)), esc("%g" % float(d.get("allowance") or 0)))
+
+
+def _verdict_chip(v): return "<span class=\"chip %s\">%s %s</span>" % ("ok" if v == "strong" else "off" if v == "weak" else "", dgm.EMOJI.get(v, ""), esc(dgm.VERDICT_AR.get(v, v)))
+
+
+def _camp_rows(csrf, st, cur):
+    if not isinstance(st, dict): return "<div class=\"c\"><h2>حملات الحساب</h2><p class=\"m\">قراءة الحملات غير متاحة حالياً. حاول بعد شوي.</p></div>", None
+    s = st.get("status")
+    if s in ("pending", "processing"):
+        return "<div class=\"c\"><h2>حملات الحساب</h2><p class=\"m\">جاري قراءة الحملات من تيك توك… ثواني.</p><span class=\"dots\"><i></i><i></i><i></i></span></div>", None
+    if s != "done" or not isinstance(st.get("result"), dict):
+        return "<div class=\"c\"><h2>حملات الحساب</h2><div class=\"warn\">ما قدرت أقرأ الحملات: %s</div><p><a href=\"/d?refresh=1\">تحديث</a></p></div>" % esc(st.get("message") or "خطأ"), None
+    r = st["result"]; cur = (r.get("currency") or cur or "USD")[:3]; summ = dgm.summarize(r.get("items"), cur)
+    if not summ["rows"]: return "<div class=\"c\"><h2>حملات الحساب</h2><div class=\"empty\">ما في أي حملة بهذا الحساب.</div></div>", summ
+    rows = []
+    for i, x in enumerate(summ["rows"]):
+        cid = str(x.get("id") or "")
+        if not re.fullmatch(r"[0-9]{5,25}", cid): continue
+        on = x.get("code") in ("on", "warn", "wait")
+        btn = "<form method=\"post\" action=\"/d/status\" class=\"inl\">%s<button class=\"%s\" type=\"submit\">%s</button></form>" % (_hid(csrf, cid=cid, to="pause" if on else "resume"), "no" if on else "go", "⏸ إيقاف" if on else "▶ تشغيل")
+        det = "الصرف %s · %s %s%s" % (_money(x.get("spend"), cur), "رسائل" if x.get("results_kind") == "messages" else "النتائج", "—" if x.get("results") is None else int(x["results"]),
+                                       (" · سعر %s %s" % ("الرسالة" if x.get("results_kind") == "messages" else "النتيجة", _money(x.get("cpr"), cur))) if x.get("cpr") is not None else "")
+        rows.append("<div class=\"row\" style=\"--i:%d\">%s<div class=\"nm\"><b>%s</b><small>%s</small></div>%s<span class=\"chip\">%s</span>%s</div>" % (min(i, 14), LOGO["camp"], esc(x.get("name")), esc(det), _verdict_chip(x["v"]), esc(x.get("label")), btn))
+    c = summ["counts"]
+    chips = " ".join("<span class=\"chip %s\">%s %d %s</span>" % ("ok" if k == "strong" else "off" if k == "weak" else "", dgm.EMOJI[k], c[k], esc(dgm.VERDICT_AR[k])) for k in ("strong", "ok", "weak", "learning", "paused") if c.get(k))
+    note = "" if r.get("metrics") else "<p class=\"m\">أرقام الصرف والنتائج غير متوفرة حالياً من تيك توك.</p>"
+    html = ("<div class=\"c\"><h2>حملات الحساب</h2><p class=\"m\"><b>%d حملة</b> · صرف الحملات الكلي %s$</p><p>%s</p>%s%s<p class=\"m\">الصرف من بداية الحملة · آخر تحديث: %s · <a href=\"/d?refresh=1\">تحديث</a></p></div>"
+            % (len(summ["rows"]), esc("%g" % summ["spend_usd"]), chips, "".join(rows), note, esc(_ago(r.get("updated")))))
+    return html, summ
+
+
+def _report(summ):
+    """تقرير «الموظف الذكي» للحساب: ملخص بالكود (بلا ذكاء اصطناعي) عن الناجحة والضعيفة."""
+    if not summ or not summ["rows"]: return ""
+    c = summ["counts"]; L = []
+    if summ.get("best"): L.append("✅ أفضل حملة: «%s» (%s نتيجة)" % (summ["best"].get("name"), int(summ["best"].get("results") or 0)))
+    if summ.get("worst"): L.append("⚠️ تحتاج انتباه: «%s» صرفت بلا نتائج" % summ["worst"].get("name"))
+    if not L: L.append("ما في حملات ناجحة أو ضعيفة واضحة لحد الآن (أغلبها تتعلّم أو متوقفة).")
+    tail = "الحكم بنفس قواعد الموظف الذكي: ضعيفة = صرف 0.50$ أو أكثر بلا أي نتيجة. الحملة الجديدة تحتاج وقت حتى تتعلّم."
+    return "<div class=\"c\"><h2>🤖 تقرير الموظف الذكي</h2>%s<p class=\"m\">%s</p></div>" % ("".join("<p>%s</p>" % esc(x) for x in L), esc(tail))
+
+
+def _acts(rows):
+    if not rows: return ""
+    out = []
+    for r in rows:
+        lab = "إيقاف/تشغيل" if r.get("kind") == "campaign_status" else "رفع حملة"
+        out.append("<a class=\"row lk\" href=\"/d/action/%s\">%s<div class=\"nm\"><b>%s</b><small>%s</small></div><span class=\"chip %s\">%s</span></a>" % (
+            esc(r.get("action_id")), LOGO["camp"], esc(r.get("name") or lab), esc(str(r.get("created_at") or "")[:16]), "ok" if r.get("status") == "done" else "off" if r.get("status") == "failed" else "", esc(ACT_STAT.get(r.get("status"), r.get("status")))))
+    return "<div class=\"c\"><h2>آخر العمليات</h2>%s</div>" % "".join(out)
+
+
+def home_page(csrf, d, st, acts, note="", ok=""):
+    cur = "USD"
+    camps, summ = _camp_rows(csrf, st, cur)
+    pending = isinstance(st, dict) and st.get("status") in ("pending", "processing")
+    head = ("<div class=\"c top\"><div class=\"who\">%s<div><b>%s</b><div class=\"m\" dir=\"ltr\">%s</div></div></div><div><span class=\"chip\">%s</span> %s</div></div>"
+            % (LOGO["tiktok"], esc(d.get("label")), esc(d.get("ad_account")), esc(dgm.ROLE_AR.get(d.get("role"), "")), _allow_line(d)))
+    launch = "<div class=\"c\"><div class=\"btns\"><a class=\"b\" href=\"/d/launch\">🚀 ارفع حملة جديدة</a></div></div>" if d.get("role") == "admin" else ""
+    if d.get("has_pwd"): pw = "<div class=\"c\"><p class=\"m\">🔐 رابطك محمي بكلمة سر.</p></div>"
+    else:
+        pw = ("<details class=\"c\"><summary>🔐 احمِ رابطك بكلمة سر (اختياري)</summary><form method=\"post\" action=\"/d/pwd\" autocomplete=\"off\">%s<p class=\"m\">بعدها أي واحد يفتح الرابط لازم يكتبها. حروف وأرقام إنكليزية فقط، 6 خانات فأكثر.</p>"
+              "<label>كلمة السر</label><input type=\"password\" name=\"pwd\" maxlength=\"64\" required autocomplete=\"new-password\"><label>أعدها</label><input type=\"password\" name=\"pwd2\" maxlength=\"64\" required autocomplete=\"new-password\"><button>احفظ</button></form></details>" % _hid(csrf))
+    body = head + _m("e", note) + _m("o", ok) + launch + camps + _report(summ) + _acts(acts) + pw
+    out = page("لوحة %s" % (d.get("label") or "الوكيل"), body)
+    return out.replace("<title>", "<meta http-equiv=\"refresh\" content=\"3\"><title>", 1) if pending else out
+
+
+def action_page(a):
+    st = a.get("status"); res = a.get("result") or {}
+    refresh = "<meta http-equiv=\"refresh\" content=\"3\">" if st in ("confirmed", "processing") else ""
+    rows = "".join("<dt>%s</dt><dd>%s</dd>" % (esc(k), esc(v)) for k, v in (a.get("card") or []))
+    kind = {"done": "o", "failed": "e"}.get(st, "m")
+    stline = "<p class=\"%s\"><b>%s</b>%s</p>" % (kind, esc(ACT_STAT.get(st, st)), (" — " + esc(a.get("message"))) if a.get("message") else "")
+    ver = "<dl><dt>رقم الحملة</dt><dd dir=\"ltr\">%s</dd></dl>" % esc(res.get("campaign_id")) if res.get("campaign_id") else ""
+    t = "إيقاف/تشغيل حملة" if a.get("kind") == "campaign_status" else "رفع الحملة"
+    return page(t, "<div class=\"c card\"><h1>%s</h1>%s%s<dl>%s</dl><p><a href=\"/d\">‹ رجوع للوحة</a></p></div>" % (t, stline, ver, rows)).replace("<title>", refresh + "<title>", 1)
+
+
+def agents_page(csrf, items, accounts, note="", ok="", fresh=None):
+    """لوحة المالك: إضافة/تعديل/إلغاء الوكلاء. fresh = {'label','url'} الرابط الجديد (يظهر مرة وحدة فقط؛ ما يُخزَّن خام)."""
+    new = ("<div class=\"c\"><h2>✅ تم. هذا رابط «%s»</h2><p class=\"warn\">انسخه الحين وأرسله له. ما راح يظهر مرة ثانية (إذا ضاع اضغط «رابط جديد»).</p>"
+           "<input readonly dir=\"ltr\" value=\"%s\"></div>" % (esc(fresh.get("label")), esc(fresh.get("url")))) if fresh else ""
+    opts = "".join("<option value=\"%s\">%s · %s</option>" % (esc(a.get("external_id")), esc(a.get("name") or a.get("external_id")), esc(a.get("external_id"))) for a in accounts)
+    form = ("<div class=\"c\"><h2>➕ وكيل جديد</h2>" + ("<form method=\"post\" action=\"/agents/create\" autocomplete=\"off\">%s"
+            "<label>اسم الوكيل (مثلاً: خالد)</label><input name=\"label\" maxlength=\"60\" required>"
+            "<label>الحساب الإعلاني (تيك توك)</label><select name=\"account\" required>%s</select>"
+            "<label>الصلاحية</label><div class=\"seg\"><input type=\"radio\" name=\"role\" id=\"r-v\" value=\"viewer\" checked><label for=\"r-v\">مشاهد (يشوف + إيقاف/تشغيل)</label><input type=\"radio\" name=\"role\" id=\"r-a\" value=\"admin\"><label for=\"r-a\">أدمن (يرفع حملات أيضاً)</label></div>"
+            "<div class=\"two\"><div><label>رصيد الرفع بالدولار (للأدمن فقط)</label><input name=\"allow\" inputmode=\"decimal\" dir=\"ltr\" value=\"20\"></div><div><label>ينتهي بعد (أيام، 0 = بلا انتهاء)</label><input name=\"days\" inputmode=\"numeric\" dir=\"ltr\" value=\"0\"></div></div>"
+            "<p class=\"cap\">رصيد الرفع = أقصى ميزانية يقدر الأدمن يرفعها من حسابك (مجموع حملاته). لو وصل الحد ما يقدر يرفع أكثر إلا لما تزيده.</p><button>أنشئ الرابط</button></form>" % (_hid(csrf), opts) if accounts
+            else "<p class=\"m\">ما عندك حسابات تيك توك مفعّلة. اربط تيك توك أول من لوحة التحكم.</p>") + "</div>")
+    rows = []
+    for x in items:
+        did = str(x.get("delegate_id") or "")
+        if not re.fullmatch(r"[0-9a-f-]{36}", did): continue
+        state = "ملغى" if x.get("revoked") else "منتهي" if x.get("expired") else "فعّال"
+        left = max(0.0, float(x.get("allowance") or 0) - float(x.get("spent") or 0))
+        info = "حساب %s · %s%s · آخر دخول: %s · دخل %s مرة%s" % (x.get("ad_account"), dgm.ROLE_AR.get(x.get("role"), ""),
+                (" · رصيد الرفع المتبقي %s$ من %s$" % ("%g" % round(left, 2), "%g" % float(x.get("allowance") or 0))) if x.get("role") == "admin" else "", _ago(x.get("last_seen_at")) or "ما دخل بعد", int(x.get("uses") or 0),
+                " · 🔐 كلمة سر" if x.get("has_pwd") else "")
+        log = "".join("<li>%s · %s %s</li>" % (esc(str(g.get("at") or "")[:16]), esc(g.get("event")), esc(g.get("detail") or "")) for g in (x.get("log") or []))
+        act = ""
+        if state == "فعّال":
+            act = ("<details><summary>إدارة</summary><form method=\"post\" action=\"/agents/update\" autocomplete=\"off\">%s<div class=\"seg\"><input type=\"radio\" name=\"role\" id=\"u-v-%s\" value=\"viewer\"%s><label for=\"u-v-%s\">مشاهد</label><input type=\"radio\" name=\"role\" id=\"u-a-%s\" value=\"admin\"%s><label for=\"u-a-%s\">أدمن</label></div>"
+                   "<div class=\"two\"><div><label>رصيد الرفع الكلي $</label><input name=\"allow\" inputmode=\"decimal\" dir=\"ltr\" value=\"%s\"></div><div><label>ينتهي بعد (أيام، فاضي = بدون تغيير)</label><input name=\"days\" inputmode=\"numeric\" dir=\"ltr\" value=\"\"></div></div><button>حفظ</button></form>"
+                   "<div class=\"btns\"><form method=\"post\" action=\"/agents/rotate\">%s<button class=\"g\">🔄 رابط جديد (يبطل القديم)</button></form>%s<form method=\"post\" action=\"/agents/revoke\">%s<button class=\"no\">⛔ إلغاء الوكيل</button></form></div></details>"
+                   % (_hid(csrf, id=did), did[:8], " checked" if x.get("role") == "viewer" else "", did[:8], did[:8], " checked" if x.get("role") == "admin" else "", did[:8], esc("%g" % float(x.get("allowance") or 0)),
+                      _hid(csrf, id=did), ("<form method=\"post\" action=\"/agents/pwdclear\">%s<button class=\"g\">🧹 امسح كلمة سره</button></form>" % _hid(csrf, id=did)) if x.get("has_pwd") else "", _hid(csrf, id=did)))
+        rows.append("<div class=\"c\"><h2>%s <span class=\"chip %s\">%s</span></h2><p class=\"m\">%s</p>%s%s</div>" % (esc(x.get("label")), "ok" if state == "فعّال" else "off", esc(state), esc(info), ("<details><summary>آخر الأحداث</summary><ul>%s</ul></details>" % log) if log else "", act))
+    head = ("<div class=\"c\"><h1>🤝 الوكيل</h1><p class=\"m\">أعطِ عميلك رابطاً يفتح بدون إيميل ولا رمز، ويشوف <b>حساب إعلاني واحد فقط</b> من حساباتك: حملاته، الناجحة والضعيفة، تقرير الموظف الذكي، ويوقف ويشغّل. "
+            "«أدمن» يرفع حملات أيضاً بحدود رصيد الرفع اللي تحدده. الرابط مثل كلمة السر: لا تنشره، وتقدر تبطله أو تغيّره بأي وقت. <a href=\"/\">‹ رجوع</a></p></div>")
+    return page("الوكيل", head + _m("e", note) + _m("o", ok) + new + form + "".join(rows))

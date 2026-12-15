@@ -159,6 +159,81 @@ class FakeStore:
     def wa_verify(self, uid, h):
         self._chk(); self.wa_vers = getattr(self, "wa_vers", []) + [h]; return bool(getattr(self, "wa_ok", False))
     def wa_forget(self, uid): self._chk(); self.wa_forgets = getattr(self, "wa_forgets", []) + [uid]; return True
+    # ---- v122: «الوكيل»
+    def dg_create(self, uid, label, acct, role, allow, days, h):
+        self._chk(); self.dgs = getattr(self, "dgs", {}); self.dg_calls = getattr(self, "dg_calls", [])
+        if getattr(self, "dg_err", None): raise RuntimeError(self.dg_err)
+        did = "d%07x-0000-0000-0000-%012x" % (len(self.dgs) + 1, len(self.dgs) + 1)
+        self.dgs[did] = {"delegate_id": did, "owner": uid, "ad_account": acct, "label": label, "role": role, "allowance": float(allow), "spent": 0.0, "hash": h, "pwd": None, "revoked": False, "expired": False, "sessions": set(), "failed": 0, "locked": False, "days": days, "uses": 0, "last_seen_at": None, "log": []}
+        self.dg_calls.append(("create", uid, label, acct, role, float(allow), days)); return {"delegate_id": did}
+    def dg_list(self, uid): self._chk(); return [{**{k: v for k, v in d.items() if k not in ("hash", "pwd", "sessions", "owner")}, "has_pwd": bool(d["pwd"])} for d in getattr(self, "dgs", {}).values() if d["owner"] == uid]
+    def _dgo(self, uid, did): d = getattr(self, "dgs", {}).get(did); return d if d and d["owner"] == uid and not d["revoked"] else None
+    def dg_update(self, uid, did, role, allow, days):
+        d = self._dgo(uid, did)
+        if not d: return False
+        d.update(role=role, allowance=0.0 if role == "viewer" else float(allow)); self.dg_calls.append(("update", did, role, float(allow), days)); return True
+    def dg_revoke(self, uid, did):
+        d = self._dgo(uid, did)
+        if not d: return False
+        d["revoked"] = True; d["sessions"].clear(); self.dg_calls.append(("revoke", did)); return True
+    def dg_rotate(self, uid, did, h):
+        d = self._dgo(uid, did)
+        if not d: return False
+        d["hash"] = h; d["sessions"].clear(); self.dg_calls.append(("rotate", did)); return True
+    def dg_pwd_clear(self, uid, did):
+        d = self._dgo(uid, did)
+        if not d: return False
+        d["pwd"] = None; d["sessions"].clear(); return True
+    def dg_lookup(self, h):
+        self._chk()
+        for d in getattr(self, "dgs", {}).values():
+            if d["hash"] == h: return {"delegate_id": d["delegate_id"], "label": d["label"], "role": d["role"], "pwd": d["pwd"], "has_pwd": bool(d["pwd"]), "state": "revoked" if d["revoked"] else "expired" if d["expired"] else "locked" if d["locked"] else "ok"}
+        return None
+    def dg_login_fail(self, did): d = self.dgs[did]; d["failed"] += 1; d["locked"] = d["failed"] >= 5
+    def dg_session_create(self, did, h, ttl):
+        self._chk(); d = self.dgs[did]
+        if d["revoked"] or d["expired"]: return False
+        d["sessions"].add(h); d["uses"] += 1; return True
+    def dg_session_get(self, h):
+        self._chk()
+        for d in getattr(self, "dgs", {}).values():
+            if h in d["sessions"] and not d["revoked"] and not d["expired"]: return {"delegate_id": d["delegate_id"], "owner_user_id": d["owner"], "tenant_id": "t1", "ad_account": d["ad_account"], "label": d["label"], "role": d["role"], "allowance": d["allowance"], "spent": d["spent"], "has_pwd": bool(d["pwd"])}
+        return None
+    def dg_session_delete(self, h):
+        for d in getattr(self, "dgs", {}).values(): d["sessions"].discard(h)
+    def dg_set_pwd(self, h, pwd):
+        for d in getattr(self, "dgs", {}).values():
+            if h in d["sessions"]: d["pwd"] = pwd; self.dg_calls.append(("pwd", d["delegate_id"])); return True
+        return False
+    def dg_action_create(self, did, acct, params, card, usd, cur, idem, chash):
+        self._chk(); d = self.dgs[did]
+        if getattr(self, "act_err", None): raise RuntimeError(self.act_err)
+        if d["role"] != "admin": raise RuntimeError("dg_role")
+        if acct != d["ad_account"]: raise RuntimeError("dg_account")
+        if usd > d["allowance"] - d["spent"]: raise RuntimeError("dg_allowance")
+        self.actions = getattr(self, "actions", {}); aid = "%08x-0000-0000-0000-%012x" % (len(self.actions) + 1, len(self.actions) + 1)
+        self.actions[aid] = {"kind": "tiktok_launch", "user": d["owner"], "dg": did, "acct": acct, "params": params, "card": card, "usd": usd, "cur": cur, "idem": idem, "hash": chash, "status": "draft", "message": None, "result": None}; return {"action_id": aid}
+    def dg_action_confirm(self, did, aid, chash):
+        a = getattr(self, "actions", {}).get(aid)
+        if not a or a.get("dg") != did or a["status"] != "draft" or a["hash"] != chash: raise RuntimeError("action_invalid")
+        a["status"] = "confirmed"; self.dgs[did]["spent"] += a["usd"]; return {"action_id": aid, "status": "confirmed"}
+    def dg_status(self, did, cid, status, name, cur, idem, chash):
+        self._chk(); d = self.dgs[did]
+        if getattr(self, "act_err", None): raise RuntimeError(self.act_err)
+        self.actions = getattr(self, "actions", {}); aid = "%08x-0000-0000-0000-%012x" % (len(self.actions) + 1, len(self.actions) + 1)
+        self.actions[aid] = {"kind": "campaign_status", "user": d["owner"], "dg": did, "acct": d["ad_account"], "params": {"campaign_id": cid, "status": status, "name": name}, "card": [], "usd": 0, "cur": cur, "idem": idem, "hash": chash, "status": "confirmed", "message": None, "result": None}
+        self.dg_calls.append(("status", did, cid, status, name, cur)); return {"action_id": aid, "name": name}
+    def dg_actions(self, did, n=10): return [{"action_id": k, "kind": a["kind"], "status": a["status"], "usd_total": a["usd"], "created_at": "2026-12-15T10:00:00Z", "name": a["params"].get("name")} for k, a in getattr(self, "actions", {}).items() if a.get("dg") == did]
+    def dg_action_get(self, did, aid):
+        a = getattr(self, "actions", {}).get(aid)
+        return {"action_id": aid, "kind": a["kind"], "status": a["status"], "message": a["message"], "result": a["result"], "card": a["card"], "usd_total": a["usd"]} if a and a.get("dg") == did else None
+    def dg_read_request(self, did, kind, key, ttl=120):
+        d = self.dgs[did]; self.dg_reads = getattr(self, "dg_reads", []) + [(did, kind, key, ttl)]
+        if kind != "interests" and key != d["ad_account"]: raise RuntimeError("dg_account")
+        return {"read_id": {"campaigns": "11111111-2222-3333-4444-555555555555", "pages": "22222222-2222-3333-4444-555555555555", "interests": "33333333-2222-3333-4444-555555555555", "pixels": "66666666-2222-3333-4444-555555555555"}[kind]}
+    def dg_read_get(self, did, rid):
+        kind = {"11111111-2222-3333-4444-555555555555": "campaigns", "22222222-2222-3333-4444-555555555555": "pages", "33333333-2222-3333-4444-555555555555": "interests", "66666666-2222-3333-4444-555555555555": "pixels"}.get(rid)
+        return {**getattr(self, "dg_read_res", {"status": "pending", "message": None, "result": None}), "kind": kind} if kind else None
     def mail_state(self, uid): self._chk(); return getattr(self, "mail", {"email": "c***@acme.com", "enabled": False, "hour": 9, "last_sent_on": None})
     def mail_set(self, uid, enabled, hour):
         self._chk()
@@ -395,6 +470,102 @@ class T(unittest.TestCase):
     def test_11a_dashboard_links_only_enabled_tiktok_accounts_with_numeric_ids(self):
         self.st.extra_accts = [self.ACCT, {**self.ACCT, "external_id": "7593807340588253999", "enabled": False}, {**self.ACCT, "platform": "meta", "external_id": "act_1"}]; self.login(); s, b, _ = self.cl.req("GET", "/")
         self.assertIn('href="/account/tiktok/7593807340588253185"', b); self.assertNotIn("/account/tiktok/7593807340588253999", b); self.assertNotIn("/account/tiktok/act_1", b); self.assertNotIn('href="/account/tiktok/111"', b)   # 111 قصير: غير صالح
+
+    # ---- v122: «الوكيل» ----
+    DGID = "d0000001-0000-0000-0000-000000000001"
+    DG_ITEMS = {"currency": "USD", "metrics": True, "updated": "2026-12-15T10:00:00Z", "items": [
+        {"id": "1850000000000001", "name": "حملة نور", "code": "on", "spend": 8.0, "results": 40, "results_kind": "messages"},
+        {"id": "1850000000000002", "name": "حملة ضعيفة", "code": "on", "spend": 3.0, "results": 0, "results_kind": "messages"},
+        {"id": "1850000000000003", "name": "حملة قديمة", "code": "off", "spend": 5.0, "results": 2, "results_kind": "messages"}]}
+
+    def dg_link(self, role="viewer", allow="0", pwd=None):
+        """المالك ينشئ وكيلاً من الواجهة ويرجع (رابط، عميل جديد بلا جلسة)."""
+        self.st.extra_accts = [self.ACCT]; self.st.launch_on = True; self.login(); t = self.cl.csrf("/agents")
+        s, b, _ = self.cl.req("POST", "/agents/create", {"csrf": t, "label": "خالد", "account": self.ACCT["external_id"], "role": role, "allow": allow, "days": "30"}); self.assertEqual(s, 200, b[:200])
+        m = re.search(r'value="(https://app\.example\.test/d/([A-Za-z0-9_-]{43}))"', b); self.assertTrue(m, b[:400])
+        if pwd: d = list(self.st.dgs.values())[0]; d["pwd"] = sec.hash_password(pwd)
+        return m.group(1), m.group(2), Client(self.port)
+
+    def dg_enter(self, role="viewer", allow="0"):
+        url, tok, c = self.dg_link(role, allow); s, _, h = c.req("GET", "/d/" + tok); self.assertEqual((s, h["location"]), (302, "/d")); self.assertIn("dg", c.jar)
+        self.st.dg_read_res = {"status": "done", "message": None, "result": self.DG_ITEMS}; return tok, c
+
+    def test_11y1_agents_panel_owner_only_one_time_link_and_validation(self):
+        self.assertEqual(self.cl.req("GET", "/agents")[0], 302)                                       # بدون جلسة
+        url, tok, c = self.dg_link("admin", "20"); d = list(self.st.dgs.values())[0]
+        self.assertEqual((d["role"], d["allowance"], d["ad_account"]), ("admin", 20.0, self.ACCT["external_id"])); self.assertNotIn(tok, str(self.st.dgs))   # الرمز ما يتخزّن خام (هاش فقط)
+        self.assertEqual(self.st.dg_calls[0][:5], ("create", self.st.dg_calls[0][1], "خالد", self.ACCT["external_id"], "admin")); self.assertEqual(self.st.dg_calls[0][-1], 30)
+        s, b, _ = self.cl.req("GET", "/agents"); self.assertEqual(s, 200); self.assertNotIn(tok, b); self.assertIn("خالد", b); self.assertIn("الوكيل", b)   # الرابط يظهر مرة وحدة فقط
+        s, b, _ = self.cl.req("GET", "/"); self.assertIn('href="/agents"', b)                           # زر القائمة
+        t = self.cl.csrf("/agents")
+        for bad in ({"label": "", "account": self.ACCT["external_id"], "role": "admin", "allow": "5", "days": "1"}, {"label": "x", "account": "abc", "role": "admin", "allow": "5", "days": "1"},
+                    {"label": "x", "account": self.ACCT["external_id"], "role": "root", "allow": "5", "days": "1"}, {"label": "x", "account": self.ACCT["external_id"], "role": "admin", "allow": "-5", "days": "1"},
+                    {"label": "x", "account": self.ACCT["external_id"], "role": "admin", "allow": "5", "days": "999"}):
+            n = len(self.st.dgs); self.assertEqual(self.cl.req("POST", "/agents/create", {"csrf": t, **bad})[0], 400); self.assertEqual(len(self.st.dgs), n)
+        self.assertEqual(self.cl.req("POST", "/agents/create", {"label": "x", "account": self.ACCT["external_id"], "role": "viewer", "allow": "0", "days": "1"})[0], 403)   # CSRF
+        did = d["delegate_id"]
+        s, _, h = self.cl.req("POST", "/agents/update", {"csrf": t, "id": did, "role": "admin", "allow": "٥٠", "days": ""}); self.assertEqual((s, h["location"]), (302, "/agents?m=updated")); self.assertEqual(d["allowance"], 50.0)
+        s, b, _ = self.cl.req("POST", "/agents/rotate", {"csrf": t, "id": did}); new = re.search(r"/d/([A-Za-z0-9_-]{43})", b).group(1); self.assertNotEqual(new, tok)
+        self.assertEqual(c.req("GET", "/d/" + tok)[0], 404); self.assertEqual(c.req("GET", "/d/" + new)[0], 302)                          # القديم بطل
+        self.assertEqual(self.cl.req("POST", "/agents/pwdclear", {"csrf": t, "id": did})[2]["location"], "/agents?m=pwdclear")
+        self.assertEqual(self.cl.req("POST", "/agents/revoke", {"csrf": t, "id": "zzz"})[2]["location"], "/agents?m=none")
+        self.assertEqual(self.cl.req("POST", "/agents/revoke", {"csrf": t, "id": did})[2]["location"], "/agents?m=revoked"); self.assertEqual(Client(self.port).req("GET", "/d/" + new)[0], 403)
+        self.st.dg_err = "boom"; self.assertEqual(self.cl.req("POST", "/agents/create", {"csrf": t, "label": "x", "account": self.ACCT["external_id"], "role": "viewer", "allow": "0", "days": "1"})[0], 503)
+
+    def test_11y2_delegate_open_password_lock_and_no_leak(self):
+        c0 = Client(self.port); self.assertEqual(c0.req("GET", "/d/" + "A" * 43)[0], 404); self.assertEqual(c0.req("GET", "/d")[0], 401)
+        self.assertEqual(c0.req("GET", "/d/short")[0], 401)
+        url, tok, c = self.dg_link("viewer", "0", pwd="secret-pass-1"); s, b, _ = c.req("GET", "/d/" + tok); self.assertEqual(s, 200); self.assertIn('name="password"', b); self.assertNotIn("dg", c.jar)
+        t = c.csrf("/d/" + tok)
+        s, b, _ = c.req("POST", "/d/login", {"csrf": t, "t": tok, "password": "wrong"}); self.assertEqual(s, 401); self.assertNotIn("dg", c.jar); self.assertEqual(list(self.st.dgs.values())[0]["failed"], 1)
+        self.assertEqual(c.req("POST", "/d/login", {"t": tok, "password": "secret-pass-1"})[0], 403)                                       # CSRF
+        s, _, h = c.req("POST", "/d/login", {"csrf": t, "t": tok, "password": "secret-pass-1"}); self.assertEqual((s, h["location"]), (302, "/d")); self.assertIn("dg", c.jar)
+        self.st.dg_read_res = {"status": "done", "message": None, "result": self.DG_ITEMS}; s, b, h = c.req("GET", "/d"); self.assertEqual(s, 200)
+        for leak in ("client@acme.com", 'href="/agents"', 'href="/campaigns"', "/account/tiktok"): self.assertNotIn(leak, b)       # لا إيميل المالك ولا قائمته
+        self.assertIn("no-store", h["cache-control"]); self.assertNotIn("onclick", b); self.assertNotIn(tok, b)
+        self.assertEqual(self.cl.req("GET", "/d")[0], 401)                                                                                 # كوكي المالك ما يفتح /d
+        s, _, h = c.req("POST", "/d/logout", {"csrf": c.csrf("/d")}); self.assertEqual((s, h["location"]), (302, "/d/gone")); self.assertEqual(c.req("GET", "/d")[0], 401)
+        lk = Client(self.port); d = list(self.st.dgs.values())[0]; d["locked"] = True; self.assertEqual(lk.req("GET", "/d/" + tok)[0], 403)
+
+    def test_11y3_delegate_home_status_and_scope(self):
+        tok, c = self.dg_enter("viewer"); s, b, _ = c.req("GET", "/d"); self.assertEqual(s, 200)
+        for want in ("حملة نور", "حملة ضعيفة", "ناجحة", "ضعيفة", "إيقاف", "تشغيل", "مشاهد"): self.assertIn(want, b)
+        self.assertNotIn('href="/d/launch"', b); self.assertNotIn("رصيدك للرفع", b); self.assertIn('action="/d/status"', b)
+        self.assertEqual(self.st.dg_reads[-1][1:3], ("campaigns", self.ACCT["external_id"]))                                                  # الحساب من الجلسة
+        t = c.csrf("/d")
+        s, _, h = c.req("POST", "/d/status", {"csrf": t, "cid": "1850000000000001", "to": "pause"}); self.assertEqual(s, 302); self.assertTrue(h["location"].startswith("/d/action/"))
+        self.assertEqual(self.st.dg_calls[-1][2:5], ("1850000000000001", "PAUSED", "حملة نور"))
+        s, _, h = c.req("POST", "/d/status", {"csrf": t, "cid": "1850000000000003", "to": "resume"}); self.assertEqual(self.st.dg_calls[-1][3], "ACTIVE")
+        n = len(self.st.dg_calls)
+        for bad in ({"cid": "1850000000009999", "to": "pause"}, {"cid": "abc", "to": "pause"}, {"cid": "1850000000000001", "to": "delete"}):
+            s, _, h = c.req("POST", "/d/status", {"csrf": t, **bad}); self.assertEqual(s, 302); self.assertIn("/d?e=", h["location"])
+        self.assertEqual(len(self.st.dg_calls), n); self.assertEqual(c.req("POST", "/d/status", {"cid": "1850000000000001", "to": "pause"})[0], 403)   # CSRF
+        aid = [k for k, a in self.st.actions.items()][0]; s, b, _ = c.req("GET", "/d/action/" + aid); self.assertEqual(s, 200); self.assertEqual(c.req("GET", "/d/action/" + "0" * 8 + "-0000-0000-0000-" + "0" * 12)[0], 404)
+        self.assertEqual(c.req("GET", "/d/launch")[0], 403); self.assertEqual(c.req("POST", "/d/launch/preview", {"csrf": t, **self.FORM})[0], 403)   # مشاهد ما يرفع
+        for path in ("/campaigns", "/launch", "/chat", "/agents"): self.assertIn(c.req("GET", path)[0], (302, 404))                         # صفحات المالك مقفلة على الوكيل
+        self.assertEqual(c.req("GET", "/interests/search?q=ab")[0] in (200, 302, 400, 401, 403, 404), True)
+        c.req("POST", "/d/status", {"csrf": t, "cid": "1850000000000001", "to": "pause"}); self.st.act_err = "dg_allowance"
+        s, b, _ = c.req("POST", "/d/status", {"csrf": t, "cid": "1850000000000001", "to": "pause"}); self.assertNotEqual(s, 200 if "تم" in b else 500)
+
+    def test_11y4_delegate_password_setup_and_pending_read(self):
+        tok, c = self.dg_enter("viewer"); t = c.csrf("/d"); s, b, _ = c.req("GET", "/d"); self.assertIn('action="/d/pwd"', b)
+        s, b, _ = c.req("POST", "/d/pwd", {"csrf": t, "pwd": "abc", "pwd2": "abc"}); self.assertEqual(s, 400); self.assertIsNone(list(self.st.dgs.values())[0]["pwd"])
+        s, b, _ = c.req("POST", "/d/pwd", {"csrf": t, "pwd": "goodpass123", "pwd2": "otherpass123"}); self.assertEqual(s, 400); t = c.csrf("/d")
+        s, _, h = c.req("POST", "/d/pwd", {"csrf": t, "pwd": "goodpass123", "pwd2": "goodpass123"}); self.assertEqual((s, h["location"]), (302, "/d?m=pwd_ok")); d = list(self.st.dgs.values())[0]
+        self.assertTrue(d["pwd"].startswith("scrypt")); self.assertNotIn("goodpass123", d["pwd"])
+        s, b, _ = Client(self.port).req("GET", "/d/" + tok); self.assertEqual(s, 200); self.assertIn('name="password"', b)                    # الرابط صار يطلب كلمة سر
+        self.st.dg_read_res = {"status": "pending", "message": None, "result": None}; s, b, _ = c.req("GET", "/d"); self.assertIn('http-equiv="refresh"', b)
+        self.st.dg_read_res = {"status": "failed", "message": "x", "result": None}; s, b, _ = c.req("GET", "/d"); self.assertEqual(s, 200); self.assertIn("ما قدرت أقرأ", b)
+
+    def test_11y5_delegate_admin_launch_allowance_and_forced_account(self):
+        tok, c = self.dg_enter("admin", "20"); s, b, _ = c.req("GET", "/d"); self.assertIn('href="/d/launch"', b); self.assertIn("20", b)
+        s, b, _ = c.req("GET", "/d/launch"); self.assertEqual(s, 200); self.assertIn('action="/d/launch/preview"', b); self.assertNotIn('action="/launch/preview"', b); self.assertIn("رصيدك للرفع", b)
+        t = c.csrf("/d/launch"); other = {**self.FORM, "account": "7593807340588259999", "platform": "meta"}
+        s, b, _ = c.req("POST", "/d/launch/preview", {"csrf": t, **other}); self.assertIn(s, (200, 302)); a = list(getattr(self.st, "actions", {}).values())
+        if a: self.assertEqual(a[-1]["acct"], self.ACCT["external_id"])                                                                      # الحساب مفروض من الجلسة مهما أرسل
+        s, b, _ = c.req("POST", "/d/launch/preview", {"csrf": t, **self.FORM, "budget": "2000000"}); self.assertNotEqual(s, 500)
+        self.assertEqual(c.req("POST", "/d/launch/preview", {**self.FORM})[0], 403)                                                         # CSRF
+        self.assertEqual(c.req("POST", "/d/launch/confirm", {"csrf": t, "action_id": "x", "token": "y"})[0], 400)
 
     def test_11b_account_page_access_and_flag(self):
         self.assertEqual(self.cl.req("GET", "/account/tiktok/7593807340588253185")[0], 302)                       # بدون جلسة

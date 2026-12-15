@@ -73,6 +73,26 @@ class Store:
     def wa_set(self, uid, enabled, hour): return bool(self._one("SELECT web.wa_set(%s::uuid, %s, %s)", (uid, bool(enabled), int(hour))))
     def mail_state(self, uid): return self._js(self._one("SELECT web.mail_state(%s::uuid)", (uid,)))      # v121: تقارير الإيميل (إيميل مقنّع + مفعّل + ساعة)
     def mail_set(self, uid, enabled, hour): return bool(self._one("SELECT web.mail_set(%s::uuid, %s, %s)", (uid, bool(enabled), int(hour))))
+    # ---- v122: «الوكيل» (هجرة 133): رابط وصول مقيّد بحساب واحد. جهة المالك ثم جهة الوكيل (الجلسة تحدد delegate_id، ما يجي من النموذج)
+    def dg_create(self, uid, label, acct, role, allow, days, h): return self._js(self._one("SELECT web.dg_create(%s::uuid, %s, %s, %s, %s::numeric, %s, %s)", (uid, label, acct, role, allow, int(days), h)))
+    def dg_list(self, uid): return self._js(self._one("SELECT web.dg_list(%s::uuid)", (uid,))) or []
+    def dg_update(self, uid, did, role, allow, days): return bool(self._one("SELECT web.dg_update(%s::uuid, %s::uuid, %s, %s::numeric, %s)", (uid, did, role, allow, days)))
+    def dg_revoke(self, uid, did): return bool(self._one("SELECT web.dg_revoke(%s::uuid, %s::uuid)", (uid, did)))
+    def dg_rotate(self, uid, did, h): return bool(self._one("SELECT web.dg_rotate(%s::uuid, %s::uuid, %s)", (uid, did, h)))
+    def dg_pwd_clear(self, uid, did): return bool(self._one("SELECT web.dg_pwd_clear(%s::uuid, %s::uuid)", (uid, did)))
+    def dg_lookup(self, h): return self._js(self._one("SELECT web.dg_lookup(%s)", (h,)))
+    def dg_login_fail(self, did): self._one("SELECT web.dg_login_fail(%s::uuid)", (did,))
+    def dg_session_create(self, did, h, ttl_h): return bool(self._one("SELECT web.dg_session_create(%s::uuid, %s, %s)", (did, h, ttl_h)))
+    def dg_session_get(self, h): return self._js(self._one("SELECT web.dg_session_get(%s)", (h,)))
+    def dg_session_delete(self, h): self._one("SELECT web.dg_session_delete(%s)", (h,))
+    def dg_set_pwd(self, h, pwd): return bool(self._one("SELECT web.dg_set_pwd(%s, %s)", (h, pwd)))
+    def dg_action_create(self, did, acct, params, card, usd, cur, idem, chash): return self._js(self._one("SELECT web.dg_action_create(%s::uuid, %s, 'tiktok_launch', %s::jsonb, %s::jsonb, %s::numeric, %s, %s, %s)", (did, acct, json.dumps(params), json.dumps(card, ensure_ascii=False), usd, cur, idem, chash)))
+    def dg_action_confirm(self, did, aid, chash): return self._js(self._one("SELECT web.dg_action_confirm(%s::uuid, %s::uuid, %s)", (did, aid, chash)))
+    def dg_status(self, did, cid, status, name, cur, idem, chash): return self._js(self._one("SELECT web.dg_status(%s::uuid, %s, %s, %s, %s, %s, %s)", (did, cid, status, name, cur, idem, chash)))
+    def dg_actions(self, did, n=10): return self._js(self._one("SELECT web.dg_actions(%s::uuid, %s)", (did, n))) or []
+    def dg_action_get(self, did, aid): return self._js(self._one("SELECT web.dg_action_get(%s::uuid, %s::uuid)", (did, aid)))
+    def dg_read_request(self, did, kind, key, ttl=120): return self._js(self._one("SELECT web.dg_read_request(%s::uuid, %s, %s, %s)", (did, kind, key, ttl)))
+    def dg_read_get(self, did, rid): return self._js(self._one("SELECT web.dg_read_get(%s::uuid, %s::uuid)", (did, rid)))
     def wa_forget(self, uid): return bool(self._one("SELECT web.wa_forget(%s::uuid)", (uid,)))      # v109: حذف رقم التقرير اليومي من حساب المستخدم
     # ---- صفحات الهبوط + الطلبات (هجرة 106، v55)
     def lp_auto(self): return bool(self._one("SELECT web.lp_auto()"))      # true = نشر مباشر بدون موافقة الأدمن

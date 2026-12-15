@@ -5,7 +5,7 @@ import hashlib, hmac, json, os, re, secrets, sys, time, urllib.parse
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import emp_img, errdiag, growth_routes, launch, lp_pages, lp_render, objectives, pages, pwd_routes, security as sec, shop_routes, wa_pages
+from . import delegate as dgm, dg_pages, emp_img, errdiag, growth_routes, launch, lp_pages, lp_render, objectives, pages, pwd_routes, security as sec, shop_routes, wa_pages
 
 MAX_BODY = 16384
 LP_ID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"; LP_IMG_RE = re.compile("/pages/(" + LP_ID + ")/image"); LP_ID_RE = re.compile(LP_ID)
@@ -108,7 +108,14 @@ def make_handler(store, cookie_secure=True, cfg=None):
             except Exception: pass
             return {k: v.value for k, v in c.items()}
 
+        def dg_rewrite(self, html):
+            """v122: صفحات رفع الحملة المشتركة تُعرض للوكيل: نحوّل مساراتها لمسارات /d (نفس الصفحة، لكن كل شي يمر بجلسة الوكيل وسقفه)."""
+            for a, b in (('action="/launch/preview"', 'action="/d/launch/preview"'), ('action="/launch/confirm"', 'action="/d/launch/confirm"'), ('href="/"', 'href="/d"'), ('href="/campaigns"', 'href="/d"'), ('href="/launch"', 'href="/d/launch"')):
+                html = html.replace(a, b)
+            return re.sub(r'href="/account/tiktok/[0-9]{5,25}[^"]*"', 'href="/d/launch"', html)
+
         def send(self, code, body="", ctype="text/html; charset=utf-8", cookies=(), location=None, extra=None):
+            if getattr(self, "_dgrw", False) and isinstance(body, str) and ctype.startswith("text/html"): body = self.dg_rewrite(body)
             data = body.encode("utf-8") if isinstance(body, str) else body
             self.send_response(code)
             ex = extra or {}
@@ -272,7 +279,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
 
         # ---- GET ----
         def do_GET(self):
-            pages.CTX.__dict__.clear(); path = urllib.parse.urlsplit(self.path).path; pages.CTX.path = path
+            pages.CTX.__dict__.clear(); path = urllib.parse.urlsplit(self.path).path; pages.CTX.path = path; self._dgrw = False
+            if path == "/d" or path.startswith("/d/"): return self.dg_get(path)      # v122: «الوكيل» (جلسته غير جلسة المالك)
             if path == "/healthz":
                 try: ok = store.ping()
                 except Exception: ok = False
@@ -337,6 +345,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/campaigns": return self.campaigns_view()
             if path == "/whatsapp": return self.wa_view()
             if path == "/email-reports": return self.mail_view()
+            if path == "/agents": return self.agents_view()
             if path == "/plans": return self.plans_view()
             if path == "/wa-numbers": return self.wa_numbers_view()
             if path in ("/pages", "/pages/new", "/orders", "/orders.csv") or path.startswith("/pages/"): return self.lp_get(path)
@@ -368,7 +377,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
 
         # ---- POST ----
         def do_POST(self):
-            pages.CTX.__dict__.clear(); path = urllib.parse.urlsplit(self.path).path; pages.CTX.path = path
+            pages.CTX.__dict__.clear(); path = urllib.parse.urlsplit(self.path).path; pages.CTX.path = path; self._dgrw = False
             if path == "/internal/order": return self.internal_order()
             mimg = LP_IMG_RE.fullmatch(path)
             if mimg: return self.lp_image_upload(mimg.group(1))
@@ -404,6 +413,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/admin/sub": return self.admin_sub(f)
             if path in ("/whatsapp/code", "/whatsapp/verify", "/whatsapp/save", "/whatsapp/forget"): return self.wa_post(path, f)
             if path == "/email-reports/save": return self.mail_post(f)
+            if path.startswith("/d/"): return self.dg_post(path, f)      # v122: «الوكيل» (واجهة العميل)
+            if path.startswith("/agents/"): return self.agents_post(path, f)      # v122: لوحة المالك
             if path in ("/pages/save", "/orders/status", "/orders/delete") or (path.startswith("/pages/") and path.count("/") in (3, 4)): return self.lp_post(path, f)
             if path == "/admin/pages/decide": return self.lp_admin_decide(f)
             if path == "/admin/shops/off": return shop_routes.admin_post(self, store, f)
@@ -419,7 +430,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
                    "trial_limit": (403, "وصلت الحد الأقصى: حسابك المجاني يسمح بأول 3 حملات وانرفعت كلها. للمزيد اشترك أو تواصل مع الدعم واتساب 07811317191."),
                    "rate_limited": (429, "وصلت حد الأمان بسرعة الرفع (60 حملة بالدقيقة). انتظر ثواني وكمّل."), "action_in_progress": (409, "حسابك المجاني يرفع حملة وحدة بنفس الوقت. انتظر تخلص الأولى وبعدين ارفع ثانية."),
                    "daily_cap": (403, "وصلت سقف الصرف اليومي للموقع (مجموع ميزانيات آخر 24 ساعة). ينفتح لك تدريجياً بعد 24 ساعة على رفعاتك، أو كلّم الدعم لرفع السقف."), "action_invalid": (400, "انتهت صلاحية المراجعة أو انستعملت. ارجع وراجع الحملة من جديد."),
-                   "user_inactive": (403, "الحساب غير فعّال."), "bad_message": (400, "الرسالة فاضية أو طويلة (الحد 3000 حرف).")}
+                   "user_inactive": (403, "الحساب غير فعّال."), "dg_inactive": (403, "هذا الرابط ملغى أو منتهي. اطلب رابطاً جديداً من صاحب الحساب."), "dg_role": (403, "صلاحيتك مشاهدة فقط: ما تقدر ترفع حملات."),
+                   "dg_account": (403, "هذا الحساب مو ضمن صلاحيتك."), "dg_allowance": (403, "رصيد الرفع المخصص لك ما يكفي لهذي الحملة. كلّم صاحب الحساب حتى يزيد رصيدك."), "bad_message": (400, "الرسالة فاضية أو طويلة (الحد 3000 حرف).")}
 
         def act_error(self, e):
             msg = str(e)
@@ -613,14 +625,17 @@ def make_handler(store, cookie_secure=True, cfg=None):
 
         def interests_search(self):
             """بحث اهتمامات تيك توك (JSON): يطلب قراءة بالطابور وترجع read_id يتابعه JS عبر /read/status. النتائج تنعاد لنفس الكلمة 24 ساعة."""
-            who = self.session()
+            who = self.session(); dgd = None if who else self.dg_session()
+            if dgd and dgd.get("role") == "admin": who = {"user_id": dgd["owner_user_id"]}
+            else: dgd = None
             if not who: return self.send(401, "{}", "application/json; charset=utf-8")
             qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query); kind = "meta_interests" if (qs.get("p") or [""])[0] == "meta" else "interests"      # v53: بحث فيسبوك (meta) أو تيك توك
             q = " ".join((qs.get("q") or [""])[0].split())[:40]
             if len(q) < 2: return self.send(400, json.dumps({"error": "اكتب كلمتين أو أكثر من حرفين."}, ensure_ascii=False), "application/json; charset=utf-8")
             try:
                 if not store.launch_enabled(who["user_id"]): return self.send(403, json.dumps({"error": "الرفع من الموقع غير مفعّل لحسابك."}, ensure_ascii=False), "application/json; charset=utf-8")
-                r = store.read_request(who["user_id"], kind, q, 86400)
+                r = store.dg_read_request(dgd["delegate_id"], "interests", q, 86400) if dgd and kind == "interests" else (None if dgd else store.read_request(who["user_id"], kind, q, 86400))
+                if dgd and kind != "interests": return self.send(403, json.dumps({"error": "غير متاح."}, ensure_ascii=False), "application/json; charset=utf-8")
             except Exception as e:
                 m = str(e); log("interests_search_error %s" % ("rate" if "rate_limited" in m else type(e).__name__))
                 return self.send(429 if "rate_limited" in m else 503, json.dumps({"error": "طلبات كثيرة، انتظر شوي." if "rate_limited" in m else "خطأ مؤقت، حاول بعد قليل."}, ensure_ascii=False), "application/json; charset=utf-8")
@@ -644,11 +659,13 @@ def make_handler(store, cookie_secure=True, cfg=None):
 
         def pixels_search(self):
             """v79c: بكسلات حساب تيك توك للعميل لاختيارها ببناء صفحة الهبوط (JSON). قراءة بالطابور (tiktok.read_pixels)، الحساب لازم يكون من حساباته المفعّلة (تتحقق منه القاعدة)."""
-            who = self.session(); J = "application/json; charset=utf-8"
+            who = self.session(); J = "application/json; charset=utf-8"; dgd = None if who else self.dg_session()
+            if dgd and dgd.get("role") == "admin": who = {"user_id": dgd["owner_user_id"]}
+            else: dgd = None
             if not who: return self.send(401, "{}", J)
             qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query); acct = (qs.get("acct") or [""])[0].strip()
             if not re.fullmatch(r"[0-9]{5,25}", acct): return self.send(400, json.dumps({"error": "اختار حساب تيك توك أول."}, ensure_ascii=False), J)
-            try: r = store.read_request(who["user_id"], "pixels", acct, 300)
+            try: r = store.dg_read_request(dgd["delegate_id"], "pixels", acct, 300) if dgd else store.read_request(who["user_id"], "pixels", acct, 300)
             except Exception as e:
                 m = str(e); log("pixels_search_error %s" % ("rate" if "rate_limited" in m else "acct" if "account_invalid" in m else type(e).__name__))
                 if "account_invalid" in m: return self.send(400, json.dumps({"error": "هذا الحساب مو مربوط بحسابك."}, ensure_ascii=False), J)
@@ -656,11 +673,11 @@ def make_handler(store, cookie_secure=True, cfg=None):
             return self.send(200, json.dumps({"id": str((r or {}).get("read_id") or "")}), J)
 
         def read_status(self):
-            who = self.session()
-            if not who: return self.send(401, "{}", "application/json; charset=utf-8")
+            who = self.session(); dgd = None if who else self.dg_session()
+            if not who and not dgd: return self.send(401, "{}", "application/json; charset=utf-8")
             q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query); rid = (q.get("id") or [""])[0]
             if not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", rid): return self.send(400, "{}", "application/json; charset=utf-8")
-            try: g = store.read_get(who["user_id"], rid)
+            try: g = store.dg_read_get(dgd["delegate_id"], rid) if dgd else store.read_get(who["user_id"], rid)
             except Exception as e: log("read_status_error %s" % type(e).__name__); return self.send(503, "{}", "application/json; charset=utf-8")
             if not isinstance(g, dict): return self.send(404, "{}", "application/json; charset=utf-8")
             res = g.get("result"); cur = str(res.get("currency") or "") if isinstance(res, dict) else ""
@@ -737,8 +754,10 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 csrf, ck = self.csrf_cookie(); return self.send(200, pages.action_page(a, csrf, who), cookies=ck)
             return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
 
-        def launch_preview(self, f):
-            who = self.session()
+        def launch_preview(self, f, dg=None):
+            if dg:      # v122: الوكيل (أدمن): الحساب والمنصة من جلسته مو من النموذج؛ التنفيذ باسم المالك لكن بسقف الوكيل (web.dg_action_create)
+                who = {"user_id": dg["owner_user_id"], "plan": {}, "dg": True, "label": dg["label"], "role": dg["role"]}; f = {**f, "account": dg["ad_account"], "platform": "tiktok"}
+            else: who = self.session()
             if not who: return self.send(302, "", location="/login")
             uid = who["user_id"]; acct_id = str(f.get("account", "")); meta = f.get("platform") == "meta"; snap = f.get("platform") == "snapchat"
             if f.get("url") and cfg.get("pages_public_url"): f["url"] = lp_tag_url(f.get("url"), cfg.get("pages_public_url"), f.get("platform"), f.get("name"))      # صفحة هبوط من صفحاتنا: نوسم مصدر الحملة
@@ -802,9 +821,9 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if plan and ou: objectives.apply_to_plan(plan, plat, ou)
             if err:
                 csrf, ck = self.csrf_cookie()
-                return self.send(400, pages.snap_account_page(csrf, who, acct, True, [], err, f, None, tgt, med) if snap else pages.meta_account_page(csrf, who, acct, True, [], err, f, None, opts.get("pages"), opts.get("countries")) if meta else pages.account_page(csrf, who, acct, True, [], err, f, opts), cookies=ck)
+                return self.send(400, pages.snap_account_page(csrf, who, acct, True, [], err, f, None, tgt, med) if snap else pages.meta_account_page(csrf, who, acct, True, [], err, f, None, opts.get("pages"), opts.get("countries")) if meta else pages.account_page(csrf, who, acct, True, [], err, f, opts, dg=bool(dg)), cookies=ck)
             token = secrets.token_hex(16); idem = "wa-" + secrets.token_hex(15)
-            try: r = store.action_create(uid, acct_id, plan["params"], plan["card"], plan["usd"], plan["currency"], idem, sec.token_hash(token), plan.get("kind", "tiktok_launch"))
+            try: r = store.dg_action_create(dg["delegate_id"], acct_id, plan["params"], plan["card"], plan["usd"], plan["currency"], idem, sec.token_hash(token)) if dg else store.action_create(uid, acct_id, plan["params"], plan["card"], plan["usd"], plan["currency"], idem, sec.token_hash(token), plan.get("kind", "tiktok_launch"))
             except Exception as e: return self.act_error(e)
             o = plan.get("obj")
             if o:                                                                # تسجيل الهدف الموحد على المسودة: غير حرج (فشله ما يمنع المراجعة)
@@ -880,6 +899,186 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 if "forbidden" in msg: return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
                 return self.send(302, "", location="/admin?sent=%s#msg" % ("bad" if ("bad_message" in msg or "user_not_found" in msg) else "err"))
             return self.send(302, "", location="/admin?sent=ok#msg")
+
+        # ---- «الوكيل» (v122): رابط وصول مقيّد بحساب إعلاني واحد. الجلسة كوكي `dg` (غير `sid` تبع المالك)؛ الحساب والسقف يُفرضان بالقاعدة ----
+        DG_HOURS = 720
+        DG_MSG = {"pwd_ok": "تم حفظ كلمة السر. من الحين الرابط يطلبها."}
+        DG_ERR = {"bad_cid": "الحملة ما انلقت بحساب هذا الرابط. حدّث الصفحة وحاول من جديد.", "bad_req": "طلب غير صالح."}
+
+        def dg_session(self):
+            """جلسة الوكيل من الكوكي `dg` ← {delegate_id, owner_user_id, ad_account, label, role, allowance, spent, has_pwd} أو None. تضبط قائمة الصفحة للوكيل (مو للمالك)."""
+            t = self.cookies().get("dg")
+            if not sec.valid_token(t): return None
+            try: d = store.dg_session_get(sec.token_hash(t))
+            except Exception as e: log("dg_session_error %s" % type(e).__name__); return None
+            if not isinstance(d, dict) or not d.get("delegate_id"): return None
+            d = {**d, "dg": True, "_tok": t}; pages.CTX.who = {"dg": True, "label": d.get("label"), "role": d.get("role")}
+            return d
+
+        def dg_read(self, d, kind, key, refresh=False, ttl=120):
+            """قراءة حية لحساب الوكيل فقط (الحساب يُفرض بالقاعدة). التحديث اليدوي ما يتجاوز 45 ثانية حتى ما يستهلك حد قراءات المالك. أي فشل = None."""
+            try:
+                r = store.dg_read_request(d["delegate_id"], kind, key, 45 if refresh else ttl); rid = str((r or {}).get("read_id") or "")
+                g = store.dg_read_get(d["delegate_id"], rid) if re.fullmatch(r"[0-9a-f-]{36}", rid) else None
+                return {**g, "read_id": rid} if isinstance(g, dict) else None
+            except Exception as e:
+                log("dg_read_error %s" % ("rate" if "rate_limited" in str(e) else type(e).__name__)); return None
+
+        def dg_start(self, did):
+            sid = sec.new_token()
+            try: ok = store.dg_session_create(did, sec.token_hash(sid), self.DG_HOURS)
+            except Exception as e: log("dg_start_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
+            if not ok: return self.send(403, dg_pages.invalid_page("revoked"))
+            return self.send(302, "", location="/d", cookies=["dg=%s%s; Max-Age=%d" % (sid, flags, self.DG_HOURS * 3600)])
+
+        def dg_open(self, tok):
+            try: info = store.dg_lookup(sec.token_hash(tok))
+            except Exception as e: log("dg_lookup_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
+            if not info: log("dg_miss"); time.sleep(0.4); return self.send(404, dg_pages.invalid_page())
+            if info.get("state") != "ok": return self.send(403, dg_pages.invalid_page(info.get("state")))
+            if info.get("has_pwd"):
+                csrf, ck = self.csrf_cookie(); return self.send(200, dg_pages.pwd_page(csrf, tok, info.get("label")), cookies=ck)
+            return self.dg_start(info["delegate_id"])
+
+        def dg_get(self, path):
+            m = re.fullmatch(r"/d/([A-Za-z0-9_-]{43})", path)
+            if m: return self.dg_open(m.group(1))
+            d = self.dg_session()
+            if not d: return self.send(401, dg_pages.invalid_page())
+            csrf, ck = self.csrf_cookie(); pages.CTX.csrf = csrf; q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, max_num_fields=6)
+            if path == "/d":
+                note = self.DG_ERR.get((q.get("e") or [""])[0], ""); ok = self.DG_MSG.get((q.get("m") or [""])[0], "")
+                st = self.dg_read(d, "campaigns", d["ad_account"], "refresh" in q)
+                try: acts = store.dg_actions(d["delegate_id"], 8)
+                except Exception as e: log("dg_actions_error %s" % type(e).__name__); acts = []
+                return self.send(200, dg_pages.home_page(csrf, d, st, acts, note, ok), cookies=ck)
+            m = re.fullmatch(r"/d/action/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", path)
+            if m:
+                try: a = store.dg_action_get(d["delegate_id"], m.group(1))
+                except Exception as e: log("dg_action_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
+                if not a: return self.send(404, pages.message_page("غير موجود", "ما لقيت هذي العملية."))
+                return self.send(200, dg_pages.action_page(a), cookies=ck)
+            if path == "/d/launch": return self.dg_launch_page(d, csrf, ck)
+            return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
+
+        def dg_launch_page(self, d, csrf, ck):
+            if d.get("role") != "admin": return self.send(403, pages.message_page("غير مسموح", "صلاحيتك مشاهدة فقط: ما تقدر ترفع حملات."))
+            ow = {"user_id": d["owner_user_id"], "plan": {}}; aid = d["ad_account"]
+            try:
+                acct = self.tiktok_account(ow, aid)
+                if not acct: return self.send(404, pages.message_page("غير موجود", "هذا الحساب غير متاح حالياً."))
+                enabled = self.launch_on(ow["user_id"])
+            except Exception as e: log("dg_launch_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
+            opts = ({**self.opts_of(ow["user_id"]), "wa_numbers": self.wa_eligible(ow["user_id"], aid)}) if enabled else None
+            html = pages.account_page(csrf, {"dg": True, "label": d.get("label")}, acct, enabled, [], "", self.pre_obj("tiktok"), opts, None, None, aid, self.dg_read(d, "pages", aid, False, 600) if enabled else None, dg=True)
+            left = max(0.0, float(d.get("allowance") or 0) - float(d.get("spent") or 0))
+            ban = "<div class=\"c\"><p>🚀 رصيدك للرفع: <b>%s$</b> من %s$ (مجموع ميزانيات حملاتك)</p></div>" % (pages.esc("%g" % round(left, 2)), pages.esc("%g" % float(d.get("allowance") or 0)))
+            self._dgrw = True
+            return self.send(200, html.replace("<div class=\"w\">", "<div class=\"w\">" + ban, 1), cookies=ck)
+
+        def dg_post(self, path, f):
+            if path == "/d/login":
+                tok = str(f.get("t", "")); pwd = str(f.get("password", ""))[:sec.MAX_PWD]
+                if not re.fullmatch(r"[A-Za-z0-9_-]{43}", tok): return self.send(400, dg_pages.invalid_page())
+                try: info = store.dg_lookup(sec.token_hash(tok))
+                except Exception: return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
+                if not info: time.sleep(0.4); return self.send(404, dg_pages.invalid_page())
+                if info.get("state") != "ok": return self.send(403, dg_pages.invalid_page(info.get("state")))
+                if info.get("has_pwd") and not sec.verify_password(pwd, info.get("pwd")):
+                    try: store.dg_login_fail(info["delegate_id"])
+                    except Exception: pass
+                    time.sleep(0.4); csrf, ck = self.csrf_cookie(); return self.send(401, dg_pages.pwd_page(csrf, tok, info.get("label"), "كلمة السر غلط."), cookies=ck)
+                return self.dg_start(info["delegate_id"])
+            d = self.dg_session()
+            if path == "/d/logout":
+                t = self.cookies().get("dg")
+                if sec.valid_token(t):
+                    try: store.dg_session_delete(sec.token_hash(t))
+                    except Exception: pass
+                return self.send(302, "", location="/d/gone", cookies=["dg=; Max-Age=0" + flags])
+            if not d: return self.send(401, dg_pages.invalid_page())
+            did = d["delegate_id"]
+            if path == "/d/pwd":
+                err = sec.password_problem(str(f.get("pwd", "")), str(f.get("pwd2", "")))
+                if err:
+                    csrf, ck = self.csrf_cookie(); pages.CTX.csrf = csrf
+                    return self.send(400, dg_pages.home_page(csrf, d, self.dg_read(d, "campaigns", d["ad_account"]), [], err), cookies=ck)
+                try: store.dg_set_pwd(sec.token_hash(d["_tok"]), sec.hash_password(str(f.get("pwd", ""))))
+                except Exception as e: log("dg_pwd_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
+                return self.send(302, "", location="/d?m=pwd_ok")
+            if path == "/d/status":
+                cid, to = str(f.get("cid", "")), str(f.get("to", ""))
+                if not re.fullmatch(r"[0-9]{5,25}", cid) or to not in ("pause", "resume"): return self.send(302, "", location="/d?e=bad_req")
+                st = self.dg_read(d, "campaigns", d["ad_account"])      # الحملة لازم تكون بالقراءة الحية لنفس الحساب (الاسم والعملة منها، مو من النموذج)
+                items = (st.get("result") or {}).get("items") if isinstance(st, dict) and st.get("status") == "done" and isinstance(st.get("result"), dict) else None
+                it = next((x for x in (items or []) if isinstance(x, dict) and str(x.get("id")) == cid), None)
+                if not it: return self.send(302, "", location="/d?e=bad_cid")
+                token = secrets.token_hex(16); idem = "wa-" + secrets.token_hex(15)
+                try: r = store.dg_status(did, cid, "PAUSED" if to == "pause" else "ACTIVE", str(it.get("name") or ""), str((st.get("result") or {}).get("currency") or "USD"), idem, sec.token_hash(token))
+                except Exception as e: return self.act_error(e)
+                log("dg_status_%s %s" % (to, str(r.get("action_id"))[:8])); return self.send(302, "", location="/d/action/" + str(r["action_id"]))
+            if path == "/d/launch/preview":
+                if d.get("role") != "admin": return self.send(403, pages.message_page("غير مسموح", "صلاحيتك مشاهدة فقط: ما تقدر ترفع حملات."))
+                self._dgrw = True; return self.launch_preview(f, dg=d)
+            if path == "/d/launch/confirm":
+                aid, token = str(f.get("action_id", "")), str(f.get("token", ""))
+                if not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", aid) or not re.fullmatch(r"[0-9a-f]{32}", token): return self.send(400, pages.message_page("ما تم", "طلب غير صالح. ارجع وراجع الحملة من جديد."))
+                try: store.dg_action_confirm(did, aid, sec.token_hash(token))
+                except Exception as e: return self.act_error(e)
+                log("dg_launch_confirmed %s" % aid[:8]); return self.send(302, "", location="/d/action/" + aid)
+            return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
+
+        # ---- لوحة المالك «الوكيل» (v122) ----
+        AG_MSG = {"revoked": "تم إلغاء الوكيل.", "updated": "تم الحفظ.", "pwdclear": "انمسحت كلمة سر الوكيل.", "none": "ما لقيت الوكيل."}
+        AG_ERR = {"bad": "تأكد من البيانات: الاسم، الحساب، الرصيد (أرقام)، والأيام (0–365).", "dg_limit": "وصلت الحد (30 وكيل فعّال). ألغِ وكيلاً قديماً أول.", "account_invalid": "هذا الحساب مو من حساباتك المفعّلة."}
+
+        def agents_accounts(self, uid):
+            try: dash = store.dashboard(uid) or {}
+            except Exception as e: log("agents_dash_error %s" % type(e).__name__); return []
+            return [a for a in (dash.get("accounts") or []) if isinstance(a, dict) and a.get("platform") == "tiktok" and a.get("enabled")]
+
+        def agent_url(self, tok):
+            base = (cfg.get("base_url") or "").rstrip("/") or ("https://" + str(self.headers.get("Host") or "").split(",")[0].strip())
+            return "%s/d/%s" % (base, tok)
+
+        def agents_view(self, note="", ok="", fresh=None, code=200):
+            who = self.session()
+            if not who: return self.send(302, "", location="/login")
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, max_num_fields=4)
+            try: items = store.dg_list(who["user_id"])
+            except Exception as e: log("dg_list_error %s" % type(e).__name__); items, note = [], note or "تعذّر جلب الوكلاء حالياً."
+            csrf, ck = self.csrf_cookie(); pages.CTX.who = who; pages.CTX.csrf = csrf
+            return self.send(code, dg_pages.agents_page(csrf, items, self.agents_accounts(who["user_id"]), note or self.AG_ERR.get((q.get("e") or [""])[0], ""), ok or self.AG_MSG.get((q.get("m") or [""])[0], ""), fresh), cookies=ck)
+
+        def agents_post(self, path, f):
+            who = self.session()
+            if not who: return self.send(302, "", location="/login")
+            uid = who["user_id"]; did = str(f.get("id", ""))
+            idok = bool(re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", did))
+            try:
+                if path == "/agents/create":
+                    label = dgm.clean_label(f.get("label")); acct = str(f.get("account", "")); role = str(f.get("role", "")); allow = dgm.parse_money(f.get("allow") or "0", 0, 100000); days = dgm.parse_days(f.get("days"), 0)
+                    if not label or not re.fullmatch(r"[0-9]{5,25}", acct) or role not in dgm.ROLES or allow is None or days is None: return self.agents_view(note=self.AG_ERR["bad"], code=400)
+                    tok = sec.new_token(); store.dg_create(uid, label, acct, role, allow if role == "admin" else 0, days, sec.token_hash(tok))
+                    log("dg_created role=%s" % role); return self.agents_view(ok="تم إنشاء الوكيل.", fresh={"label": label, "url": self.agent_url(tok)})
+                if not idok: return self.send(302, "", location="/agents?m=none")
+                if path == "/agents/update":
+                    role = str(f.get("role", "")); allow = dgm.parse_money(f.get("allow") or "0", 0, 100000); ds = str(f.get("days", "")).strip(); days = None if ds == "" else dgm.parse_days(ds, None)
+                    if role not in dgm.ROLES or allow is None or (ds != "" and days is None): return self.agents_view(note=self.AG_ERR["bad"], code=400)
+                    return self.send(302, "", location="/agents?m=" + ("updated" if store.dg_update(uid, did, role, allow, days) else "none"))
+                if path == "/agents/revoke": return self.send(302, "", location="/agents?m=" + ("revoked" if store.dg_revoke(uid, did) else "none"))
+                if path == "/agents/pwdclear": return self.send(302, "", location="/agents?m=" + ("pwdclear" if store.dg_pwd_clear(uid, did) else "none"))
+                if path == "/agents/rotate":
+                    tok = sec.new_token()
+                    if not store.dg_rotate(uid, did, sec.token_hash(tok)): return self.send(302, "", location="/agents?m=none")
+                    lab = next((x.get("label") for x in store.dg_list(uid) if str(x.get("delegate_id")) == did), "الوكيل")
+                    return self.agents_view(ok="تم إصدار رابط جديد (القديم بطل).", fresh={"label": lab, "url": self.agent_url(tok)})
+            except Exception as e:
+                m = str(e); log("agents_error %s" % type(e).__name__)
+                for k in ("dg_limit", "account_invalid"):
+                    if k in m: return self.agents_view(note=self.AG_ERR[k], code=400)
+                return self.agents_view(note="خطأ مؤقت، حاول بعد قليل.", code=503)
+            return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
 
         def pre_obj(self, plat):
             """?obj=<هدف> من صفحة «ابدأ حملة»: يسبق اختيار هدف متاح فقط (غير المتاح ما يُحدَّد مسبقاً)."""

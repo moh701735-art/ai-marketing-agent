@@ -1,0 +1,62 @@
+# -*- coding: utf-8 -*-
+"""«الوكيل» (v122): وحدة نقية بدون شبكة/قاعدة: حكم الحملات (ناجحة/فاشلة) لتقرير الوكيل، وتنظيف/تحقق الإدخال.
+الأحكام بنفس عتبات الموظف الذكي (actions/review.py؛ اختبار يضمن التطابق، لأن صورة الخدمة ما فيها مجلد actions). عمر الحملة غير معروف من القراءة الحية فنفترضه كافياً؛
+لذلك «ضعيفة» تعني صرف ≥0.50$ بلا أي نتيجة. الأرقام كلها من القراءة الحية بالكود؛ ما في ذكاء اصطناعي بهذا التقرير."""
+import re
+
+FX = 1555.0
+GOOD_COST, OK_COST = 0.40, 0.60      # $ لكل رسالة (= review.GOOD_COST/OK_COST)
+MIN_SPEND, ZERO_SPEND = 1.0, 0.50    # (= review.MIN_SPEND/ZERO_SPEND)
+ROLES = ("viewer", "admin")
+ROLE_AR = {"viewer": "مشاهد", "admin": "أدمن"}
+VERDICT_AR = {"strong": "ناجحة", "ok": "تجيب نتائج", "weak": "ضعيفة (صرف بلا نتائج)", "learning": "تتعلّم", "paused": "متوقفة", "nodata": "بلا بيانات"}
+EMOJI = {"strong": "✅", "ok": "🟡", "weak": "⚠️", "learning": "⏳", "paused": "⏸", "nodata": "❔"}
+
+
+def usd(spend, cur):
+    try: x = float(spend)
+    except Exception: return None
+    return round(x / FX, 2) if str(cur).upper() == "IQD" else round(x, 2)
+
+
+def clean_label(t, limit=60):
+    """اسم الوكيل: يشيل المحارف التحكمية والأقواس الزاوية ويقصّ؛ فاضي = ''."""
+    return re.sub(r"[\x00-\x1f\x7f<>]+", " ", str(t or "")).strip()[:limit].strip()
+
+
+def parse_money(t, lo=0.0, hi=100000.0):
+    """مبلغ دولار (أرقام عربية/إنكليزية، فاصلة أو نقطة). None لو غير صالح أو خارج الحد."""
+    s = str(t or "").strip().translate(str.maketrans("٠١٢٣٤٥٦٧٨٩٫", "0123456789.")).replace(",", "").replace("٬", "").replace("$", "")
+    if not re.fullmatch(r"[0-9]{1,6}(\.[0-9]{1,2})?", s): return None
+    v = float(s); return round(v, 2) if lo <= v <= hi else None
+
+
+def parse_days(t, default=0):
+    s = str(t or "").strip().translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
+    if s == "": return default
+    return int(s) if re.fullmatch(r"[0-9]{1,3}", s) and 0 <= int(s) <= 365 else None
+
+
+def verdict(item, cur):
+    """item = عنصر قراءة الحملات (code, spend, results, results_kind) ← strong|ok|weak|learning|paused|nodata."""
+    code = item.get("code")
+    if code in ("off", "done"): return "paused"
+    sp = usd(item.get("spend"), cur) if item.get("spend") is not None else None
+    rs = item.get("results"); msgs = item.get("results_kind") == "messages"
+    if sp is None: return "nodata"
+    if isinstance(rs, (int, float)) and rs == 0 and sp >= ZERO_SPEND: return "weak"
+    if sp < MIN_SPEND or not isinstance(rs, (int, float)) or rs <= 0: return "learning"
+    if not msgs: return "strong"                     # غير الرسائل: نتائج حقيقية بصرف معقول (بلا حكم بالسعر)
+    cost = sp / rs
+    return "strong" if cost <= GOOD_COST else "ok" if cost <= OK_COST else "weak"
+
+
+def summarize(items, cur):
+    """ملخص الحساب: عدد كل حكم + مجموع الصرف (دولار) + أفضل/أضعف حملة. ← {'counts','rows','spend_usd','best','worst'}."""
+    rows, counts, tot = [], {k: 0 for k in VERDICT_AR}, 0.0
+    for it in [x for x in (items or []) if isinstance(x, dict)]:
+        v = verdict(it, cur); counts[v] += 1; tot += usd(it.get("spend"), cur) or 0.0
+        rows.append({**it, "v": v})
+    ok = [r for r in rows if r["v"] == "strong"]; bad = [r for r in rows if r["v"] == "weak"]
+    best = max(ok, key=lambda r: (r.get("results") or 0), default=None); worst = max(bad, key=lambda r: (usd(r.get("spend"), cur) or 0), default=None)
+    return {"counts": counts, "rows": rows, "spend_usd": round(tot, 2), "best": best, "worst": worst}

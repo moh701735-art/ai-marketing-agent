@@ -332,6 +332,7 @@ def mail_page(csrf, st, note="", ok=""):
 
 
 MENU_ITEMS = (("/", "اللوحة", "dashboard", "pink"), ("/campaigns", "حملاتي", "chart", "blue"), ("/launch", "ابدأ حملة", "rocket", "pink"), ("/whatsapp", "تقارير واتساب", "bell", "green"), ("/email-reports", "التقارير على الإيميل", "bell", "blue"),
+              ("/agents", "الوكيل", "bot", "violet"),
               ("/plans", "الباقات", "gem", "violet"), ("/shops", "المحل الرقمي", "grid", "pink"), ("/pages", "صفحات الهبوط", "panels", "blue"), ("/orders", "الطلبات", "package", "violet"), ("/wa-numbers", "أرقام واتساب", "headset", "green"))
 
 
@@ -350,6 +351,9 @@ def menu_html():
     w = getattr(CTX, "who", None)
     if not w: return ""
     csrf = getattr(CTX, "csrf", "") or ""; bal = getattr(CTX, "bal", None)
+    if w.get("dg"):      # v122: واجهة «الوكيل»: قائمة مصغّرة بلا أي شي من حساب المالك
+        from . import dg_pages
+        return dg_pages.menu_html(w, csrf)
     st = w.get("status")
     kv = [("الاسم", w.get("name") or "-"), ("البريد", w.get("email") or "-"), ("الحالة", STAT.get(st, st) if st else "-")]
     tb = trial_banner(w.get("trial_ends_at")) or quota_banner(w); tl = re.search(r"<b>(.*?)</b>", tb)
@@ -773,7 +777,7 @@ def vsrc_ui(v):
             "<div class=\"seg vss\"><label for=\"vs-code\">🔑 كود Spark</label><label for=\"vs-link\">🔗 رابط فيديو</label></div>") % ("" if link else " checked", " checked" if link else "")
 
 
-def account_page(csrf, who, acct, enabled, recent, note="", v=None, opts=None, chat=None, camps=None, acct_id="", pgs=None):
+def account_page(csrf, who, acct, enabled, recent, note="", v=None, opts=None, chat=None, camps=None, acct_id="", pgs=None, dg=False):
     v = v or {}; opts = opts or {"countries": ["IQ"], "audiences": []}
     g = lambda k, d="": esc(v.get(k, d))
     sel = v.get("objective") or "whatsapp"
@@ -817,7 +821,7 @@ def account_page(csrf, who, acct, enabled, recent, note="", v=None, opts=None, c
     form = form.replace("<!--WAP-->", wa_picker(opts.get("wa_numbers")))
     form = form.replace("<!--WEB-->", web_fields(acct_id or acct.get("external_id"), v))
     form = form.replace("<!--PG-->", "<div class=\"fld only f-pg\"><label>صفحة الهبوط (من صفحات هذا الحساب)</label>%s</div>" % pages_field(pgs, acct_id or acct.get("external_id"), v.get("page_name")))
-    body = head + campaigns_card(camps, acct.get("currency"), acct_id or acct.get("external_id")) + form + "<div class=\"c\"><h2>آخر رفعات الموقع على هذا الحساب</h2>%s</div>" % _recent_rows(recent)
+    body = head + ("" if dg else campaigns_card(camps, acct.get("currency"), acct_id or acct.get("external_id"))) + form + ("" if dg else "<div class=\"c\"><h2>آخر رفعات الموقع على هذا الحساب</h2>%s</div>" % _recent_rows(recent))
     out = page("حساب تيك توك", body + assistant_widget(csrf, chat) + "<script src=\"/static/acct.js\" defer></script><script src=\"/static/webpx.js\" defer></script>")
     return out.replace("<title>", "<noscript><meta http-equiv=\"refresh\" content=\"3\"></noscript>" + "<title>", 1) if chat and chat.get("pending") else out
 

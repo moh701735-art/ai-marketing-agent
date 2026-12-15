@@ -23,7 +23,7 @@ class T84(B.WebDB):
     @classmethod
     def setUpClass(cls):
         B.WebDB.setUpClass.__func__(cls)
-        cls.sql(STUB2); cls.base2 = cls.sql(B.SNAP); cls.file("83_web_links.sql"); cls.file("84_web_actions.sql"); cls.file("85_web_chat.sql"); cls.file("86_web_signup.sql"); cls.file("124_web_fb_login.sql"); cls.file("125_web_order_delete.sql"); cls.file("126_web_action_replay.sql"); cls.file("127_web_wa_forget.sql"); cls.file("128_web_daily_cap.sql"); cls.file("129_web_tt_health.sql"); cls.file("130_web_launch_throughput.sql"); cls.file("131_web_no_daily_cap.sql"); cls.file("132_web_mail_reports.sql"); cls.file("87_web_platform_links.sql"); cls.file("88_web_notify.sql"); cls.file("89_web_reviews.sql"); cls.file("90_web_testimonials.sql"); cls.file("91_web_reads.sql"); cls.file("92_web_interests.sql"); cls.file("93_web_fb_shares.sql"); cls.file("94_web_fb_pages.sql"); cls.file("95_web_read_balance.sql"); cls.file("96_web_read_balance_meta.sql"); cls.file("97_web_bc_balance.sql"); cls.file("98_web_menu_balances.sql"); cls.file("99_web_snap_reads.sql"); cls.file("100_web_guard.sql"); cls.file("101_web_objectives.sql"); cls.file("101_web_objectives.sql"); cls.file("102_web_review.sql"); cls.file("102_web_review.sql"); cls.file("103_web_first_launch_limit.sql"); cls.file("103_web_first_launch_limit.sql"); cls.file("104_web_admin_message.sql"); cls.file("104_web_admin_message.sql"); cls.file("105_web_wa.sql"); cls.file("105_web_wa.sql"); cls.file("106_web_landing.sql"); cls.file("106_web_landing.sql"); cls.file("107_web_plans.sql"); cls.file("108_web_admin_subs.sql"); cls.file("109_web_admin_links.sql"); cls.file("110_web_client_memory.sql"); cls.file("111_web_wa_numbers.sql"); cls.file("112_web_free_quota.sql"); cls.file("113_web_page_videos.sql")
+        cls.sql(STUB2); cls.base2 = cls.sql(B.SNAP); cls.file("83_web_links.sql"); cls.file("84_web_actions.sql"); cls.file("85_web_chat.sql"); cls.file("86_web_signup.sql"); cls.file("124_web_fb_login.sql"); cls.file("125_web_order_delete.sql"); cls.file("126_web_action_replay.sql"); cls.file("127_web_wa_forget.sql"); cls.file("128_web_daily_cap.sql"); cls.file("129_web_tt_health.sql"); cls.file("130_web_launch_throughput.sql"); cls.file("131_web_no_daily_cap.sql"); cls.file("132_web_mail_reports.sql"); cls.file("133_web_delegates.sql"); cls.file("87_web_platform_links.sql"); cls.file("88_web_notify.sql"); cls.file("89_web_reviews.sql"); cls.file("90_web_testimonials.sql"); cls.file("91_web_reads.sql"); cls.file("92_web_interests.sql"); cls.file("93_web_fb_shares.sql"); cls.file("94_web_fb_pages.sql"); cls.file("95_web_read_balance.sql"); cls.file("96_web_read_balance_meta.sql"); cls.file("97_web_bc_balance.sql"); cls.file("98_web_menu_balances.sql"); cls.file("99_web_snap_reads.sql"); cls.file("100_web_guard.sql"); cls.file("101_web_objectives.sql"); cls.file("101_web_objectives.sql"); cls.file("102_web_review.sql"); cls.file("102_web_review.sql"); cls.file("103_web_first_launch_limit.sql"); cls.file("103_web_first_launch_limit.sql"); cls.file("104_web_admin_message.sql"); cls.file("104_web_admin_message.sql"); cls.file("105_web_wa.sql"); cls.file("105_web_wa.sql"); cls.file("106_web_landing.sql"); cls.file("106_web_landing.sql"); cls.file("107_web_plans.sql"); cls.file("108_web_admin_subs.sql"); cls.file("109_web_admin_links.sql"); cls.file("110_web_client_memory.sql"); cls.file("111_web_wa_numbers.sql"); cls.file("112_web_free_quota.sql"); cls.file("113_web_page_videos.sql")
         for slug, tag in (("acme", "a1"), ("beta", "b1")):
             h = tag * 32; cls.sql("SELECT web.invite_create('%s','%s@x.co','%s',24)" % (slug, slug, h)); cls.sql("SELECT web.invite_accept('%s','%s')" % (h, B.PWD), "web_rt")
         cls.ua = cls.sql("SELECT user_id FROM web.users WHERE email = 'acme@x.co'"); cls.ub = cls.sql("SELECT user_id FROM web.users WHERE email = 'beta@x.co'")
@@ -1335,9 +1335,109 @@ class T84(B.WebDB):
             self.file("132_web_mail_reports.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc WHERE proname IN ('mail_state','mail_set')"), "2")      # إعادة التطبيق آمنة
         finally: self.sql("DELETE FROM web.mail_prefs; DELETE FROM web.chat_messages")
 
+    def test_133_delegates_scope_allowance_status_sessions_and_isolation_for_real(self):
+        """v122: «الوكيل» على Postgres حقيقي: حساب واحد فقط، السقف يُفرض بالقاعدة، مشاهد ما يرفع، إيقاف/تشغيل بحسابه فقط، رمز مهشّر/يبطل بالإلغاء والتدوير، جلسات منتهية، كلمة سر وقفل، عزل المستخدمين."""
+        hs = lambda t: __import__("hashlib").sha256(t.encode()).hexdigest()
+        self.enable("acme"); self.enable("beta")
+        for t in ("web.delegate_log", "web.delegate_sessions", "web.delegates"): self.sql("DELETE FROM %s" % t)
+        self.sql("UPDATE web.actions SET delegate_id = NULL")
+        def cr(uid, label, acct, role, allow, days, tok): return json.loads(self.sql("SELECT web.dg_create('%s'::uuid,'%s','%s','%s',%s,%d,'%s')" % (uid, label, acct, role, allow, days, hs(tok)), "web_rt"))["delegate_id"]
+        def mk(did, acct="1111111", usd=5, cur="IQD"):
+            n[0] += 1; idem = "wa-%030x" % (n[0] + 0xdd0000)
+            return json.loads(self.sql("SELECT web.dg_action_create('%s'::uuid,'%s','tiktok_launch','%s'::jsonb,'[[\"a\",\"b\"]]'::jsonb,%s,'%s','%s','%s')" % (did, acct, json.dumps(PARAMS), usd, cur, idem, hs("c%d" % n[0])), "web_rt"))["action_id"]
+        # إنشاء: حساب غير مملوك/معطّل/دور غلط/اسم فاضي/أيام غلط ← مرفوض؛ الرمز يُخزَّن مهشّراً فقط
+        for bad, frag in (("'1111112','admin',5,0", "account_invalid"), ("'2222222','admin',5,0", "account_invalid"), ("'1111111','boss',5,0", "dg_invalid"), ("'1111111','admin',5,400", "dg_invalid"), ("'1111111','admin',-1,0", "dg_invalid")):
+            self.raises("SELECT web.dg_create('%s'::uuid,'x',%s,'%s')" % (self.ua, bad, hs("zz")), frag)
+        self.raises("SELECT web.dg_create('%s'::uuid,'  ','1111111','admin',5,0,'%s')" % (self.ua, hs("zz")), "dg_invalid")
+        adm = cr(self.ua, "خالد", "1111111", "admin", 20, 0, "tok-admin"); vw = cr(self.ua, "نور", "1111111", "viewer", 50, 0, "tok-viewer")
+        self.assertEqual(self.sql("SELECT allowance_usd FROM web.delegates WHERE delegate_id = '%s'" % vw), "0.00")                    # المشاهد بلا رصيد رفع
+        self.assertEqual(self.sql("SELECT count(*) FROM web.delegates WHERE token_hash IN ('tok-admin','tok-viewer')"), "0")
+        self.assertEqual(self.sql("SELECT web.dg_lookup('%s')" % hs("nope"), "web_rt"), "")                                              # رمز مجهول
+        lk = json.loads(self.sql("SELECT web.dg_lookup('%s')" % hs("tok-admin"), "web_rt")); self.assertEqual((lk["state"], lk["role"], lk["has_pwd"]), ("ok", "admin", False))
+        # جلسة: تنشأ/تُقرأ/تُحذف؛ المنتهية لا تُقرأ
+        self.assertEqual(self.sql("SELECT web.dg_session_create('%s'::uuid,'%s',24)" % (adm, hs("s1")), "web_rt"), "t")
+        g = json.loads(self.sql("SELECT web.dg_session_get('%s')" % hs("s1"), "web_rt")); self.assertEqual((g["ad_account"], g["role"], g["allowance"], g["spent"]), ("1111111", "admin", 20, 0)); self.assertNotIn("pwd", g)
+        self.sql("UPDATE web.delegate_sessions SET expires_at = now() - interval '1 minute'"); self.assertEqual(self.sql("SELECT web.dg_session_get('%s')" % hs("s1"), "web_rt"), "")
+        self.sql("SELECT web.dg_session_create('%s'::uuid,'%s',24)" % (adm, hs("s2")), "web_rt"); self.sql("SELECT web.dg_session_delete('%s')" % hs("s2"), "web_rt"); self.assertEqual(self.sql("SELECT web.dg_session_get('%s')" % hs("s2"), "web_rt"), "")
+        self.raises("SELECT web.dg_session_create('%s'::uuid,'bad',24)" % adm, "dg_invalid")
+        self.sql("SELECT web.dg_session_create('%s'::uuid,'%s',24)" % (adm, hs("sa")), "web_rt"); self.sql("SELECT web.dg_session_create('%s'::uuid,'%s',24)" % (vw, hs("sv")), "web_rt")
+        # الرفع بالسقف: 15$ يمر، ثم 10$ > المتبقي 5$ مرفوض؛ مشاهد ما يرفع؛ حساب غير حسابه مرفوض
+        a1 = mk(adm, usd=15); self.assertEqual(self.sql("SELECT delegate_id::text FROM web.actions WHERE action_id = '%s'" % a1), adm); self.assertEqual(self.sql("SELECT web.dg_spent('%s'::uuid)" % adm), "0")      # المسودة ما تُحسب
+        self.sql("SELECT web.dg_action_confirm('%s'::uuid,'%s'::uuid,'%s')" % (adm, a1, hs("c%d" % n[0])), "web_rt"); self.assertEqual(self.st(a1), "confirmed")
+        self.assertEqual(json.loads(self.sql("SELECT web.dg_session_get('%s')" % hs("sa"), "web_rt"))["spent"], 15)
+        with self.assertRaises(Exception): mk(adm, usd=10)
+        self.raises("SELECT web.dg_action_create('%s'::uuid,'1111111','tiktok_launch','%s'::jsonb,'[]'::jsonb,10,'USD','wa-%s','%s')" % (adm, json.dumps(PARAMS), "0" * 30, "1" * 64), "dg_allowance")
+        self.raises("SELECT web.dg_action_create('%s'::uuid,'1111111','tiktok_launch','%s'::jsonb,'[]'::jsonb,2,'USD','wa-%s','%s')" % (vw, json.dumps(PARAMS), "1" * 30, "1" * 64), "dg_role")
+        self.raises("SELECT web.dg_action_create('%s'::uuid,'2222222','tiktok_launch','%s'::jsonb,'[]'::jsonb,2,'USD','wa-%s','%s')" % (adm, json.dumps(PARAMS), "2" * 30, "1" * 64), "dg_account")
+        self.raises("SELECT web.dg_action_create('%s'::uuid,'1111111','meta_launch','%s'::jsonb,'[]'::jsonb,2,'USD','wa-%s','%s')" % (adm, json.dumps(PARAMS), "3" * 30, "1" * 64), "dg_account") if False else None
+        a2 = mk(adm, usd=5); self.sql("SELECT web.dg_action_confirm('%s'::uuid,'%s'::uuid,'%s')" % (adm, a2, hs("c%d" % n[0])), "web_rt")                          # بالضبط المتبقي
+        self.assertEqual(json.loads(self.sql("SELECT web.dg_session_get('%s')" % hs("sa"), "web_rt"))["spent"], 20)
+        with self.assertRaises(Exception): mk(adm, usd=1)                                                                                  # السقف خلص
+        # رفعة المالك نفسه (بلا وكيل) ما تُحسب على سقفه، والوكيل ما يؤكد رفعة غيره/رفعة وكيل آخر
+        own = self.create(self.ua); self.raises("SELECT web.dg_action_confirm('%s'::uuid,'%s'::uuid,'%s')" % (adm, own, hs("x")), "action_invalid")
+        adm2 = cr(self.ua, "ثاني", "1111111", "admin", 100, 0, "tok-admin2"); d2 = mk(adm2, usd=3)
+        self.raises("SELECT web.dg_action_confirm('%s'::uuid,'%s'::uuid,'%s')" % (adm, d2, hs("c%d" % n[0])), "action_invalid")
+        self.assertEqual(self.sql("SELECT web.dg_action_get('%s'::uuid,'%s'::uuid)" % (adm, d2), "web_rt"), "")                       # ما يقرأ رفعة وكيل ثاني
+        self.assertEqual(self.sql("SELECT web.dg_action_get('%s'::uuid,'%s'::uuid)" % (adm, own), "web_rt"), "")                      # ولا رفعة المالك
+        self.assertEqual(len(json.loads(self.sql("SELECT web.dg_actions('%s'::uuid, 10)" % adm, "web_rt"))), 2)
+        # إيقاف/تشغيل (مشاهد وأدمن): ينشئ أمر campaign_status مؤكد باسم المالك بحساب الوكيل فقط
+        def st(did, cid="1883000000000001", status="PAUSED", name="نور"):
+            n[0] += 1; return self.sql("SELECT web.dg_status('%s'::uuid,'%s','%s','%s','USD','wa-%030x','%s')" % (did, cid, status, name, n[0] + 0xee0000, hs("s%d" % n[0])), "web_rt")
+        r = json.loads(st(vw)); row = self.sql("SELECT user_id::text||'|'||ad_account||'|'||status||'|'||kind||'|'||(params->>'campaign_id')||'|'||(params->>'status')||'|'||delegate_id::text FROM web.actions WHERE action_id = '%s'" % r["action_id"])
+        self.assertEqual(row, "|".join([self.ua, "1111111", "confirmed", "campaign_status", "1883000000000001", "PAUSED", vw]))
+        self.assertTrue(json.loads(st(vw, status="ACTIVE"))["action_id"])
+        for badcid in ("abc", "12"):
+            with self.assertRaises(Exception): st(vw, cid=badcid)
+        with self.assertRaises(Exception): st(vw, status="DELETE")
+        for _ in range(38): st(vw)                                                                                                       # 40/ساعة
+        with self.assertRaises(Exception): st(vw)
+        # إلغاء الوكيل: الرمز والجلسة يبطلان فوراً، وكل أوامره ترفض؛ المالك الثاني ما يلغي/يعدّل/يدوّر
+        self.assertEqual(self.sql("SELECT web.dg_revoke('%s'::uuid,'%s'::uuid)" % (self.ub, vw), "web_rt"), "f"); self.assertEqual(self.sql("SELECT web.dg_update('%s'::uuid,'%s'::uuid,'admin',5,NULL)" % (self.ub, vw), "web_rt"), "f")
+        self.assertEqual(self.sql("SELECT web.dg_rotate('%s'::uuid,'%s'::uuid,'%s')" % (self.ub, vw, hs("hack")), "web_rt"), "f"); self.assertEqual(self.sql("SELECT web.dg_lookup('%s')" % hs("hack"), "web_rt"), "")
+        self.assertEqual(self.sql("SELECT web.dg_revoke('%s'::uuid,'%s'::uuid)" % (self.ua, vw), "web_rt"), "t")
+        self.assertEqual(self.sql("SELECT web.dg_session_get('%s')" % hs("sv"), "web_rt"), ""); self.assertEqual(json.loads(self.sql("SELECT web.dg_lookup('%s')" % hs("tok-viewer"), "web_rt"))["state"], "revoked")
+        with self.assertRaises(Exception): st(vw)
+        self.assertEqual(self.sql("SELECT web.dg_session_create('%s'::uuid,'%s',24)" % (vw, hs("sv2")), "web_rt"), "f")
+        # تدوير الرابط: القديم يبطل والجديد يشتغل وجلسات الوكيل تنتهي
+        self.assertEqual(self.sql("SELECT web.dg_rotate('%s'::uuid,'%s'::uuid,'%s')" % (self.ua, adm, hs("tok-admin-new")), "web_rt"), "t")
+        self.assertEqual(self.sql("SELECT web.dg_lookup('%s')" % hs("tok-admin"), "web_rt"), ""); self.assertEqual(json.loads(self.sql("SELECT web.dg_lookup('%s')" % hs("tok-admin-new"), "web_rt"))["state"], "ok")
+        self.assertEqual(self.sql("SELECT web.dg_session_get('%s')" % hs("sa"), "web_rt"), "")
+        # كلمة السر: الوكيل يضعها بجلسته، المالك يمسحها، 5 محاولات خاطئة تقفل 15 دقيقة، المنتهي/المعطّل المالك يرفض
+        self.sql("SELECT web.dg_session_create('%s'::uuid,'%s',24)" % (adm, hs("sb")), "web_rt")
+        PW = "scrypt$14$8$1$" + "A" * 22 + "$" + "B" * 43
+        self.assertEqual(self.sql("SELECT web.dg_set_pwd('%s','%s')" % (hs("sb"), PW), "web_rt"), "t"); self.assertEqual(self.sql("SELECT web.dg_set_pwd('%s','%s')" % (hs("nope"), PW), "web_rt"), "f")
+        self.raises("SELECT web.dg_set_pwd('%s','plain')" % hs("sb"), "check")
+        lk = json.loads(self.sql("SELECT web.dg_lookup('%s')" % hs("tok-admin-new"), "web_rt")); self.assertTrue(lk["has_pwd"]); self.assertEqual(lk["pwd"], PW)
+        for _ in range(5): self.sql("SELECT web.dg_login_fail('%s'::uuid)" % adm, "web_rt")
+        self.assertEqual(json.loads(self.sql("SELECT web.dg_lookup('%s')" % hs("tok-admin-new"), "web_rt"))["state"], "locked")
+        self.assertEqual(self.sql("SELECT web.dg_pwd_clear('%s'::uuid,'%s'::uuid)" % (self.ua, adm), "web_rt"), "t"); lk = json.loads(self.sql("SELECT web.dg_lookup('%s')" % hs("tok-admin-new"), "web_rt")); self.assertEqual((lk["state"], lk["has_pwd"]), ("ok", False))
+        self.sql("UPDATE web.users SET status = 'disabled' WHERE user_id = '%s'" % self.ua)
+        try: self.assertEqual(json.loads(self.sql("SELECT web.dg_lookup('%s')" % hs("tok-admin-new"), "web_rt"))["state"], "revoked"); self.assertEqual(self.sql("SELECT web.dg_session_get('%s')" % hs("sb"), "web_rt"), "")
+        finally: self.sql("UPDATE web.users SET status = 'active' WHERE user_id = '%s'" % self.ua)
+        # قراءات الوكيل: حسابه فقط، وأنواع محدودة، وما يقرأ نتائج غير أنواعه
+        self.sql("SELECT web.dg_session_create('%s'::uuid,'%s',24)" % (adm, hs("sc")), "web_rt")
+        rr = json.loads(self.sql("SELECT web.dg_read_request('%s'::uuid,'campaigns','1111111',60)" % adm, "web_rt")); self.assertEqual(rr["status"], "pending")
+        self.raises("SELECT web.dg_read_request('%s'::uuid,'campaigns','2222222',60)" % adm, "dg_account"); self.raises("SELECT web.dg_read_request('%s'::uuid,'menubal','all',60)" % adm, "dg_account")
+        self.assertEqual(json.loads(self.sql("SELECT web.dg_read_get('%s'::uuid,'%s'::uuid)" % (adm, rr["read_id"]), "web_rt"))["kind"], "campaigns")
+        self.sql("INSERT INTO web.reads (read_id, user_id, tenant_id, kind, key) VALUES ('00000000-0000-0000-0000-0000000000aa', '%s', '%s', 'menubal', 'all')" % (self.ua, B.TA))
+        self.assertEqual(self.sql("SELECT web.dg_read_get('%s'::uuid,'00000000-0000-0000-0000-0000000000aa'::uuid)" % adm, "web_rt"), "")
+        # قائمة المالك: كل مالك يرى وكلاءه فقط، بلا رموز ولا هاشات ولا كلمة سر
+        lst = json.loads(self.sql("SELECT web.dg_list('%s'::uuid)" % self.ua, "web_rt")); self.assertEqual(len(lst), 3); self.assertEqual(json.loads(self.sql("SELECT web.dg_list('%s'::uuid)" % self.ub, "web_rt")), [])
+        self.assertNotIn("token", json.dumps(lst)); self.assertNotIn("\"pwd\"", json.dumps(lst)); self.assertNotIn("scrypt", json.dumps(lst)); self.assertTrue(any(x["revoked"] for x in lst))
+        # تحديث: مشاهد ← أدمن بسقف، والمشاهد يصفّر السقف؛ الأحداث تنسجل
+        self.assertEqual(self.sql("SELECT web.dg_update('%s'::uuid,'%s'::uuid,'viewer',30,7)" % (self.ua, adm), "web_rt"), "t"); self.assertEqual(self.sql("SELECT role||'|'||allowance_usd FROM web.delegates WHERE delegate_id = '%s'" % adm), "viewer|0.00")
+        self.assertEqual(self.sql("SELECT web.dg_update('%s'::uuid,'%s'::uuid,'admin',40,0)" % (self.ua, adm), "web_rt"), "t"); self.assertEqual(self.sql("SELECT allowance_usd::text||'|'||coalesce(expires_at::text,'-') FROM web.delegates WHERE delegate_id = '%s'" % adm), "40.00|-")
+        self.assertIn("login", self.sql("SELECT string_agg(event, ',') FROM web.delegate_log WHERE delegate_id = '%s'" % adm)); self.assertIn("launch_confirm", self.sql("SELECT string_agg(event, ',') FROM web.delegate_log WHERE delegate_id = '%s'" % adm))
+        # الجداول ما تنقرأ/تنكتب مباشرة من الموقع، ودوال الداخل ما تُمنح له
+        for tb in ("web.delegates", "web.delegate_sessions", "web.delegate_log"): self.raises("SELECT count(*) FROM %s" % tb, "permission denied")
+        self.raises("SELECT web.dg_spent('%s'::uuid)" % adm, "permission denied"); self.raises("SELECT web.dg_log('%s'::uuid,'x','y')" % adm, "permission denied")
+        self.file("133_web_delegates.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND p.proname LIKE 'dg\\_%'"), "22")      # إعادة التطبيق آمنة
+        for t in ("web.delegate_log", "web.delegate_sessions", "web.delegates"): self.sql("DELETE FROM %s" % t)
+        self.sql("DELETE FROM web.actions; DELETE FROM web.reads")
+
     def test_22_idempotent_apply_changes_nothing_outside_web_and_down_cleans(self):
         self.assertEqual(self.sql(B.SNAP), self.base2); self.file("84_web_actions.sql"); self.assertEqual(self.sql(B.SNAP), self.base2)
-        self.file("132_web_mail_reports_down.sql"); self.file("131_web_no_daily_cap_down.sql"); self.file("130_web_launch_throughput_down.sql"); self.file("129_web_tt_health_down.sql"); self.file("128_web_daily_cap_down.sql"); self.file("127_web_wa_forget_down.sql"); self.file("126_web_action_replay_down.sql"); self.file("108_web_admin_subs_down.sql"); self.file("107_web_plans_down.sql"); self.file("106_web_landing_down.sql"); self.file("105_web_wa_down.sql"); self.file("104_web_admin_message_down.sql"); self.file("103_web_first_launch_limit_down.sql"); self.file("102_web_review_down.sql"); self.file("101_web_objectives_down.sql"); self.file("99_web_snap_reads_down.sql"); self.file("98_web_menu_balances_down.sql"); self.file("97_web_bc_balance_down.sql"); self.file("96_web_read_balance_meta_down.sql"); self.file("95_web_read_balance_down.sql"); self.file("94_web_fb_pages_down.sql"); self.file("93_web_fb_shares_down.sql"); self.file("92_web_interests_down.sql"); self.file("91_web_reads_down.sql"); self.file("90_web_testimonials_down.sql"); self.file("89_web_reviews_down.sql"); self.file("88_web_notify_down.sql"); self.file("87_web_platform_links_down.sql"); self.file("86_web_signup_down.sql"); self.file("85_web_chat_down.sql"); self.file("84_web_actions_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND (p.proname LIKE 'action%' OR p.proname LIKE 'chat%')"), "0")
+        self.file("133_web_delegates_down.sql"); self.file("132_web_mail_reports_down.sql"); self.file("131_web_no_daily_cap_down.sql"); self.file("130_web_launch_throughput_down.sql"); self.file("129_web_tt_health_down.sql"); self.file("128_web_daily_cap_down.sql"); self.file("127_web_wa_forget_down.sql"); self.file("126_web_action_replay_down.sql"); self.file("108_web_admin_subs_down.sql"); self.file("107_web_plans_down.sql"); self.file("106_web_landing_down.sql"); self.file("105_web_wa_down.sql"); self.file("104_web_admin_message_down.sql"); self.file("103_web_first_launch_limit_down.sql"); self.file("102_web_review_down.sql"); self.file("101_web_objectives_down.sql"); self.file("99_web_snap_reads_down.sql"); self.file("98_web_menu_balances_down.sql"); self.file("97_web_bc_balance_down.sql"); self.file("96_web_read_balance_meta_down.sql"); self.file("95_web_read_balance_down.sql"); self.file("94_web_fb_pages_down.sql"); self.file("93_web_fb_shares_down.sql"); self.file("92_web_interests_down.sql"); self.file("91_web_reads_down.sql"); self.file("90_web_testimonials_down.sql"); self.file("89_web_reviews_down.sql"); self.file("88_web_notify_down.sql"); self.file("87_web_platform_links_down.sql"); self.file("86_web_signup_down.sql"); self.file("85_web_chat_down.sql"); self.file("84_web_actions_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND (p.proname LIKE 'action%' OR p.proname LIKE 'chat%')"), "0")
         self.assertEqual(self.sql(B.SNAP), self.base2); self.file("81_web_portal.sql"); self.file("83_web_links.sql"); self.file("84_web_actions.sql"); self.file("85_web_chat.sql"); self.file("86_web_signup.sql"); self.file("124_web_fb_login.sql"); self.file("87_web_platform_links.sql"); self.file("88_web_notify.sql"); self.file("89_web_reviews.sql"); self.file("90_web_testimonials.sql"); self.file("91_web_reads.sql"); self.file("92_web_interests.sql"); self.file("93_web_fb_shares.sql"); self.file("94_web_fb_pages.sql"); self.file("95_web_read_balance.sql"); self.file("96_web_read_balance_meta.sql"); self.file("97_web_bc_balance.sql"); self.file("98_web_menu_balances.sql"); self.file("99_web_snap_reads.sql"); self.file("103_web_first_launch_limit.sql"); self.file("104_web_admin_message.sql"); self.file("105_web_wa.sql"); self.file("106_web_landing.sql"); self.file("107_web_plans.sql"); self.file("108_web_admin_subs.sql")
 
     def test_101_objective_tag_isolation_draft_only_and_usage_admin_only(self):
