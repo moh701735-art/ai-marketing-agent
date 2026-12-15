@@ -41,7 +41,7 @@ def _allow_line(d):
 def _verdict_chip(v): return "<span class=\"chip %s\">%s %s</span>" % ("ok" if v == "strong" else "off" if v == "weak" else "", dgm.EMOJI.get(v, ""), esc(dgm.VERDICT_AR.get(v, v)))
 
 
-def _camp_rows(csrf, st, cur):
+def _camp_rows(csrf, st, cur, f="all", acct=""):
     if not isinstance(st, dict): return "<div class=\"c\"><h2>حملات الحساب</h2><p class=\"m\">قراءة الحملات غير متاحة حالياً. حاول بعد شوي.</p></div>", None
     s = st.get("status")
     if s in ("pending", "processing"):
@@ -49,21 +49,24 @@ def _camp_rows(csrf, st, cur):
     if s != "done" or not isinstance(st.get("result"), dict):
         return "<div class=\"c\"><h2>حملات الحساب</h2><div class=\"warn\">ما قدرت أقرأ الحملات: %s</div><p><a href=\"/d?refresh=1\">تحديث</a></p></div>" % esc(st.get("message") or "خطأ"), None
     r = st["result"]; cur = (r.get("currency") or cur or "USD")[:3]; summ = dgm.summarize(r.get("items"), cur)
-    if not summ["rows"]: return "<div class=\"c\"><h2>حملات الحساب</h2><div class=\"empty\">ما في أي حملة بهذا الحساب.</div></div>", summ
+    if not summ["rows"]: return "<div class=\"c\"><h2>حملات الحساب</h2><div class=\"empty\">تيك توك رجّع 0 حملة لهذا الحساب%s.</div><p class=\"m\">إذا تتوقع حملات هنا، تأكد من رقم الحساب مع صاحب الرابط.</p></div>" % ((" (%s)" % esc(acct)) if acct else ""), summ
+    allr = summ["rows"]; act = [x for x in allr if x.get("code") in ("on", "wait")]; ina = [x for x in allr if x.get("code") not in ("on", "wait")]
+    f = f if f in ("on", "off") else "all"; shown = act if f == "on" else ina if f == "off" else allr
+    tabs = "<p class=\"btns\">%s</p>" % " ".join("<a class=\"b%s\" href=\"/d%s\">%s</a>" % ("" if f == k else " g", "" if k == "all" else "?f=" + k, esc(t)) for k, t in (("all", "الكل (%d)" % len(allr)), ("on", "النشطة (%d)" % len(act)), ("off", "غير النشطة (%d)" % len(ina))))
     rows = []
-    for i, x in enumerate(summ["rows"]):
+    for i, x in enumerate(shown):
         cid = str(x.get("id") or "")
         if not re.fullmatch(r"[0-9]{5,25}", cid): continue
         on = x.get("code") in ("on", "warn", "wait")
         btn = "<form method=\"post\" action=\"/d/status\" class=\"inl\">%s<button class=\"%s\" type=\"submit\">%s</button></form>" % (_hid(csrf, cid=cid, to="pause" if on else "resume"), "no" if on else "go", "⏸ إيقاف" if on else "▶ تشغيل")
-        det = "الصرف %s · %s %s%s" % (_money(x.get("spend"), cur), "رسائل" if x.get("results_kind") == "messages" else "النتائج", "—" if x.get("results") is None else int(x["results"]),
+        det = "الصرف %s%s%s · %s %s%s" % (_money(x.get("spend"), cur), (" (اليوم %s)" % _money(x.get("spend_today"), cur)) if x.get("spend_today") is not None else "", (" · مشاهدات %s · نقرات %s" % (int(x.get("impressions") or 0), int(x.get("clicks") or 0))) if x.get("impressions") is not None else "", "رسائل" if x.get("results_kind") == "messages" else "النتائج", "—" if x.get("results") is None else int(x["results"]),
                                        (" · سعر %s %s" % ("الرسالة" if x.get("results_kind") == "messages" else "النتيجة", _money(x.get("cpr"), cur))) if x.get("cpr") is not None else "")
         rows.append("<div class=\"row\" style=\"--i:%d\">%s<div class=\"nm\"><b>%s</b><small>%s</small></div>%s<span class=\"chip\">%s</span>%s</div>" % (min(i, 14), LOGO["camp"], esc(x.get("name")), esc(det), _verdict_chip(x["v"]), esc(x.get("label")), btn))
     c = summ["counts"]
     chips = " ".join("<span class=\"chip %s\">%s %d %s</span>" % ("ok" if k == "strong" else "off" if k == "weak" else "", dgm.EMOJI[k], c[k], esc(dgm.VERDICT_AR[k])) for k in ("strong", "ok", "weak", "learning", "paused") if c.get(k))
     note = "" if r.get("metrics") else "<p class=\"m\">أرقام الصرف والنتائج غير متوفرة حالياً من تيك توك.</p>"
-    html = ("<div class=\"c\"><h2>حملات الحساب</h2><p class=\"m\"><b>%d حملة</b> · صرف الحملات الكلي %s$</p><p>%s</p>%s%s<p class=\"m\">الصرف من بداية الحملة · آخر تحديث: %s · <a href=\"/d?refresh=1\">تحديث</a></p></div>"
-            % (len(summ["rows"]), esc("%g" % summ["spend_usd"]), chips, "".join(rows), note, esc(_ago(r.get("updated")))))
+    html = ("<div class=\"c\"><h2>حملات الحساب</h2><p class=\"m\"><b>%d حملة</b> (✅ نشطة %d · ⏸ غير نشطة %d) · صرف الحملات الكلي %s$</p><p>%s</p>%s%s%s<p class=\"m\">الصرف من بداية الحملة · آخر تحديث: %s · <a href=\"/d?refresh=1\">تحديث</a></p></div>"
+            % (len(allr), len(act), len(ina), esc("%g" % summ["spend_usd"]), chips, tabs, "".join(rows), note, esc(_ago(r.get("updated")))))
     return html, summ
 
 
@@ -88,9 +91,9 @@ def _acts(rows):
     return "<div class=\"c\"><h2>آخر العمليات</h2>%s</div>" % "".join(out)
 
 
-def home_page(csrf, d, st, acts, note="", ok=""):
+def home_page(csrf, d, st, acts, note="", ok="", f="all"):
     cur = "USD"
-    camps, summ = _camp_rows(csrf, st, cur)
+    camps, summ = _camp_rows(csrf, st, cur, f, d.get("ad_account"))
     pending = isinstance(st, dict) and st.get("status") in ("pending", "processing")
     head = ("<div class=\"c top\"><div class=\"who\">%s<div><b>%s</b><div class=\"m\" dir=\"ltr\">%s</div></div></div><div><span class=\"chip\">%s</span> %s</div></div>"
             % (LOGO["tiktok"], esc(d.get("label")), esc(d.get("ad_account")), esc(dgm.ROLE_AR.get(d.get("role"), "")), _allow_line(d)))

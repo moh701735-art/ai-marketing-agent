@@ -531,6 +531,11 @@ class T(unittest.TestCase):
         tok, c = self.dg_enter("viewer"); s, b, _ = c.req("GET", "/d"); self.assertEqual(s, 200)
         for want in ("حملة نور", "حملة ضعيفة", "ناجحة", "ضعيفة", "إيقاف", "تشغيل", "مشاهد"): self.assertIn(want, b)
         self.assertNotIn('href="/d/launch"', b); self.assertNotIn("رصيدك للرفع", b); self.assertIn('action="/d/status"', b)
+        self.assertIn("نشطة 2", b); self.assertIn("غير نشطة 1", b); self.assertIn("النشطة (2)", b)                                              # عدّاد نشطة/غير نشطة
+        s2, b2, _ = c.req("GET", "/d?f=off"); self.assertIn("<b>حملة قديمة</b>", b2); self.assertNotIn("<b>حملة نور</b>", b2); s2, b2, _ = c.req("GET", "/d?f=on"); self.assertIn("<b>حملة نور</b>", b2); self.assertNotIn("<b>حملة قديمة</b>", b2)
+        s2, b2, _ = c.req("GET", "/d?f=<x>"); self.assertEqual(s2, 200); self.assertNotIn("<x>", b2)
+        self.st.dg_read_res = {"status": "done", "message": None, "result": {**self.DG_ITEMS, "items": []}}; s2, b2, _ = c.req("GET", "/d"); self.assertIn("رجّع 0 حملة", b2); self.assertIn(self.ACCT["external_id"], b2)
+        self.st.dg_read_res = {"status": "done", "message": None, "result": self.DG_ITEMS}
         self.assertEqual(self.st.dg_reads[-1][1:3], ("campaigns", self.ACCT["external_id"]))                                                  # الحساب من الجلسة
         t = c.csrf("/d")
         s, _, h = c.req("POST", "/d/status", {"csrf": t, "cid": "1850000000000001", "to": "pause"}); self.assertEqual(s, 302); self.assertTrue(h["location"].startswith("/d/action/"))

@@ -1139,7 +1139,7 @@ def process_reads(deps, out=print):
     try:
         ctx = read_ctx(deps, tid)
         if kind == "campaigns" and re.fullmatch(r"[0-9]{5,25}", key):
-            res = read_campaigns(deps, ctx, key, j.get("currency")); fin("done", "", res); out("read campaigns %s n=%d" % (rid[:8], res["total"]))
+            res = read_campaigns(deps, ctx, key, j.get("currency"), today=True); fin("done", "", res); out("read campaigns %s n=%d" % (rid[:8], res["total"]))
         elif kind == "interests" and re.fullmatch(r"[0-9]{5,25}", str(j.get("acct") or "")) and 2 <= len(key) <= 40:
             res = read_interests(deps, ctx, str(j["acct"]), key); fin("done", "", res); out("read interests %s n=%d" % (rid[:8], res["total"]))
         elif kind == "meta_interests" and re.fullmatch(r"act_[0-9]{5,25}", str(j.get("acct") or "")) and 2 <= len(key) <= 40:

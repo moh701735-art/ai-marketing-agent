@@ -951,7 +951,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 st = self.dg_read(d, "campaigns", d["ad_account"], "refresh" in q)
                 try: acts = store.dg_actions(d["delegate_id"], 8)
                 except Exception as e: log("dg_actions_error %s" % type(e).__name__); acts = []
-                return self.send(200, dg_pages.home_page(csrf, d, st, acts, note, ok), cookies=ck)
+                return self.send(200, dg_pages.home_page(csrf, d, st, acts, note, ok, (q.get("f") or ["all"])[0]), cookies=ck)
             m = re.fullmatch(r"/d/action/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", path)
             if m:
                 try: a = store.dg_action_get(d["delegate_id"], m.group(1))
