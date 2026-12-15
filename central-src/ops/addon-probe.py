@@ -94,8 +94,12 @@ def main():
     if not 2 <= n <= 8: sys.exit("العدد بين 2 و8")
     codes = []
     for i in range(1, n + 1):
-        c = ask("الكود %d" % i); f = input("  هل الكود %d عليه إضافات تفاعلية؟ (y/n): " % i).strip().lower()
-        if f not in ("y", "n"): sys.exit("اكتب y أو n")
+        c = ask("الكود %d" % i); f = ""
+        for _ in range(5):
+            f = input("  الكود %d عليه إضافات تفاعلية؟ اكتب حرف y (نعم) أو n (لا) فقط، مو الكود: " % i).strip().lower()[:1]
+            if f in ("y", "n"): break
+            print("  ما انقبل. اكتب y أو n فقط ثم Enter.")
+        else: sys.exit("توقفت")
         codes.append((c, f == "y"))
     if not any(f for _, f in codes) or all(f for _, f in codes): sys.exit("لازم كود واحد على الأقل بإضافات وواحد نظيف")
     pg = os.environ.get("PG_CONTAINER", "central-stg-pg")
