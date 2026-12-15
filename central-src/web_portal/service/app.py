@@ -34,6 +34,8 @@ BAD_INVITE = {
 def log(msg):
     sys.stderr.write(msg + "\n"); sys.stderr.flush()   # بدون رموز ولا كلمات سر: فقط مرجع الهاش (أول 8 خانات) والحالة
 SESSION_HOURS = 72
+SEEN = {}                      # session_hash -> آخر touch (ذاكرة العملية)
+KIND_AR = {"mobile": "موبايل", "desktop": "لابتوب"}
 try: MENU_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "menu.js"), encoding="utf-8").read()
 except OSError: MENU_JS = ""
 try: FB_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "fb.js"), encoding="utf-8").read()
@@ -142,11 +144,36 @@ def make_handler(store, cookie_secure=True, cfg=None):
             d = {k: v[0] for k, v in q.items()}; d["countries"] = q.get("countries", []); d["interest_pick"] = q.get("interest_pick", []); d["provinces"] = q.get("provinces", []); d["govs"] = q.get("govs", []); d["regions"] = q.get("regions", []); d["interests"] = q.get("interests", [])      # الدول والاهتمامات والمحافظات المختارة متعددة القيم
             return d
 
+        def device(self):
+            """هوية الجهاز لحد الأجهزة (v123): النوع من User-Agent، التسمية للعرض فقط (من قوائم ثابتة)، والكوكي الطويل `dv` (نصنع واحد إذا ما موجود)."""
+            ua = str(self.headers.get("User-Agent") or "")[:300]
+            kind = "mobile" if re.search(r"Mobi|Android|iPhone|iPad|iPod|Tablet|Silk|Kindle", ua) else "desktop"
+            osn = next((n for pat, n in (("iPhone", "iPhone"), ("iPad", "iPad"), ("Android", "Android"), ("Windows", "Windows"), ("Macintosh", "Mac"), ("Linux", "Linux")) if pat in ua), "جهاز")
+            br = next((n for pat, n in (("Edg", "Edge"), ("OPR", "Opera"), ("Firefox|FxiOS", "Firefox"), ("Chrome|CriOS", "Chrome"), ("Safari", "Safari")) if re.search(pat, ua)), "")
+            dv = self.cookies().get("dv")
+            if not sec.valid_token(dv): dv = sec.new_token()
+            return kind, sec.token_hash(dv), (osn + (" · " + br if br else "")), "dv=%s%s; Max-Age=%d" % (dv, flags, 365 * 86400)
+
+        def open_session(self, uid, sid):
+            """ينشئ جلسة الموقع مع فحص حد الأجهزة. ← (نتيجة القاعدة {ok,...}, كوكي الجهاز). أي خطأ = استثناء (المستدعي يرجّع 503)."""
+            kind, dev, label, dvck = self.device()
+            return store.session_create_dev(uid, sec.token_hash(sid), SESSION_HOURS, kind, dev, label) or {}, dvck
+
+        def device_blocked(self, csrf, r):
+            k = KIND_AR.get(r.get("kind"), "")
+            seen = pages._ago(r.get("seen")); lab = str(r.get("label") or "")
+            return self.send(403, pages.login_page(csrf, "هذا الحساب مفتوح بالفعل من جهاز %s آخر (%s). كل اشتراك يشتغل على موبايل واحد ولابتوب واحد فقط. اطلب من صاحب الحساب يطلع من الجهاز الثاني، أو افتح «نسيت كلمة السر» لفك الحجز فوراً، أو ينفك لحاله بعد 24 ساعة بلا استعمال." % (k, " · ".join(x for x in (lab, "آخر استعمال " + seen if seen else "") if x))))
+
         def session(self):
             sid = self.cookies().get("sid")
             if not sec.valid_token(sid): return None
-            try: w = store.session_get(sec.token_hash(sid))
+            sh = sec.token_hash(sid)
+            try: w = store.session_get(sh)
             except Exception: return None
+            if w and time.monotonic() - SEEN.get(sh, -1e9) > 600:      # v123: آخر استعمال للجلسة (يفك حجز الجهاز بعد 24 ساعة خمول)؛ كتابة وحدة كل 10 دقايق بالأكثر
+                try: store.session_touch(sh); SEEN[sh] = time.monotonic()
+                except Exception: pass
+                if len(SEEN) > 5000: SEEN.clear()
             if w and str(cfg.get("pages_enabled") or "") == "1":      # شعار «الطلبات» بالقائمة: عدد الطلبات الجديدة (يتعطل بهدوء لو فشلت القراءة)
                 try: w = {**w, "new_orders": int(store.order_new_count(w["user_id"]) or 0)}
                 except Exception: pass
@@ -554,9 +581,12 @@ def make_handler(store, cookie_secure=True, cfg=None):
             uid = st.get("user_id")
             if s == "done" and uid:
                 sid = sec.new_token()
-                try: store.login_ok(uid); store.session_create(uid, sec.token_hash(sid), SESSION_HOURS)
+                try:
+                    r, dvck = self.open_session(uid, sid)
+                    if r.get("ok") is False: return self.send(302, "", location="/login", cookies=[clear])
+                    store.login_ok(uid)
                 except Exception: return self.send(200, pages.signup_wait_page())
-                return self.send(302, "", location="/", cookies=["sid=%s%s; Max-Age=%d" % (sid, flags, SESSION_HOURS * 3600), clear])
+                return self.send(302, "", location="/", cookies=["sid=%s%s; Max-Age=%d" % (sid, flags, SESSION_HOURS * 3600), dvck, clear])
             return self.send(302, "", location="/signup", cookies=[clear])
 
         def fb_login(self, path):
@@ -1478,9 +1508,11 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 time.sleep(0.3); return bad()
             sid = sec.new_token()
             try:
-                store.login_ok(info["user_id"]); store.session_create(info["user_id"], sec.token_hash(sid), SESSION_HOURS)
+                r, dvck = self.open_session(info["user_id"], sid)
+                if r.get("ok") is False: log("device_limit_block %s" % r.get("kind")); return self.device_blocked(csrf, r)      # كلمة السر صحيحة هنا: ما نكشف شي لمن ما يعرفها
+                store.login_ok(info["user_id"])
             except Exception: return self.send(503, pages.login_page(csrf, "خطأ مؤقت، حاول بعد قليل."))
-            return self.send(302, "", location="/", cookies=["sid=%s%s; Max-Age=%d" % (sid, flags, SESSION_HOURS * 3600)])
+            return self.send(302, "", location="/", cookies=["sid=%s%s; Max-Age=%d" % (sid, flags, SESSION_HOURS * 3600), dvck])
 
         def invite(self, tok, f):
             csrf = self.cookies().get("csrf")

@@ -638,6 +638,17 @@ class TS(unittest.TestCase):
             with self.assertRaises(ctl.Fail): ctl.cmd_set_daily_cap(a, self.p)      # ما في مستخدم ← فشل واضح
         finally: ctl.psql = old
 
+    def test_11b_release_devices_deletes_sessions_for_email_only(self):
+        a = self.A(); a.email = "Owner@Acme.com"; calls = []
+        def ps(sql, v=None, check=True): calls.append((sql, dict(v or {}))); return 0, "3\n", ""
+        old = ctl.psql; ctl.psql = ps
+        try:
+            ctl.cmd_release_devices(a, self.p); sql, v = calls[-1]; self.assertEqual(v, {"em": "owner@acme.com"}); self.assertIs(sql, ctl.RELEASE_DEVICES_SQL); self.assertIn("DELETE FROM web.sessions", sql); self.assertIn("3 جلسة", "\n".join(self.out))
+            for bad in ("nope", "a'b@x.co", ""):
+                a.email = bad
+                with self.assertRaises(ctl.Fail): ctl.cmd_release_devices(a, self.p)
+        finally: ctl.psql = old
+
     def test_11_set_phone_validates_resets_wa_and_reports_masked(self):
         a = self.A(); a.email = "Owner@Acme.com"; a.phone = "07701234567"; calls = []
         def ps(sql, v=None, check=True): calls.append((sql, dict(v or {}))); return 0, "owner@acme.com\n", ""

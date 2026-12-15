@@ -25,11 +25,20 @@ class FakeStore:
         if u["failed"] >= 5: u["locked"] = True
     def login_ok(self, uid): self.calls.append(("ok", uid))
     def session_create(self, uid, h, ttl): self.sessions[h] = uid
+    def session_create_dev(self, uid, h, ttl, kind, dev, label):
+        """مثل web.session_create_dev (الجزء المنطقي): نفس الجهاز يبدّل، جهاز ثاني من نفس النوع يُرفض (الأدمن معفى)."""
+        self._chk(); self.devs = getattr(self, "devs", {}); self.dev_calls = getattr(self, "dev_calls", []) + [(uid, kind, dev, label)]
+        for k in [k for k, v in self.devs.items() if v["uid"] == uid and v["dev"] == dev]: self.devs.pop(k); self.sessions.pop(k, None)
+        if getattr(self, "devlimit", False) and uid not in getattr(self, "admin_uids", ()):      # الحد مفعّل فقط باختبارات v123 (باقي الاختبارات تدخل من أكثر من عميل بنفس الحساب)
+            for v in self.devs.values():
+                if v["uid"] == uid and v["kind"] == kind: return {"ok": False, "kind": kind, "label": v["label"], "seen": "2026-12-15T10:00:00Z"}
+        self.devs[h] = {"uid": uid, "kind": kind, "dev": dev, "label": label}; self.sessions[h] = uid; return {"ok": True}
+    def session_touch(self, h): self.touches = getattr(self, "touches", []) + [h]
     def session_get(self, h):
         uid = self.sessions.get(h)
         if not uid: return None
         u = [x for x in self.users.values() if x["user_id"] == uid][0]; return {"user_id": uid, "email": u["email"], "name": u["name"], "status": u["status"], "slug": "acme", "tenant_id": "t", "trial_ends_at": u.get("trial_ends_at"), "trial_expired": bool(u.get("trial_expired")), "trial": bool(u.get("trial")), "launches_used": u.get("launches_used", 0)}
-    def session_delete(self, h): self.sessions.pop(h, None)
+    def session_delete(self, h): self.sessions.pop(h, None); getattr(self, "devs", {}).pop(h, None)
     def link_state_new(self, uid, h, platform="tiktok"): self._chk(); self.states = getattr(self, "states", {}); self.states[h] = (uid, platform)
     def link_begin(self, uid, h, code, platform="tiktok"):
         self._chk(); st = getattr(self, "states", {})
@@ -580,6 +589,33 @@ class T(unittest.TestCase):
         s, b, _ = c.req("POST", "/d/launch/preview", {"csrf": t, **self.FORM, "budget": "2000000"}); self.assertNotEqual(s, 500)
         self.assertEqual(c.req("POST", "/d/launch/preview", {**self.FORM})[0], 403)                                                         # CSRF
         self.assertEqual(c.req("POST", "/d/launch/confirm", {"csrf": t, "action_id": "x", "token": "y"})[0], 400)
+
+    # ---- v123: حد الأجهزة (موبايل واحد + لابتوب واحد) ----
+    UA_IPHONE = {"User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"}
+    UA_ANDROID = {"User-Agent": "Mozilla/5.0 (Linux; Android 14; SM-S911B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"}
+    UA_WIN = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Edg/120.0.0.0"}
+
+    def dev_login(self, cl, ua, pwd="correct-horse-9"):
+        t = cl.csrf(); return cl.req("POST", "/login", {"csrf": t, "email": "client@acme.com", "password": pwd}, headers=ua)
+
+    def test_11z_device_limit_one_mobile_one_laptop_message_after_password_only(self):
+        self.st.devlimit = True; ph, lp, ph2, lp2 = Client(self.port), Client(self.port), Client(self.port), Client(self.port)
+        s, _, h = self.dev_login(ph, self.UA_IPHONE); self.assertEqual((s, h["location"]), (302, "/")); self.assertIn("dv", ph.jar); self.assertIn("sid", ph.jar)
+        self.assertIn("HttpOnly", [x for x in [h["set-cookie"]]][0]); self.assertEqual(self.st.dev_calls[-1][1], "mobile"); self.assertEqual(self.st.dev_calls[-1][3], "iPhone · Safari")
+        self.assertNotIn(ph.jar["dv"], str(self.st.devs))                                                                  # كوكي الجهاز يتخزّن هاش فقط
+        s, _, h = self.dev_login(lp, self.UA_WIN); self.assertEqual((s, h["location"]), (302, "/")); self.assertEqual(self.st.dev_calls[-1][1:4:2], ("desktop", "Windows · Edge"))   # لابتوب مع الموبايل يمر
+        s, b, _ = self.dev_login(ph2, self.UA_ANDROID); self.assertEqual(s, 403); self.assertNotIn("sid", ph2.jar)       # موبايل ثاني: مرفوض
+        self.assertIn("مفتوح بالفعل من جهاز موبايل آخر", b); self.assertIn("iPhone · Safari", b); self.assertIn("نسيت كلمة السر", b)
+        s, b, _ = self.dev_login(lp2, self.UA_WIN); self.assertEqual(s, 403); self.assertIn("جهاز لابتوب آخر", b)
+        s, b, _ = self.dev_login(ph2, self.UA_ANDROID, pwd="wrong-password-1"); self.assertEqual(s, 401); self.assertNotIn("مفتوح بالفعل", b)     # كلمة سر غلط: ما نكشف شي عن الأجهزة
+        self.assertEqual(self.cl.req("GET", "/")[0], 200)
+        self.assertEqual(ph.req("GET", "/campaigns", headers=self.UA_IPHONE)[0], 200); self.assertTrue(self.st.touches)  # الجلسة الأولى تشتغل وتتسجل لها لمسة
+        s, _, h = self.dev_login(ph, self.UA_IPHONE); self.assertEqual(s, 302)                                           # نفس الجهاز يرجع يدخل بدون مشكلة
+        t = ph.csrf("/"); self.assertEqual(ph.req("POST", "/logout", {"csrf": t})[0], 302)                                # الخروج يفك الحجز
+        s, _, h = self.dev_login(ph2, self.UA_ANDROID); self.assertEqual((s, h["location"]), (302, "/"))
+        self.st.admin_uids = {self.st.users["client@acme.com"]["user_id"]}; a1, a2 = Client(self.port), Client(self.port)  # الأدمن معفى
+        self.assertEqual(self.dev_login(a1, self.UA_ANDROID)[0], 302); self.assertEqual(self.dev_login(a2, self.UA_IPHONE)[0], 302)
+        self.st.down = True; self.assertEqual(self.dev_login(Client(self.port), self.UA_WIN)[0], 503)
 
     def test_11b_account_page_access_and_flag(self):
         self.assertEqual(self.cl.req("GET", "/account/tiktok/7593807340588253185")[0], 302)                       # بدون جلسة

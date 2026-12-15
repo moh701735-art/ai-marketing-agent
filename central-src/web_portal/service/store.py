@@ -25,6 +25,8 @@ class Store:
     def login_fail(self, uid): self._one("SELECT web.login_fail(%s::uuid)", (uid,))
     def login_ok(self, uid): self._one("SELECT web.login_ok(%s::uuid)", (uid,))
     def session_create(self, uid, h, ttl_h): self._one("SELECT web.session_create(%s::uuid, %s, %s)", (uid, h, ttl_h))
+    def session_create_dev(self, uid, h, ttl_h, kind, dev, label): return self._one("SELECT web.session_create_dev(%s::uuid, %s, %s, %s, %s, %s)", (uid, h, ttl_h, kind, dev, label))
+    def session_touch(self, h): self._one("SELECT web.session_touch(%s)", (h,))
     def session_get(self, h): return self._one("SELECT web.session_get(%s)", (h,))
     def session_delete(self, h): self._one("SELECT web.session_delete(%s)", (h,))
 
