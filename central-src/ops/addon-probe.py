@@ -66,9 +66,14 @@ def guard(calls):
 def main():
     slug = input("slug العميل (مثل mohm): ").strip()
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,48}", slug): sys.exit("slug غير صالح")
-    code_bad = getpass.getpass("كود Spark الذي عليه إضافات تفاعلية (مخفي): ").strip(); code_good = getpass.getpass("كود Spark نظيف من نفس الحساب (مخفي): ").strip()
-    for c in (code_bad, code_good):
-        if not re.fullmatch(r"[A-Za-z0-9+/=_\-#.]{12,300}", c): sys.exit("شكل الكود غير صالح")
+    def ask(label):
+        for _ in range(3):
+            c = re.sub(r"\s+", "", getpass.getpass(label + " (مخفي، الصق واضغط Enter): "))
+            bad = sorted({ch for ch in c if not re.match(r"[A-Za-z0-9+/=_\-#.]", ch)})
+            if re.fullmatch(r"[A-Za-z0-9+/=_\-#.]{12,300}", c): return c
+            print("  ما انقبل: الطول %d (المطلوب 12-300)، حروف غير مسموحة: %s" % (len(c), " ".join(repr(ch) for ch in bad[:6]) or "لا"))
+        sys.exit("توقفت بعد 3 محاولات")
+    code_bad = ask("كود Spark الذي عليه إضافات تفاعلية"); code_good = ask("كود Spark نظيف من نفس الحساب")
     pg = os.environ.get("PG_CONTAINER", "central-stg-pg")
     env = {"net": os.environ.get("BROKER_NETWORK", "central-stg_backend"), "img": os.environ.get("BROKER_IMAGE", "central-broker:prod"), "host": os.environ.get("BROKER_HOST", "central-stg-broker"),
            "secrets": os.environ.get("SA_SECRETS", os.path.abspath("deploy/.secrets/broker_secrets.json"))}
