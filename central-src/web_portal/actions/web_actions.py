@@ -179,13 +179,19 @@ def _register_guard_one(deps, ctx, j, meta, res, msg, out=print, suffix=""):
     return msg + " وتسجّلت بالحارس: تنبيه عند سعر رسالة 0.30$ ثم 0.40$، وإيقاف تلقائي عند صرف 0.50$ بدون أي نتيجة.", {**res, "guard": "watching"}
 
 
-def precheck_tiktok(deps, ctx, j):
-    """v107: يقرأ معلومات كل كود Spark (tiktok.read_video_info، قراءة فقط) ويرجع فحوص prevalidate.video_check. ما يرمي: أي فشل قراءة = unknown (الرفع يكمل وردّ تيك توك الحرفي يظهر لو رفض)."""
+def read_infos(deps, ctx, j):
+    """v107: يقرأ معلومات كل كود Spark (tiktok.read_video_info، قراءة فقط). أي فشل قراءة = (كود، None، رسالة) ولا يرمي."""
     p = j.get("params") or {}; infos = []
     for code in [c for c in (p.get("spark_codes") or []) if isinstance(c, str)][:5]:
         try: infos.append((code, _call(deps, ctx, "tiktok.read_video_info", str(j.get("ad_account") or ""), {"auth_code": code}), ""))
         except Exception as e: infos.append((code, None, str(e)))
-    return prevalidate.video_check(p, infos) if infos else []
+    return infos
+
+
+def precheck_tiktok(deps, ctx, j, infos=None):
+    """v107: فحوص prevalidate.video_check من ردود read_video_info. ما يرمي: أي فشل قراءة = unknown (الرفع يكمل وردّ تيك توك الحرفي يظهر لو رفض)."""
+    infos = read_infos(deps, ctx, j) if infos is None else infos
+    return prevalidate.video_check(j.get("params") or {}, infos) if infos else []
 
 
 def process_one(deps, out=print):
@@ -212,9 +218,15 @@ def process_one(deps, out=print):
     if not sep: ctx, flag = "", ""
     if not ctx.strip() or flag == "false":      # مفعّل تلقائياً للعميل READY؛ يوقفه فقط web_launch=false
         finish(deps, aid, "failed", "الحساب مو جاهز أو الرفع من الموقع انوقف وقت التنفيذ. ما انرفع شي.", {}); out("not ready %s" % aid[:8]); return True
+    skipped = []
     if j.get("kind") == "tiktok_launch":      # v107: فحص مسبق (قراءة فقط) قبل أي نداء كتابة: تفويض Spark + الإضافات التفاعلية. الفشل هنا = لا حملة يتيمة ولا صرف، والبطاقة تعرض الحل
-        try: pc = precheck_tiktok(deps, ctx.strip(), j)
-        except Exception as e: pc = []; out("precheck skipped %s" % type(e).__name__)
+        skipped = []
+        try:
+            infos = read_infos(deps, ctx.strip(), j)
+            clean, skipped = prevalidate.split_codes(j.get("params"), infos)      # v124: كود بإضافات يُتجاهل ونرفع الباقي (نفس الميزانية الكلية)
+            if skipped: j["params"] = {**j["params"], "spark_codes": clean}; infos = [x for x in infos if x[0] in clean]
+            pc = precheck_tiktok(deps, ctx.strip(), j, infos)
+        except Exception as e: pc = []; skipped = []; out("precheck skipped %s" % type(e).__name__)
         if prevalidate.blocking(pc):
             finish(deps, aid, "failed", prevalidate.failure_text(pc)[:900], {"precheck": pc, "addons": any(c["name"] == "الإضافات التفاعلية" for c in prevalidate.blocking(pc))}); out("precheck blocked %s" % aid[:8]); return True
     out("launching %s account=%s usd=%s" % (aid[:8], j["ad_account"], j["usd"]))
@@ -225,6 +237,7 @@ def process_one(deps, out=print):
     if st == "done" and not snap:      # سناب: كلها متوقفة، ما في صرف ولا حارس (الحارس لتيك توك/ميتا فقط)
         try: msg, res = register_guard(deps, ctx.strip(), j, meta, res, msg, out)
         except Exception as e: msg += " ⚠️ تعذّر تسجيلها بالحارس (%s): راقبها يدوياً." % scrub(e, 80)
+    if skipped and st == "done": msg += " ⚠️ " + prevalidate.skip_note(skipped, len((j.get("params") or {}).get("spark_codes") or [])); res = {**res, "skipped_codes": skipped}
     finish(deps, aid, st, msg, res); out("%s %s" % (st, aid[:8]))
     if st == "done":
         try: replace_old(deps, aid, out)      # «بدّل الحملة»: القديمة تنوقّف فقط بعد نجاح الجديدة

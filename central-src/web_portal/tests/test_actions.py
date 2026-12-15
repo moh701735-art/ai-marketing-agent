@@ -29,7 +29,7 @@ class Deps:
             self.reads = getattr(self, "reads", []) + [job]
             vi = self.k.get("vinfo", {"ok": True, "data": {"video_info": {"video_id": "v"}}})
             if isinstance(vi, Exception): raise vi
-            return vi
+            return vi(job) if callable(vi) else vi
         self.jobs.append(job)
         if isinstance(self.k.get("resp"), Exception): raise self.k["resp"]
         return self.k.get("resp", {"ok": True, "data": {"campaign_id": "1883", "adgroup_id": "2", "ad_id": "3"}})
@@ -39,6 +39,24 @@ class Deps:
 class T(unittest.TestCase):
     def run1(self, **k):
         d = Deps(**k); d.k.setdefault("claim", d.row()); out = []; busy = wa.process_one(d, out.append); return d, busy, out
+
+    def _skip_case(self, flagged, objective="whatsapp", codes=("c1" * 8, "c2" * 8, "c3" * 8, "c4" * 8)):
+        params = {**PL["params"], "spark_codes": list(codes), "objective": objective}
+        def vinfo(job):
+            code = job["params"]["auth_code"]
+            return {"ok": True, "data": {"data": {"item_info": {"anchor_list": ([{"type": "POLL"}] if code in flagged else [])}, "video_info": {"video_id": "v"}}}}
+        return self.run1(vinfo=vinfo, claim=Deps().row(params=params))
+
+    def test_00_v124_skips_codes_with_addons_and_launches_rest(self):
+        c = ("c1" * 8, "c2" * 8, "c3" * 8, "c4" * 8)
+        d, busy, out = self._skip_case({c[1], c[3]})
+        self.assertEqual(len(d.jobs), 1); self.assertEqual(d.jobs[0]["params"]["spark_codes"], [c[0], c[2]]); self.assertEqual(d.jobs[0]["params"]["budget"], PL["params"]["budget"])
+        st, msg, res = d.finished()[-1]; self.assertEqual(st, "done"); self.assertIn("2، 4", msg); self.assertEqual(res["skipped_codes"], [2, 4]); self.assertNotIn(c[1], msg)
+
+    def test_00_v124_all_flagged_or_other_objective_or_unknown_unchanged(self):
+        c = ("c1" * 8, "c2" * 8)
+        d, _, _ = self._skip_case(set(c), codes=c); self.assertEqual(d.jobs[0]["params"]["spark_codes"], list(c)); self.assertNotIn("skipped_codes", d.finished()[-1][2])      # كلها بإضافات: ما نخمّن، السلوك القديم (تيك توك يقرر)
+        d, _, _ = self.run1(vinfo=RuntimeError("down"), claim=Deps().row(params={**PL["params"], "spark_codes": list(c), "objective": "whatsapp"})); self.assertEqual(d.jobs[0]["params"]["spark_codes"], list(c))
 
     def test_01_nothing_to_do(self):
         d = Deps(); self.assertFalse(wa.process_one(d, lambda m: None)); self.assertEqual(d.jobs, []); self.assertTrue(d.sql[0][0].startswith("UPDATE web.actions SET status = 'expired'"))

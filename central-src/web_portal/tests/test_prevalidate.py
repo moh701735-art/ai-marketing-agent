@@ -140,4 +140,14 @@ class VideoLink(unittest.TestCase):
         p2, err = L.rebuild_plan("tiktok_launch", pl["params"], ACCT, {"countries": ["IQ"]}, {"allow_plain_video": True}); self.assertIsNone(err, err); self.assertEqual(p2["params"]["video_url"], "https://cdn.example.com/a.mp4"); self.assertNotIn("spark_codes", p2["params"])
 
 
+class T124(unittest.TestCase):
+    def test_split_codes(self):
+        flag = {"data": {"item_info": {"anchor_list": [{"t": "POLL"}]}}}; ok = {"data": {"item_info": {"anchor_list": []}}}
+        infos = [("a" * 12, ok, ""), ("b" * 12, flag, ""), ("c" * 12, None, "boom")]
+        msg = {"objective": "whatsapp", "spark_codes": ["a" * 12, "b" * 12, "c" * 12]}
+        self.assertEqual(PV.split_codes(msg, infos), (["a" * 12, "c" * 12], [2]))
+        self.assertEqual(PV.split_codes({**msg, "objective": "traffic"}, infos), (msg["spark_codes"], []))
+        self.assertEqual(PV.split_codes({**msg, "spark_codes": ["a" * 12, "b" * 12]}, [("a" * 12, flag, ""), ("b" * 12, flag, "")])[1], [])      # كله بإضافات: ما نتجاهل شي
+        self.assertEqual(PV.split_codes(msg, [("a" * 12, flag, "x")] + infos[1:])[1], [2])      # فشل قراءة = يبقى
+
 if __name__ == "__main__": unittest.main()

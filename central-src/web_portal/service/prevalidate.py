@@ -6,6 +6,7 @@ import re
 MSG_OBJECTIVES = ("whatsapp", "tiktok_dm", "leads")      # أهداف رسائل/نماذج: موقع التحسين ما يدعم إضافات المنشور التفاعلية (رد تيك توك: Optimization location doesn't support interactive add-ons)
 FORBIDDEN_KEYS = ("interactive_add_on_list", "card_id", "call_to_action_id")
 ADDON_STRICT = re.compile(r"interactive[\s_-]*add[\s_-]*on", re.I)       # المصطلح الموثّق عند تيك توك
+ANCHOR = re.compile(r"(^|\.)anchor_list\[")      # v124: item_info.anchor_list غير فاضية (مرشح الإضافات؛ غير مثبت حياً بمنشور فيه إضافة، فما نمنع به الرفع كله: فقط نتجاهل الكود إذا بقي غيره)
 ADDON_LOOSE = re.compile(r"add[\s_-]*on|sticker|poll|cta_card|card", re.I)
 AUTH_BAD = re.compile(r"expired|invalid|not\s*found|unauthori[sz]ed|revoked|no\s*permission|منته|غير\s*صالح", re.I)
 CTA = {"whatsapp": "SEND_MESSAGE", "leads": "CONTACT_US/SEND_MESSAGE (حسب الحساب)", "traffic": "CONTACT_US", "sales": "CONTACT_US", "web": "CONTACT_US", "views": "CONTACT_US"}
@@ -29,8 +30,27 @@ def addon_signal(info):
         empty = v in (None, "", 0, False, [], {}) or str(v).strip().lower() in ("", "0", "false", "none", "null")
         if empty: continue
         if ADDON_STRICT.search(path): strict.append(path)
+        elif ANCHOR.search(path): loose.append(path)
         elif ADDON_LOOSE.search(path.rsplit(".", 1)[-1]): loose.append(path)
     return strict[:3], loose[:3]
+
+
+def split_codes(params, infos):
+    """v124: لأهداف الرسائل فقط: (الأكواد المتبقية، أرقام المتجاهَلة 1-based). نتجاهل الكود فقط إذا قرأنا رده بنجاح وفيه إشارة إضافات (strict أو anchor_list). فشل القراءة/غير معروف = يبقى. ما نتجاهل إلا إذا بقي كود واحد على الأقل (وإلا الفحص القديم يقرر)."""
+    p = params if isinstance(params, dict) else {}; codes = [c for c in (p.get("spark_codes") or []) if isinstance(c, str)]
+    if str(p.get("objective") or "") not in MSG_OBJECTIVES or not infos: return codes, []
+    flag = {}
+    for code, info, err in infos:
+        if err or info is None: continue
+        s, l = addon_signal(info)
+        if s or any(ANCHOR.search(x) for x in l): flag[code] = True
+    skipped = [i for i, c in enumerate(codes, 1) if flag.get(c)]
+    if not skipped or len(skipped) == len(codes): return codes, []
+    return [c for c in codes if not flag.get(c)], skipped
+
+
+def skip_note(skipped, kept):
+    return "تجاهلنا الكود رقم %s لأن منشوره عليه إضافات تفاعلية (تيك توك ما يقبلها بحملات الرسائل)؛ انرفعت %d أكواد فقط. انشر نسخة نظيفة منه إذا تريده." % ("، ".join(str(i) for i in skipped), kept)
 
 
 def static_checks(params):
