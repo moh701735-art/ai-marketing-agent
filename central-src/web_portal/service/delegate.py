@@ -2,7 +2,7 @@
 """«الوكيل» (v122): وحدة نقية بدون شبكة/قاعدة: حكم الحملات (ناجحة/فاشلة) لتقرير الوكيل، وتنظيف/تحقق الإدخال.
 الأحكام بنفس عتبات الموظف الذكي (actions/review.py؛ اختبار يضمن التطابق، لأن صورة الخدمة ما فيها مجلد actions). عمر الحملة غير معروف من القراءة الحية فنفترضه كافياً؛
 لذلك «ضعيفة» تعني صرف ≥0.50$ بلا أي نتيجة. الأرقام كلها من القراءة الحية بالكود؛ ما في ذكاء اصطناعي بهذا التقرير."""
-import re
+import re, datetime
 
 FX = 1555.0
 GOOD_COST, OK_COST = 0.40, 0.60      # $ لكل رسالة (= review.GOOD_COST/OK_COST)
@@ -60,3 +60,20 @@ def summarize(items, cur):
     ok = [r for r in rows if r["v"] == "strong"]; bad = [r for r in rows if r["v"] == "weak"]
     best = max(ok, key=lambda r: (r.get("results") or 0), default=None); worst = max(bad, key=lambda r: (usd(r.get("spend"), cur) or 0), default=None)
     return {"counts": counts, "rows": rows, "spend_usd": round(tot, 2), "best": best, "worst": worst}
+
+
+HIDE_HOURS = 48          # حملة غير نشطة عدّى عليها أكثر من 48 ساعة منذ آخر تعديل (إيقاف) تختفي من صفحة الوكيل
+ACTIVE_CODES = ("on", "wait")
+
+
+def visible(items, now=None, hours=HIDE_HOURS):
+    """يخفي من واجهة الوكيل الحملات غير النشطة اللي تعدّلت آخر مرة قبل أكثر من `hours` ساعة. الشغّالة (on) وما بدت (wait) تبقى دايماً.
+    بلا تاريخ مقروء (`modified`) = تبقى ظاهرة (ما نخفي بالتخمين). ← (القائمة المتبقية، عدد المخفي)."""
+    now = now or datetime.datetime.now(datetime.timezone.utc); cut = now - datetime.timedelta(hours=hours); keep, hid = [], 0
+    for it in [x for x in (items or []) if isinstance(x, dict)]:
+        m = re.fullmatch(r"(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})Z", str(it.get("modified") or ""))
+        try: t = datetime.datetime.strptime(m.group(1) + " " + m.group(2), "%Y-%m-%d %H:%M:%S").replace(tzinfo=datetime.timezone.utc) if m else None
+        except Exception: t = None
+        if it.get("code") not in ACTIVE_CODES and t is not None and t < cut: hid += 1
+        else: keep.append(it)
+    return keep, hid

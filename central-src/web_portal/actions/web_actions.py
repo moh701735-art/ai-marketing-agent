@@ -505,6 +505,16 @@ def _call(deps, ctx, op, acct, params):
     return tt_body(resp)
 
 
+def iso_time(v):
+    """وقت من تيك توك (modify_time: 'YYYY-MM-DD HH:MM:SS' بتوقيت UTC أو ISO أو ثواني) ← 'YYYY-MM-DDTHH:MM:SSZ' أو None. ما نخمّن: أي صيغة غريبة = None."""
+    import datetime
+    try:
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 1e9: return datetime.datetime.fromtimestamp(float(v), datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        m = re.fullmatch(r"(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:\.\d+)?Z?", str(v or "").strip())
+        return "%sT%sZ" % (m.group(1), m.group(2)) if m else None
+    except Exception: return None
+
+
 def read_campaigns(deps, ctx, acct, currency, now=None, today=False):
     """يقرأ كل حملات الحساب من تيك توك (حالة + ميزانية) ثم الصرف والنتائج من بداية الحملة. الأرقام اللي ما رجعت = None (ما نخترع)."""
     import datetime
@@ -543,7 +553,7 @@ def read_campaigns(deps, ctx, acct, currency, now=None, today=False):
         m = rep.get(cid) or {}; sp, rs = m.get("spend"), m.get("result"); kind = "results"
         if str(c.get("objective_type") or "") == "LEAD_GENERATION" and m.get("conversion") is not None and not rs: rs, kind = m.get("conversion"), "messages"      # محادثات واتساب: result=0 عند تيك توك والرسائل بـconversion
         out.append({"id": cid, "name": scrub(c.get("campaign_name") or "بدون اسم", 80), "code": code, "label": label, "objective": scrub(c.get("objective_type") or "", 30),
-                    "spend": sp, "results": rs, "results_kind": kind, "impressions": m.get("impressions"), "clicks": m.get("clicks"), "cpr": (round(sp / rs, 2) if sp is not None and rs and rs > 0 else None), "spend_today": tdy.get(cid)})
+                    "spend": sp, "results": rs, "results_kind": kind, "modified": iso_time(c.get("modify_time")), "impressions": m.get("impressions"), "clicks": m.get("clicks"), "cpr": (round(sp / rs, 2) if sp is not None and rs and rs > 0 else None), "spend_today": tdy.get(cid)})
     rank = {"on": 0, "warn": 1, "wait": 2, "off": 3, "done": 4}
     out.sort(key=lambda x: (rank.get(x["code"], 5), -(x["spend"] or 0)))
     cnt = lambda k: len([x for x in out if x["code"] == k])

@@ -1011,7 +1011,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 if not re.fullmatch(r"[0-9]{5,25}", cid) or to not in ("pause", "resume"): return self.send(302, "", location="/d?e=bad_req")
                 st = self.dg_read(d, "campaigns", d["ad_account"])      # الحملة لازم تكون بالقراءة الحية لنفس الحساب (الاسم والعملة منها، مو من النموذج)
                 items = (st.get("result") or {}).get("items") if isinstance(st, dict) and st.get("status") == "done" and isinstance(st.get("result"), dict) else None
-                it = next((x for x in (items or []) if isinstance(x, dict) and str(x.get("id")) == cid), None)
+                it = next((x for x in dgm.visible(items)[0] if str(x.get("id")) == cid), None)      # المخفية (متوقفة > 48 ساعة) ما تُشغَّل حتى بطلب مباشر
                 if not it: return self.send(302, "", location="/d?e=bad_cid")
                 token = secrets.token_hex(16); idem = "wa-" + secrets.token_hex(15)
                 try: r = store.dg_status(did, cid, "PAUSED" if to == "pause" else "ACTIVE", str(it.get("name") or ""), str((st.get("result") or {}).get("currency") or "USD"), idem, sec.token_hash(token))

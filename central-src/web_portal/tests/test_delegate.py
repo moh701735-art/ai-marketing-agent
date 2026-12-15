@@ -27,6 +27,14 @@ class T(unittest.TestCase):
         self.assertEqual((s["counts"]["strong"], s["counts"]["weak"], s["counts"]["paused"], s["spend_usd"]), (1, 1, 1, 12.0))
         self.assertEqual((s["best"]["id"], s["worst"]["id"]), ("1", "2")); self.assertEqual(D.summarize(None, "USD")["rows"], [])
 
+    def test_visible_hides_old_inactive_only(self):
+        import datetime
+        now = datetime.datetime(2026, 12, 15, 12, 0, tzinfo=datetime.timezone.utc); iso = lambda h: (now - datetime.timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        items = [{"id": "1", "code": "on", "modified": iso(500)}, {"id": "2", "code": "off", "modified": iso(47)}, {"id": "3", "code": "off", "modified": iso(49)}, {"id": "4", "code": "wait", "modified": iso(900)},
+                 {"id": "5", "code": "off"}, {"id": "6", "code": "done", "modified": iso(100)}, {"id": "7", "code": "warn", "modified": iso(72)}, {"id": "8", "code": "off", "modified": "garbage"}, "junk"]
+        keep, hid = D.visible(items, now); self.assertEqual([x["id"] for x in keep], ["1", "2", "4", "5", "8"]); self.assertEqual(hid, 3)      # on/wait دايماً؛ بلا تاريخ مقروء تبقى
+        self.assertEqual(D.visible(None, now), ([], 0)); self.assertEqual(D.HIDE_HOURS, 48)
+
     def test_input_parsing(self):
         self.assertEqual(D.parse_money("٢٠"), 20.0); self.assertEqual(D.parse_money("$20.5"), 20.5); self.assertEqual(D.parse_money("1,000"), 1000.0)
         for bad in ("-1", "abc", "1.234", "", "1e3", "200000"): self.assertIsNone(D.parse_money(bad), bad)

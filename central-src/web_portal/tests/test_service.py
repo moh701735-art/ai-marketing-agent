@@ -537,6 +537,15 @@ class T(unittest.TestCase):
         self.st.dg_read_res = {"status": "done", "message": None, "result": {**self.DG_ITEMS, "items": []}}; s2, b2, _ = c.req("GET", "/d"); self.assertIn("رجّع 0 حملة", b2); self.assertIn(self.ACCT["external_id"], b2)
         self.st.dg_read_res = {"status": "done", "message": None, "result": self.DG_ITEMS}
         self.assertEqual(self.st.dg_reads[-1][1:3], ("campaigns", self.ACCT["external_id"]))                                                  # الحساب من الجلسة
+        import datetime
+        iso = lambda h: (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        its = [{**self.DG_ITEMS["items"][0]}, {**self.DG_ITEMS["items"][2], "modified": iso(10)}, {"id": "1850000000000009", "name": "حملة عتيقة", "code": "off", "spend": 9.0, "results": 3, "results_kind": "messages", "modified": iso(100)}]
+        self.st.dg_read_res = {"status": "done", "message": None, "result": {**self.DG_ITEMS, "items": its}}; s2, b2, _ = c.req("GET", "/d")
+        self.assertIn("<b>حملة قديمة</b>", b2); self.assertNotIn("حملة عتيقة", b2); self.assertIn("أُخفيت 1 حملة متوقفة من أكثر من يومين", b2); self.assertIn("2 حملة", b2)          # المتوقفة > 48 ساعة تختفي وما تدخل بالعدّ
+        t = c.csrf("/d"); n = len(self.st.dg_calls); s2, _, h2 = c.req("POST", "/d/status", {"csrf": t, "cid": "1850000000000009", "to": "resume"}); self.assertEqual((s2, h2["location"]), (302, "/d?e=bad_cid")); self.assertEqual(len(self.st.dg_calls), n)   # حتى بطلب مباشر
+        s2, _, h2 = c.req("POST", "/d/status", {"csrf": t, "cid": "1850000000000003", "to": "resume"}); self.assertTrue(h2["location"].startswith("/d/action/"))
+        self.st.dg_read_res = {"status": "done", "message": None, "result": {**self.DG_ITEMS, "items": its[2:]}}; s2, b2, _ = c.req("GET", "/d"); self.assertIn("ما في حملات شغّالة أو متوقفة حديثاً", b2); self.assertNotIn("رجّع 0 حملة", b2)
+        self.st.dg_read_res = {"status": "done", "message": None, "result": self.DG_ITEMS}
         t = c.csrf("/d")
         s, _, h = c.req("POST", "/d/status", {"csrf": t, "cid": "1850000000000001", "to": "pause"}); self.assertEqual(s, 302); self.assertTrue(h["location"].startswith("/d/action/"))
         self.assertEqual(self.st.dg_calls[-1][2:5], ("1850000000000001", "PAUSED", "حملة نور"))

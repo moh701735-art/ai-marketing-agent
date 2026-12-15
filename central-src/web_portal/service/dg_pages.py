@@ -48,7 +48,8 @@ def _camp_rows(csrf, st, cur, f="all", acct=""):
         return "<div class=\"c\"><h2>حملات الحساب</h2><p class=\"m\">جاري قراءة الحملات من تيك توك… ثواني.</p><span class=\"dots\"><i></i><i></i><i></i></span></div>", None
     if s != "done" or not isinstance(st.get("result"), dict):
         return "<div class=\"c\"><h2>حملات الحساب</h2><div class=\"warn\">ما قدرت أقرأ الحملات: %s</div><p><a href=\"/d?refresh=1\">تحديث</a></p></div>" % esc(st.get("message") or "خطأ"), None
-    r = st["result"]; cur = (r.get("currency") or cur or "USD")[:3]; summ = dgm.summarize(r.get("items"), cur)
+    r = st["result"]; cur = (r.get("currency") or cur or "USD")[:3]; kept, hidden = dgm.visible(r.get("items")); summ = dgm.summarize(kept, cur); summ["hidden"] = hidden
+    if not summ["rows"] and hidden: return "<div class=\"c\"><h2>حملات الحساب</h2><div class=\"empty\">ما في حملات شغّالة أو متوقفة حديثاً.</div><p class=\"m\">أُخفيت %d حملة متوقفة من أكثر من يومين.</p></div>" % hidden, summ
     if not summ["rows"]: return "<div class=\"c\"><h2>حملات الحساب</h2><div class=\"empty\">تيك توك رجّع 0 حملة لهذا الحساب%s.</div><p class=\"m\">إذا تتوقع حملات هنا، تأكد من رقم الحساب مع صاحب الرابط.</p></div>" % ((" (%s)" % esc(acct)) if acct else ""), summ
     allr = summ["rows"]; act = [x for x in allr if x.get("code") in ("on", "wait")]; ina = [x for x in allr if x.get("code") not in ("on", "wait")]
     f = f if f in ("on", "off") else "all"; shown = act if f == "on" else ina if f == "off" else allr
@@ -65,8 +66,9 @@ def _camp_rows(csrf, st, cur, f="all", acct=""):
     c = summ["counts"]
     chips = " ".join("<span class=\"chip %s\">%s %d %s</span>" % ("ok" if k == "strong" else "off" if k == "weak" else "", dgm.EMOJI[k], c[k], esc(dgm.VERDICT_AR[k])) for k in ("strong", "ok", "weak", "learning", "paused") if c.get(k))
     note = "" if r.get("metrics") else "<p class=\"m\">أرقام الصرف والنتائج غير متوفرة حالياً من تيك توك.</p>"
-    html = ("<div class=\"c\"><h2>حملات الحساب</h2><p class=\"m\"><b>%d حملة</b> (✅ نشطة %d · ⏸ غير نشطة %d) · صرف الحملات الكلي %s$</p><p>%s</p>%s%s%s<p class=\"m\">الصرف من بداية الحملة · آخر تحديث: %s · <a href=\"/d?refresh=1\">تحديث</a></p></div>"
-            % (len(allr), len(act), len(ina), esc("%g" % summ["spend_usd"]), chips, tabs, "".join(rows), note, esc(_ago(r.get("updated")))))
+    hid_note = ("<p class=\"m\">أُخفيت %d حملة متوقفة من أكثر من يومين.</p>" % hidden) if hidden else ""
+    html = ("<div class=\"c\"><h2>حملات الحساب</h2><p class=\"m\"><b>%d حملة</b> (✅ نشطة %d · ⏸ غير نشطة %d) · صرف الحملات الكلي %s$</p><p>%s</p>%s%s%s%s<p class=\"m\">الصرف من بداية الحملة · آخر تحديث: %s · <a href=\"/d?refresh=1\">تحديث</a></p></div>"
+            % (len(allr), len(act), len(ina), esc("%g" % summ["spend_usd"]), chips, tabs, "".join(rows), note, hid_note, esc(_ago(r.get("updated")))))
     return html, summ
 
 

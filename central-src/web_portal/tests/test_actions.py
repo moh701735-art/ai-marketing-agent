@@ -529,6 +529,17 @@ class TR(unittest.TestCase):
         self.assertEqual(T("ENABLE", "CAMPAIGN_STATUS_TIME_DONE")[0], "done"); self.assertEqual(T("ENABLE", "CAMPAIGN_STATUS_NOT_START")[0], "wait"); self.assertEqual(T("DISABLE", "CAMPAIGN_STATUS_DELETE")[0], "gone")
         self.assertEqual(T("ENABLE", "CAMPAIGN_STATUS_AUDIT_DENY")[0], "warn"); self.assertEqual(T("ENABLE", "")[0], "on"); self.assertEqual(T("", "")[0], "wait")
 
+    def test_iso_time_formats_and_read_campaigns_modified(self):
+        self.assertEqual(wa.iso_time("2026-12-13 08:30:05"), "2026-12-13T08:30:05Z"); self.assertEqual(wa.iso_time("2026-12-13T08:30:05Z"), "2026-12-13T08:30:05Z")
+        self.assertEqual(wa.iso_time(1765614605), "2025-12-13T08:30:05Z"); self.assertIsNone(wa.iso_time("")); self.assertIsNone(wa.iso_time("yesterday")); self.assertIsNone(wa.iso_time(None)); self.assertIsNone(wa.iso_time(True))
+        camp = {"campaign_id": "1000001", "campaign_name": "A", "operation_status": "DISABLE", "secondary_status": "CAMPAIGN_STATUS_DISABLE", "modify_time": "2026-12-10 01:02:03"}
+        class D:
+            def psql(s, sql, v=None): return ""
+            def broker(s, job):
+                if job["op"] == "tiktok.read_campaigns": return {"ok": True, "data": {"data": {"list": [camp, {**camp, "campaign_id": "1000002", "modify_time": None}], "page_info": {"total_page": 1}}}}
+                return {"ok": True, "data": {"data": {"list": []}}}
+        r = wa.read_campaigns(D(), "c", "7593807340588253185", "USD"); self.assertEqual([x["modified"] for x in r["items"]], ["2026-12-10T01:02:03Z", None])
+
     def test_read_campaigns_today_spend_uses_baghdad_date_and_failure_keeps_rest(self):
         import datetime
         camp = {"campaign_id": "1000001", "campaign_name": "A", "operation_status": "ENABLE", "secondary_status": "CAMPAIGN_STATUS_DELIVERY_OK", "objective_type": "LEAD_GENERATION"}
