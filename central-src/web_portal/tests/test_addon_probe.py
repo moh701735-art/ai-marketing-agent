@@ -19,6 +19,11 @@ class T(unittest.TestCase):
         self.assertIn("? video.interactive_addon_type", out)
         self.assertNotIn("video.tag", out)
 
+    def test_discriminate_strong_field(self):
+        items = [(True, {"v": {"id": "1", "k": "POLL"}}), (True, {"v": {"id": "2", "k": "POLL"}}), (False, {"v": {"id": "3"}}), (False, {"v": {"id": "4", "k": ""}})]
+        out = "\n".join(M.discriminate(items)).split("== حقول مختلفة")[0]
+        self.assertIn("* v.k", out); self.assertNotIn("v.id", out)
+
     def test_show_masks_urls_and_long(self):
         self.assertTrue(M.show("https://x.y/z?token=1").startswith("<"))
         self.assertTrue(M.show("a" * 70).startswith("<"))

@@ -57,6 +57,22 @@ def report(bad, good):
     return lines
 
 
+def discriminate(items):
+    """items: [(has_addon: bool, data)] ← أسطر: حقول قيمها منفصلة تماماً بين مجموعة الإضافات والنظيفة (تفرّق بدقة)، ثم حقول مختلفة جزئياً."""
+    fl = [(a, flatten(d)) for a, d in items]; paths = sorted({p for _, f in fl for p in f})
+    def vals(flag, p): return {json.dumps(f.get(p, "<missing>"), ensure_ascii=False, sort_keys=True) for a, f in fl if a == flag}
+    sep, part = [], []
+    for p in paths:
+        va, vc = vals(True, p), vals(False, p)
+        if not va or not vc or va == vc: continue
+        (sep if not (va & vc) and (len(va) == 1 or len(vc) == 1) else part).append((p, va, vc))
+    sh = lambda vs: " / ".join(show(json.loads(v)) if v != '"<missing>"' else "—" for v in sorted(vs))[:90]
+    out = ["== حقول تفرّق بدقة (قيمة ثابتة بمجموعة ومنفصلة عن الأخرى) (%d)" % len(sep)] + ["  * %s : إضافات=[%s]  نظيف=[%s]" % (p, sh(a), sh(c)) for p, a, c in sep[:40]]
+    out += ["== حقول مختلفة جزئياً (%d)" % len(part)] + ["  ~ %s : إضافات=[%s]  نظيف=[%s]" % (p, sh(a), sh(c)) for p, a, c in part[:25]]
+    cand = sorted(p for p in paths if CAND.search(p.rsplit(".", 1)[-1]))
+    return out + ["== حقول اسمها يدل على إضافات (%d)" % len(cand)] + ["  ? " + p for p in cand[:30]]
+
+
 def guard(calls):
     for c in calls:
         if c["op"] not in ALLOWED: sys.exit("refused: " + c["op"])
@@ -73,7 +89,15 @@ def main():
             if re.fullmatch(r"[A-Za-z0-9+/=_\-#.]{12,300}", c): return c
             print("  ما انقبل: الطول %d (المطلوب 12-300)، حروف غير مسموحة: %s" % (len(c), " ".join(repr(ch) for ch in bad[:6]) or "لا"))
         sys.exit("توقفت بعد 3 محاولات")
-    code_bad = ask("كود Spark الذي عليه إضافات تفاعلية"); code_good = ask("كود Spark نظيف من نفس الحساب")
+    try: n = int(input("كم كود عندك (2-8)؟ ").strip())
+    except ValueError: sys.exit("رقم غير صالح")
+    if not 2 <= n <= 8: sys.exit("العدد بين 2 و8")
+    codes = []
+    for i in range(1, n + 1):
+        c = ask("الكود %d" % i); f = input("  هل الكود %d عليه إضافات تفاعلية؟ (y/n): " % i).strip().lower()
+        if f not in ("y", "n"): sys.exit("اكتب y أو n")
+        codes.append((c, f == "y"))
+    if not any(f for _, f in codes) or all(f for _, f in codes): sys.exit("لازم كود واحد على الأقل بإضافات وواحد نظيف")
     pg = os.environ.get("PG_CONTAINER", "central-stg-pg")
     env = {"net": os.environ.get("BROKER_NETWORK", "central-stg_backend"), "img": os.environ.get("BROKER_IMAGE", "central-broker:prod"), "host": os.environ.get("BROKER_HOST", "central-stg-broker"),
            "secrets": os.environ.get("SA_SECRETS", os.path.abspath("deploy/.secrets/broker_secrets.json"))}
@@ -92,19 +116,20 @@ def main():
     ctx = psql("select ctx from api.job_contexts_for_status(ARRAY['TESTING','NEEDS_REVIEW','READY'],100) where tenant_id='%s'" % tid[0]) if tid else []
     if not ctx: sys.exit("tenant/context not found")
     accts = [l.strip() for l in psql("select external_id from api.list_ad_accounts('%s') where platform::text='tiktok' and enabled order by external_id" % ctx[0]) if l.strip()]
-    shown = False
+    got, dead = {}, set()
     for a in accts:
-        rb, rg = run(ctx[0], [{"op": "tiktok.read_video_info", "acct": a, "params": {"auth_code": code_bad}}, {"op": "tiktok.read_video_info", "acct": a, "params": {"auth_code": code_good}}])
-        print("ACCOUNT %s | addon-code ok=%s | clean-code ok=%s" % (a, rb.get("ok"), rg.get("ok")))
-        if rb.get("ok") and rg.get("ok"):
-            print("\n".join(report(rb.get("data"), rg.get("data")))); return 0
-        for nm, r in (("addon", rb), ("clean", rg)):
-            if not r.get("ok"): print("  %s error: %s" % (nm, json.dumps(r.get("error"), ensure_ascii=False)[:160]))
-        if rg.get("ok") and not shown:
-            shown = True; print("== شكل رد الكود النظيف:"); print("\n".join("  %s = %s" % (k, show(v)) for k, v in sorted(flatten(rg.get("data")).items())[:60]))
-        exp = [nm for nm, r in (("الإضافات", rb), ("النظيف", rg)) if "40110" in json.dumps(r.get("error") or "") or "expired" in json.dumps(r.get("error") or "")]
-        if exp: sys.exit("الكود (%s) منتهي الصلاحية. ولّد كود Spark جديد من تيك توك وشغّل الأداة فوراً." % " + ".join(exp))
-    sys.exit("ما قدرت أقرأ الكودين من أي حساب")
+        todo = [i for i in range(len(codes)) if i not in got and i not in dead]
+        if not todo: break
+        rs = run(ctx[0], [{"op": "tiktok.read_video_info", "acct": a, "params": {"auth_code": codes[i][0]}} for i in todo])
+        for i, r in zip(todo, rs):
+            if r.get("ok"): got[i] = r.get("data")
+            elif "40110" in json.dumps(r.get("error") or "") or "expired" in json.dumps(r.get("error") or ""): dead.add(i)
+        print("ACCOUNT %s | نجح %d/%d | منتهي %s" % (a, len(got), len(codes), sorted(i + 1 for i in dead) or "—"))
+    if dead: print("تنبيه: الأكواد المنتهية %s (ولّد جديدة وشغّل فوراً)" % sorted(i + 1 for i in dead))
+    items = [(codes[i][1], got[i]) for i in sorted(got)]
+    if not any(a for a, _ in items) or all(a for a, _ in items): sys.exit("ما نجح قراءة كود بإضافات وكود نظيف معاً، ما أقدر أقارن")
+    print("\n".join(discriminate(items)))
+    return 0
 
 
 if __name__ == "__main__":
