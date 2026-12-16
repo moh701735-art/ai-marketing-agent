@@ -13,19 +13,22 @@ try:
         out["spec"] = {"write": bool(getattr(o, "write", False)), "path": getattr(o, "path", None), "defaults": {k: str(v)[:60] for k, v in (getattr(o, "defaults", {}) or {}).items()}, "params": sorted((getattr(o, "params", {}) or {}).keys())}
 except Exception as e: out["spec_error"] = type(e).__name__
 hits = []
-for base, _, files in os.walk("/app"):
-    for f in files:
-        if f.endswith(".py") and "test" not in base:
-            p = os.path.join(base, f)
-            try: L = open(p, encoding="utf-8", errors="replace").read().split("\n")
-            except Exception: continue
-            for i, l in enumerate(L):
-                if "def _launch_spark" in l: hits.append((p, i))
-for p, i in hits[:1]:
-    L = open(p, encoding="utf-8", errors="replace").read().split("\n"); seg = []
-    for j in range(i, min(len(L), i + 260)):
-        seg.append("%d: %s" % (j + 1, L[j]))
-    out["src"] = [p] + [s for s in seg if re.search(r"create_ad|authorize|auth_code|item_id|identity|spark|for .* in .*code|ad_name|creatives|interactive|call_to_action|card", s, re.I)][:90]
+for root in ("/app", "/srv", "/opt", "/code", "/usr/src", "/home", "/broker", "/workspace"):
+    for base, _, files in os.walk(root):
+        if "site-packages" in base or "/proc" in base: continue
+        for f in files:
+            if f.endswith(".py") and not f.startswith("test_"):
+                p = os.path.join(base, f)
+                try: T = open(p, encoding="utf-8", errors="replace").read()
+                except Exception: continue
+                if "def _launch_spark" in T: hits.append((p, T.split("\n")))
+out["files"] = [h[0] for h in hits]
+for p, L in hits[:1]:
+    st = next(i for i, l in enumerate(L) if "def _launch_spark" in l); en = min(len(L), st + 330); keep = set()
+    for j in range(st, en):
+        if re.search(r"create_ad|creatives|authorize|identity_type|identity_id|tiktok_item_id|ad_format", L[j]):
+            keep.update(range(max(st, j - 3), min(en, j + 4)))
+    out["src"] = [p] + ["%d: %s" % (j + 1, L[j]) for j in sorted(keep)][:130]
 print(json.dumps(out, ensure_ascii=True))
 '''
 
@@ -34,7 +37,7 @@ def main():
     r = subprocess.run(["docker", "run", "--rm", "--network", "none", "--entrypoint", "python", IMG, "-c", PY], capture_output=True, text=True)
     if r.returncode or not r.stdout.strip(): sys.exit("failed: " + (r.stderr or r.stdout)[-300:])
     d = json.loads(r.stdout.strip().splitlines()[-1])
-    print("create_ad spec:", json.dumps(d.get("spec"), ensure_ascii=True)[:900], d.get("spec_error", ""))
+    print("files:", d.get("files")); print("create_ad spec:", json.dumps(d.get("spec"), ensure_ascii=True)[:900], d.get("spec_error", ""))
     print("\n".join(re.sub(r"[^ -~]", "?", str(x))[:200] for x in d.get("src") or ["NO _launch_spark FOUND"]))
 
 
