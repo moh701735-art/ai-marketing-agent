@@ -218,7 +218,7 @@ def process_one(deps, out=print):
     if not sep: ctx, flag = "", ""
     if not ctx.strip() or flag == "false":      # مفعّل تلقائياً للعميل READY؛ يوقفه فقط web_launch=false
         finish(deps, aid, "failed", "الحساب مو جاهز أو الرفع من الموقع انوقف وقت التنفيذ. ما انرفع شي.", {}); out("not ready %s" % aid[:8]); return True
-    skipped = []
+    skipped = []; infos = []
     if j.get("kind") == "tiktok_launch":      # v107: فحص مسبق (قراءة فقط) قبل أي نداء كتابة: تفويض Spark + الإضافات التفاعلية. الفشل هنا = لا حملة يتيمة ولا صرف، والبطاقة تعرض الحل
         skipped = []
         try:
@@ -237,6 +237,8 @@ def process_one(deps, out=print):
     if st == "done" and not snap:      # سناب: كلها متوقفة، ما في صرف ولا حارس (الحارس لتيك توك/ميتا فقط)
         try: msg, res = register_guard(deps, ctx.strip(), j, meta, res, msg, out)
         except Exception as e: msg += " ⚠️ تعذّر تسجيلها بالحارس (%s): راقبها يدوياً." % scrub(e, 80)
+    if st == "failed" and infos and re.search(r"interactive[\s_-]*add[\s_-]*on", json.dumps(resp, ensure_ascii=False, default=str), re.I):      # v124.1: ثبّت الإشارة الحقيقية لاحقاً بدون أسئلة
+        res = {**res, "code_signals": [{"n": n, "sig": prevalidate.signal_summary(inf)} for n, (_, inf, _) in enumerate(infos, 1)]}
     if skipped and st == "done": msg += " ⚠️ " + prevalidate.skip_note(skipped, len((j.get("params") or {}).get("spark_codes") or [])); res = {**res, "skipped_codes": skipped}
     finish(deps, aid, st, msg, res); out("%s %s" % (st, aid[:8]))
     if st == "done":

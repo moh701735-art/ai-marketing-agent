@@ -58,6 +58,11 @@ class T(unittest.TestCase):
         d, _, _ = self._skip_case(set(c), codes=c); self.assertEqual(d.jobs[0]["params"]["spark_codes"], list(c)); self.assertNotIn("skipped_codes", d.finished()[-1][2])      # كلها بإضافات: ما نخمّن، السلوك القديم (تيك توك يقرر)
         d, _, _ = self.run1(vinfo=RuntimeError("down"), claim=Deps().row(params={**PL["params"], "spark_codes": list(c), "objective": "whatsapp"})); self.assertEqual(d.jobs[0]["params"]["spark_codes"], list(c))
 
+    def test_00_v124_1_addon_rejection_stores_masked_code_signals(self):
+        d, _, _ = self.run1(resp={"ok": False, "error": {"message": "Optimization location doesn't support interactive add-ons"}}, vinfo={"ok": True, "data": {"data": {"item_info": {"anchor_list": [], "item_type": "VIDEO"}}}})
+        st, msg, res = d.finished()[-1]; self.assertEqual(st, "failed"); self.assertEqual(res["code_signals"][0]["n"], 1); self.assertIn("item_type=VIDEO", res["code_signals"][0]["sig"])
+        d, _, _ = self.run1(resp={"ok": False, "error": {"message": "budget too low"}}); self.assertNotIn("code_signals", d.finished()[-1][2])
+
     def test_01_nothing_to_do(self):
         d = Deps(); self.assertFalse(wa.process_one(d, lambda m: None)); self.assertEqual(d.jobs, []); self.assertTrue(d.sql[0][0].startswith("UPDATE web.actions SET status = 'expired'"))
 

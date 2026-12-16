@@ -1,3 +1,7 @@
+## v124.1 — تثبيت إشارة الإضافات من الحياة (بدون لصق أكواد)
+- `ops/addon-probe.py` بلا أسئلة: يقرأ آخر رفعة تيك توك فاشلة بخطأ الإضافات من `web.actions` ويقرأ أكوادها بـ`read_video_info` (قراءة فقط) ويطبع الحقول المتغيرة (`--manual` للوضع القديم).
+- `web_actions.process_one`: عند رفض تيك توك بخطأ الإضافات يخزّن `result.code_signals` (ملخص مقنّع لكل كود) لتثبيت الإشارة لاحقاً. `prevalidate.signal_summary`.
+
 ## v124 — تجاهل أكواد Spark اللي عليها إضافات ورفع الباقي (أهداف الرسائل)
 - `prevalidate.split_codes`: لهدف whatsapp/tiktok_dm/leads، كود قرأنا رده ونجح وفيه إشارة إضافات (`interactive add-on` أو `item_info.anchor_list` غير فاضية) يُتجاهل إذا بقي كود واحد على الأقل؛ فشل القراءة/غير معروف = يبقى؛ كلها مُشار إليها = السلوك القديم (ما نخمّن).
 - `web_actions.process_one`: يستبدل `spark_codes` بالنظيفة (نفس الميزانية الكلية) قبل نداء الكتابة، ويضيف للنتيجة «تجاهلنا الكود رقم X» و`skipped_codes` (أرقام فقط). `read_infos` منفصلة عن `precheck_tiktok(…, infos)`.

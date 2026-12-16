@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """v107: فحص مسبق لرفع تيك توك (وحدة نقية، بدون شبكة/قاعدة). يرجع قائمة فحوص {name, status ok|warn|fail|unknown, msg} بالعربي.
 الصدق: «unknown» يعني ما نقدر نتحقق قبل التنفيذ (ما ندّعي نظيف). الفشل الحقيقي من تيك توك يبقى يظهر حرفياً. ما نرسل أبداً حقول الإضافات التفاعلية (interactive_add_on_list/card_id/call_to_action_id)."""
-import re
+import json, re
 
 MSG_OBJECTIVES = ("whatsapp", "tiktok_dm", "leads")      # أهداف رسائل/نماذج: موقع التحسين ما يدعم إضافات المنشور التفاعلية (رد تيك توك: Optimization location doesn't support interactive add-ons)
 FORBIDDEN_KEYS = ("interactive_add_on_list", "card_id", "call_to_action_id")
@@ -47,6 +47,19 @@ def split_codes(params, infos):
     skipped = [i for i, c in enumerate(codes, 1) if flag.get(c)]
     if not skipped or len(skipped) == len(codes): return codes, []
     return [c for c in codes if not flag.get(c)], skipped
+
+
+SIG_KEYS = re.compile(r"anchor|item_type|status|add[_-]?on|interact|sticker|poll|card|cta", re.I)
+
+
+def signal_summary(info):
+    """v124.1: ملخص مقنّع (بلا روابط/معرفات) لحقول الدلالة بكود Spark، يُخزَّن بنتيجة الرفعة الفاشلة بخطأ الإضافات لتثبيت الإشارة الحقيقية."""
+    out = []
+    for path, v in _walk(info if isinstance(info, (dict, list)) else {}):
+        if not SIG_KEYS.search(path.rsplit(".", 1)[-1]): continue
+        t = re.sub(r"https?://\S+", "<url>", str(v))[:30]; out.append("%s=%s" % (path.replace("data.", "").replace("item_info.", "")[:50], t))
+    if re.search(r"anchor_list", json.dumps(info) if isinstance(info, (dict, list)) else "") and not any("anchor_list" in x for x in out): out.append("anchor_list=[]")
+    return out[:10]
 
 
 def skip_note(skipped, kept):

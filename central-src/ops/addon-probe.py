@@ -89,7 +89,7 @@ def guard(calls):
     return calls
 
 
-def main():
+def manual():
     slug = input("slug العميل (مثل mohm): ").strip()
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,48}", slug): sys.exit("slug غير صالح")
     def ask(label):
@@ -141,6 +141,56 @@ def main():
     if not any(a for a, _ in items) or all(a for a, _ in items): sys.exit("ما نجح قراءة كود بإضافات وكود نظيف معاً، ما أقدر أقارن")
     print("\n".join(discriminate(items)))
     return 0
+
+
+
+SIG = re.compile(r"anchor|item_type|status|add[_-]?on|interact|sticker|poll|card|cta", re.I)
+
+
+def summary(n, data):
+    """سطر مختصر لكل كود: الحقول ذات الدلالة فقط (بلا روابط/معرفات)."""
+    f = flatten(data); keep = {k: v for k, v in f.items() if SIG.search(k.rsplit(".", 1)[-1]) or "anchor_list" in k}
+    return "  كود %d: %s" % (n, "; ".join("%s=%s" % (k.replace("data.", "").replace("item_info.", ""), show(v)) for k, v in sorted(keep.items())[:14]) or "—")
+
+
+def auto():
+    """بدون أسئلة: يأخذ آخر رفعة تيك توك فاشلة بخطأ الإضافات من web.actions ويقرأ أكوادها (قراءة فقط)."""
+    pg = os.environ.get("PG_CONTAINER", "central-stg-pg")
+    env = {"net": os.environ.get("BROKER_NETWORK", "central-stg_backend"), "img": os.environ.get("BROKER_IMAGE", "central-broker:prod"), "host": os.environ.get("BROKER_HOST", "central-stg-broker"),
+           "secrets": os.environ.get("SA_SECRETS", os.path.abspath("deploy/.secrets/broker_secrets.json"))}
+
+    def psql(sql):
+        r = subprocess.run(["docker", "exec", pg, "psql", "-U", "postgres", "-d", "central", "-At", "-c", sql], capture_output=True, text=True)
+        if r.returncode: sys.exit("psql failed: " + r.stderr.strip()[-200:])
+        return [l for l in r.stdout.splitlines() if l]
+
+    def run(ctx, calls):
+        r = subprocess.run(["docker", "run", "--rm", "-i", "--network", env["net"], "-v", env["secrets"] + ":/s.json:ro", "--entrypoint", "python", env["img"], "-c", PY],
+                           input=json.dumps({"host": env["host"], "ctx": ctx, "calls": guard(calls)}), capture_output=True, text=True)
+        if r.returncode or not r.stdout.strip(): sys.exit("call failed: " + (r.stderr or r.stdout)[-300:])
+        return json.loads(r.stdout.strip().splitlines()[-1])
+    row = psql("select row_to_json(t) from (select tenant_id, ad_account, left(message,200) message, params->'spark_codes' codes, params->>'objective' obj, created_at::text at from web.actions "
+               "where kind='tiktok_launch' and status='failed' and jsonb_typeof(params->'spark_codes')='array' order by (message ilike '%interactive%' or message ilike '%add-on%') desc, created_at desc limit 1) t")
+    if not row: sys.exit("ما لقيت رفعة تيك توك فاشلة بالقاعدة")
+    a = json.loads(row[0]); codes = [c for c in a["codes"] if isinstance(c, str)][:8]
+    print("آخر رفعة فاشلة: %s | هدف=%s | أكواد=%d\nالرسالة: %s" % (a["at"], a["obj"], len(codes), a["message"].replace("\n", " ")))
+    ctx = psql("select ctx from api.job_contexts_for_status(ARRAY['TESTING','NEEDS_REVIEW','READY'],100) where tenant_id='%s'" % re.sub(r"[^0-9a-f-]", "", a["tenant_id"]))
+    if not ctx: sys.exit("سياق العميل غير موجود")
+    got, dead = {}, set()
+    for acct in [str(a["ad_account"])] + [x.strip() for x in psql("select external_id from api.list_ad_accounts('%s') where platform::text='tiktok' and enabled order by external_id" % ctx[0]) if x.strip() and x.strip() != str(a["ad_account"])]:
+        todo = [i for i in range(len(codes)) if i not in got and i not in dead]
+        if not todo: break
+        for i, r in zip(todo, run(ctx[0], [{"op": "tiktok.read_video_info", "acct": acct, "params": {"auth_code": codes[i]}} for i in todo])):
+            if r.get("ok"): got[i] = r.get("data")
+            elif "40110" in json.dumps(r.get("error") or "") or "expired" in json.dumps(r.get("error") or ""): dead.add(i)
+    print("انقرأ %d/%d | منتهي: %s" % (len(got), len(codes), sorted(i + 1 for i in dead) or "—"))
+    for i in sorted(got): print(summary(i + 1, got[i]))
+    if len(got) >= 2: print("\n".join(matrix([got[i] for i in sorted(got)])[:70]))
+    return 0
+
+
+def main():
+    return manual() if "--manual" in sys.argv else auto()
 
 
 if __name__ == "__main__":
