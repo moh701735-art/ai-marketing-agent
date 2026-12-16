@@ -142,7 +142,7 @@ class VideoLink(unittest.TestCase):
 
 class T124(unittest.TestCase):
     def test_split_codes(self):
-        flag = {"data": {"item_info": {"anchor_list": [{"t": "POLL"}]}}}; ok = {"data": {"item_info": {"anchor_list": []}}}
+        flag = {"data": {"item_info": {"interactive_add_on_list": [{"t": "POLL"}]}}}; ok = {"data": {"item_info": {"interactive_add_on_list": []}}}
         infos = [("a" * 12, ok, ""), ("b" * 12, flag, ""), ("c" * 12, None, "boom")]
         msg = {"objective": "whatsapp", "spark_codes": ["a" * 12, "b" * 12, "c" * 12]}
         self.assertEqual(PV.split_codes(msg, infos), (["a" * 12, "c" * 12], [2]))

@@ -102,6 +102,7 @@ def interpret(resp, snap=False, expected=None):
             return "done", msg + ((" " + vtxt) if vtxt else ""), data
         msg = "تيك توك قبل الإنشاء (%s)." % "، ".join(ids)
         if data.get("ad_source") == "video_fallback": msg += " ملاحظة: الفيديو عليه إضافات تفاعلية (ملصقات/هاشتاغات) وتيك توك ما يقبلها مع هدف الرسائل، فرفعناه كفيديو عادي بدل المنشور (بدون لايكات وتعليقات المنشور الأصلي)."
+        if data.get("skipped_codes"): msg += " ⚠️ تجاهلنا الكود رقم %s لأن منشوره عليه إضافات تفاعلية (تيك توك ما يقبلها بحملات الرسائل)؛ انرفعت باقي الأكواد. انشر نسخة نظيفة منه إذا تريده." % "، ".join(scrub(x, 4) for x in (data["skipped_codes"] if isinstance(data["skipped_codes"], list) else [data["skipped_codes"]])[:8])
         if data.get("activation_error"): msg += " لكن التفعيل ما تم: " + scrub(data["activation_error"], 200)
         elif str(data.get("status") or "").upper() == "PAUSED": msg += " بس الحملة بقت متوقفة (ما تفعّلت). فعّلها من Ads Manager إذا تريد."
         return "done", msg + ((" " + vtxt) if vtxt else ""), data
