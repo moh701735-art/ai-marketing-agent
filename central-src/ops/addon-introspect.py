@@ -24,11 +24,12 @@ for root in ("/app", "/srv", "/opt", "/code", "/usr/src", "/home", "/broker", "/
                 if "def _launch_spark" in T: hits.append((p, T.split("\n")))
 out["files"] = [h[0] for h in hits]
 for p, L in hits[:1]:
-    st = next(i for i, l in enumerate(L) if "def _launch_spark" in l); en = min(len(L), st + 330); keep = set()
-    for j in range(st, en):
-        if re.search(r"create_ad|creatives|authorize|identity_type|identity_id|tiktok_item_id|ad_format", L[j]):
-            keep.update(range(max(st, j - 3), min(en, j + 4)))
-    out["src"] = [p] + ["%d: %s" % (j + 1, L[j]) for j in sorted(keep)][:130]
+    st = next(i for i, l in enumerate(L) if "def _launch_spark" in l); en = min(len(L), st + 420)
+    ap = [j for j in range(st, en) if "cre.append(x)" in L[j]]
+    lo = max(st, (ap[0] if ap else st + 200) - 42); hi = min(en, (ap[0] if ap else st + 200) + 3)
+    ex = [j for j in range(st, en) if "_p341_is_addon" in L[j] or "video_fallback" in L[j]]
+    keep = list(range(lo, hi)) + [j for e in ex[:3] for j in range(e - 1, min(en, e + 8))]
+    out["src"] = [p] + ["%d: %s" % (j + 1, L[j]) for j in sorted(set(keep))][:110]
 print(json.dumps(out, ensure_ascii=True))
 '''
 
