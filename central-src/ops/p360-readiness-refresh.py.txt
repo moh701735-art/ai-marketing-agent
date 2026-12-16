@@ -1,0 +1,56 @@
+import os, re, shutil, subprocess, sys
+BASE = os.environ.get("P360_BASE", "/opt/central/")
+FAILS = []
+def rd(p): return open(BASE + p, encoding="utf-8").read()
+def bk(p):
+    if not os.path.exists(BASE + p + ".pre360"): shutil.copy(BASE + p, BASE + p + ".pre360")
+
+# 1) health-watch.py: readiness run under flock + 1500s (was 300s => killed every hour), alert failure must not crash
+hw = "ops/health-watch.py"; s = rd(hw)
+if "p360" in s: print("p360 already applied: health-watch"); new = s
+else:
+    pat = re.compile(r'sh\(\["docker", "exec", "-e", "N8N_RUNNERS_BROKER_PORT=5690"(.*?"--id=wfReadiness00001"\]), timeout=300\)')
+    if len(pat.findall(s)) != 1: FAILS.append("readiness exec count=%d" % len(pat.findall(s)))
+    new = pat.sub(lambda m: 'sh(["flock", "-n", "/var/lock/central-readiness.lock", "docker", "exec", "-e", "N8N_RUNNERS_BROKER_PORT=5690"' + m.group(1) + ', timeout=1500)  # p360', new if False else s)
+    pat2 = re.compile(r'(?m)^([ \t]*)ok, err = send\(message\(kind, issues, fixes, n\)\)[ \t]*$')
+    if len(pat2.findall(new)) != 1: FAILS.append("send line count=%d" % len(pat2.findall(new)))
+    new = pat2.sub(lambda m: m.group(1) + "try:  # p360: alert failure (tenant_not_ready) must not crash the watcher\n" + m.group(1) + "    ok, err = send(message(kind, issues, fixes, n))\n" + m.group(1) + "except Exception as _e:\n" + m.group(1) + '    ok, err = False, "send error: " + str(_e)[-80:]', new)
+    try: compile(new, hw, "exec")
+    except Exception as e: FAILS.append("compile health-watch: %s" % e)
+
+# 2) run-readiness.sh: grep -c exits 1 on 0 matches -> set -e aborted after round 1
+rr = "deploy/run-readiness.sh"; r = rd(rr)
+if "p360" in r: print("p360 already applied: run-readiness"); r2 = r
+else:
+    old = "| grep -c '\"status\": \"success\"' |"
+    if r.count(old) != 1: FAILS.append("run-readiness grep count=%d" % r.count(old))
+    r2 = r.replace(old, "| { grep -c '\"status\": \"success\"' || true; } |  # p360".replace("|  # p360", "|") ) + ("" if r.endswith("\n") else "\n") + "# p360: grep -c exit 1 no longer aborts the 2nd round\n"
+
+# 3) new cron: refresh readiness every 30 min (R03 max_age = 1 hour)
+CRON_SH = '''#!/usr/bin/env bash
+# p360: كل 30 دقيقة: يجدّد فحوصات الجاهزية قبل انتهائها (R03 عمره ساعة؛ الجولة الكاملة ~6 دقايق). قفل مشترك مع health-watch.
+. "$(dirname "$0")/lib.sh"
+exec 9>/var/lock/central-readiness.lock
+flock -n 9 || { log "readiness refresh: another run holds the lock"; exit 0; }
+log "readiness refresh start"
+timeout 1500 docker exec -e N8N_RUNNERS_BROKER_PORT=5690 -e N8N_PORT=5690 "$N8NC" n8n execute --id=wfReadiness00001 >/dev/null 2>&1 || log "readiness refresh rc=$?"
+log "readiness refresh end"
+ping_ok READINESS
+'''
+ct = "deploy/crontab"; c = rd(ct)
+CRON_LINE = "*/30 * * * * root /opt/central/deploy/cron/readiness.sh >> /var/log/central/readiness.log 2>&1  # p360\n"
+if "readiness.sh" in c: c2 = c
+else: c2 = c + ("" if c.endswith("\n") else "\n") + CRON_LINE
+
+if FAILS:
+    print("APPLY360_FAIL", FAILS); sys.exit(1)
+for p in (hw, rr, ct): bk(p)
+open(BASE + hw, "w", encoding="utf-8").write(new)
+open(BASE + rr, "w", encoding="utf-8").write(r2)
+open(BASE + "deploy/cron/readiness.sh", "w", encoding="utf-8").write(CRON_SH); os.chmod(BASE + "deploy/cron/readiness.sh", 0o755)
+open(BASE + ct, "w", encoding="utf-8").write(c2)
+for f in ("deploy/cron/readiness.sh", rr):
+    x = subprocess.run(["bash", "-n", BASE + f], capture_output=True, text=True)
+    if x.returncode: print("APPLY360_FAIL bash -n", f, x.stderr[-200:]); sys.exit(1)
+if BASE == "/opt/central/": subprocess.run(["install", "-m", "644", BASE + ct, "/etc/cron.d/central"], check=True)
+print("APPLY360_OK health-watch timeout 300->1500 under flock; alert no-crash; run-readiness no abort; cron */30 readiness installed")
