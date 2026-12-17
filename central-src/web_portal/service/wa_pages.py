@@ -69,53 +69,6 @@ HOWTO = ("<details open><summary>كيف أربط هذا الرقم بتيك تو
          "<li>ارجع هنا: نعيد الفحص تلقائياً كل 15 دقيقة (أول ساعتين)، أو اضغط «إعادة فحص».</li></ol><p class=\"cap\">الربط يتم عند تيك توك مو عندنا؛ نقرأ النتيجة فقط.</p></details>")
 
 
-def off_page():
-    return page("أرقام واتساب", "<div class=\"c\"><h1>📱 أرقام واتساب</h1><span class=\"soon-tag\">قيد التحديث · سيتم إضافته قريباً</span><p class=\"m\">تدير هنا أرقام واتساب لكل حساب إعلاني وتختار الرقم عند رفع حملة تيك توك.</p><p><a href=\"/\">‹ رجوع</a></p></div>")
-
-
-def wa_numbers_page(csrf, info, rows, accounts, q="", st="", acct="", note=""):
-    """info={enabled,max,used}؛ accounts=[{external_id,name}] حسابات تيك توك المفعّلة للمستخدم."""
-    mx = int(info.get("max") or 0)
-    if not info.get("enabled"): return off_page()
-    if mx <= 0: return page("أرقام واتساب", "<div class=\"c\"><h1>📱 أرقام واتساب</h1><p class=\"m\">%s <a href=\"/plans\">شوف الباقات</a></p><p><a href=\"/\">‹ رجوع</a></p></div>" % esc(MSG["plan_locked"][0]))
-    per = {}
-    for r in rows or []: per[str(r.get("ad_account"))] = per.get(str(r.get("ad_account")), 0) + 1
-    opts = "".join("<option value=\"%s\"%s>%s — %s (%d/%d)</option>" % (esc(a.get("external_id")), " selected" if str(a.get("external_id")) == acct else "", esc(a.get("name") or "-"), esc(a.get("external_id")), per.get(str(a.get("external_id")), 0), mx) for a in accounts or [])
-    ccs = "".join("<option value=\"%s\"%s>%s (%s)</option>" % (esc(c), " selected" if c == "+964" else "", esc(n), esc(c)) for c, n in CC)
-    if not accounts:
-        add = "<p class=\"m\">لازم تربط حساب تيك توك أول. <a class=\"b\" href=\"/link/tiktok\">اربط تيك توك</a></p>"
-    else:
-        add = ("<form method=\"post\" action=\"/wa-numbers/add\" autocomplete=\"off\">%s<label>الحساب الإعلاني (تيك توك)</label><select name=\"account\" required>%s</select>"
-               "<div class=\"two\"><div><label>اسم الرقم</label><input name=\"name\" maxlength=\"60\" required placeholder=\"مثال: خدمة العملاء\"></div><div><label>الدولة</label><select name=\"cc\">%s</select></div></div>"
-               "<label>رقم واتساب</label><input name=\"phone\" inputmode=\"tel\" dir=\"ltr\" required placeholder=\"07701234567\"><label>ملاحظة (اختياري)</label><input name=\"note\" maxlength=\"200\">"
-               "<p class=\"cap\">لازم يكون رقم <b>WhatsApp Business API</b> ومربوط بحسابك الإعلاني من تيك توك (Events Manager ← Data sources ← Messaging). نفحصه تلقائياً بعد الإضافة. ما نطلب ولا نحفظ أي رمز تحقق أو كلمة مرور لواتساب.</p><button>إضافة الرقم</button></form>") % (_hidden(csrf), opts, ccs)
-    stopts = "".join("<option value=\"%s\"%s>%s</option>" % (k, " selected" if st == k else "", esc(v)) for k, v in (("", "كل الحالات"), ("linked", "مربوط"), ("not_linked", "غير مربوط"), ("unsupported", "غير مدعوم"), ("check_failed", "تعذّر الفحص"), ("checking", "قيد الفحص"), ("off", "معطّل")))
-    acopts = "<option value=\"\">كل الحسابات</option>" + "".join("<option value=\"%s\"%s>%s</option>" % (esc(a.get("external_id")), " selected" if str(a.get("external_id")) == acct else "", esc(a.get("name") or a.get("external_id"))) for a in accounts or [])
-    flt = ("<form method=\"get\" action=\"/wa-numbers\" class=\"srch\" style=\"display:flex;flex-wrap:wrap;gap:8px\"><input type=\"search\" style=\"flex:1 1 100%%;min-width:0\" name=\"q\" value=\"%s\" maxlength=\"40\" placeholder=\"ابحث بالاسم أو الرقم\"><select name=\"st\">%s</select><select name=\"acct\">%s</select><button class=\"g\">بحث</button></form>"
-           % (esc(q), stopts, acopts))
-    shown = filter_rows(rows, q, st, acct); cards = []
-    for r in shown:
-        label, cls = STATUS.get(r.get("status"), (r.get("status"), "m")); nid = esc(r.get("id")); on = bool(r.get("enabled"))
-        dis = "" if on else " <span class=\"chip\">معطّل</span>"
-        camp = ("<p class=\"m\">حملات رُفعت بهذا الرقم: <b>%s</b></p>" % esc(r.get("campaigns") or 0))
-        chk = ("<p class=\"m\">آخر فحص: %s</p>" % esc(str(r.get("checked_at") or "")[:16].replace("T", " "))) if r.get("checked_at") else ""
-        cards.append(
-            "<div class=\"c\"><h2>%s%s</h2><p dir=\"ltr\" class=\"m\">%s · %s</p><p class=\"%s\">%s</p>%s<p class=\"m\">أُضيف: %s</p>%s%s%s"
-            "<div class=\"btns\"><form method=\"post\" action=\"/wa-numbers/%s/recheck\" class=\"inl\">%s<button class=\"g\">إعادة فحص</button></form>"
-            "<form method=\"post\" action=\"/wa-numbers/%s/toggle\" class=\"inl\">%s<input type=\"hidden\" name=\"on\" value=\"%s\"><button class=\"g\">%s</button></form></div>"
-            "%s<details><summary>إعادة تسمية / ملاحظة</summary><form method=\"post\" action=\"/wa-numbers/%s/edit\">%s<input name=\"name\" maxlength=\"60\" value=\"%s\" required><input name=\"note\" maxlength=\"200\" value=\"%s\" placeholder=\"ملاحظة\"><button>حفظ</button></form></details>"
-            "<details><summary>حذف الرقم</summary><form method=\"post\" action=\"/wa-numbers/%s/delete\">%s<p class=\"m\">الحملات القديمة ما تتأثر. تحذف الرقم من الموقع فقط.</p><button class=\"no\">تأكيد الحذف</button></form></details></div>"
-            % (esc(r.get("name")), dis, esc(r.get("phone")), esc(r.get("country") or ""), cls, esc(label), ("<p class=\"m\">%s</p>" % esc(r.get("detail"))) if r.get("detail") else "", esc(str(r.get("created_at") or "")[:10]), chk,
-               ("<p class=\"m\">الحساب الإعلاني: <span dir=\"ltr\">%s</span></p>" % esc(r.get("ad_account"))), (("<p class=\"m\">%s</p>" % esc(r.get("note"))) if r.get("note") else "") + camp,
-               nid, _hidden(csrf), nid, _hidden(csrf), "0" if on else "1", "تعطيل" if on else "تفعيل", HOWTO if r.get("status") in ("not_linked", "check_failed") else "", nid, _hidden(csrf), esc(r.get("name")), esc(r.get("note") or ""), nid, _hidden(csrf)))
-    empty = "" if shown else "<div class=\"c\"><p class=\"m\">%s</p></div>" % ("ما في أرقام مطابقة." if rows else "ما أضفت أي رقم بعد.")
-    legend = ("<div class=\"c\"><h2>شنو تعني الحالات؟</h2><p class=\"m\"><b>محفوظ بالموقع</b>: مسجّل عندنا فقط. <b>مربوط بتيك توك</b>: تيك توك رجّع مصدر رسائل لهذا الرقم بنفس الحساب الإعلاني، ويظهر باختيار الحملة. "
-              "<b>غير مربوط/غير مدعوم</b>: ما نقدر نستعمله بحملة. العدد الأقصى %d رقم لكل حساب إعلاني هو حد إدارة داخلي بالموقع، مو حد من تيك توك.</p></div>" % mx)
-    body = ("<div class=\"c\"><h1>📱 أرقام واتساب</h1><p class=\"m\">أدر أرقامك لكل حساب إعلاني، واختر الرقم المناسب لما ترفع حملة محادثات واتساب على تيك توك. المستعمل %d من %d لكل حساب.</p></div>%s<div class=\"c\"><h2>إضافة رقم</h2>%s</div><div class=\"c\">%s</div>%s%s<p><a href=\"/\">‹ رجوع</a></p>"
-            % (max(per.values() or [0]), mx, _note(note), add, flt, "".join(cards), empty + legend))
-    return page("أرقام واتساب", body)
-
-
 def wa_admin_block(ov):
     """لوحة المالك: عدّادات فقط (ما تظهر أرقام ولا رموز)."""
     if not isinstance(ov, dict): return ""

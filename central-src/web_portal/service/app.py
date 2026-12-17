@@ -371,11 +371,9 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 return self.link_routes(path)
             if path.startswith("/account/") or path.startswith("/action/"): return self.web_pages(path)
             if path == "/campaigns": return self.campaigns_view()
-            if path == "/whatsapp": return self.wa_view()
             if path == "/email-reports": return self.mail_view()
             if path == "/agents": return self.agents_view()
             if path == "/plans": return self.plans_view()
-            if path == "/wa-numbers": return self.wa_numbers_view()
             if path in ("/pages", "/pages/new", "/orders", "/orders.csv") or path.startswith("/pages/"): return self.lp_get(path)
             if path == "/admin/shops": return shop_routes.admin_get(self, store, cfg)
             if path == "/referrals": return growth_routes.ref_page_get(self, store, cfg)      # v84b: صفحة دعوة الأصدقاء (بعد الدخول)
@@ -439,7 +437,6 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path in ("/admin/note", "/admin/note/off"): return self.admin_note(path, f)
             if path == "/admin/message": return self.admin_message(f)
             if path == "/admin/sub": return self.admin_sub(f)
-            if path in ("/whatsapp/code", "/whatsapp/verify", "/whatsapp/save", "/whatsapp/forget"): return self.wa_post(path, f)
             if path == "/email-reports/save": return self.mail_post(f)
             if path.startswith("/d/"): return self.dg_post(path, f)      # v122: «الوكيل» (واجهة العميل)
             if path.startswith("/agents/"): return self.agents_post(path, f)      # v122: لوحة المالك
@@ -447,7 +444,6 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/admin/pages/decide": return self.lp_admin_decide(f)
             if path == "/admin/shops/off": return shop_routes.admin_post(self, store, f)
             if path == "/shops/new" or path.startswith("/shops/"): return shop_routes.owner_post(self, store, cfg, path, f)
-            if path == "/wa-numbers/add" or re.fullmatch(r"/wa-numbers/" + LP_ID + r"/(edit|toggle|delete|recheck)", path): return self.wa_numbers_post(path, f)
             if path.startswith("/invite/"): return self.invite(path[len("/invite/"):], f)
             return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
 
@@ -1135,49 +1131,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
             return self.send(200, pages.launch_platforms_page(accts), cookies=ck)
 
         def wa_eligible(self, uid, acct):
-            """أرقام واتساب الصالحة للاختيار بنموذج حملة تيك توك (مربوطة فعلاً). أي فشل = قائمة فاضية والنموذج القديم يشتغل."""
-            try: return store.wa_eligible(uid, acct)
-            except Exception as e: log("wa_eligible_error %s" % type(e).__name__); return []
-
-        def wa_numbers_view(self):
-            who = self.session()
-            if not who: return self.send(302, "", location="/login")
-            uid = who["user_id"]; csrf, ck = self.csrf_cookie(); pages.CTX.who = who; pages.CTX.csrf = csrf
-            qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, max_num_fields=8); g = lambda k, n=40: (qs.get(k) or [""])[0][:n]
-            st, acct, m = g("st", 12), g("acct", 25), g("m", 15)
-            acct = acct if re.fullmatch(r"[0-9]{5,25}", acct) else ""; st = st if st in ("linked", "not_linked", "unsupported", "check_failed", "checking", "off") else ""
-            try:
-                info = store.wa_info(uid)
-                if not info.get("enabled") or int(info.get("max") or 0) <= 0: return self.send(200, wa_pages.wa_numbers_page(csrf, info, [], []), cookies=ck)
-                rows = store.wa_list(uid); dash = store.dashboard(uid) or {}
-                accounts = [a for a in (dash.get("accounts") or []) if a.get("platform") == "tiktok" and a.get("enabled")]
-            except Exception as e: log("wa_view_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
-            return self.send(200, wa_pages.wa_numbers_page(csrf, info, rows, accounts, g("q"), st, acct, m), cookies=ck)
-
-        WA_ERR = ("feature_off", "plan_locked", "bad_phone", "bad_name", "bad_account", "duplicate", "limit_reached", "accounts_limit")
-
-        def wa_numbers_post(self, path, f):
-            who = self.session()
-            if not who: return self.send(302, "", location="/login")
-            uid = who["user_id"]; back = lambda m: self.send(302, "", location="/wa-numbers?m=" + m)
-            try:
-                if path == "/wa-numbers/add":
-                    acct = str(f.get("account", ""))
-                    if not re.fullmatch(r"[0-9]{5,25}", acct): return back("bad_account")
-                    phone, local, country, err = wa_pages.normalize(f.get("cc"), f.get("phone"))
-                    if err: return back(err)
-                    try: store.wa_add(uid, acct, str(f.get("name", "")).strip()[:60], phone, str(f.get("cc")), country, local, str(f.get("note", ""))[:200])
-                    except Exception as e:
-                        msg = str(e); key = next((k for k in self.WA_ERR if k in msg), "err"); log("wa_add_error %s" % key); return back(key)
-                    return back("added")
-                parts = path.split("/"); nid, act = parts[2], parts[3]
-                if act == "edit": ok = store.wa_edit(uid, nid, str(f.get("name", "")).strip()[:60], str(f.get("note", ""))[:200]); return back("edited" if ok else "nf")
-                if act == "toggle": ok = store.wa_enable(uid, nid, f.get("on") == "1"); return back("toggled" if ok else "nf")
-                if act == "delete": ok = store.wa_delete(uid, nid); return back("deleted" if ok else "nf")
-                if act == "recheck": ok = store.wa_recheck(uid, nid); return back("recheck" if ok else "wait")
-            except Exception as e:
-                msg = str(e); log("wa_post_error %s" % type(e).__name__); return back("bad_name" if "bad_name" in msg else "err")
-            return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
+            """«أرقام واتساب» انحذفت من الموقع: ما في قائمة أرقام بنموذج الحملة (يبقى إدخال الرقم يدوياً)."""
+            return []
 
         def plans_view(self):
             who = self.session()
@@ -1197,22 +1152,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
         WA_MSG = {"ok": ("", "تم."), "sent": ("", "جاري إرسال الرمز لواتساب. اكتبه هنا أول ما يوصل."), "bad": ("الرمز غلط أو انتهت صلاحيته. أعد إرسال رمز جديد.", ""), "rate": ("طلبات كثيرة. انتظر دقيقة وحاول.", ""),
                   "nv": ("وثّق رقمك أول.", ""), "plan": ("تقارير واتساب متوفرة بباقة Power وTitan. للترقية افتح «الباقات» من القائمة.", ""), "err": ("تعذّر حالياً. حاول بعد قليل.", ""), "off": ("", "انوقف التقرير اليومي."), "on": ("", "انفعّل التقرير اليومي."), "gone": ("", "انحذف رقمك من حسابك وتوقف التقرير اليومي. لإضافته من جديد كلّم الدعم.")}
 
-        def wa_view(self):
-            """«تقارير واتساب»: صفحة العميل (موافقة + تحقق + تفعيل/وقت). قيد التحديث إذا البوابة مو مفعّلة (WA_ENABLED)."""
-            who = self.session()
-            if not who: return self.send(302, "", location="/login")
-            active = str(cfg.get("wa_enabled") or "") == "1"
-            if (who.get("plan") or {}).get("wa") is False: pages.CTX.who = who; return self.send(200, pages.wa_locked_page())      # باقة 1
-            q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("m") or [""]; note, ok = self.WA_MSG.get(q[0], ("", ""))
-            st = None
-            if active:
-                try: st = store.wa_state(who["user_id"])
-                except Exception as e: log("wa_state_error %s" % type(e).__name__); note = "تعذّر قراءة حالتك. حاول بعد قليل."
-            csrf, ck = self.csrf_cookie(); pages.CTX.who = who; pages.CTX.csrf = csrf
-            return self.send(200, pages.wa_page(csrf, st, active, note, ok), cookies=ck)
-
         MAIL_MSG = {"on": ("", "انفعّلت التقارير على إيميلك."), "off": ("", "انوقفت التقارير على الإيميل."), "err": ("تعذّر حالياً. حاول بعد قليل.", "")}
-
         def mail_view(self):
             """«التقارير على الإيميل» (v121): مجانية لكل الباقات؛ الإرسال من عامل المضيف (SMTP)."""
             who = self.session()
@@ -1235,32 +1175,6 @@ def make_handler(store, cookie_secure=True, cfg=None):
             except Exception as e: log("mail_post_error %s" % type(e).__name__)
             return self.send(302, "", location="/email-reports?m=" + res)
 
-        def wa_post(self, path, f):
-            who = self.session()
-            if not who: return self.send(302, "", location="/login")
-            if str(cfg.get("wa_enabled") or "") != "1": return self.send(302, "", location="/whatsapp")
-            uid = who["user_id"]; res = "err"
-            try:
-                if path == "/whatsapp/code":
-                    code = "%06d" % secrets.randbelow(10 ** 6)
-                    store.wa_request_code(uid, code, hashlib.sha256(("wa:%s:%s" % (uid, code)).encode()).hexdigest()); res = "sent"
-                elif path == "/whatsapp/forget":
-                    if str(f.get("confirm", "")) != "1": res = "err"
-                    else: res = "gone" if store.wa_forget(uid) else "err"
-                elif path == "/whatsapp/verify":
-                    code = re.sub(r"\D", "", str(f.get("code", "")).translate(launch.AR_DIGITS))
-                    res = "on" if (re.fullmatch(r"[0-9]{6}", code) and store.wa_verify(uid, hashlib.sha256(("wa:%s:%s" % (uid, code)).encode()).hexdigest())) else "bad"
-                else:
-                    hour = str(f.get("hour", "9")).strip()
-                    if not hour.isdigit() or not 6 <= int(hour) <= 22: res = "err"
-                    else:
-                        on = str(f.get("enabled", "")) == "1"; store.wa_set(uid, on, int(hour)); res = "on" if on else "off"
-            except Exception as e:
-                msg = str(e); log("wa_post_error %s" % ("rate" if "rate_limited" in msg else "nv" if "not_verified" in msg else "plan" if "plan_wa" in msg else type(e).__name__))
-                res = "rate" if "rate_limited" in msg else "nv" if "not_verified" in msg else "plan" if "plan_wa" in msg else "err"
-            return self.send(302, "", location="/whatsapp?m=" + res)
-
-        # ---- صفحات الهبوط + الطلبات (هجرة 106، v55) ----
         def lp_on(self): return str(cfg.get("pages_enabled") or "") == "1"
 
         def lp_auto(self):

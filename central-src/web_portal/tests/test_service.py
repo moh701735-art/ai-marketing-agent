@@ -1337,6 +1337,15 @@ class T(unittest.TestCase):
         for bad in ("/topup/snap", "/topup/x", "/topup/tiktok/x", "/topup/..", "/topup/TIKTOK"): self.assertEqual(self.cl.req("GET", bad)[0], 404, bad)
         self.assertEqual(self.cl.req("POST", "/topup", {"csrf": self.cl.csrf("/"), "amount": "10"})[0], 404)                                          # ما في معالج دفع
 
+    def test_11y1_whatsapp_reports_and_numbers_removed_from_site(self):
+        self.login()
+        for path in ("/whatsapp", "/wa-numbers"): self.assertEqual(self.cl.req("GET", path)[0], 404, path)
+        tok = self.cl.csrf("/")
+        for path in ("/whatsapp/code", "/whatsapp/save", "/wa-numbers/add"): self.assertEqual(self.cl.req("POST", path, {"csrf": tok})[0], 404, path)
+        b = self.cl.req("GET", "/")[1]
+        for gone in ('href="/whatsapp"', 'href="/wa-numbers"'): self.assertNotIn(gone, b, gone)
+        self.assertIn('href="/email-reports"', b)
+
     def test_11y2_email_reports_page_toggle_hour_masked_email_csrf_and_menu_v121(self):
         self.assertEqual(self.cl.req("GET", "/email-reports")[0], 302); self.login()
         s, b, _ = self.cl.req("GET", "/email-reports"); self.assertEqual(s, 200)
@@ -1351,44 +1360,6 @@ class T(unittest.TestCase):
         for bad in ("5", "23", "x", ""): n = len(self.st.mail_sets); s, b, h = self.cl.req("POST", "/email-reports/save", {"csrf": tok, "enabled": "1", "hour": bad}); self.assertEqual(h["location"], "/email-reports?m=err"); self.assertEqual(len(self.st.mail_sets), n)
         self.st.mail_err = "boom"; self.assertEqual(self.cl.req("POST", "/email-reports/save", {"csrf": tok, "enabled": "1", "hour": "9"})[2]["location"], "/email-reports?m=err")
         self.st.mail_err = None; self.st.down = True; b = self.cl.req("GET", "/email-reports")[1]; self.assertIn("تعذّر", b)
-
-    def test_11y_whatsapp_reports_page_states_consent_otp_hashing_csrf_and_coming_soon(self):
-        self.assertEqual(self.cl.req("GET", "/whatsapp")[0], 302); self.login()
-        s, b, _ = self.cl.req("GET", "/whatsapp"); self.assertEqual(s, 200); self.assertIn("قيد التحديث", b); self.assertNotIn("/whatsapp/code", b)                    # البوابة مو مفعّلة
-        self.assertIn('href="/whatsapp"', self.cl.req("GET", "/")[1])                                                                                                  # رابط بالقائمة
-        s, b, h = self.cl.req("POST", "/whatsapp/code", {"csrf": self.cl.csrf("/")}); self.assertEqual((s, h["location"]), (302, "/whatsapp")); self.assertFalse(hasattr(self.st, "wa_reqs"))      # ما يرسل شي والبوابة مطفية
-        APPCFG["wa_enabled"] = "1"
-        try:
-            b = self.cl.req("GET", "/whatsapp")[1]
-            for frag in ("0770****567", "أوافق وأرسل رمز التحقق", 'action="/whatsapp/code"', "توافق تستلم تقارير"): self.assertIn(frag, b, frag)
-            tok = self.cl.csrf("/whatsapp"); uid = self.st.users["client@acme.com"]["user_id"]
-            s, b, h = self.cl.req("POST", "/whatsapp/code", {"csrf": tok}); self.assertEqual((s, h["location"]), (302, "/whatsapp?m=sent"))
-            (code, hh), = self.st.wa_reqs; import hashlib as _h; self.assertRegex(code, r"^[0-9]{6}$"); self.assertEqual(hh, _h.sha256(("wa:%s:%s" % (uid, code)).encode()).hexdigest())      # بصمة مربوطة بالمستخدم
-            self.st.wa = {"phone": "0770****567", "verified": False, "enabled": False, "hour": 9, "code": "pending"}; b = self.cl.req("GET", "/whatsapp")[1]; self.assertIn("جاري إرسال رمز", b); self.assertIn('http-equiv="refresh"', b)
-            self.st.wa["code"] = "sent"; b = self.cl.req("GET", "/whatsapp")[1]; self.assertIn('action="/whatsapp/verify"', b); self.assertIn('autocomplete="one-time-code"', b); self.assertIn("أعد إرسال الرمز", b)
-            s, b, h = self.cl.req("POST", "/whatsapp/verify", {"csrf": tok, "code": "٣٢١٠٩٨"}); self.assertEqual(h["location"], "/whatsapp?m=bad"); self.assertEqual(self.st.wa_vers[-1], _h.sha256(("wa:%s:321098" % uid).encode()).hexdigest())   # أرقام عربية تتحوّل
-            n = len(self.st.wa_vers); s, b, h = self.cl.req("POST", "/whatsapp/verify", {"csrf": tok, "code": "12ab"}); self.assertEqual(h["location"], "/whatsapp?m=bad"); self.assertEqual(len(self.st.wa_vers), n)   # صيغة غلط ما توصل للقاعدة
-            self.st.wa_ok = True; s, b, h = self.cl.req("POST", "/whatsapp/verify", {"csrf": tok, "code": "111111"}); self.assertEqual(h["location"], "/whatsapp?m=on")
-            self.st.wa = {"phone": "0770****567", "verified": True, "enabled": True, "hour": 11, "code": None}; b = self.cl.req("GET", "/whatsapp?m=on")[1]
-            for frag in ("موثّق", "مفعّل ✅", 'value="11" selected', 'action="/whatsapp/save"', "انفعّل التقرير اليومي", "رسالة وحدة باليوم"): self.assertIn(frag, b, frag)
-            s, b, h = self.cl.req("POST", "/whatsapp/save", {"csrf": tok, "enabled": "0", "hour": "7"}); self.assertEqual((h["location"], self.st.wa_sets[-1]), ("/whatsapp?m=off", (False, 7)))
-            for bad in ("5", "23", "x", ""): n = len(self.st.wa_sets); s, b, h = self.cl.req("POST", "/whatsapp/save", {"csrf": tok, "enabled": "1", "hour": bad}); self.assertEqual(h["location"], "/whatsapp?m=err"); self.assertEqual(len(self.st.wa_sets), n)
-            self.st.wa_err = "rate_limited"; self.assertEqual(self.cl.req("POST", "/whatsapp/code", {"csrf": tok})[2]["location"], "/whatsapp?m=rate")
-            self.st.wa_err = "not_verified"; self.assertEqual(self.cl.req("POST", "/whatsapp/save", {"csrf": tok, "enabled": "1", "hour": "9"})[2]["location"], "/whatsapp?m=nv"); self.st.wa_err = None
-            self.assertEqual(self.cl.req("POST", "/whatsapp/code", {"csrf": "bad"})[0], 403); self.assertEqual(Client(self.port).req("POST", "/whatsapp/code", {})[0], 403)           # CSRF/بلا دخول
-            # v109: احذف رقمي (بكل الحالات) — بتأكيد + CSRF، والصفحة بلا رقم ما تعرض الزر
-            for stt in ({"phone": "0770****567", "verified": True, "enabled": True, "hour": 11, "code": None}, {"phone": "0770****567", "verified": False, "enabled": False, "hour": 9, "code": "sent"},
-                        {"phone": "0770****567", "verified": False, "enabled": False, "hour": 9, "code": "pending"}, {"phone": "0770****567", "verified": False, "enabled": False, "hour": 9, "code": None}):
-                self.st.wa = stt; b = self.cl.req("GET", "/whatsapp")[1]
-                for frag in ('action="/whatsapp/forget"', "احذف رقمي", 'name="confirm" value="1"'): self.assertIn(frag, b, frag)
-            n = len(getattr(self.st, "wa_forgets", [])); s, b, h = self.cl.req("POST", "/whatsapp/forget", {"csrf": tok, "confirm": "1"}); self.assertEqual((s, h["location"]), (302, "/whatsapp?m=gone")); self.assertEqual(len(self.st.wa_forgets), n + 1)
-            s, b, h = self.cl.req("POST", "/whatsapp/forget", {"csrf": tok}); self.assertEqual(h["location"], "/whatsapp?m=err"); self.assertEqual(len(self.st.wa_forgets), n + 1)                    # بلا تأكيد ما يحذف
-            self.assertEqual(self.cl.req("POST", "/whatsapp/forget", {"csrf": "bad", "confirm": "1"})[0], 403); self.assertEqual(Client(self.port).req("POST", "/whatsapp/forget", {"confirm": "1"})[0], 403)
-            self.assertIn("انحذف رقمك", self.cl.req("GET", "/whatsapp?m=gone")[1])
-            self.st.wa = {"phone": None, "verified": False, "enabled": False, "hour": 9, "code": None}; self.assertNotIn("/whatsapp/forget", self.cl.req("GET", "/whatsapp")[1])
-            self.st.wa = {"phone": None, "verified": False, "enabled": False, "hour": 9, "code": None}; self.assertIn("رقم واتساب غير مسجّل", self.cl.req("GET", "/whatsapp")[1])
-            self.st.wa = {"phone": "0770****567", "verified": False, "enabled": False, "hour": 9, "code": None}; self.assertNotIn("<b>", self.cl.req("GET", "/whatsapp?m=%3Cb%3E")[1].split('class="e"')[-1][:0] + "")
-        finally: APPCFG.pop("wa_enabled", None)
 
     def test_11x2_admin_links_column_tiles_filters_and_failure_tolerance(self):
         self.login(); self.st.admin = {"fb_waiting": [], "totals": {"users": 5}, "users": []}

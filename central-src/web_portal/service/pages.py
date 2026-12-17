@@ -281,41 +281,6 @@ def topup_page(plat=None):
     return page("تعبئة رصيد " + nm, body)
 
 
-def wa_locked_page():
-    return page("تقارير واتساب", "<div class=\"c\"><h1>🔔 تقارير واتساب</h1><p>تقارير واتساب وتنبيهات الإيقاف متوفرة بباقة Power وباقة Titan.</p><p><a class=\"b\" href=\"/plans\">💎 شوف الباقات</a> <a href=\"/\">‹ رجوع</a></p></div>")
-
-
-def wa_page(csrf, st, active=True, note="", ok=""):
-    """«تقارير واتساب»: العميل يوافق + يتحقق من رقمه برمز يوصله واتساب، وبعدها يوصله ملخص حملاته يومياً بالساعة اللي يختارها (بغداد). active=False = البوابة مو مفعّلة (قيد التحديث)."""
-    soon = "<span class=\"soon-tag\">قيد التحديث · سيتم إضافته قريباً</span>"
-    msg = ("<p class=\"e\">%s</p>" % esc(note) if note else "") + ("<p class=\"o\">%s</p>" % esc(ok) if ok else "")
-    head = "<h1>🔔 تقارير واتساب</h1><p class=\"m\">ملخص يومي من الموظف الذكي على واتساب (كم حملة ناجحة وكم ضعيفة والصرف) + تنبيه فوري لما توقف حملتك أو يرتفع سعر النتيجة، بدون ما تفتح الموقع.</p>"
-    if not active: return page("تقارير واتساب", "<div class=\"c\">%s%s<p><a href=\"/\">‹ رجوع</a></p></div>" % (head, soon))
-    if not isinstance(st, dict) or not st.get("phone"):
-        return page("تقارير واتساب", "<div class=\"c\">%s%s<p class=\"e\">رقم واتساب غير مسجّل بحسابك. كلّم الدعم لإضافته.</p><p><a href=\"/\">‹ رجوع</a></p></div>" % (head, msg))
-    ph = "<span dir=\"ltr\">%s</span>" % esc(st.get("phone")); c = esc(csrf)
-    forget = ("<details class=\"fg\"><summary>🗑 احذف رقمي</summary><form method=\"post\" action=\"/whatsapp/forget\" autocomplete=\"off\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><input type=\"hidden\" name=\"confirm\" value=\"1\">"
-              "<p class=\"m\">ينحذف رقمك %s من حسابك ويتوقف التقرير اليومي فوراً. لإضافة رقم من جديد لازم تكلّم الدعم.</p><button class=\"b no\">أكّد حذف رقمي</button></form></details>") % (c, ph)
-    if st.get("verified"):
-        hours = "".join("<option value=\"%d\"%s>%02d:00</option>" % (h, " selected" if int(st.get("hour") or 9) == h else "", h) for h in range(6, 23))
-        on = bool(st.get("enabled"))
-        body = ("<p>رقمك %s موثّق. الحالة: <b>%s</b></p><form method=\"post\" action=\"/whatsapp/save\" autocomplete=\"off\"><input type=\"hidden\" name=\"csrf\" value=\"%s\">"
-                "<div class=\"seg\"><input type=\"radio\" name=\"enabled\" id=\"w-on\" value=\"1\"%s><label for=\"w-on\">فعّل التقرير اليومي</label><input type=\"radio\" name=\"enabled\" id=\"w-off\" value=\"0\"%s><label for=\"w-off\">أوقفه</label></div>"
-                "<label>وقت الإرسال (بتوقيت بغداد)</label><select name=\"hour\">%s</select><p class=\"m\">نرسل رسالة وحدة باليوم، وفقط إذا عندك حملات جارية.</p><button>حفظ</button></form>") % (ph, "مفعّل ✅" if on else "موقوف", c, " checked" if on else "", "" if on else " checked", hours) + forget
-    elif st.get("code") in ("pending", "sent"):
-        refresh = "<meta http-equiv=\"refresh\" content=\"4\">" if st.get("code") == "pending" else ""
-        if st.get("code") == "pending": body = "<p>جاري إرسال رمز التحقق لرقمك %s على واتساب…</p><p class=\"m\">الصفحة تتحدّث لحالها.</p>" % ph + forget
-        else: body = ("<p>أرسلنا رمز من 6 أرقام لواتساب %s. اكتبه هنا (صالح 10 دقايق):</p><form method=\"post\" action=\"/whatsapp/verify\" autocomplete=\"off\"><input type=\"hidden\" name=\"csrf\" value=\"%s\">"
-                      "<input name=\"code\" inputmode=\"numeric\" pattern=\"[0-9]{6}\" maxlength=\"6\" dir=\"ltr\" required autocomplete=\"one-time-code\"><button>تحقّق وفعّل</button></form>"
-                      "<form method=\"post\" action=\"/whatsapp/code\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><button class=\"g\">أعد إرسال الرمز</button></form>") % (ph, c, c) + forget
-        out = page("تقارير واتساب", "<div class=\"c\">%s%s%s<p><a href=\"/\">‹ رجوع</a></p></div>" % (head, msg, body))
-        return out.replace("<title>", refresh + "<title>", 1) if refresh else out
-    else:
-        body = ("<p>راح نرسل التقرير لرقمك %s. بالضغط تأكّد أنك توافق تستلم تقارير حملاتك على واتساب (تقدر توقفها بأي وقت)، ونرسل لك رمز تحقق أول.</p>"
-                "<form method=\"post\" action=\"/whatsapp/code\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><button>أوافق وأرسل رمز التحقق</button></form>") % (ph, c) + forget
-    return page("تقارير واتساب", "<div class=\"c\">%s%s%s<p><a href=\"/\">‹ رجوع</a></p></div>" % (head, msg, body))
-
-
 def mail_page(csrf, st, note="", ok=""):
     """«التقارير على الإيميل» (v121): مجانية لكل الباقات. تفعيل/إيقاف + ساعة الإرسال (بغداد) على إيميل الحساب نفسه (مقنّع). لا نقول «وصل» إلا حسب آخر إرسال ناجح مسجّل."""
     msg = ("<p class=\"e\">%s</p>" % esc(note) if note else "") + ("<p class=\"o\">%s</p>" % esc(ok) if ok else "")
@@ -331,9 +296,9 @@ def mail_page(csrf, st, note="", ok=""):
     return page("التقارير على الإيميل", "<div class=\"c\">%s%s%s<p><a href=\"/\">‹ رجوع</a></p></div>" % (head, msg, body))
 
 
-MENU_ITEMS = (("/", "اللوحة", "dashboard", "pink"), ("/campaigns", "حملاتي", "chart", "blue"), ("/launch", "ابدأ حملة", "rocket", "pink"), ("/whatsapp", "تقارير واتساب", "bell", "green"), ("/email-reports", "التقارير على الإيميل", "bell", "blue"),
+MENU_ITEMS = (("/", "اللوحة", "dashboard", "pink"), ("/campaigns", "حملاتي", "chart", "blue"), ("/launch", "ابدأ حملة", "rocket", "pink"), ("/email-reports", "التقارير على الإيميل", "bell", "blue"),
               ("/agents", "الوكيل", "bot", "violet"),
-              ("/plans", "الباقات", "gem", "violet"), ("/shops", "المحل الرقمي", "grid", "pink"), ("/pages", "صفحات الهبوط", "panels", "blue"), ("/orders", "الطلبات", "package", "violet"), ("/wa-numbers", "أرقام واتساب", "headset", "green"))
+              ("/plans", "الباقات", "gem", "violet"), ("/shops", "المحل الرقمي", "grid", "pink"), ("/pages", "صفحات الهبوط", "panels", "blue"), ("/orders", "الطلبات", "package", "violet"))
 
 
 def _menu_nav(nb=""):

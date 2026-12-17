@@ -30,7 +30,6 @@ def build():
     P.CTX.path = "/wa-numbers"
     NUMS = [{"id": "11111111-0000-0000-0000-00000000000%d" % i, "name": n, "phone": "+96477012345%02d" % i, "country_code": "+964", "country": "العراق", "ad_account": "7593807340588253185", "status": st, "detail": d, "enabled": en, "note": "", "created_at": "2026-12-03T10:00:00", "checked_at": "2026-12-03T10:05:00", "checking": False, "campaigns": c}
             for i, (n, st, d, en, c) in enumerate((("خدمة العملاء", "linked", "مربوط بتيك توك (مصدر رسائل موجود لهذا الرقم)", True, 3), ("المبيعات", "not_linked", "ما لقينا مصدر رسائل لهذا الرقم بهذا الحساب الإعلاني. اربطه من تيك توك.", True, 0), ("رقم قديم", "unsupported", "تيك توك ما يسمح بقراءة مصادر الرسائل لهذا الحساب.", False, 0), ("جديد", "checking", "", True, 0)), 1)]
-    pages["wa_numbers"] = WP.wa_numbers_page(TOK, {"enabled": True, "max": 30, "used": 4}, NUMS, ACC[:2])
     pages["wa_picker"] = P.account_page(TOK, WHO, ACC[0], True, [], opts={"countries": ["IQ"], "audiences": [], "wa_numbers": [{"id": NUMS[0]["id"], "name": NUMS[0]["name"], "phone": NUMS[0]["phone"]}]})
     pages["meta_form"] = P.meta_account_page(TOK, WHO, ACC[2], True, [], pgs=[{"id": "12345678901", "name": "صفحة المتجر", "ig": True}], countries=["IQ", "SA", "KW", "AE", "QA"])
     P.CTX.path = "/campaigns"; pages["menu"] = pages["dashboard"]
