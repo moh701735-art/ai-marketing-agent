@@ -769,7 +769,7 @@ FUNNEL_NUDGE_SQL = ("INSERT INTO web.chat_messages (user_id, tenant_id, role, bo
 FUNNEL_OWNER_SQL = ("INSERT INTO web.chat_messages (user_id, tenant_id, role, body, payload) SELECT u.user_id, u.tenant_id, 'assistant', :'body', jsonb_build_object('kind', 'alert', 'funnel', :'key') "
                     "FROM web.users u WHERE u.tenant_slug = :'slug' AND u.status = 'active' AND web.chat_enabled(u.user_id) "
                     "AND NOT EXISTS (SELECT 1 FROM web.chat_messages m WHERE m.user_id = u.user_id AND m.payload->>'funnel' = :'key');")
-SUPPORT_PHONE = "07811317191"
+SUPPORT_PHONE = "07738222489"
 FUNNEL_FAIL_TXT = {
     "no_accounts_granted": "ربطك ما كمل لأن تيك توك ما رجّع أي حساب إعلاني. اضغط «ربط تيك توك» من جديد وعلّم على حسابك الإعلاني بصفحة تيك توك. إذا القائمة فاضية فحسابك ما عنده حساب إعلاني: أنشئ واحد من ads.tiktok.com ثم اربطه.",
     "network": "صار انقطاع اتصال مؤقت وقت الربط، وما انصرف شي. اضغط «ربط تيك توك» من جديد وكمّل بدون تأخير.",

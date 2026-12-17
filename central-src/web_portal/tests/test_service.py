@@ -791,12 +791,12 @@ class T(unittest.TestCase):
             self.st.signup_err = err; c = Client(self.port); t2 = c.csrf("/signup"); s, b, _ = c.req("POST", "/signup", {**good, "csrf": t2, "email": "x%s@y.com" % code}); self.assertEqual(s, code, err); self.assertIn("<form", b)
 
     def test_12b_trial_expired_gate_banner_and_support_icon(self):
-        s, b, _ = self.cl.req("GET", "/login"); self.assertIn("wa.me/9647811317191", b); self.assertIn('class="support"', b); self.assertIn('rel="noopener noreferrer"', b)      # أيقونة الدعم بكل الصفحات
-        self.st.users["client@acme.com"]["trial_ends_at"] = "2099-01-01T00:00:00+00:00"; self.login(); s, b, _ = self.cl.req("GET", "/"); self.assertEqual(s, 200); self.assertIn("تجربتك المجانية", b); self.assertIn("باقي", b); self.assertIn("wa.me/9647811317191", b)
+        s, b, _ = self.cl.req("GET", "/login"); self.assertIn("wa.me/9647738222489", b); self.assertIn('class="support"', b); self.assertIn('rel="noopener noreferrer"', b)      # أيقونة الدعم بكل الصفحات
+        self.st.users["client@acme.com"]["trial_ends_at"] = "2099-01-01T00:00:00+00:00"; self.login(); s, b, _ = self.cl.req("GET", "/"); self.assertEqual(s, 200); self.assertIn("تجربتك المجانية", b); self.assertIn("باقي", b); self.assertIn("wa.me/9647738222489", b)
         self.st.users["client@acme.com"]["trial_ends_at"] = None; s, b, _ = self.cl.req("GET", "/"); self.assertNotIn("تجربتك المجانية", b)                         # مشترك: بدون شريط
         self.st.users["client@acme.com"].update({"trial_ends_at": "2020-01-01T00:00:00+00:00", "trial_expired": True}); tok = self.cl.csrf("/")
         for path in ("/", "/link", "/account/tiktok/111", "/action/%s" % ("0" * 8 + "-0000-0000-0000-000000000001")):
-            s, b, _ = self.cl.req("GET", path); self.assertEqual(s, 403, path); self.assertIn("انتهت تجربتك المجانية", b); self.assertIn("https://wa.me/9647811317191", b); self.assertNotIn("assistant", b)
+            s, b, _ = self.cl.req("GET", path); self.assertEqual(s, 403, path); self.assertIn("انتهت تجربتك المجانية", b); self.assertIn("https://wa.me/9647738222489", b); self.assertNotIn("assistant", b)
         s, b, _ = self.cl.req("POST", "/logout", {"csrf": tok}); self.assertEqual(s, 302)                                                                         # الخروج شغال
         self.assertEqual(self.cl.req("GET", "/signup")[0], 200)
 
@@ -817,7 +817,7 @@ class T(unittest.TestCase):
     def test_11j_public_legal_pages_for_facebook_app_settings(self):
         """سياسة الخصوصية/الشروط/حذف البيانات: عامة بلا دخول، بدون سكربت، فيها الأذونات والتواصل، وCSP نفسه."""
         for path, key in (("/privacy", "ads_management"), ("/terms", "Terms of Service"), ("/data-deletion", "mnh09")):
-            s, b, h = self.cl.req("GET", path); self.assertEqual(s, 200, path); self.assertIn(key, b); self.assertIn("07811317191", b)
+            s, b, h = self.cl.req("GET", path); self.assertEqual(s, 200, path); self.assertIn(key, b); self.assertIn("07738222489", b)
             self.assertEqual(len(re.findall(r"<script(?![^>]*\bsrc=)", b)), 0); self.assertIn("default-src 'none'", h["content-security-policy"])
         self.assertIn("pages_read_engagement", self.cl.req("GET", "/privacy")[1]); self.assertIn("/data-deletion", self.cl.req("GET", "/privacy")[1])
         self.assertEqual(self.cl.req("GET", "/privacy/x")[0] in (404, 302, 200), True)
@@ -825,7 +825,7 @@ class T(unittest.TestCase):
     def test_11j2_company_identity_on_about_and_public_footers_for_meta_business_verification(self):
         """v92: فيسبوك يطابق «التحقق من النشاط التجاري» مع الموقع: صفحة /about عامة فيها الاسم القانوني حرفياً كما بالشهادة + رقم التسجيل، وتذييل كل صفحة عامة، بدون سكربت، والصفحات الداخلية بلا تذييل."""
         name = "شركة تواصل للدعاية والاعلان محدودة المسؤولية"
-        s, b, h = self.cl.req("GET", "/about"); self.assertEqual(s, 200); self.assertIn(name, b); self.assertIn("996286", b); self.assertIn("07811317191", b); self.assertIn("Erbil", b)
+        s, b, h = self.cl.req("GET", "/about"); self.assertEqual(s, 200); self.assertIn(name, b); self.assertIn("996286", b); self.assertIn("07738222489", b); self.assertIn("Erbil", b)
         self.assertEqual(len(re.findall(r"<script(?![^>]*\bsrc=)", b)), 0); self.assertIn("default-src 'none'", h["content-security-policy"])
         for path in ("/login", "/signup", "/privacy", "/terms", "/data-deletion", "/about"):
             b = self.cl.req("GET", path)[1]; self.assertIn(name, b, path); self.assertIn('href="/about"', b, path)               # التذييل أو الرابط موجود بكل صفحة عامة
@@ -1128,14 +1128,14 @@ class T(unittest.TestCase):
         """v53: حساب مجاني = حملة واحدة: شريط بالوحة، سطر «وصلت الحد الأقصى» بصفحة نتيجة الرفعة، ورفض الرفع الثاني بصفحة واضحة (واتساب الدعم)، وبلا أي «3 أيام»."""
         self.st.extra_accts = [self.ACCT]; self.st.launch_on = True; self.login()
         u = self.st.users["client@acme.com"]; u.update({"trial": True, "launches_used": 0})
-        b = self.cl.req("GET", "/")[1]; self.assertIn("أول 3 حملات مجاناً", b); self.assertNotIn("حملة واحدة", b); self.assertIn("wa.me/9647811317191", b)
+        b = self.cl.req("GET", "/")[1]; self.assertIn("أول 3 حملات مجاناً", b); self.assertNotIn("حملة واحدة", b); self.assertIn("wa.me/9647738222489", b)
         u["launches_used"] = 1; b = self.cl.req("GET", "/")[1]; self.assertIn("انرفعت 1 من 3 حملات مجانية", b); self.assertIn("باقي لك 2", b); self.assertNotIn("وصلت الحد الأقصى للحساب", b)
         u["launches_used"] = 3; b = self.cl.req("GET", "/")[1]; self.assertIn("انرفعت حملاتك الـ3 المجانية", b); self.assertIn("الحد الأقصى", b)
         u.update({"trial": False, "launches_used": 3}); b = self.cl.req("GET", "/")[1]; self.assertNotIn("حسابك المجاني", b)                       # مشترك: بدون شريط
         u["trial"] = True; tok = self.cl.csrf("/account/tiktok/" + self.ACCT["external_id"])
         self.st.act_err = "trial_limit"
         s, b, _ = self.cl.req("POST", "/launch/preview", {"csrf": tok, "platform": "tiktok", "account": self.ACCT["external_id"], "objective": "traffic", "codes": "AbCdEf123456789", "budget": "25000", "currency": "IQD", "days": "1", "url": "https://example.com/x"})
-        self.assertEqual(s, 403); self.assertIn("وصلت الحد الأقصى", b); self.assertIn("wa.me/9647811317191", b); self.assertIn("07811317191", b); self.assertIn('href="/campaigns"', b); self.assertNotIn("3 أيام", b)
+        self.assertEqual(s, 403); self.assertIn("وصلت الحد الأقصى", b); self.assertIn("wa.me/9647738222489", b); self.assertIn("07738222489", b); self.assertIn('href="/campaigns"', b); self.assertNotIn("3 أيام", b)
         self.st.act_err = None; self.st.actions = {"00000001-0000-0000-0000-000000000001": {"kind": "tiktok_launch", "user": u["user_id"], "acct": self.ACCT["external_id"], "params": {}, "card": [["a", "b"]], "usd": 5, "cur": "IQD", "idem": "wa-" + "0" * 30, "hash": "h", "status": "done", "message": "تم", "result": {"campaign_id": "123456"}}}
         b = self.cl.req("GET", "/action/00000001-0000-0000-0000-000000000001")[1]; self.assertIn("وصلت الحد الأقصى للحساب المجاني", b)
         u["trial"] = False; b = self.cl.req("GET", "/action/00000001-0000-0000-0000-000000000001")[1]; self.assertNotIn("وصلت الحد الأقصى للحساب المجاني", b)
@@ -1193,7 +1193,7 @@ class T(unittest.TestCase):
     def test_11i_site_menu_three_lines_details_balances_about_contact(self):
         s, b, _ = self.cl.req("GET", "/login"); self.assertNotIn('class="burger"', b); self.assertNotIn('id="menu"', b)                                   # بلا دخول: لا قائمة
         self.st.extra_accts = [self.MACCT, self.ACCT]; self.login(); s, b, _ = self.cl.req("GET", "/"); rid = "66666666-2222-3333-4444-555555555555"
-        for frag in ('class="burger"', 'href="#menu"', 'id="menu"', "https://wa.me/9647811317191", 'href="tel:07811317191"', "07811317191", "من نحن", "الأرصدة", "حسابي", "client@acme.com", "الخصوصية", 'action="/logout"', '<script src="/static/menu.js" defer>', 'data-read="%s"' % rid, "جاري القراءة"): self.assertIn(frag, b, frag)
+        for frag in ('class="burger"', 'href="#menu"', 'id="menu"', "https://wa.me/9647738222489", 'href="tel:07738222489"', "07738222489", "من نحن", "الأرصدة", "حسابي", "client@acme.com", "الخصوصية", 'action="/logout"', '<script src="/static/menu.js" defer>', 'data-read="%s"' % rid, "جاري القراءة"): self.assertIn(frag, b, frag)
         self.assertEqual(b.count("<i></i>"), 3)                                                                                                       # ثلاث خطوط
         m = b.split('id="menu"')[1]; self.assertEqual(m.count('class="mrow"'), 3); self.assertLess(m.index("فيسبوك"), m.index("تيك توك")); self.assertLess(m.index("تيك توك"), m.index("سناب شات"))   # ثلاث حقول: فيسبوك، تيك توك، سناب شات
         self.assertEqual([(c[1], c[2]) for c in self.st.read_calls if c[1] == "menubal"][0], ("menubal", "all"))
@@ -1446,7 +1446,7 @@ class T(unittest.TestCase):
         self.assertNotIn("<b>x</b>", b); self.assertNotIn('value="off@x.com"', b)                                                                      # المعطّل ما يظهر بالقائمة
         tok = self.cl.csrf("/admin")
         s, b, h = self.cl.req("POST", "/admin/message", {"csrf": tok, "email": "mus@x.com", "template": "fb_share", "body": ""}); self.assertEqual((s, h["location"]), (302, "/admin?sent=ok#msg"))
-        (em, body), = self.st.msgs_sent; self.assertEqual(em, "mus@x.com"); self.assertIn("الشركاء", body); self.assertIn("07811317191", body); self.assertIn("الرقم المكتوب بصفحة", body)      # بدون Business ID مضبوط
+        (em, body), = self.st.msgs_sent; self.assertEqual(em, "mus@x.com"); self.assertIn("الشركاء", body); self.assertIn("07738222489", body); self.assertIn("الرقم المكتوب بصفحة", body)      # بدون Business ID مضبوط
         self.st.msgs_sent.clear(); s, b, h = self.cl.req("POST", "/admin/message", {"csrf": tok, "email": "mus@x.com", "template": "fb_share", "body": "نص خاص مني"}); self.assertEqual(self.st.msgs_sent, [("mus@x.com", "نص خاص مني")])   # النص الخاص يتغلّب
         self.st.msgs_sent.clear()
         for bad in ({"email": "", "template": "fb_share"}, {"email": "mus@x.com", "template": "nope", "body": ""}, {"email": "mus@x.com", "template": "", "body": "abc"}):

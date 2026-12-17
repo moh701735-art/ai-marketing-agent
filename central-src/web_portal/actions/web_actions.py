@@ -402,7 +402,7 @@ CHAT_REPLY_SQL = ("BEGIN;\n"
 RECORD_SQL = "SELECT api.record_campaign(:'ctx', :'platform', :'acct', :'ext', :'name', :'obj', :'usd'::numeric);"
 WATCH_SQL = "SELECT count(*) FROM api.start_watch(:'ctx', 'tiktok', :'ext', '{0.3,0.4}'::numeric[], 0.5);"
 CREATE_SQL = "SELECT web.action_create(:'u'::uuid, :'acct', :'kind', :'params'::jsonb, :'card'::jsonb, :'usd'::numeric, :'cur', :'idem', :'hash');"
-ACT_ERR = {"trial_limit": "وصلت الحد الأقصى: حسابك المجاني يسمح بحملة واحدة وانرفعت. للمزيد اشترك أو تواصل مع الدعم واتساب 07811317191.", "launch_disabled": "الرفع من الموقع غير مفعّل لحسابك.", "account_invalid": "الحساب أو عملته تغيّرت. جرّب من جديد.", "rate_limited": "طلبات كثيرة بالساعة، انتظر شوي.",
+ACT_ERR = {"trial_limit": "وصلت الحد الأقصى: حسابك المجاني يسمح بحملة واحدة وانرفعت. للمزيد اشترك أو تواصل مع الدعم واتساب 07738222489.", "launch_disabled": "الرفع من الموقع غير مفعّل لحسابك.", "account_invalid": "الحساب أو عملته تغيّرت. جرّب من جديد.", "rate_limited": "طلبات كثيرة بالساعة، انتظر شوي.",
            "action_in_progress": "عندك رفعة قيد التنفيذ. انتظر تخلص وبعدين ارفع ثانية."}
 
 
