@@ -777,6 +777,13 @@ def vsrc_ui(v):
             "<div class=\"seg vss\"><label for=\"vs-code\">🔑 كود Spark</label><label for=\"vs-link\">🔗 رابط فيديو</label></div>") % ("" if link else " checked", " checked" if link else "")
 
 
+def guard_box(v):
+    """p362: خانة الحارس الذكي (اختياري، غير مفعّلة افتراضياً)."""
+    on = str((v or {}).get("guard") or "").lower() in ("1", "on", "yes", "true")
+    return ("<div class=\"fld\"><label class=\"ck\"><input type=\"checkbox\" name=\"guard\" value=\"1\"%s> 🛡️ فعّل الحارس الذكي لهذي الحملة (اختياري)</label>"
+            "<div class=\"cap\">إذا فعّلته: تنبيه لما سعر النتيجة يوصل 0.30$ ثم 0.40$ وإيقاف تلقائي عند 0.50$. إذا ما فعّلته: الحملة تكمل بدون إيقاف تلقائي وتراقب الصرف بنفسك.</div></div>") % (" checked" if on else "")
+
+
 def account_page(csrf, who, acct, enabled, recent, note="", v=None, opts=None, chat=None, camps=None, acct_id="", pgs=None, dg=False):
     v = v or {}; opts = opts or {"countries": ["IQ"], "audiences": []}
     g = lambda k, d="": esc(v.get(k, d))
@@ -817,8 +824,8 @@ def account_page(csrf, who, acct, enabled, recent, note="", v=None, opts=None, c
                 "<!--WEB-->"
                 "<div class=\"fld only f-url\"><label>رابط الوجهة (للزيارات) / رابط موقعك (لتحويلات الموقع)</label><input name=\"url\" inputmode=\"url\" dir=\"ltr\" value=\"%s\" placeholder=\"https://...\"><div class=\"cap\">عندك صفحة هبوط من «صفحات الهبوط»؟ حط رابطها هنا ونضيف مصدر الحملة تلقائياً لتعرف من وين جت الطلبات.</div></div>"
                 "<p class=\"cap\">الميزانية إجمالية للحملة كلها (مو يومية). حد الموقع 300$ للرفعة. اللغة: العربية. راح تشوف بطاقة مراجعة قبل أي صرف.</p>"
-                "<button>مراجعة الحملة</button></form></div>" % (msg("e", note), radios, esc(csrf), esc(acct.get("external_id")), seg, vsrc_ui(v), g("codes"), g("video_url"), g("budget"), curseg, g("days", "1"), g("name"), g("whatsapp"), ages("age_min"), ages("age_max"), gseg, cseg, asel, g("url")))
-    form = form.replace("<!--WAP-->", wa_picker(opts.get("wa_numbers")))
+                "<!--GRD--><button>مراجعة الحملة</button></form></div>" % (msg("e", note), radios, esc(csrf), esc(acct.get("external_id")), seg, vsrc_ui(v), g("codes"), g("video_url"), g("budget"), curseg, g("days", "1"), g("name"), g("whatsapp"), ages("age_min"), ages("age_max"), gseg, cseg, asel, g("url")))
+    form = form.replace("<!--WAP-->", wa_picker(opts.get("wa_numbers"))).replace("<!--GRD-->", guard_box(v))
     form = form.replace("<!--WEB-->", web_fields(acct_id or acct.get("external_id"), v))
     form = form.replace("<!--PG-->", "<div class=\"fld only f-pg\"><label>صفحة الهبوط (من صفحات هذا الحساب)</label>%s</div>" % pages_field(pgs, acct_id or acct.get("external_id"), v.get("page_name")))
     body = head + ("" if dg else campaigns_card(camps, acct.get("currency"), acct_id or acct.get("external_id"))) + form + ("" if dg else "<div class=\"c\"><h2>آخر رفعات الموقع على هذا الحساب</h2>%s</div>" % _recent_rows(recent))
@@ -910,8 +917,9 @@ def meta_account_page(csrf, who, acct, enabled, recent, note="", v=None, chat=No
                 "<div class=\"fld only f-wa\"><label>رقم واتساب (للرسائل)</label><input name=\"whatsapp\" inputmode=\"tel\" dir=\"ltr\" value=\"%s\" placeholder=\"0770XXXXXXX\"></div>%s"
                 "<div class=\"fld only f-url\"><label>رابط الموقع (للزيارات)</label><input name=\"url\" inputmode=\"url\" dir=\"ltr\" value=\"%s\" placeholder=\"https://...\"><div class=\"cap\">عندك صفحة هبوط من «صفحات الهبوط»؟ حط رابطها هنا ونضيف مصدر الحملة تلقائياً لتعرف من وين جت الطلبات.</div></div>"
                 "<div class=\"fld only f-nw\"><div class=\"two\"><div><label>العمر من</label>%s</div><div><label>إلى</label>%s</div></div><label>الجنس</label>%s</div>%s%s"
-                "<p class=\"cap\">الميزانية إجمالية للحملة كلها (مو يومية). حد الموقع 300$ للرفعة. حملة يدوية: الاستهداف اللي تختاره أنت (دول/محافظات/عمر/جنس/اهتمامات) بدون توسّع تلقائي. العمر والجنس يطبّقون على الزيارات والوعي والتفاعل (مو رسائل واتساب). 🛡️ بعد التأكيد تنفعّل الحملة مباشرة وتصرف، وحارس الصرف يراقبها كل 5 دقايق: تنبيه عند سعر رسالة 0.30$ ثم 0.40$، وإيقاف تلقائي عند 0.50$ أو صرف 0.50$ بدون نتائج، ويوصلك إشعار هنا (وتقدر تتابعها من Ads Manager). راح تشوف بطاقة مراجعة قبل أي صرف.</p>"
-                "<button>مراجعة الحملة</button></form></div>" % (msg("e", note), radios, esc(csrf), esc(acct.get("external_id")), seg, psel, g("post"), g("budget"), curseg, g("days", "1"), g("name"), g("whatsapp"), cbx + prov, g("url"), ages("age_min"), ages("age_max"), gseg, plh + WHERE_META, ibox))
+                "<p class=\"cap\">الميزانية إجمالية للحملة كلها (مو يومية). حد الموقع 300$ للرفعة. حملة يدوية: الاستهداف اللي تختاره أنت (دول/محافظات/عمر/جنس/اهتمامات) بدون توسّع تلقائي. العمر والجنس يطبّقون على الزيارات والوعي والتفاعل (مو رسائل واتساب). 🛡️ بعد التأكيد تنفعّل الحملة مباشرة وتصرف. الحارس الذكي اختياري: علّم الخانة أدناه إذا تريد تنبيه عند 0.30$/0.40$ وإيقاف تلقائي عند 0.50$ (وتقدر تتابعها من Ads Manager). راح تشوف بطاقة مراجعة قبل أي صرف.</p>"
+                "<!--GRD--><button>مراجعة الحملة</button></form></div>" % (msg("e", note), radios, esc(csrf), esc(acct.get("external_id")), seg, psel, g("post"), g("budget"), curseg, g("days", "1"), g("name"), g("whatsapp"), cbx + prov, g("url"), ages("age_min"), ages("age_max"), gseg, plh + WHERE_META, ibox))
+    form = form.replace("<!--GRD-->", guard_box(v))
     body = head + form + "<div class=\"c\"><h2>آخر رفعات الموقع على هذا الحساب</h2>%s</div>" % _recent_rows(recent)
     out = page("حساب فيسبوك", body + assistant_widget(csrf, chat) + "<script src=\"/static/chat.js\" defer></script><script src=\"/static/acct.js\" defer></script>")
     return out.replace("<title>", "<noscript><meta http-equiv=\"refresh\" content=\"3\"></noscript>" + "<title>", 1) if chat and chat.get("pending") else out
@@ -976,7 +984,8 @@ def snap_account_page(csrf, who, acct, enabled, recent, note="", v=None, chat=No
                 "<div class=\"two\"><div><label>عنوان الإعلان (حتى 34 حرف)</label><input name=\"headline\" maxlength=\"34\" value=\"%s\"></div><div><label>اسم البراند (حتى 25 حرف)</label><input name=\"brand_name\" maxlength=\"25\" value=\"%s\" placeholder=\"%s\"></div></div>"
                 "<div class=\"fld only f-url\"><label>زر الإجراء</label>%s</div>"
                 "<p class=\"cap\">الميزانية إجمالية للحملة كلها (مو يومية). حد الموقع 300$ للرفعة. الدولة: العراق. ℹ️ سناب ما عنده تفعيل من الموقع: الحملة والمجموعة والإعلان تنرفع <b>متوقفة</b> وأنت تفعّلها من Snap Ads Manager بعد المراجعة (ما في صرف قبل ذلك). سناب عنده حد أدنى للميزانية؛ لو رفضها يظهر لك سببه.</p>"
-                "<button>مراجعة الحملة</button></form></div>" % (msg("e", note), radios, esc(csrf), esc(aid), seg, g("url"), snap_media_field(med, aid, v), snap_target_field(tgt, aid, v), ages("age_min"), ages("age_max"), gseg, lang, g("budget"), curseg, g("days", "1"), g("name"), g("headline"), g("brand_name"), esc(str(acct.get("name") or "")[:25]), ctas))
+                "<!--GRD--><button>مراجعة الحملة</button></form></div>" % (msg("e", note), radios, esc(csrf), esc(aid), seg, g("url"), snap_media_field(med, aid, v), snap_target_field(tgt, aid, v), ages("age_min"), ages("age_max"), gseg, lang, g("budget"), curseg, g("days", "1"), g("name"), g("headline"), g("brand_name"), esc(str(acct.get("name") or "")[:25]), ctas))
+    form = form.replace("<!--GRD-->", guard_box(v))
     body = head + form + "<div class=\"c\"><h2>آخر رفعات الموقع على هذا الحساب</h2>%s</div>" % _recent_rows(recent)
     out = page("حساب سناب شات", body + assistant_widget(csrf, chat) + "<script src=\"/static/chat.js\" defer></script><script src=\"/static/acct.js\" defer></script>")
     return out.replace("<title>", "<noscript><meta http-equiv=\"refresh\" content=\"3\"></noscript>" + "<title>", 1) if chat and chat.get("pending") else out
@@ -985,7 +994,7 @@ def snap_account_page(csrf, who, acct, enabled, recent, note="", v=None, chat=No
 def preview_page(csrf, acct, plan, action_id, token):
     rows = "".join("<dt>%s</dt><dd>%s</dd>" % (esc(k), esc(v)) for k, v in plan["card"]); meta = plan.get("kind") == "meta_launch"; snap = plan.get("kind") == "snap_launch"
     warn = ("ℹ️ بعد «تأكيد وارفع» تنرفع الحملة والمجموعة والإعلان «متوقفة» (PAUSED). ما في صرف لين تفعّلها بنفسك من Snap Ads Manager بعد ما تراجعها." if snap else
-            "⚠️ بعد «تأكيد وارفع» تنرفع الحملة وتنفعّل وتصرف من رصيد الحساب. %s" % ("حارس الصرف يراقب الحملة كل 5 دقايق ويوقفها تلقائياً عند الحد (0.50$) ويبلّغك هنا، وتقدر تطفّيها بنفسك بأي وقت من Ads Manager." if meta else "تيك توك يوزّع الصرف على المدة وما يضمن صرف الميزانية كلها."))
+            "⚠️ بعد «تأكيد وارفع» تنرفع الحملة وتنفعّل وتصرف من رصيد الحساب. %s" % (("حارس الصرف يراقب الحملة كل 5 دقايق ويوقفها تلقائياً عند الحد (0.50$) ويبلّغك هنا، وتقدر تطفّيها بنفسك بأي وقت من Ads Manager." if (plan.get("params") or {}).get("guard") else "الحارس الذكي مطفأ لهذي الحملة: ما في إيقاف تلقائي، راقب الصرف بنفسك أو أطفّيها من Ads Manager.") if meta else "تيك توك يوزّع الصرف على المدة وما يضمن صرف الميزانية كلها."))
     body = ("<div class=\"c card\"><h1>راجع الحملة قبل الرفع</h1><dl>%s</dl><div class=\"warn\">%s</div>"
             "<div class=\"btns\"><form method=\"post\" action=\"/launch/confirm\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><input type=\"hidden\" name=\"action_id\" value=\"%s\"><input type=\"hidden\" name=\"token\" value=\"%s\"><button class=\"go\" type=\"submit\">تأكيد وارفع</button></form>"
             "<a class=\"b neutral\" href=\"/account/%s/%s\">إلغاء وتعديل</a></div><p class=\"m\">المراجعة صالحة 15 دقيقة.</p></div>" % (rows, esc(warn), esc(csrf), esc(action_id), esc(token), "snapchat" if snap else "meta" if meta else "tiktok", esc(acct.get("external_id"))))
@@ -1059,7 +1068,7 @@ def campaigns_page(csrf, who, items, note=""):
             esc(c.get("name") or "حملة بلا اسم"), esc(PLAT_AR.get(plat, plat)), esc(c.get("ad_account")), esc(str(c.get("created_at") or "")[:10]), esc(extra),
             ("<p>%s</p>" % esc(" — ".join(info))) if info else "", status_form(csrf, c["action_id"], "pause", "⏸ إيقاف"), status_form(csrf, c["action_id"], "resume", "▶ تشغيل"), esc(c["action_id"])))
     empty = "<div class=\"c\"><h2>ما عندك حملات مرفوعة من الموقع بعد</h2><p class=\"m\">أول ما ترفع حملة من حسابك تظهر هنا مع أزرار الإيقاف والتشغيل. <a href=\"/\">ارجع للوحة</a></p></div>"
-    body = ("<div class=\"c\"><h1>حملاتي</h1><p class=\"m\">الحملات اللي رفعتها من الموقع. «إيقاف» ينفّذ فوراً. «تشغيل» يطلب تأكيدك لأن الحملة بعدها تصرف. حارس الصرف يراقب حملات فيسبوك وسناب (وتيك توك) ويوقفها تلقائياً ويبلّغك بالمحادثة.</p>%s<p><a href=\"/\">‹ رجوع للوحة</a></p></div>%s"
+    body = ("<div class=\"c\"><h1>حملاتي</h1><p class=\"m\">الحملات اللي رفعتها من الموقع. «إيقاف» ينفّذ فوراً. «تشغيل» يطلب تأكيدك لأن الحملة بعدها تصرف. الحارس الذكي اختياري: يراقب فقط الحملات اللي فعّلته لها ويوقفها تلقائياً ويبلّغك بالمحادثة.</p>%s<p><a href=\"/\">‹ رجوع للوحة</a></p></div>%s"
             % (("<p class=\"e\">%s</p>" % esc(note)) if note else "", "".join(rows) or empty))
     return page("حملاتي", body)
 

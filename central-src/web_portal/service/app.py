@@ -73,6 +73,7 @@ OFFLINE_HTML = ("<!doctype html><html lang=\"ar\" dir=\"rtl\"><head><meta charse
                 "<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#111B45;color:#fff;font-family:system-ui,sans-serif;text-align:center;padding:24px}"
                 "h1{font-size:1.4rem}p{opacity:.8}a{display:inline-block;margin-top:14px;padding:12px 24px;border-radius:12px;background:linear-gradient(90deg,#E83EAA,#7438C8);color:#fff;text-decoration:none}</style></head>"
                 "<body><div><h1>📡 لا يوجد اتصال بالإنترنت</h1><p>تأكد من الشبكة وحاول من جديد.</p><a href=\"/\">إعادة المحاولة</a></div></body></html>")
+JSC = {"Cache-Control": "public, max-age=300"}      # p361: ستاتيك JS يتخزّن 5 دقايق (قبل: no-store وكل تنقل يعيد تحميله)
 HEADERS = {
     "Content-Security-Policy": "default-src 'none'; script-src 'self'; img-src 'self' blob:; connect-src 'self'; frame-src https://www.youtube-nocookie.com; manifest-src 'self'; worker-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
     "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store", "X-Frame-Options": "DENY",
@@ -315,24 +316,24 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/manifest.webmanifest": return self.send(200, MANIFEST, "application/manifest+json; charset=utf-8")      # v71: PWA (عامة بلا دخول)
             if path == "/sw.js": return self.send(200 if SW_JS else 404, SW_JS, "application/javascript; charset=utf-8", extra={"Service-Worker-Allowed": "/"})
             if path == "/offline": return self.send(200, OFFLINE_HTML)
-            if path == "/static/pwa.js": return self.send(200 if PWA_JS else 404, PWA_JS, "application/javascript; charset=utf-8")
+            if path == "/static/pwa.js": return self.send(200 if PWA_JS else 404, PWA_JS, "application/javascript; charset=utf-8", extra=JSC)
             if path.startswith("/icons/") and path[7:] in ICONS_B64: return self.send(200, _b64.b64decode(ICONS_B64[path[7:]]), "image/png")
             if path == "/static/emp.webp": return self.send(200, emp_img.EMP_WEBP, "image/webp", extra={"Cache-Control": "public, max-age=86400"})      # v119
             if path == "/static/emp-full.webp": return self.send(200, emp_img.EMP_FULL_WEBP, "image/webp", extra={"Cache-Control": "public, max-age=86400"})      # v119
-            if path == "/static/chat.js": return self.send(200 if CHAT_JS else 404, CHAT_JS, "application/javascript; charset=utf-8")
-            if path == "/static/ord.js": return self.send(200 if ORD_JS else 404, ORD_JS, "application/javascript; charset=utf-8")
-            if path == "/static/lp.js": return self.send(200 if LP_JS else 404, LP_JS, "application/javascript; charset=utf-8")
-            if path == "/static/lppx.js": return self.send(200 if LPPX_JS else 404, LPPX_JS, "application/javascript; charset=utf-8")
-            if path == "/static/videos.js": return self.send(200 if VIDEOS_JS else 404, VIDEOS_JS, "application/javascript; charset=utf-8")
-            if path == "/static/webpx.js": return self.send(200 if WEBPX_JS else 404, WEBPX_JS, "application/javascript; charset=utf-8")
-            if path == "/static/shop.js": return self.send(200 if SHOP_JS else 404, SHOP_JS, "application/javascript; charset=utf-8")
+            if path == "/static/chat.js": return self.send(200 if CHAT_JS else 404, CHAT_JS, "application/javascript; charset=utf-8", extra=JSC)
+            if path == "/static/ord.js": return self.send(200 if ORD_JS else 404, ORD_JS, "application/javascript; charset=utf-8", extra=JSC)
+            if path == "/static/lp.js": return self.send(200 if LP_JS else 404, LP_JS, "application/javascript; charset=utf-8", extra=JSC)
+            if path == "/static/lppx.js": return self.send(200 if LPPX_JS else 404, LPPX_JS, "application/javascript; charset=utf-8", extra=JSC)
+            if path == "/static/videos.js": return self.send(200 if VIDEOS_JS else 404, VIDEOS_JS, "application/javascript; charset=utf-8", extra=JSC)
+            if path == "/static/webpx.js": return self.send(200 if WEBPX_JS else 404, WEBPX_JS, "application/javascript; charset=utf-8", extra=JSC)
+            if path == "/static/shop.js": return self.send(200 if SHOP_JS else 404, SHOP_JS, "application/javascript; charset=utf-8", extra=JSC)
             if path in ("/forgot", "/forgot/reset"): return pwd_routes.get(self, store, path)      # v74: نسيت كلمة السر (عامة بلا دخول)
             if path.startswith("/m/"): return shop_routes.pub_get(self, store, cfg, path)      # v73: صفحة المحل العامة (بلا دخول)
             if path.startswith("/ref/"): return growth_routes.ref_get(self, store, path)      # v84b: رابط دعوة (عام)
             if path == "/static/growth.js" or path == "/check" or path.startswith("/check/") or path.startswith("/r/"): return growth_routes.get(self, store, cfg, path)      # v84a: الفحص المجاني (مطفي افتراضياً)
-            if path == "/static/menu.js": return self.send(200 if MENU_JS else 404, MENU_JS, "application/javascript; charset=utf-8")
-            if path == "/static/fb.js": return self.send(200 if FB_JS else 404, FB_JS, "application/javascript; charset=utf-8")
-            if path == "/static/acct.js": return self.send(200 if ACCT_JS else 404, ACCT_JS, "application/javascript; charset=utf-8")
+            if path == "/static/menu.js": return self.send(200 if MENU_JS else 404, MENU_JS, "application/javascript; charset=utf-8", extra=JSC)
+            if path == "/static/fb.js": return self.send(200 if FB_JS else 404, FB_JS, "application/javascript; charset=utf-8", extra=JSC)
+            if path == "/static/acct.js": return self.send(200 if ACCT_JS else 404, ACCT_JS, "application/javascript; charset=utf-8", extra=JSC)
             if path == "/read/status": return self.read_status()
             if path == "/interests/search": return self.interests_search()
             if path == "/videos/search": return self.videos_search()

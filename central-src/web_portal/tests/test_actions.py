@@ -5,6 +5,7 @@ spec = importlib.util.spec_from_file_location("wa", os.path.join(ROOT, "actions"
 from service import launch as L
 TID = "a0000000-0000-0000-0000-000000000001"; AID = "11111111-2222-3333-4444-555555555555"
 IQ = {"id": "7593807340588253185", "name": "x", "currency": "IQD"}
+PLG, _ = L.build_plan({"objective": "whatsapp", "codes": "AbCdEf123456", "budget": "25000", "currency": "IQD", "days": "1", "name": "t", "whatsapp": "07701234567", "guard": "1"}, IQ)      # p362: الحارس اختياري، هذي خطة بحارس
 PL, _ = L.build_plan({"objective": "whatsapp", "codes": "AbCdEf123456", "budget": "25000", "currency": "IQD", "days": "1", "name": "t", "whatsapp": "07701234567"}, IQ)
 
 
@@ -115,6 +116,7 @@ class T(unittest.TestCase):
 
 
 FB = {"id": "act_1143673748321865", "name": "محمد جديد 1", "currency": "USD"}
+MPG, _ = L.build_meta_plan({"objective": "whatsapp", "post": "https://fb.watch/L9MP0g4T2x/", "budget": "10", "currency": "USD", "days": "1", "name": "ترويج", "whatsapp": "07811317191", "guard": "1"}, FB)
 MP, _ = L.build_meta_plan({"objective": "whatsapp", "post": "https://fb.watch/L9MP0g4T2x/", "budget": "10", "currency": "USD", "days": "1", "name": "ترويج", "whatsapp": "07811317191"}, FB)
 
 
@@ -141,8 +143,9 @@ class TG(unittest.TestCase):
     def go(self, meta=False, resp=None, **k):
         if resp is not None: k["resp"] = resp
         d = Deps(**k)
-        if meta: d.k["claim"] = d.row(MP["params"], kind="meta_launch", ad_account=FB["id"], currency="USD", usd=MP["usd"])
-        else: d.k["claim"] = d.row()
+        guard = k.pop("guard", True); d.k.pop("guard", None)
+        if meta: d.k["claim"] = d.row((MPG if guard else MP)["params"], kind="meta_launch", ad_account=FB["id"], currency="USD", usd=MP["usd"])
+        else: d.k["claim"] = d.row((PLG if guard else PL)["params"])
         wa.process_one(d, lambda m: None); return d, d.finished()[0]
 
     def calls(self, d): return [(s.split("(")[0][:40], v) for s, v in d.sql if "record_campaign" in s or "start_watch" in s]
@@ -153,6 +156,13 @@ class TG(unittest.TestCase):
         wat = [(s, v) for s, v in d.sql if "start_watch" in s][0]; self.assertIn("'{0.3,0.4}'::numeric[], 0.5", wat[0]); self.assertEqual(wat[1], {"ctx": "ctx-abc", "ext": "1883"})
         self.assertEqual(st, "done"); self.assertEqual(res["guard"], "watching"); self.assertIn("بالحارس", msg); self.assertIn("0.30$", msg); self.assertIn("0.50$", msg)
         self.assertLess([i for i, (s, v) in enumerate(d.sql) if "record_campaign" in s][0], [i for i, (s, v) in enumerate(d.sql) if "start_watch" in s][0])
+
+    def test_p362_guard_is_optional_off_records_but_never_watches(self):
+        for meta in (False, True):
+            d, (st, msg, res) = self.go(meta=meta, guard=False); self.assertEqual(st, "done"); self.assertEqual(res["guard"], "off"); self.assertIn("الحارس الذكي مطفأ", msg)
+            self.assertTrue([1 for s, v in d.sql if "record_campaign" in s]); self.assertFalse([1 for s, v in d.sql if "start_watch" in s])
+            self.assertNotIn("guard", d.jobs[0]["params"])      # الـBroker ما يستلم مفتاح guard أبداً
+        d, (st, msg, res) = self.go(guard=True); self.assertNotIn("guard", d.jobs[0]["params"]); self.assertEqual(res["guard"], "watching")
 
     def test_02_record_failure_is_loud_and_no_watch(self):
         d, (st, msg, res) = self.go(record_err="ad_account_not_owned_or_disabled"); self.assertEqual(st, "done"); self.assertEqual(res["guard"], "not_recorded"); self.assertIn("ما انسجلت", msg); self.assertIn("راقبها يدوياً", msg)
@@ -1103,13 +1113,13 @@ class TI(unittest.TestCase):
         calls = []
         class D:
             def psql(s, sql, v=None): calls.append((sql, v or {})); return ""
-        j = {"ad_account": "7593807340588253185", "usd": 40.0, "params": {"campaign_name": "عبايه", "objective": "whatsapp", "smart": True}}
+        j = {"ad_account": "7593807340588253185", "usd": 40.0, "params": {"campaign_name": "عبايه", "objective": "whatsapp", "smart": True, "guard": True}}
         msg, res = wa.register_guard(D(), "ctx", j, False, {"campaign_id": "1883000000001", "smart_campaign_id": "1883000000002", "status": "ENABLE"}, "ok.")
         recs = [v for q, v in calls if q == wa.RECORD_SQL]; ws = [v for q, v in calls if q == wa.WATCH_SQL]
         self.assertEqual([(r["ext"], r["name"], r["usd"]) for r in recs], [("1883000000001", "عبايه", "40.0"), ("1883000000002", "عبايه (سمارت)", "20.0")]); self.assertEqual([w["ext"] for w in ws], ["1883000000001", "1883000000002"]); self.assertEqual(res["smart_guard"], "watching"); self.assertIn("حملة سمارت 000002", msg)
         calls.clear(); msg, res = wa.register_guard(D(), "ctx", j, False, {"campaign_id": "1883000000001", "status": "ENABLE"}, "ok."); self.assertEqual(len([1 for q, _ in calls if q == wa.RECORD_SQL]), 1); self.assertEqual(res["smart_guard"], "unknown"); self.assertIn("ما رجع لي رقمها", msg)      # ما نخترع
         calls.clear(); msg, res = wa.register_guard(D(), "ctx", j, False, {"campaign_id": "1883000000001", "smart": {"campaign_id": "1883000000003"}, "status": "ENABLE"}, "ok."); self.assertEqual([v["ext"] for q, v in calls if q == wa.RECORD_SQL][-1], "1883000000003")
-        calls.clear(); j2 = {**j, "params": {"campaign_name": "عبايه", "objective": "whatsapp"}}; msg, res = wa.register_guard(D(), "ctx", j2, False, {"campaign_id": "1883000000001", "smart_campaign_id": "1883000000002", "status": "ENABLE"}, "ok."); self.assertEqual(len([1 for q, _ in calls if q == wa.RECORD_SQL]), 1); self.assertNotIn("smart_guard", res)    # يدوية عادية: نفس السلوك القديم
+        calls.clear(); j2 = {**j, "params": {"campaign_name": "عبايه", "objective": "whatsapp", "guard": True}}; msg, res = wa.register_guard(D(), "ctx", j2, False, {"campaign_id": "1883000000001", "smart_campaign_id": "1883000000002", "status": "ENABLE"}, "ok."); self.assertEqual(len([1 for q, _ in calls if q == wa.RECORD_SQL]), 1); self.assertNotIn("smart_guard", res)    # يدوية عادية: نفس السلوك القديم
 
 
 SNA = "5a1b2c3d-1111-4222-8333-444455556666"; SMA = "11111111-2222-4333-8444-555555555555"
@@ -1350,13 +1360,14 @@ class TST(unittest.TestCase):
         acct = acct or {"tiktok": "7593807340588253185", "meta": "act_1419858500253406", "snapchat": self.SNAP}[plat]; cid = cid or {"tiktok": self.TT, "meta": self.META, "snapchat": self.CAMP}[plat]
         d = {"action_id": AID, "kind": "campaign_status", "tenant_id": self.T, "ad_account": acct, "currency": "USD", "usd": 0, "idem": "wa-" + "cd" * 15, "params": {"platform": plat, "campaign_id": cid, "status": st, "name": "عبايه <b>"}}; d.update(ov); return d
 
-    def run_status(self, job, resp=None, ctx="ctx-1|", get=None):
+    def run_status(self, job, resp=None, ctx="ctx-1|", get=None, guarded=True):
         sqls, jobs = [], []
         class D:
             def psql(s, sql, v=None):
                 sqls.append((sql, dict(v or {})))
                 if sql.startswith("UPDATE web.actions a SET status = 'processing'"): return json.dumps(job)
                 if sql.startswith("SELECT (SELECT ctx"): return ctx
+                if sql == wa.GUARD_ON_SQL: return "1" if guarded else "0"
                 return ""
             def broker(s, j):
                 jobs.append(j)
@@ -1382,6 +1393,12 @@ class TST(unittest.TestCase):
         self.assertTrue([1 for q, v in sq if q == wa.WATCH_SQL and v["ext"] == self.TT]); self.assertIn("شغّالة", fin[0][1]); self.assertIn("تصرف", fin[0][1])
         r, sq, jobs, fin = self.run_status(self.job("meta", "ACTIVE"), get="ACTIVE"); (g,) = [v for q, v in sq if q == wa.GUARD_SYNC_SQL]; self.assertEqual((g["stopped"], g["why"]), ("false", "")); self.assertIn("ACTIVE", fin[0][1])
         r, sq, jobs, fin = self.run_status(self.job("snapchat", "ACTIVE"), resp={"ok": True, "data": {"status": "ACTIVE", "verified": True}}); self.assertEqual(fin[0][0], "done"); self.assertFalse([1 for q, v in sq if q == wa.WATCH_SQL])
+
+    def test_p362_resume_unguarded_campaign_never_starts_watch(self):
+        r, sq, jobs, fin = self.run_status(self.job("tiktok", "ACTIVE"), get="ENABLE", guarded=False); self.assertEqual(fin[0][0], "done")
+        self.assertFalse([1 for q, v in sq if q == wa.WATCH_SQL]); self.assertIn("مطفأ", fin[0][1]); self.assertNotIn("يراقبها", fin[0][1])
+        r, sq, jobs, fin = self.run_status(self.job("tiktok", "ACTIVE"), get="ENABLE", guarded=True); self.assertTrue([1 for q, v in sq if q == wa.WATCH_SQL])
+        self.assertIn("GUARD_OPTIONAL", "GUARD_OPTIONAL_SINCE"); self.assertIn("a.params->>'guard' = 'true'", wa.GUARD_SEED_SQL); self.assertEqual(wa.GUARD_SEED_SQL.count("GUARD_OPTIONAL_SINCE"), 0); self.assertEqual(wa.GUARD_SEED_SQL.count(wa.GUARD_OPTIONAL_SINCE), 2)
 
     def test_03_failures_are_loud_never_fake_success(self):
         r, sq, jobs, fin = self.run_status(self.job("meta", "PAUSED"), resp={"ok": False, "error": {"message": "(#200) Permission denied"}}); self.assertEqual(fin[0][0], "failed"); self.assertIn("Permission denied", fin[0][1]); self.assertFalse([1 for q, v in sq if q == wa.GUARD_SYNC_SQL])

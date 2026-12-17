@@ -854,15 +854,28 @@ def process_fb_login(deps, cfg, out=print, call=graph_get):
     return True
 
 
+# p361c: استعلام واحد يقول لو في أي طلب ينتظر (ربط/مشاركة/دخول فيسبوك)؛ لو لا نتخطى 4 docker exec بكل دورة. أي فشل = نشغّل الكل.
+PENDING_SQL = ("SELECT (EXISTS (SELECT 1 FROM web.link_requests WHERE status = 'pending') OR EXISTS (SELECT 1 FROM web.fb_shares WHERE status IN ('approved', 'pending') "
+               "OR (status = 'awaiting' AND result @> '{\"invite\": true}'::jsonb AND updated_at < now() - interval '2 minutes')) "
+               "OR EXISTS (SELECT 1 FROM web.fb_auth WHERE status IN ('pending', 'processing')))::int;")
+
+
+def has_pending(deps):
+    try: return str(deps.psql(PENDING_SQL) or "").strip() != "0"
+    except Exception: return True
+
+
 def main():
     cfg = load_cfg(os.environ); deps = Live(); last_sweep = 0; warm = time.monotonic(); last_health = 0; last_funnel = 0; started = time.time()
     print("web-linker started", flush=True)
     while True:
         try:
             if time.time() - last_sweep > 60: deps.psql(SWEEP_SQL); last_sweep = time.time()
-            busy = process_one(deps, cfg, out=lambda m: print(m, flush=True))
-            if not busy: busy = process_share(deps, cfg, out=lambda m: print(m, flush=True))
-            if not busy: busy = process_fb_login(deps, cfg, out=lambda m: print(m, flush=True))
+            busy = False
+            if has_pending(deps):
+                busy = process_one(deps, cfg, out=lambda m: print(m, flush=True))
+                if not busy: busy = process_share(deps, cfg, out=lambda m: print(m, flush=True))
+                if not busy: busy = process_fb_login(deps, cfg, out=lambda m: print(m, flush=True))
             if time.time() - last_funnel > FUNNEL_EVERY and time.time() - started > 90:      # v83: المساعد التلقائي لدخول العملاء (كل دقيقتين)
                 last_funnel = time.time()
                 try: process_funnel(deps, out=lambda m: print(m, flush=True))

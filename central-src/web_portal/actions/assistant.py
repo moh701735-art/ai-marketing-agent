@@ -224,6 +224,7 @@ def extract(text, accounts, opts):
     if amin: out["age_min"] = amin
     if amax: out["age_max"] = amax
     n = norm(raw)
+    if "حارس" in n and not re.search(r"(?:بدون|بلا|ما اريد|لا تفعل|لا تشغل|مو)\s*(?:ال)?حارس", n): out["guard"] = "1"      # p362: الحارس الذكي اختياري، يتفعّل فقط لو العميل طلبه
     mg = re.search(r"(?:الجنس|جنس)\s*[:：]\s*([^\n]+)", raw)
     gv = norm(mg.group(1)) if mg else n
     if re.search(r"الجميع|الكل|كلا|ذكور واناث|رجال ونساء|مختلط", gv) and mg: out["gender"] = "all"
@@ -388,6 +389,7 @@ def handle(text, accounts, opts, state):
     amt = ("%d" % form["budget"]) if float(form["budget"]) == int(form["budget"]) else ("%.2f" % form["budget"])
     f = {"objective": obj, "budget": amt, "currency": form["currency"], "days": form["days"], "name": form.get("name", ""), "whatsapp": form.get("whatsapp", ""), "url": form.get("url", ""),
          "age_min": form.get("age_min", ""), "age_max": form.get("age_max", ""), "gender": form.get("gender", "all"), "countries": ccs}
+    if form.get("guard"): f["guard"] = "1"
     if names: f["interest_pick"] = [x["id"] for x in popts["picked"]]
     a_ = {"id": acct["id"], "name": acct.get("name"), "currency": acct.get("currency")}
     if plat == "meta": f["post"] = form["post"]; plan, err = L.build_meta_plan(f, a_, popts)

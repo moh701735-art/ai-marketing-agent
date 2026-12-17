@@ -26,7 +26,7 @@ WEB_UTM = "utm_source=tiktok&utm_id=__CAMPAIGN_ID__&utm_campaign=__CAMPAIGN_NAME
 PAGE_HOST_RE = re.compile(r"(^|\.)(tiktok\.com|facebook\.com|fb\.watch|fb\.com|instagram\.com|youtube\.com|youtu\.be|snapchat\.com|t\.me|twitter\.com|x\.com)$", re.I)   # v108b: روابط صفحات/منشورات مو ملفات فيديو
 WA_HOST_RE = re.compile(r"^(wa\..+|api\.whatsapp\.com|whatsapp\.com|www\.whatsapp\.com|wa\.me)$", re.I)
 ALLOWED_PARAMS = {"objective", "budget", "budget_mode", "days", "spark_codes", "campaign_name", "activate_now", "whatsapp_number", "landing_url",
-                  "countries", "age_min", "age_max", "gender", "interest_ids", "interest_names", "use_interests", "page_name", "smart", "pixel_id", "optimization_event", "allow_plain_video", "video_url"}
+                  "countries", "age_min", "age_max", "gender", "interest_ids", "interest_names", "use_interests", "page_name", "smart", "pixel_id", "optimization_event", "allow_plain_video", "video_url", "guard"}
 COUNTRY_AR = {"IQ": "العراق", "SA": "السعودية", "KW": "الكويت", "AE": "الإمارات", "QA": "قطر", "BH": "البحرين", "OM": "عُمان", "JO": "الأردن", "EG": "مصر", "SY": "سوريا", "LB": "لبنان", "YE": "اليمن", "TR": "تركيا", "IR": "إيران", "PS": "فلسطين", "LY": "ليبيا", "TN": "تونس", "DZ": "الجزائر", "MA": "المغرب", "SD": "السودان", "MR": "موريتانيا", "SO": "الصومال", "DJ": "جيبوتي", "KM": "جزر القمر"}
 GENDERS = {"all": "الكل", "male": "ذكور", "female": "إناث"}
 
@@ -100,6 +100,15 @@ def _audience(opts, aid):
             if 1 <= len(ids) <= 50: return ids, [n for n in names if n][:8], clean_text(a.get("name"), 40), len(ids)
             return "bad", None, None, None
     return None
+
+
+def want_guard(form):
+    """p362: الحارس الذكي اختياري؛ يتفعّل فقط لو العميل علّم الخانة (أو كتب «فعّل الحارس» للموظف الذكي)."""
+    return str((form or {}).get("guard") or "").strip().lower() in ("1", "on", "yes", "true")
+
+
+def guard_row(on):
+    return ("الحارس الذكي", "مفعّل: تنبيه عند 0.30$ ثم 0.40$ وإيقاف تلقائي عند 0.50$" if on else "مطفأ (اختياري): ما في إيقاف تلقائي، راقب الصرف بنفسك")
 
 
 def build_plan(form, acct, opts=None):
@@ -227,6 +236,8 @@ def build_plan(form, acct, opts=None):
     else: card.append(("الجمهور", ("%s (%d اهتمام)" % (aud[2], aud[3])) if aud else "بدون اهتمامات (استهداف عام)"))
     card.append(("الفحص المسبق", _pre.summary_line(_pre.static_checks(params))))
     if params["allow_plain_video"]: card.append(("الفيديو", "بموافقتك: يُرفع كفيديو عادي (بدون لايكات وتعليقات وإضافات المنشور الأصلي) بدل منشور Spark"))
+    if want_guard(form): params["guard"] = True
+    card.append(guard_row(bool(params.get("guard"))))
     card.append(("بعد التأكيد", "تنرفع الحملة وتنفعّل مباشرة وتبدأ تصرف. اللغة: العربية (يفرضها النظام)."))
     return {"params": params, "usd": usd, "currency": acur, "card": card}, None
 
@@ -236,6 +247,7 @@ def validate_params(params, usd, acct_currency):
     if not isinstance(params, dict): return "معاملات غير صالحة"
     extra = sorted(set(params) - ALLOWED_PARAMS)
     if extra: return "مفاتيح غير مسموحة: " + "، ".join(str(k)[:30] for k in extra[:5])
+    if "guard" in params and params["guard"] is not True: return "guard"
     if params.get("objective") not in OBJECTIVES: return "هدف غير معروف"
     if params.get("budget_mode") != "total": return "budget_mode لازم total"
     if params.get("activate_now") is not True: return "activate_now"
@@ -286,7 +298,7 @@ PHOTO_POST_MSG = "هذا رابط صورة. الحملة تحتاج رابط ف�
 PLAIN_POST_NOTE = "هذا رابط منشور عادي (مو فيديو/ريل). فيسبوك يرفض الحملة إذا المنشور بدون فيديو: انسخ رابط الريل/الفيديو نفسه (/reel أو /videos أو /share/r أو /share/v أو fb.watch)."
 
 
-META_ALLOWED = {"objective_key", "post_url", "budget_usd", "days", "name", "budget_mode", "countries", "activate_now", "whatsapp", "link_url", "age_min", "age_max", "genders", "page_id", "provinces", "placements", "interests"}
+META_ALLOWED = {"objective_key", "post_url", "budget_usd", "days", "name", "budget_mode", "countries", "activate_now", "whatsapp", "link_url", "age_min", "age_max", "genders", "page_id", "provinces", "placements", "interests", "guard"}
 IQ_PROVINCES = ("بغداد", "البصرة", "نينوى", "أربيل", "السليمانية", "دهوك", "كركوك", "الأنبار", "ديالى", "صلاح الدين", "بابل", "كربلاء", "النجف", "القادسية", "ذي قار", "ميسان", "المثنى", "واسط")
 GENDER_META = {"male": ["1"], "female": ["2"]}
 # v53: أماكن عرض فيسبوك/إنستغرام (قيم Broker: facebook_feed/reels/stories، instagram_feed/reels/stories). Messenger/Audience Network/الباقي خارج الاختيار.
@@ -384,7 +396,9 @@ def build_meta_plan(form, acct, opts=None):
     if mpick:
         shown = [mnames[i] for i in mpick if mnames.get(i) and mnames[i] != i][:6]
         card.append(("الاستهداف التفصيلي", "%d اهتمام%s" % (len(mpick), (": " + "، ".join(shown) + (" …" if len(mpick) > len(shown) else "")) if shown else "")))
-    card.append(("بعد التأكيد", "تنرفع الحملة وتنفعّل مباشرة وتبدأ تصرف. حارس الصرف يراقبها كل 5 دقايق: تنبيه عند سعر رسالة 0.30$ ثم 0.40$، وإيقاف تلقائي عند 0.50$ أو صرف 0.50$ بدون نتائج، ويوصلك إشعار هنا. المنشور لازم من صفحة مربوطة بالحساب."))
+    if want_guard(form): params["guard"] = True
+    card.append(guard_row(bool(params.get("guard"))))
+    card.append(("بعد التأكيد", "تنرفع الحملة وتنفعّل مباشرة وتبدأ تصرف." + (" حارس الصرف يراقبها كل 5 دقايق: تنبيه عند سعر رسالة 0.30$ ثم 0.40$، وإيقاف تلقائي عند 0.50$ أو صرف 0.50$ بدون نتائج، ويوصلك إشعار هنا." if params.get("guard") else " بدون حارس صرف (اختياري، ما فعّلته).") + " المنشور لازم من صفحة مربوطة بالحساب."))
     return {"kind": "meta_launch", "params": params, "usd": usd, "currency": acur, "card": card}, None
 
 
@@ -393,6 +407,7 @@ def validate_meta_params(params, usd, acct_currency):
     if not isinstance(params, dict): return "معاملات غير صالحة"
     extra = sorted(set(params) - META_ALLOWED)
     if extra: return "مفاتيح غير مسموحة: " + "، ".join(str(k)[:30] for k in extra[:5])
+    if "guard" in params and params["guard"] is not True: return "guard"
     try: usd = float(usd)
     except Exception: return "usd"
     if not MIN_USD <= usd <= CAP_USD: return "المبلغ خارج الحدود"
@@ -442,7 +457,7 @@ SNAP_GENDER = {"all": "a", "male": "m", "female": "f"}
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 SNAP_REGION_RE = re.compile(r"^[0-9]{1,12}$")
 SNAP_INT_RE = re.compile(r"^SLC_[0-9]{1,6}$")
-SNAP_ALLOWED = {"account_id", "name", "objective", "budget", "days", "regions", "min_age", "max_age", "gender", "lang", "interests", "landing_url", "headline", "brand_name", "cta", "media_id"}
+SNAP_ALLOWED = {"account_id", "name", "objective", "budget", "days", "regions", "min_age", "max_age", "gender", "lang", "interests", "landing_url", "headline", "brand_name", "cta", "media_id", "guard"}
 SNAP_MAX_REGIONS, SNAP_MAX_INTERESTS = 25, 10
 
 
@@ -528,6 +543,8 @@ def build_snap_plan(form, acct, opts=None):
     card.append(("العمر", (("من %s" % ages["age_min"] if "age_min" in ages else "") + (" إلى %s" % ages["age_max"] if "age_max" in ages else "")).strip() if ages else "كل الأعمار"))
     card.append(("الجنس", {"all": "الكل", "male": "ذكور", "female": "إناث"}[gender])); card.append(("اللغة", SNAP_LANGS[lang]))
     card.append(("الاهتمامات", ("%d: %s%s" % (len(ipick), "، ".join(ints[i] for i in ipick[:5]), " …" if len(ipick) > 5 else "")) if ipick else "بدون (استهداف عام)"))
+    if want_guard(form): params["guard"] = True
+    card.append(guard_row(bool(params.get("guard"))))
     card.append(("بعد التأكيد", "تنرفع الحملة والمجموعة والإعلان كلها «متوقفة» (سناب ما عنده تفعيل من الموقع). ما في أي صرف قبل ما تفعّلها بنفسك من Snap Ads Manager بعد ما تراجع الإعلان."))
     return {"kind": "snap_launch", "params": params, "usd": usd, "currency": acur, "card": card}, None
 
@@ -537,6 +554,7 @@ def validate_snap_params(params, usd, acct_currency):
     if not isinstance(params, dict): return "معاملات غير صالحة"
     extra = sorted(set(params) - SNAP_ALLOWED)
     if extra: return "مفاتيح غير مسموحة: " + "، ".join(str(k)[:30] for k in extra[:5])
+    if "guard" in params and params["guard"] is not True: return "guard"
     if "activate_now" in params: return "activate_now"
     try: usd = float(usd)
     except Exception: return "usd"
@@ -621,7 +639,9 @@ def form_from_params(kind, params, acur):
 def rebuild_plan(kind, params, acct, opts=None, delta=None):
     """يبني خطة جديدة من معاملات إجراء سابق + تعديل اختياري (age_min/age_max/gender/provinces…). يرجّع (plan, error) من نفس البناة."""
     acur = str((acct or {}).get("currency") or "").upper()
-    form, extra = form_from_params(kind, params, acur); form.update(delta or {}); o = {**(opts or {})}
+    form, extra = form_from_params(kind, params, acur)
+    if isinstance(params, dict) and params.get("guard") is True: form["guard"] = "1"      # p362: إعادة البناء تحافظ على اختيار الحارس
+    form.update(delta or {}); o = {**(opts or {})}
     for k, v in extra.items():
         if v is not None: o[k] = v
     if kind == "meta_launch": return build_meta_plan(form, acct, o)

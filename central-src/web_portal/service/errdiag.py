@@ -13,6 +13,8 @@ RULES = [
     ("spark_gone", "🚫", "منشور Spark انحذف من تيك توك", "تيك توك يقول إن المنشور اللي عليه الكود انحذف لأنه خالف سياسات المجتمع، فما نقدر نقرأ الفيديو ولا نستعمله بالإعلان. إذا انخلقت حملة ومجموعة فهي ناقصة (متوقفة) وما انصرف شي.", "ولّد كود Spark من منشور ثاني سليم (مو محذوف ولا مخالف)، أو استعمل «رابط فيديو» مباشر لفيديو ثاني. وافتح «حملاتي» واحذف الحملة الناقصة.", "edit", r"post has been deleted|violated community guidelines"),
     ("video_link", "🔗", "رابط الفيديو مو ملف فيديو مباشر", "تيك توك استلم من الرابط صفحة (نص) بدل ملف فيديو، فرفض الرفع. هذا يصير لما يكون الرابط منشور أو رابط مشاركة (مثل vt.tiktok.com أو فيسبوك). ما انخلقت حملة ولا انصرف شي.", "استعمل رابط مباشر لملف الفيديو نفسه (ينفتح الفيديو لحاله بالمتصفح، وغالباً ينتهي بـ .mp4)، أو ارفع كود Spark للمنشور بدل الرابط.", "edit", r"text-based media|invalid media format"),
     ("spark", "🎬", "الفيديو عليه إضافات تفاعلية (Interactive add-ons)", "تيك توك رفض إنشاء الإعلان لأن فيديو كود Spark عليه إضافات تفاعلية، وهدف الحملة (رسائل/واتساب) ما يدعمها. الحملة والمجموعة انخلقوا متوقفين بس الإعلان ما انخلق، وما انصرف شي.", "استعمل فيديو بدون إضافات تفاعلية: افتح المنشور بتيك توك وشيل الإضافة التفاعلية منه (أو انشر نسخة نظيفة)، ثم ولّد كود Spark جديد وأعد الرفع. وافتح «حملاتي» وأطفئ/احذف الحملة الناقصة.", "edit", r"interactive add-?ons?|interactive_add_on"),
+    ("spark_unusable", "🎬", "الفيديو/كود Spark غير صالح لهذا الحساب", "تيك توك ما لقى فيديو صالح للإعلان: الكود منتهي، أو المنشور خاص، أو الفيديو غير مفوَّض لهذا الحساب الإعلاني. ما انخلقت حملة ولا انصرف شي.", "ولّد كود Spark جديد من تيك توك (مدة 30 يوم أو أكثر) من منشور عام، وتأكد إنك تفوّض الحساب الإعلاني نفسه المختار بالنموذج، أو استعمل «رابط فيديو» مباشر.", "edit", r"no usable video|private, expired code"),
+    ("tt_page", "📄", "صفحة الهبوط مطلوبة (تيك توك)", "هدف الحملة (مبيعات/عملاء محتملين) يحتاج صفحة هبوط (Instant Page) منشورة بحسابك الإعلاني عند تيك توك. هذا مو منشور فيسبوك. ما انخلقت حملة ولا انصرف شي.", "اختر صفحة الهبوط من القائمة بنموذج الحساب (زر «حدّث» لو القائمة فاضية)، أو أنشئ صفحة من TikTok Ads Manager ← Tools ← Instant Page وارجع، أو غيّر الهدف لرسائل/زيارات.", "edit", r"page_required"),
     ("pixel_event", "📈", "حدث البكسل غير موجود", "تيك توك يقول إن الحدث اللي اخترته مو منشأ لهذا البكسل بـEvents Manager. بعض البكسلات (وضع المطوّر) تعرض أحداثاً جاهزة بس تيك توك ما يقبلها للتحسين. الحملة والمجموعة ما اكتملوا ولا انصرف شي.", "اختر بكسل ثاني (مثل البكسل اللي نجح معك قبل) أو حدث ثاني، أو أنشئ الحدث من TikTok Events Manager ← بكسلك ← Events، بعدها اضغط «حدّث» بالنموذج وأعد الرفع. وافتح «حملاتي» واحذف الحملة الناقصة.", "edit", r"pixel event type does not exist|created the pixel event|pixel_event_not"),
     ("plan", "💎", "حد الباقة", "هذا الإجراء مو ضمن باقتك الحالية أو وصلت حدها.", "افتح صفحة «الباقات» وقارن، أو تواصل مع الدعم للترقية.", "plans", r"plan_platform|plan_instagram|plan_pages|plan_wa|trial_limit|وصلت الحد"),
     ("adperm", "🔐", "صلاحية الحساب الإعلاني ناقصة", "ميتا رفضت إنشاء الإعلان لأن حسابك الإعلاني مشارك معنا بصلاحية ما تكفي للإنشاء (قراءة فقط، أو الصلاحية ما اكتملت). الرابط والصفحة سليمين، والمشكلة بصلاحيات الحساب نفسه عند ميتا. ما انخلقت حملة ولا انصرف شي.", "افتح إعدادات الأعمال بميتا ← الحسابات ← الحسابات الإعلانية ← اختر حسابك ← الشركاء، وأعطِ شريكنا صلاحية «إدارة الحملات» (تحكم كامل) على الحساب، ونفس الشي للصفحة. بعدها أعد الرفع. إذا نفس الخطأ تكرر، ابعث رقم الرفعة للدعم.", "none", r"ad account owner has not grant|has not grant ads_management|ads_read permission|permissions error|permission_denied|ensure api token includes ads_management|دور \"?معلن"),
@@ -29,6 +31,12 @@ RULES = [
     ("targeting", "🎯", "مشكلة بالاستهداف", "الاهتمامات أو العمر أو اللغة غير مقبولة عند المنصة.", "أزل الاهتمامات اللي ما عادت متوفرة أو اختر استهداف أوسع، وتأكد إن العمر واللغة مدعومين.", "edit", r"interest|no longer available|age_|language|targeting|اهتمام|location_ids"),
     ("temp", "⏳", "خطأ مؤقت من المنصة", "المنصة مشغولة أو بصيانة. ما انصرف شي من حسابك.", "انتظر دقايق وأعد المحاولة. إذا تكرر أكثر من مرة، ابعث رقم الرفعة للدعم.", "edit", r"system maintenance|maintenance|rate_limit|rate limit|too many|timeout|timed out|temporar|service unavailable|http[ _:]*5\d\d|status[ _:]*5\d\d|retryable.{0,6}true|رد غير مفهوم"),
 ]
+
+# p361: نطاق المنصة لكل فئة: فيسبوك/إنستغرام فقط (meta) أو تيك توك فقط (tiktok)؛ غير مذكور = مشترك. kind غير معروف (None) = كل القواعد (سلوك قديم).
+SCOPE = {"photo": "meta", "page": "meta", "adperm": "meta",
+         "spark_gone": "tiktok", "video_link": "tiktok", "spark": "tiktok", "spark_unusable": "tiktok", "tt_page": "tiktok", "pixel_event": "tiktok"}
+KIND_PLAT = {"tiktok_launch": "tiktok", "meta_launch": "meta", "snap_launch": "snap"}
+NOT_READY_TT = ("🛡️", "حسابك قيد المراجعة الأمنية (مو انقطاع ربط)", "فحص الأمان الدوري للنظام أوقف الرفع مؤقتاً لحسابك لأن أحد الفحوص ما نجح أو انتهت صلاحيته. ربط تيك توك نفسه غالباً سليم، وما انصرف ولا انخلق شي.")
 OTHER = ("other", "❓", "خطأ غير مصنّف", "المنصة رفضت الطلب وما قدرنا نحدد السبب بالضبط من ردّها.", "جرّب مرة ثانية، وإذا نفس الشي ابعث رقم الرفعة للدعم حتى نراجعها.", "none")
 
 
@@ -78,8 +86,11 @@ def diagnose(message, result=None, kind=None):
     """-> {cat, icon, title, why, fix, action, partial}. partial: انخلق جزء من الحملة قبل الفشل."""
     result = result if isinstance(result, dict) else {}
     hay = _hay(message, result)
+    plat = KIND_PLAT.get(str(kind or ""))
     for cat, icon, title, why, fix, action, rx in RULES:
+        if plat and SCOPE.get(cat) not in (None, plat): continue      # p361: قاعدة منصة ثانية ما تنطبق (خطأ تيك توك ما يطلع «صفحة فيسبوك» ولا العكس)
         if re.search(rx, hay, re.I):
+            if cat == "not_ready" and plat == "tiktok": icon, title, why = NOT_READY_TT
             if cat == "country": why, fix = _country_text(result)
             if cat == "page": why, fix = _page_text(result, why, fix)
             return {"cat": cat, "icon": icon, "title": title, "why": why, "fix": fix, "action": action, "partial": _partial(message, result), "page_id": _page_id(result) if cat == "page" else "", "plain_ok": cat == "spark" and "Interactive" in title}      # v107: يعرض زر «ارفعها كفيديو عادي» (بموافقة العميل)

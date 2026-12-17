@@ -1,0 +1,34 @@
+import os, re, shutil, sys
+BASE = os.environ.get('P361_BASE', '/opt/central/')
+EDITS = {"web_portal/service/errdiag.py": [["    (\"pixel_event\"", "    (\"spark_unusable\", \"🎬\", \"الفيديو/كود Spark غير صالح لهذا الحساب\", \"تيك توك ما لقى فيديو صالح للإعلان: الكود منتهي، أو المنشور خاص، أو الفيديو غير مفوَّض لهذا الحساب الإعلاني. ما انخلقت حملة ولا انصرف شي.\", \"ولّد كود Spark جديد من تيك توك (مدة 30 يوم أو أكثر) من منشور عام، وتأكد إنك تفوّض الحساب الإعلاني نفسه المختار بالنموذج، أو استعمل «رابط فيديو» مباشر.\", \"edit\", r\"no usable video|private, expired code\"),\n    (\"tt_page\", \"📄\", \"صفحة الهبوط مطلوبة (تيك توك)\", \"هدف الحملة (مبيعات/عملاء محتملين) يحتاج صفحة هبوط (Instant Page) منشورة بحسابك الإعلاني عند تيك توك. هذا مو منشور فيسبوك. ما انخلقت حملة ولا انصرف شي.\", \"اختر صفحة الهبوط من القائمة بنموذج الحساب (زر «حدّث» لو القائمة فاضية)، أو أنشئ صفحة من TikTok Ads Manager ← Tools ← Instant Page وارجع، أو غيّر الهدف لرسائل/زيارات.\", \"edit\", r\"page_required\"),\n    (\"pixel_event\""], ["OTHER = (", "\n# p361: نطاق المنصة لكل فئة: فيسبوك/إنستغرام فقط (meta) أو تيك توك فقط (tiktok)؛ غير مذكور = مشترك. kind غير معروف (None) = كل القواعد (سلوك قديم).\nSCOPE = {\"photo\": \"meta\", \"page\": \"meta\", \"adperm\": \"meta\",\n         \"spark_gone\": \"tiktok\", \"video_link\": \"tiktok\", \"spark\": \"tiktok\", \"spark_unusable\": \"tiktok\", \"tt_page\": \"tiktok\", \"pixel_event\": \"tiktok\"}\nKIND_PLAT = {\"tiktok_launch\": \"tiktok\", \"meta_launch\": \"meta\", \"snap_launch\": \"snap\"}\nNOT_READY_TT = (\"🛡️\", \"حسابك قيد المراجعة الأمنية (مو انقطاع ربط)\", \"فحص الأمان الدوري للنظام أوقف الرفع مؤقتاً لحسابك لأن أحد الفحوص ما نجح أو انتهت صلاحيته. ربط تيك توك نفسه غالباً سليم، وما انصرف ولا انخلق شي.\")\nOTHER = ("], ["    for cat, icon, title, why, fix, action, rx in RULES:\n        if re.search(rx, hay, re.I):\n", "    plat = KIND_PLAT.get(str(kind or \"\"))\n    for cat, icon, title, why, fix, action, rx in RULES:\n        if plat and SCOPE.get(cat) not in (None, plat): continue      # p361: قاعدة منصة ثانية ما تنطبق (خطأ تيك توك ما يطلع «صفحة فيسبوك» ولا العكس)\n        if re.search(rx, hay, re.I):\n            if cat == \"not_ready\" and plat == \"tiktok\": icon, title, why = NOT_READY_TT\n"]], "web_portal/actions/web_actions.py": [["AND EXISTS (SELECT 1 FROM web.actions a WHERE a.tenant_id = c.tenant_id AND a.kind = 'tiktok_launch' AND a.status = 'done' AND a.result->>'campaign_id' = c.external_id AND a.created_at > now() - interval '30 days') ", "AND (c.tenant_id, c.external_id) IN (SELECT a.tenant_id, a.result->>'campaign_id' FROM web.actions a WHERE a.kind = 'tiktok_launch' AND a.status = 'done' AND a.created_at > now() - interval '30 days') "], ["def process_one(deps, out=print):", "_SWEEP = {\"t\": -1e9}\n\n\ndef _sweep(deps):\n    every = getattr(deps, \"sweep_every\", 0)      # p361: بالإنتاج 30 ث؛ الاختبارات (بلا الحقل) كل مرة\n    if every and time.monotonic() - _SWEEP[\"t\"] < every: return\n    deps.psql(SWEEP_SQL); _SWEEP[\"t\"] = time.monotonic()\n\n\ndef process_one(deps, out=print):"], ["    deps.psql(SWEEP_SQL)\n    row = deps.psql(CLAIM_SQL)", "    _sweep(deps)\n    row = deps.psql(CLAIM_SQL)"], ["class Deps:\n", "class Deps:\n    sweep_every = 30\n"], ["args=(process_one, \"actions%d\" % (i + 2), 3, 0.5)", "args=(process_one, \"actions%d\" % (i + 2), 10, 0.5)"]]}
+def die(m): sys.exit('PATCH FAIL (nothing written): ' + m)
+if not os.path.isdir(BASE + 'web_portal') or not os.path.isdir(BASE + 'ops'): die('not an /opt/central tree: ' + BASE)
+new = {}
+for rel, edits in EDITS.items():
+    p = BASE + rel
+    if not os.path.exists(p): die('missing ' + rel)
+    s = open(p, encoding='utf-8').read()
+    if 'p361' in s and rel.endswith('errdiag.py'): print('already applied: ' + rel); continue
+    if rel.endswith('web_actions.py') and '_sweep(deps)' in s: print('already applied: ' + rel); continue
+    for old, nw in edits:
+        if s.count(old) != 1: die('%s: anchor count %d for %r' % (rel, s.count(old), old[:60]))
+        s = s.replace(old, nw)
+    try: compile(s, rel, 'exec')
+    except SyntaxError as e: die('syntax %s %s' % (rel, e))
+    new[rel] = s
+rel = 'web_portal/service/app.py'; p = BASE + rel; s = open(p, encoding='utf-8').read()
+if 'JSC =' not in s:
+    pat = re.compile(r'(if path == "/static/[a-z]+\.js": return self\.send\(200 if [A-Z_]+ else 404, [A-Z_]+, "application/javascript; charset=utf-8")\)')
+    s2, n = pat.subn(r'\1, extra=JSC)', s)
+    if n < 5: die('app.py static lines %d' % n)
+    a = 'HEADERS = {'
+    if s2.count(a) != 1: die('app.py HEADERS anchor')
+    s2 = s2.replace(a, 'JSC = {"Cache-Control": "public, max-age=300"}      # p361: ستاتيك JS يتخزّن 5 دقايق (قبل: no-store وكل تنقل يعيد تحميله)\n' + a)
+    try: compile(s2, rel, 'exec')
+    except SyntaxError as e: die('syntax app.py %s' % e)
+    new[rel] = s2
+for rel, s in new.items():
+    p = BASE + rel
+    if not os.path.exists(p + '.pre361'): shutil.copy(p, p + '.pre361')
+    open(p, 'w', encoding='utf-8').write(s)
+print('APPLY361_OK changed=%d (%s)' % (len(new), ', '.join(sorted(new))))

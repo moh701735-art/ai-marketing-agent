@@ -114,6 +114,7 @@ def interpret(resp, snap=False, expected=None):
 
 
 class Deps:
+    sweep_every = 120
     """كل أثر جانبي هنا (تُستبدل بالاختبارات)."""
     def sh(self, cmd, input=None, timeout=60):
         r = subprocess.run(cmd, input=input, capture_output=True, text=True, timeout=timeout); return r.returncode, r.stdout, r.stderr
@@ -171,6 +172,7 @@ def _register_guard_one(deps, ctx, j, meta, res, msg, out=print, suffix=""):
     try: deps.psql(RECORD_SQL, {"ctx": ctx, "platform": "meta" if meta else "tiktok", "acct": j["ad_account"], "ext": cid, "name": name, "obj": obj, "usd": str(j["usd"])})
     except Exception as e:
         out("record failed %s" % scrub(e, 120)); return msg + " ⚠️ بس ما انسجلت عندنا بالنظام (%s): ما في مراقبة ولا إيقاف تلقائي، راقبها يدوياً." % scrub(e, 80), {**res, "guard": "not_recorded"}
+    if not p.get("guard"): return msg + " وتسجّلت بالنظام (الحارس الذكي مطفأ: ما في إيقاف تلقائي، راقبها بنفسك).", {**res, "guard": "off"}
     if meta: return msg + " وتسجّلت بالنظام: حارس الصرف يراقبها كل 5 دقايق (تنبيه 0.30$ ثم 0.40$ لسعر الرسالة، وإيقاف تلقائي عند 0.50$ أو صرف 0.50$ بلا نتائج) ويبلّغك بالموقع.", {**res, "guard": "recorded"}
     if res.get("activation_error") or str(res.get("status") or "").upper() in ("PAUSED", "DISABLE", "DISABLED"):
         return msg + " وتسجّلت بالنظام، لكن ما انفعّلت فما حطيتها بالحارس.", {**res, "guard": "recorded_not_active"}
@@ -195,9 +197,18 @@ def precheck_tiktok(deps, ctx, j, infos=None):
     return prevalidate.video_check(j.get("params") or {}, infos) if infos else []
 
 
+_SWEEP = {"t": -1e9}
+
+
+def _sweep(deps):
+    every = getattr(deps, "sweep_every", 0)      # p361: بالإنتاج 30 ث؛ الاختبارات (بلا الحقل) كل مرة
+    if every and time.monotonic() - _SWEEP["t"] < every: return
+    deps.psql(SWEEP_SQL); _SWEEP["t"] = time.monotonic()
+
+
 def process_one(deps, out=print):
     """يعالج إجراء مؤكَّد واحد. يرجع True لو لقى شي يشتغل عليه."""
-    deps.psql(SWEEP_SQL)
+    _sweep(deps)
     row = deps.psql(CLAIM_SQL)
     if not row: return False
     try: j = json.loads(row.splitlines()[0])
@@ -231,7 +242,7 @@ def process_one(deps, out=print):
         if prevalidate.blocking(pc):
             finish(deps, aid, "failed", prevalidate.failure_text(pc)[:900], {"precheck": pc, "addons": any(c["name"] == "الإضافات التفاعلية" for c in prevalidate.blocking(pc))}); out("precheck blocked %s" % aid[:8]); return True
     out("launching %s account=%s usd=%s" % (aid[:8], j["ad_account"], j["usd"]))
-    try: resp = deps.broker({"ctx": ctx.strip(), "host": HOST, "acct": "" if snap else j["ad_account"], "params": j["params"], "idem": j["idem"], "platform": "snapchat" if snap else "meta" if meta else "tiktok", "op": "snapchat.launch_draft" if snap else "meta.launch_whatsapp" if meta else "tiktok.launch_spark"})
+    try: resp = deps.broker({"ctx": ctx.strip(), "host": HOST, "acct": "" if snap else j["ad_account"], "params": {k: v for k, v in j["params"].items() if k != "guard"}, "idem": j["idem"], "platform": "snapchat" if snap else "meta" if meta else "tiktok", "op": "snapchat.launch_draft" if snap else "meta.launch_whatsapp" if meta else "tiktok.launch_spark"})
     except subprocess.TimeoutExpired: finish(deps, aid, "failed", "انتهت مهلة الانتظار قبل ما نعرف النتيجة. ممكن الحملة انرفعت: تأكد من %s قبل ما ترفع ثانية." % ("Snap Ads Manager" if snap else "تيك توك Ads Manager"), {}); return True
     except Exception as e: finish(deps, aid, "failed", "تعذّر الاتصال بـBroker (%s). تأكد من %s قبل ما ترفع ثانية." % (scrub(e, 100), "Snap Ads Manager" if snap else "تيك توك"), {}); return True
     st, msg, res = interpret(resp, snap, objectives.cell("snapchat" if snap else "meta" if meta else "tiktok", (objectives.LEGACY["snapchat" if snap else "meta" if meta else "tiktok"].get((j.get("params") or {}).get("objective")) or "")))
@@ -293,12 +304,15 @@ def process_status(deps, j, out=print):
     try: real, note = set_platform_status(deps, ctx.strip(), plat, acct, cid, st)
     except subprocess.TimeoutExpired: finish(deps, aid, "failed", "انتهت مهلة الانتظار قبل ما نعرف النتيجة. تأكد من حالة الحملة من المنصة.", {"campaign_id": cid}); return True
     except Exception as e: finish(deps, aid, "failed", "ما كدرت أنفّذ %s «%s»: %s. تأكد من حالتها من المنصة." % (lab, nm, scrub(e, 140)), {"campaign_id": cid}); return True
+    gon = True
+    try: gon = str(deps.psql(GUARD_ON_SQL, {"t": tid, "c": cid}) or "").strip() not in ("", "0")
+    except Exception: gon = True      # لو فشل الفحص نبقي السلوك القديم (أأمن للصرف)
     try:
         if plat in ("meta", "snapchat"): deps.psql(GUARD_SYNC_SQL, {"stopped": "true" if st == "PAUSED" else "false", "why": "أوقفتها أنت" if st == "PAUSED" else "", "t": tid, "p": plat, "c": cid})
-        elif st == "ACTIVE": deps.psql(WATCH_SQL, {"ctx": ctx.strip(), "ext": cid})
+        elif st == "ACTIVE" and gon: deps.psql(WATCH_SQL, {"ctx": ctx.strip(), "ext": cid})
     except Exception as e: note = (note + " " if note else "") + "⚠️ تعذّر تحديث الحارس (%s): راقبها يدوياً." % scrub(e, 60)
     msg = ("تم %s حملة «%s»%s." % (lab, nm, (" — الحالة عند المنصة: " + real) if real else "")) + ((" " + note) if note else "")
-    if st == "ACTIVE": msg += " الحملة تصرف الحين من رصيدك" + (" وحارس الصرف يراقبها." if plat != "snapchat" or True else ".")
+    if st == "ACTIVE": msg += " الحملة تصرف الحين من رصيدك" + (" وحارس الصرف يراقبها." if gon else " (الحارس الذكي مطفأ لهذي الحملة).")
     finish(deps, aid, "done", msg, {"campaign_id": cid, "status": real or st}); out("status done %s" % aid[:8]); return True
 
 
@@ -401,12 +415,12 @@ def process_signup(deps, out=print):
 
 # ---- تنبيهات الحارس داخل الموقع (هجرة 88): الحارس (n8n wf_monitor كل 10 دقايق) يكتب حالته بـcore.campaigns؛ نقرأها لحملات انرفعت من الموقع فقط (web.actions done) ونكتب رسالة من «الموظف الذكي».
 # قراءة قاعدة بيانات فقط: ما فيها أي نداء Broker ولا تعديل لحملة. ما ننبّه إلا مرة وحدة لكل (حملة، حالة/مستوى) بجدول web.camp_notified (إعادة تشغيل العامل ما تكرر الرسائل).
-NOTIFY_SQL = ("SELECT coalesce(jsonb_agg(e), '[]'::jsonb)::text FROM (SELECT jsonb_build_object('tenant_id', c.tenant_id, 'cid', c.external_id, 'name', left(coalesce(c.name, ''), 80), 'state', c.rule_state::text, "
+NOTIFY_SQL = ("WITH tl AS MATERIALIZED (SELECT DISTINCT a.tenant_id, a.result->>'campaign_id' AS cid FROM web.actions a WHERE a.kind = 'tiktok_launch' AND a.status = 'done' AND a.created_at > now() - interval '30 days') SELECT coalesce(jsonb_agg(e), '[]'::jsonb)::text FROM (SELECT jsonb_build_object('tenant_id', c.tenant_id, 'cid', c.external_id, 'name', left(coalesce(c.name, ''), 80), 'state', c.rule_state::text, "
               "'level', coalesce(c.rule_last_level, 0), 'stop', c.rule_stop, 'alerts', c.rule_alerts, 'stop_sent', coalesce(n.stop_sent, false), 'level_sent', coalesce(n.level_sent, 0)) AS e "
               "FROM core.campaigns c LEFT JOIN web.camp_notified n ON n.tenant_id = c.tenant_id AND n.campaign_id = c.external_id "
               "WHERE c.platform::text = 'tiktok' AND c.external_id ~ '^[0-9]{4,25}$' "
               "AND ((c.rule_state::text = 'stopped' AND NOT coalesce(n.stop_sent, false)) OR (c.rule_state::text = 'watching' AND coalesce(c.rule_last_level, 0) > coalesce(n.level_sent, 0))) "
-              "AND EXISTS (SELECT 1 FROM web.actions a WHERE a.tenant_id = c.tenant_id AND a.kind = 'tiktok_launch' AND a.status = 'done' AND a.result->>'campaign_id' = c.external_id AND a.created_at > now() - interval '30 days') "
+              "AND EXISTS (SELECT 1 FROM tl WHERE tl.tenant_id = c.tenant_id AND tl.cid = c.external_id) "
               "ORDER BY c.tenant_id, c.external_id LIMIT 200) s;")
 NOTIFY_SEND_SQL = ("WITH ins AS (INSERT INTO web.chat_messages (user_id, tenant_id, role, body, payload) "
                    "SELECT u.user_id, u.tenant_id, 'assistant', :'body', :'payload'::jsonb FROM web.users u WHERE u.tenant_id = :'t'::uuid AND u.status = 'active' AND web.chat_enabled(u.user_id) RETURNING 1) "
@@ -602,12 +616,15 @@ def read_balance(deps, ctx, acct):
 # ---- حارس الصرف لحملات الموقع على فيسبوك (v38، هجرة 100): نفس قواعد حارس تيك توك (p201): سعر الرسالة ≥0.30$ تنبيه، ≥0.40$ تنبيه ثاني، ≥0.50$ أو صرف ≥0.50$ بلا نتائج ← إيقاف (PAUSED فقط).
 # الحارس ما يعيد التشغيل أبداً، ما يغيّر ميزانية ولا استهداف. الإيقاف عبر meta.set_status بـstatus=PAUSED فقط (بالكود)، ثم قراءة راجعة. فشل القراءة/الإيقاف = رسالة صريحة (ما في صمت).
 GUARD_ALERTS = (0.30, 0.40); GUARD_STOP = 0.50; GUARD_MSG_ACTION = "onsite_conversion.messaging_conversation_started_7d"
+GUARD_OPTIONAL_SINCE = "2026-12-17 12:45:00+00"      # p362: الحارس اختياري؛ الحملات قبل هذا الوقت تبقى محروسة
+GUARD_ON_SQL = ("SELECT count(*) FROM web.actions a WHERE a.tenant_id = :'t'::uuid AND a.status = 'done' AND a.result->>'campaign_id' = :'c' "
+                "AND a.kind IN ('tiktok_launch', 'meta_launch', 'snap_launch') AND (a.params->>'guard' = 'true' OR a.created_at < '" + GUARD_OPTIONAL_SINCE + "');")
 GUARD_SEED_SQL = ("INSERT INTO web.camp_guard (tenant_id, platform, ad_account, campaign_id, name, objective, currency) "
                   "SELECT a.tenant_id, 'meta', a.ad_account, a.result->>'campaign_id', left(coalesce(a.params->>'name', ''), 80), coalesce(a.params->>'objective_key', 'whatsapp'), a.currency FROM web.actions a "
-                  "WHERE a.kind = 'meta_launch' AND a.status = 'done' AND a.result->>'campaign_id' ~ '^[0-9]{5,25}$' AND a.created_at > now() - interval '30 days' ON CONFLICT DO NOTHING;\n"
+                  "WHERE a.kind = 'meta_launch' AND a.status = 'done' AND (a.params->>'guard' = 'true' OR a.created_at < '" + GUARD_OPTIONAL_SINCE + "') AND a.result->>'campaign_id' ~ '^[0-9]{5,25}$' AND a.created_at > now() - interval '30 days' ON CONFLICT DO NOTHING;\n"
                   "INSERT INTO web.camp_guard (tenant_id, platform, ad_account, campaign_id, name, objective, currency) "
                   "SELECT a.tenant_id, 'snapchat', a.ad_account, a.result->>'campaign_id', left(coalesce(a.params->>'name', ''), 80), CASE a.params->>'objective' WHEN 'vid' THEN 'engagement' ELSE 'traffic' END, a.currency FROM web.actions a "
-                  "WHERE a.kind = 'snap_launch' AND a.status = 'done' AND a.result->>'campaign_id' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' AND a.created_at > now() - interval '30 days' ON CONFLICT DO NOTHING;")
+                  "WHERE a.kind = 'snap_launch' AND a.status = 'done' AND (a.params->>'guard' = 'true' OR a.created_at < '" + GUARD_OPTIONAL_SINCE + "') AND a.result->>'campaign_id' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' AND a.created_at > now() - interval '30 days' ON CONFLICT DO NOTHING;")
 GUARD_LIST_SQL = ("SELECT jsonb_build_object('plat', platform, 'tenant_id', tenant_id, 'acct', ad_account, 'cid', campaign_id, 'name', name, 'obj', objective, 'cur', currency, 'level', last_level, 'stop_fails', stop_fails, 'read_fails', read_fails, 'read_notified', read_notified)::text "
                   "FROM web.camp_guard WHERE platform IN ('meta','snapchat') AND NOT stopped AND created_at > now() - interval '30 days' ORDER BY coalesce(checked_at, 'epoch'::timestamptz), campaign_id LIMIT 300;")
 GUARD_UPD_SQL = ("UPDATE web.camp_guard SET last_level = :'lvl'::int, stopped = :'stopped'::boolean, stop_reason = nullif(:'why', ''), stop_fails = :'sf'::int, read_fails = :'rf'::int, read_notified = :'rn'::boolean, "
@@ -2070,33 +2087,61 @@ def process_tt_guardian(deps, out=print):
 
 
 
+# p361c: بدل ما كل خيط يشغّل docker exec مرتين (تنظيف + حجز) كل ثانيتين، استعلام واحد مشترك (كاش 1.5 ث) يقول أي طوابير فيها شغل.
+# الخيط يتخطى خطوته لو طابوره فاضي، وعنده شبكة أمان: ينفّذ الخطوة كاملة كل 60 ثانية على الأقل. أي فشل بالاستعلام = نشغّل الكل (السلوك القديم).
+QUEUE_TTL = 1.5; QUEUE_FULL_EVERY = 60
+QUEUE_SQL = ("SELECT concat_ws(',', CASE WHEN EXISTS (SELECT 1 FROM web.chat_messages WHERE role = 'user' AND status IN ('pending', 'processing')) THEN 'chat' END, "
+             "CASE WHEN EXISTS (SELECT 1 FROM web.reads WHERE status IN ('pending', 'processing')) THEN 'reads' END, "
+             "CASE WHEN EXISTS (SELECT 1 FROM web.actions WHERE status = 'confirmed') THEN 'actions' END, "
+             "CASE WHEN EXISTS (SELECT 1 FROM web.signup_requests WHERE status IN ('pending', 'processing')) THEN 'signup' END, "
+             "CASE WHEN EXISTS (SELECT 1 FROM web.admin_cmds WHERE status IN ('pending', 'processing')) THEN 'admin' END, "
+             "CASE WHEN EXISTS (SELECT 1 FROM web.pwd_resets WHERE status IN ('pending', 'done') OR code IS NOT NULL) THEN 'pwd' END);")
+_QCACHE = {"t": 0.0, "s": None, "lock": threading.Lock()}
+
+
+def queues(deps):
+    """مجموعة الطوابير اللي فيها شغل الحين، أو None لو ما قدرنا نعرف (نشغّل كل شي)."""
+    with _QCACHE["lock"]:
+        if time.monotonic() - _QCACHE["t"] > QUEUE_TTL or _QCACHE["t"] == 0.0:
+            try: _QCACHE["s"] = {x for x in (deps.psql(QUEUE_SQL) or "").strip().split(",") if x}
+            except Exception: _QCACHE["s"] = None
+            _QCACHE["t"] = time.monotonic()
+        return _QCACHE["s"]
+
+
 def main():
     deps = Deps(); print("web-actions started", flush=True); say = lambda m: print(m, flush=True)
 
-    def loop(step, name, idle=1.5, hot=0.5):
-        warm = 0.0                                              # آخر وقت كان فيه شغل: بعدها نفحص أسرع لـ60 ثانية (رد فوري أثناء المحادثة)
+    def loop(step, name, idle=1.5, hot=0.5, gate=None):
+        warm = 0.0; last_full = 0.0                             # آخر وقت كان فيه شغل: بعدها نفحص أسرع لـ60 ثانية (رد فوري أثناء المحادثة)
         while True:
-            try: busy = step(deps, say)
-            except Exception as e: print("%s loop error: %s" % (name, scrub(e, 200)), flush=True); busy = False
+            busy = False; run = True
+            if gate:
+                q = queues(deps)
+                if q is not None and gate not in q and time.monotonic() - last_full < QUEUE_FULL_EVERY: run = False
+            if run:
+                last_full = time.monotonic()
+                try: busy = step(deps, say)
+                except Exception as e: print("%s loop error: %s" % (name, scrub(e, 200)), flush=True); busy = False
             if busy: warm = time.monotonic()
             time.sleep(hot if busy or time.monotonic() - warm < 60 else idle)
-    threading.Thread(target=loop, args=(process_chat, "chat", 2.5, 0.25), daemon=True).start()      # المحادثة بخيطها: ما تنتظر رفعة طويلة
-    threading.Thread(target=loop, args=(process_signup, "signup", 6, 0.3), daemon=True).start()
-    threading.Thread(target=loop, args=(process_notify, "notify", 30, 5), daemon=True).start()
+    threading.Thread(target=loop, args=(process_chat, "chat", 2.5, 0.25, "chat"), daemon=True).start()      # المحادثة بخيطها: ما تنتظر رفعة طويلة
+    threading.Thread(target=loop, args=(process_signup, "signup", 15, 0.3, "signup"), daemon=True).start()
+    threading.Thread(target=loop, args=(process_notify, "notify", 120, 5), daemon=True).start()
     threading.Thread(target=loop, args=(process_review, "review", 60, 10), daemon=True).start()      # تقرير الحملات الساعي والاقتراحات (v51)
     threading.Thread(target=loop, args=(pages_pub.process, "pages", 20, 5), daemon=True).start()      # نشر صفحات الهبوط للسيرفر الثاني + إشعار الطلبات (v55)
-    threading.Thread(target=loop, args=(process_admin_cmds, "admin", 10, 1), daemon=True).start()      # أوامر اشتراكات المالك من /admin (v56c)
-    threading.Thread(target=loop, args=(process_pwd, "pwd", 4, 1), daemon=True).start()      # إيميل رموز «نسيت كلمة السر» (v74)
+    threading.Thread(target=loop, args=(process_admin_cmds, "admin", 20, 1, "admin"), daemon=True).start()      # أوامر اشتراكات المالك من /admin (v56c)
+    threading.Thread(target=loop, args=(process_pwd, "pwd", 15, 1, "pwd"), daemon=True).start()      # إيميل رموز «نسيت كلمة السر» (v74)
     threading.Thread(target=loop, args=(process_wa, "wa", 20, 5), daemon=True).start()      # رموز تحقق واتساب + التقرير اليومي (v54)
     threading.Thread(target=loop, args=(process_mail_reports, "mailrep", 30, 5), daemon=True).start()      # تقارير + تنبيهات على إيميل الحساب (v121)
     threading.Thread(target=loop, args=(process_guard, "guard", 60, 15), daemon=True).start()      # حارس الصرف لحملات فيسبوك من الموقع
     threading.Thread(target=loop, args=(process_backfill, "backfill", 120, 20), daemon=True).start()
     threading.Thread(target=loop, args=(process_tt_guardian, "ttguard", 300, 30), daemon=True).start()      # حارس تيك توك (v112): فحص ساعي لكل اتصال + تنبيه + منع الإطفاء الصامت + عزل فيسبوك      # تعبئة اسم/عملة الحسابات الناقصة
-    threading.Thread(target=loop, args=(process_wa_checks, "wacheck", 6, 1), daemon=True).start()      # فحص أرقام واتساب (v62، قراءة فقط)
-    threading.Thread(target=loop, args=(process_reads, "reads", 2.5, 0.2), daemon=True).start()      # قراءة حملات الحساب لصفحة الموقع (بخيطها حتى ما تنتظر رفعة طويلة)      # تنبيهات الحارس بالموقع (قراءة DB فقط)
+    threading.Thread(target=loop, args=(process_wa_checks, "wacheck", 20, 1), daemon=True).start()      # فحص أرقام واتساب (v62، قراءة فقط)
+    threading.Thread(target=loop, args=(process_reads, "reads", 2.5, 0.2, "reads"), daemon=True).start()      # قراءة حملات الحساب لصفحة الموقع (بخيطها حتى ما تنتظر رفعة طويلة)      # تنبيهات الحارس بالموقع (قراءة DB فقط)
     for i in range(ACTION_WORKERS - 1):      # v113: رفعات متوازية (كل خيط يحجز إجراءً بـSKIP LOCKED فما في تداخل)
-        threading.Thread(target=loop, args=(process_one, "actions%d" % (i + 2), 3, 0.5), daemon=True).start()
-    loop(process_one, "actions", 3, 0.5)
+        threading.Thread(target=loop, args=(process_one, "actions%d" % (i + 2), 30, 0.5, "actions"), daemon=True).start()
+    loop(process_one, "actions", 3, 0.5, "actions")
 
 
 if __name__ == "__main__":

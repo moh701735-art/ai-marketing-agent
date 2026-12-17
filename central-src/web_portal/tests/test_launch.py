@@ -426,4 +426,15 @@ class WebConv(unittest.TestCase):
         p, e = L.build_plan(F(objective="traffic", url="https://a.com", whatsapp=""), IQ); self.assertIsNone(e); self.assertNotIn("pixel_id", p["params"]); self.assertEqual(p["params"]["landing_url"], "https://a.com")
 
 
+
+
+class TGuard362(unittest.TestCase):
+    """p362: الحارس الذكي اختياري (غير مفعّل افتراضياً)."""
+    def test_guard_default_off_and_on_for_all_platforms(self):
+        p, e = L.build_plan(F(), IQ); self.assertIsNone(e); self.assertNotIn("guard", p["params"]); self.assertIn("مطفأ", dict(p["card"])["الحارس الذكي"]); self.assertIsNone(L.validate_params(p["params"], p["usd"], "IQD"))
+        p, e = L.build_plan(F(guard="1"), IQ); self.assertIsNone(e); self.assertIs(p["params"]["guard"], True); self.assertIn("مفعّل", dict(p["card"])["الحارس الذكي"]); self.assertIsNone(L.validate_params(p["params"], p["usd"], "IQD"))
+        bad = {**p["params"], "guard": "yes"}; self.assertEqual(L.validate_params(bad, p["usd"], "IQD"), "guard")
+        p2, e = L.rebuild_plan("tiktok_launch", p["params"], IQ, {}, {}); self.assertIsNone(e); self.assertIs(p2["params"]["guard"], True)
+
+
 if __name__ == "__main__": unittest.main()

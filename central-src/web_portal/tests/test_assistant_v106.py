@@ -158,4 +158,9 @@ class T(unittest.TestCase):
         self.assertIn("ما أقدر أغيّرها", r["reply"])
 
 
+    def test_14_p362_guard_is_optional_only_when_asked(self):
+        base = "ارفع حملة ميزانية 25 دولار 3 ايام كود AbCdEf123456"
+        self.assertEqual(A.extract(base + " فعل الحارس الذكي", ACC1, {}).get("guard"), "1")
+        self.assertIsNone(A.extract(base, ACC1, {}).get("guard")); self.assertIsNone(A.extract(base + " بدون حارس", ACC1, {}).get("guard"))
+
 if __name__ == "__main__": unittest.main()

@@ -85,5 +85,18 @@ class T(unittest.TestCase):
         d = E.diagnose(msg, {"stage": "ad", "interests": [], "videos_ok": "1", "page_title": "بالواتساب +9647819560502", "campaign_id": "1883667747283010", "adgroup_id": "1883667729748066"})      # نتيجة المالك الحرفية
         self.assertEqual(d["cat"], "spark"); self.assertIn("إضافات تفاعلية", d["title"]); self.assertIn("كود Spark جديد", d["fix"]); self.assertTrue(d["partial"])
 
+    def test_p361_platform_scope_tiktok_errors_never_say_facebook(self):
+        tt = lambda m, r=None: E.diagnose(m, r or {}, "tiktok_launch")
+        mt = lambda m, r=None: E.diagnose(m, r or {}, "meta_launch")
+        d = tt("رفض: page_required [invalid_params]"); self.assertEqual(d["cat"], "tt_page"); self.assertNotIn("فيسبوك", d["title"] + d["fix"])      # حالة المالك: رفعة تيك توك فشلت بـpage_required فطلعت «مشكلة بصفحة فيسبوك»
+        self.assertEqual(mt("رفض: page_required [invalid_params]")["cat"], "page")
+        d = tt("رفض: no usable video (private, expired code, or not authorized) [invalid_params]"); self.assertEqual(d["cat"], "spark_unusable"); self.assertIn("Spark", d["fix"])      # قبل: «الحساب غير مربوط»
+        self.assertEqual(tt("رفض: object does not exist")["cat"], "other"); self.assertEqual(mt("رفض: object does not exist")["cat"], "page")
+        self.assertEqual(tt("رفض: photo_post_not_supported")["cat"], "other"); self.assertEqual(mt("رفض: photo_post_not_supported")["cat"], "photo")
+        self.assertEqual(mt("رفض: This pixel event type does not exist")["cat"], "other")
+        d = tt("رفض: tenant_not_ready"); self.assertEqual(d["cat"], "not_ready"); self.assertNotIn("فيسبوك", d["why"]); self.assertIn("فيسبوك", E.diagnose("رفض: tenant_not_ready", {}, "meta_launch")["why"])
+        self.assertEqual(tt("رفض: country_not_available")["cat"], "country")
+        for m, r, cat in CASES: self.assertTrue(E.diagnose(m, r, None)["cat"] == cat)      # kind غير معروف = سلوك قديم
+
 
 if __name__ == "__main__": unittest.main()
