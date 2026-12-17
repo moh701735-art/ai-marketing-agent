@@ -113,13 +113,78 @@ def interpret(resp, snap=False, expected=None):
     return "failed", msg, data
 
 
+# p363: جلسة psql دائمة. قبل: كل استعلام = عملية docker exec جديدة (~13 عملية/ث ← load 20+ على نواتين). هسه كل خيط يفتح جلسة وحدة ويعيد استعمالها.
+# كل خطأ/إغلاق/مهلة = نقتل الجلسة ونرمي RuntimeError مثل الطريقة القديمة (بدون إعادة محاولة: ما نكرر أي كتابة). WA_PERSIST=0 يرجّع الطريقة القديمة.
+PERSIST = os.environ.get("WA_PERSIST", "1") != "0"
+_META_LINE = re.compile(r"(?m)^\s*\\")
+
+
+class PSession:
+    MAX_QUERIES = 1000; MAX_AGE = 3600
+
+    def __init__(self, cmd, popen=subprocess.Popen):
+        import collections, queue
+        self.p = popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", bufsize=1)
+        self.q = queue.Queue(); self.err = collections.deque(maxlen=20); self.n = 0; self.t0 = time.monotonic()
+        threading.Thread(target=self._pump_out, daemon=True).start(); threading.Thread(target=self._pump_err, daemon=True).start()
+
+    def _pump_out(self):
+        try:
+            for line in self.p.stdout: self.q.put(line)
+        except Exception: pass
+        self.q.put(None)
+
+    def _pump_err(self):
+        try:
+            for line in self.p.stderr: self.err.append(line.strip())
+        except Exception: pass
+
+    def alive(self): return self.p.poll() is None and self.n < self.MAX_QUERIES and time.monotonic() - self.t0 < self.MAX_AGE
+
+    def close(self):
+        try: self.p.kill()
+        except Exception: pass
+        try: self.p.wait(timeout=5)
+        except Exception: pass
+
+    def run(self, sql, timeout=60):
+        import queue
+        tok = "__END_%s__" % secrets.token_hex(8)
+        try: self.p.stdin.write(sql.rstrip() + "\n;\n\\echo " + tok + "\n"); self.p.stdin.flush()
+        except Exception: self.close(); raise RuntimeError("psql: session write failed")
+        out = []; deadline = time.monotonic() + timeout
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0: self.close(); raise RuntimeError("psql: timeout")
+            try: line = self.q.get(timeout=min(left, 1.0))
+            except queue.Empty: continue
+            if line is None: self.close(); raise RuntimeError("psql: " + scrub(" ".join(self.err), 200))
+            if line.strip() == tok: break
+            out.append(line)
+        self.n += 1
+        return "".join(out).strip()
+
+
 class Deps:
     sweep_every = 120
     """كل أثر جانبي هنا (تُستبدل بالاختبارات)."""
     def sh(self, cmd, input=None, timeout=60):
         r = subprocess.run(cmd, input=input, capture_output=True, text=True, timeout=timeout); return r.returncode, r.stdout, r.stderr
 
+    _tl = threading.local()
+
+    def _session(self):
+        ss = getattr(self._tl, "s", None)
+        if ss is not None and not ss.alive():
+            ss.close(); ss = None
+        if ss is None:
+            ss = self._tl.s = PSession(["docker", "exec", "-i", PG, "psql", "-U", "postgres", "-d", "central", "-X", "-q", "-At", "-v", "ON_ERROR_STOP=1"])
+        return ss
+
     def psql(self, sql, v=None):
+        if PERSIST and not v and not _META_LINE.search(sql):
+            try: return self._session().run(sql)
+            except RuntimeError: self._tl.s = None; raise
         cmd = ["docker", "exec", "-i", PG, "psql", "-U", "postgres", "-d", "central", "-X", "-q", "-At", "-v", "ON_ERROR_STOP=1"]
         for k, val in (v or {}).items(): cmd += ["-v", "%s=%s" % (k, val)]
         rc, o, e = self.sh(cmd + ["-f", "-"], input=sql); 
