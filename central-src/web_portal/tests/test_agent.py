@@ -87,7 +87,7 @@ class TAgent(T.TReview):
             args = {"text": "ارفع"} if tool == "launch_campaign" else {"name": "عبايه"}
             if tool == "extend_campaign": args["hours"] = 6
             r, sent, _p, d = self.run_agent("x", [plan("", [{"tool": tool, "args": args}])], can_launch=False); self.assertTrue(r, tool); self.assertEqual(sent[0][0], wa.TRIAL_NO_LAUNCH); self.assertEqual(d.status_calls + d.created, [])
-        r, sent, _p, d = self.run_agent("مدد عبايه 6 ساعات", [plan("", [{"tool": "extend_campaign", "args": {"name": "عبايه", "hours": 6}}]), plan("")]); self.assertIn("غير مفعّل", sent[0][0]); self.assertEqual(d.status_calls + d.created, [])
+        r, sent, posted, d = self.run_agent("مدد عبايه 6 ساعات", [plan("", [{"tool": "extend_campaign", "args": {"name": "عبايه", "hours": 6}}]), plan("")]); self.assertIn("جاري تمديد", sent[0][0]); self.assertNotIn("✅", sent[0][0]); self.assertIn("ما تغيّر شي", posted[0]); self.assertEqual(d.status_calls + d.created, [])      # Broker بلا عملية التمديد ← فشل صادق (بلا ادّعاء نجاح)
         r, sent, _p, d = self.run_agent("شغل عبايه", [plan("", [{"tool": "resume_campaign", "args": {"name": "عبايه"}}]), plan("")]); self.assertIn("حملاتي", sent[0][0]); self.assertEqual(d.status_calls + d.created, [])      # تشغيل ما ينفّذ بنفسه
 
     def test_07_ambiguous_and_unknown_names_ask_instead_of_guessing(self):

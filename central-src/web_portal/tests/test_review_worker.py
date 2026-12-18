@@ -173,7 +173,7 @@ class TCampaignChat(TReview):
 
     def test_05_extend_is_honest_not_fake(self):
         r, sent, d = self.run_chat("مدد لي حملة عبايه 6 ساعات"); self.assertTrue(r); body = sent[0][0]
-        self.assertIn("غير مفعّل", body); self.assertIn("«عبايه»", body); self.assertEqual(d.status_calls, []); self.assertEqual(d.created, [])      # ما انكتب/انرفع شي
+        self.assertIn("جاري تمديد", body); self.assertIn("«عبايه»", body); self.assertNotIn("✅", body); self.assertEqual(d.status_calls, []); self.assertEqual(d.created, [])      # v125: التنفيذ بالخلفية والنتيجة برسالة لاحقة (اختباراته بـtest_extend)
 
     def test_06_pause_by_name_goes_through_status_action_and_reports_real_result(self):
         d = FD(self.acts()); d.state = {"status": "done", "message": ""}; sent = []; posted = []

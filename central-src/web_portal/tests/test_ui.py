@@ -29,7 +29,7 @@ class T(unittest.TestCase):
     def test_03_menu_same_names_and_destinations_with_icons_and_current_marker(self):
         P.CTX.who = {"name": "a", "email": "a@x.co", "status": "READY", "new_orders": 3}; P.CTX.csrf = TOK; P.CTX.path = "/campaigns"
         h = P.menu_html()
-        for href, label in (("/", "اللوحة"), ("/campaigns", "حملاتي"), ("/launch", "ابدأ حملة"), ("/whatsapp", "تقارير واتساب"), ("/plans", "الباقات"), ("/pages", "صفحات الهبوط"), ("/orders", "الطلبات")):
+        for href, label in (("/", "اللوحة"), ("/campaigns", "حملاتي"), ("/launch", "ابدأ حملة"), ("/plans", "الباقات"), ("/pages", "صفحات الهبوط"), ("/orders", "الطلبات")):
             self.assertRegex(h, r'<a class="ni k-\w+" href="%s"[^>]*><span class="ni-i"><svg.*?</svg></span><span>%s</span>' % (re.escape(href), label), href)         # نفس الاسم والوجهة + أيقونة SVG
         self.assertEqual(h.count('aria-current="page"'), 1); self.assertRegex(h, r'href="/campaigns" aria-current="page"'); self.assertIn('class="nb"', h)
         P.CTX.path = "/pages/abc"; h2 = P.menu_html(); self.assertRegex(h2, r'href="/pages" aria-current="page"'); self.assertNotRegex(h2, r'href="/" aria-current')

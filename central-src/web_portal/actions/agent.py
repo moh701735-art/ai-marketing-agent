@@ -57,14 +57,36 @@ def plan_from(resp):
     return {"say": say.strip(), "calls": calls[:3]}, ""
 
 
-def resolve(name, camps, fallback_text="", strict=False):
-    """اسم الحملة من الوكيل ← ('one', camp) | ('many', [camp..]) | ('none', None). المقارنة على قائمة الحملات الحقيقية فقط."""
+def narrow(cs, texts):
+    """v125: أسماء حملات متطابقة بحسابات إعلانية مختلفة. نصفّي باسم الحساب المذكور بالرسالة/المحادثة («بحساب بنين وداليا»)؛ بدون ذكر حساب أو بدون فرق ← القائمة نفسها (ما نخمّن)."""
+    mt = []
+    for t in texts or (): mt += campaign_nlu.toks(t)
+    if len(cs) < 2 or not mt: return cs
+    best, hit = 0, []
+    for c in cs:
+        at = campaign_nlu.toks(c.get("acct") or "")
+        if at and campaign_nlu._cover(at, mt) >= 0.8:
+            if len(at) > best: best, hit = len(at), [c]
+            elif len(at) == best: hit.append(c)
+    return hit if hit and len(hit) < len(cs) else cs
+
+
+def resolve(name, camps, fallback_text="", strict=False, texts=(), prefer=None):
+    """اسم الحملة من الوكيل ← ('one', camp) | ('many', [camp..]) | ('none', None). المقارنة على قائمة الحملات الحقيقية فقط.
+    v125: عند التطابق المتعدد: narrow (اسم الحساب بالنص) ثم prefer (الحملة النشطة الوحيدة)؛ وإلا يبقى «many» ويُسأل العميل."""
     names = [{"name": c["name"], "c": c} for c in camps]
     ms = campaign_nlu.match(name or "", names, strict=strict) if campaign_nlu.toks(name or "") else []
     if not ms and fallback_text: ms = campaign_nlu.match(fallback_text, names, strict=strict)
     if not ms: return "none", None
-    if len(ms) > 1: return "many", [m["c"] for m in ms]
-    return "one", ms[0]["c"]
+    cs = [m["c"] for m in ms]
+    if len(cs) > 1: cs = narrow(cs, list(texts) or [fallback_text])
+    if len(cs) > 1 and prefer and len({campaign_nlu.norm(c["name"]) for c in cs}) == 1:      # تفضيل النشطة فقط لو الاسم نفسه حرفياً (إعادة رفع/حسابات)؛ أسماء مختلفة تُسأل
+        pf = [c for c in cs if prefer(c)]
+        if len(pf) == 1: cs = pf
+    if len(cs) > 1 and re.search(r"\b(?:الاحدث|احدث|الاخير[هة]?|اخر|الجديد[هة]?)\b", campaign_nlu.norm(" ".join(list(texts) or [fallback_text]))):
+        cs = [max(cs, key=lambda c: float((c.get("act") or {}).get("created") or 0))]      # «الأحدث/الأخيرة» صريحة من العميل
+    if len(cs) > 1: return "many", cs
+    return "one", cs[0]
 
 
 def results_text(blocks):
@@ -73,7 +95,12 @@ def results_text(blocks):
 
 
 def ask_many(cs, what="أي وحدة؟"):
-    return "عندي أكثر من حملة تشبه هذا الاسم: %s. %s اكتب الاسم كامل." % ("، ".join("%d) «%s»" % (i + 1, c["name"]) for i, c in enumerate(cs[:6])), what)
+    import time as _t
+    def lab(i, c):
+        a = c.get("act") or {}; w = campaign_nlu.fmt_when(a.get("created")) if a.get("created") else ""
+        return "%d) «%s»%s%s" % (i + 1, c["name"], (" — حساب %s" % c["acct"]) if c.get("acct") else "", (" — رُفعت %s" % w) if w else "")
+    diff = len({c.get("acct") for c in cs}) > 1
+    return "عندي أكثر من حملة تشبه هذا الاسم:\n%s\n%s %s" % ("\n".join(lab(i, c) for i, c in enumerate(cs[:6])), what, "اكتب «بحساب <اسم الحساب>» (أو «الأحدث»)." if diff else "اكتب «الأحدث» لو تقصد آخر وحدة.")
 
 
 def pick(calls):

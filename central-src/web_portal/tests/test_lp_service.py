@@ -163,7 +163,7 @@ class T(unittest.TestCase):
         s, _, h = self.cl.req("GET", "/pages/new"); self.assertEqual((s, h["location"]), (302, "/pages?m=plan")); self.assertIn("متوفرة بباقة Power وTitan", self.cl.req("GET", "/pages?m=plan")[1])
         t = self.csrf("/pages"); self.st.lp_save = lambda *a: (_ for _ in ()).throw(RuntimeError("plan_pages"))
         s, _, h = self.cl.req("POST", "/pages/save", {**self.FORM, "csrf": t}); self.assertEqual((s, h["location"]), (302, "/pages?m=plan"))
-        s, b, _ = self.cl.req("GET", "/whatsapp"); self.assertEqual(s, 200); self.assertIn("باقة Power وباقة Titan", b); self.assertNotIn("/whatsapp/code", b)
+        self.assertEqual(self.cl.req("GET", "/whatsapp")[0], 404)                                                    # v124.4: صفحة «تقارير واتساب» انحذفت من الموقع
         self.st.plan = P2; s, b, _ = self.cl.req("GET", "/pages"); self.assertIn("🔵 Power", b); self.assertIn("+ صفحة جديدة", b); self.assertNotIn("مو ضمن باقتك", b)
         self.st.extra_accts = [{"platform": "snapchat", "external_id": "5a1b2c3d-1111-4222-8333-444455556666", "name": "SnapAcc", "currency": "USD", "enabled": True}, {"platform": "tiktok", "external_id": "7593807340588253185", "name": "TT", "currency": "IQD", "enabled": True}]
         s, b, _ = self.cl.req("GET", "/launch"); self.assertEqual(s, 200); self.assertIn("غير مشمول بباقتك", b); self.assertNotIn("/launch?p=snapchat", b); self.assertIn("/launch?p=tiktok", b)
@@ -174,7 +174,7 @@ class T(unittest.TestCase):
 
     def test_13b_plan_errors_are_mapped_and_instagram_hidden_for_plan1(self):
         with open(app.__file__, encoding="utf-8") as fh: src = fh.read()
-        for k in ('"plan_platform"', '"plan_instagram"', "07811317191"): self.assertIn(k, src)
+        for k in ('"plan_platform"', '"plan_instagram"', "07738222489"): self.assertIn(k, src)
         self.st.extra_accts = [{"platform": "meta", "external_id": "act_1419858500253406", "name": "FB", "currency": "USD", "enabled": True}]; self.st.pages_list = [{"id": "109876543210", "name": "ص", "ig": True}]; self.st.launch_on = True
         self.st.plan = {"tier": "p2", "pages": 3, "snapchat": False, "instagram": True, "chat": True, "wa": True}; b = self.cl.req("GET", "/account/meta/act_1419858500253406")[1]; self.assertIn('id="pl-both"', b); self.assertIn('id="pl-ig"', b)
         self.st.plan = {"tier": "p1", "pages": 0, "snapchat": True, "instagram": False, "chat": False, "wa": False}; b = self.cl.req("GET", "/account/meta/act_1419858500253406")[1]
@@ -186,7 +186,7 @@ class T(unittest.TestCase):
         self.st.plan = {}; s, b, _ = self.cl.req("GET", "/plans"); self.assertEqual(s, 200)
         for need in ("15$", "20$", "25$", "🟡 Starter", "🔵 Power", "🟣 Titan", "اشترك هنا", "حارس الصرف", "💎 الباقات"): self.assertIn(need, b)
         self.assertNotIn("باقتك الحالية", b); self.assertEqual(b.count(">اشترك هنا</a>"), 3)
-        links = [x for x in re.findall(r'href="(https://wa\.me/9647811317191\?text=[^"]+)"', b) if "أريد الاشتراك" in up.unquote(x)]; self.assertEqual(len(links), 3)      # (زر الدعم العائم له رابط ثاني)
+        links = [x for x in re.findall(r'href="(https://wa\.me/9647738222489\?text=[^"]+)"', b) if "أريد الاشتراك" in up.unquote(x)]; self.assertEqual(len(links), 3)      # (زر الدعم العائم له رابط ثاني)
         for i, (lk, price) in enumerate(zip(links, (15, 20, 25)), 1):
             txt = up.unquote(up.urlparse(lk.replace("&amp;", "&")).query.split("=", 1)[1]); self.assertIn("بباقة %s (%d$ شهرياً)" % (("Starter", "Power", "Titan")[i - 1], price), txt); self.assertIn("client@acme.com", txt)
         self.assertIn("%40", links[0]); self.assertNotIn("client@acme.com", links[0])                                                                         # الإيميل مرمّز
@@ -194,11 +194,11 @@ class T(unittest.TestCase):
         self.assertEqual(b.count("باقتك الحالية"), 1); self.assertEqual(b.count(">اشترك هنا</a>"), 2); self.assertEqual(b.count("تجديد الاشتراك"), 1); self.assertIn("plan cur", b)
         self.assertIn("✅ إنستغرام", b); self.assertIn("❌ سناب شات", b); self.assertIn("❌ إنستغرام", b); self.assertIn("3 صفحات هبوط", b); self.assertIn("15 صفحة هبوط", b)       # مزايا كل باقة مطابقة لهجرة 107
         self.st.plan = {"tier": "p1", "pages": 0, "snapchat": True, "instagram": False, "chat": False, "wa": False}
-        for path in ("/pages", "/whatsapp", "/launch", "/"):
+        for path in ("/pages", "/launch", "/"):
             if path == "/launch": self.st.extra_accts = [{"platform": "snapchat", "external_id": "5a1b2c3d-1111-4222-8333-444455556666", "name": "S", "currency": "USD", "enabled": True}]
             body = self.cl.req("GET", path)[1]; self.assertIn('href="/plans"', body, path)                                                                        # رابط القائمة بكل صفحة
         self.st.plan = {"tier": "p2", "pages": 3, "snapchat": False, "instagram": True, "chat": True, "wa": True}; self.assertIn('href="/plans"', self.cl.req("GET", "/launch")[1])   # بطاقة سناب المقفولة تروح للباقات
-        self.assertIn('href="/plans"', self.cl.req("GET", "/pages?m=plan")[1]); self.assertNotIn("07811317191", self.cl.req("GET", "/pages?m=plan")[1].split("<body")[1].split('class="menu"')[0])
+        self.assertIn('href="/plans"', self.cl.req("GET", "/pages?m=plan")[1]); self.assertNotIn("07738222489", self.cl.req("GET", "/pages?m=plan")[1].split("<body")[1].split('class="menu"')[0])
 
     def test_06a_stuck_publish_shows_temporary_failure_not_forever_spinner(self):
         self.st.listing = [{"page_id": PID, "slug": "dress-abc123", "status": "approved", "title": "ف", "live": False, "new_orders": 0, "orders": 0, "reject_reason": None, "publish_failing": False}]
