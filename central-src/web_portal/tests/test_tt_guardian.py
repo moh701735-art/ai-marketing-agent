@@ -81,6 +81,16 @@ class T(unittest.TestCase):
         def boom(tid, a): raise ValueError("x")
         g, d, posts, k = mk([row(), row(tid=T2, cid=C2, slug="t-b")], probe=lambda tid, a: (_ for _ in ()).throw(RuntimeError("timeout")) if tid == T1 else "STATUS_ENABLE"); g.run(); self.assertEqual([u["st"] for u in d.upserts()], ["error", "ok"])
 
+    def test_12_fast_pass_isolates_between_hourly_runs(self):
+        fails = [{"code": "R08", "st": "fail", "ev": '{"failed": ["(#200) Ad account owner has NOT grant ads_management"]}'}]
+        t = [10 ** 6]; g, d, posts, k = mk([row(status="NEEDS_REVIEW")], fails=fails, now=lambda: t[0])
+        g.last = t[0] - 100                                    # الساعية لسا ما حان وقتها
+        self.assertFalse(g.run()); self.assertEqual([(f["feat"], f["val"]) for f in d.feats()], [("meta", "false")]); self.assertEqual(k, [1])
+        self.assertEqual(d.upserts(), [])                      # التمريرة السريعة ما تكتب صحة ولا تنبّه عن تيك توك
+        n = len(d.feats()); t[0] += 30; g.run(); self.assertEqual(len(d.feats()), n)            # مخنوقة (FAST_EVERY)
+        g, d, posts, k = mk([row(status="READY"), row(status="NEEDS_REVIEW", meta="false", tid=T2, cid=C2, slug="t-b")], fails=fails, now=lambda: t[0]); g.last = t[0] - 100; g.run(); self.assertEqual((d.feats(), k), ([], []))
+        g, d, posts, k = mk([row(status="NEEDS_REVIEW")], fails=[{"code": "R08", "st": "fail", "ev": "No permission to operate advertiser (#200) act_123456"}], now=lambda: t[0]); g.last = t[0] - 100; g.run(); self.assertEqual((d.feats(), k), ([], []))
+
     def test_11_no_secrets_in_alert_text_and_sql_is_parametrized(self):
         for s in (G.UPSERT_SQL, G.FEATURE_SQL, G.OWNER_SQL): self.assertNotIn("%s", s)
         for o, c in (v for v in G.MSG.values()): self.assertNotRegex(o + (c or ""), r"[A-Za-z0-9]{32,}")

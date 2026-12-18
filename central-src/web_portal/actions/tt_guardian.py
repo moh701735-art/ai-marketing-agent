@@ -10,6 +10,7 @@ import json, os, re, subprocess, time
 
 EVERY = 3600
 ALERT_AGAIN = 24 * 3600
+FAST_EVERY = 120
 BAD = ("auth", "noperm", "disabled")
 UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 META_RX = re.compile(r"\(#\d+\)|act_\d{5,}|facebook|graph\.|ads_management|ads_read|\bmeta\b|page_id|pages_", re.I)
@@ -82,7 +83,7 @@ MSG = {
 class Guardian:
     def __init__(self, deps, probe, post_client, kick=None, out=print, now=time.time):
         self.deps, self.probe, self.post_client, self.kick, self.out, self.now = deps, probe, post_client, kick, out, now
-        self.last = 0.0
+        self.last = 0.0; self.last_fast = 0.0
 
     def owner(self, body):
         try: self.deps.psql(OWNER_SQL, {"slug": os.environ.get("FB_SHARE_ADMIN_SLUG", "mohm"), "body": body[:900]})
@@ -139,8 +140,21 @@ class Guardian:
             except Exception as e: self.out("tt-guard kick failed: %s" % type(e).__name__)
         self.out("tt-guard isolated meta for %s" % r.get("slug")); return True
 
+    def fast(self):
+        """تمريرة سريعة (كل FAST_EVERY ث): عميل موقع NEEDS_REVIEW وفيسبوك هو الفاشل فقط ← نعزله فوراً بدل انتظار الساعة (نفس شروط isolate الصارمة؛ ما نلمس guard)."""
+        if self.now() - self.last_fast < FAST_EVERY: return False
+        self.last_fast = self.now()
+        try: rows = json.loads(self.deps.psql(ROWS_SQL) or "[]")
+        except Exception as e: self.out("tt-guard fast select failed: %s" % type(e).__name__); return False
+        for r in rows:
+            if not (UUID_RE.fullmatch(str(r.get("tid") or "")) and UUID_RE.fullmatch(str(r.get("cid") or "")) and re.fullmatch(r"[0-9]{5,25}", str(r.get("acct") or ""))): continue
+            if r.get("status") == "NEEDS_REVIEW" and r.get("web") and r.get("meta") == "true" and r.get("tt") != "false" and r.get("cst") == "active":
+                try: self.isolate(r)
+                except Exception as e: self.out("tt-guard fast %s failed: %s" % (r.get("slug"), type(e).__name__))
+        return False
+
     def run(self, force=False):
-        if not force and self.now() - self.last < EVERY: return False
+        if not force and self.now() - self.last < EVERY: return self.fast()
         self.last = self.now()
         try: rows = json.loads(self.deps.psql(ROWS_SQL) or "[]")
         except Exception as e: self.out("tt-guard select failed: %s" % type(e).__name__); return False
