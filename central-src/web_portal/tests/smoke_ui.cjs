@@ -3,7 +3,7 @@ const { chromium } = require('playwright'); const path = require('path');
 const OUT = process.argv[2] || '/tmp/ui';
 const CHECK = () => { const vw = innerWidth, r = {};
   r.hscroll = document.documentElement.scrollWidth > vw + 1;
-  const bad = []; document.querySelectorAll('.chat button,.chat a.b,.rvbtns button,.rvbtns a,.acts button,.btns button,.btns a,.hero a.b,.ni').forEach(e => { const b = e.getBoundingClientRect(); if (b.width && b.height && b.height < 44) bad.push((e.className || e.tagName) + ':' + Math.round(b.height)); });
+  const bad = []; document.querySelectorAll('.chat button,.chat a.b,.rvbtns button,.rvbtns a,.acts button,.btns button,.btns a,.hero a.b,.ni,.dq>button,a.dq,.bi,.bplus,.dchat').forEach(e => { const b = e.getBoundingClientRect(); if (b.width && b.height && b.height < 44) bad.push((e.className || e.tagName) + ':' + Math.round(b.height)); });
   r.small = bad.slice(0, 6);
   const fab = document.querySelector('.fab'); r.fab = !!fab;
   if (fab) { const f = fab.getBoundingClientRect(); r.fab_in = f.left >= 0 && f.right <= vw && f.bottom <= innerHeight;
@@ -12,8 +12,8 @@ const CHECK = () => { const vw = innerWidth, r = {};
   if (ch && getComputedStyle(ch).display !== 'none') { const c = ch.getBoundingClientRect(); r.chat_hit = [...document.querySelectorAll('.burger,.support')].filter(e => { const b = e.getBoundingClientRect(); return !(b.right < c.left || b.left > c.right || b.bottom < c.top || b.top > c.bottom); }).length; }
   r.bigsvg = [...document.querySelectorAll('.w svg')].filter(e => { const b = e.getBoundingClientRect(); return b.width > 130 || b.height > 130; }).length;
   r.dir = document.documentElement.dir; return r; };
-const VIEWS = [['android-360', 360, 740, 2, true], ['iphone-390', 390, 844, 3, true], ['tablet-768', 768, 1024, 2, false], ['desktop-1440', 1440, 900, 1, false]];
-const STATES = [['dashboard', ''], ['dashboard', '#assistant'], ['dashboard_nolink', ''], ['preview', ''], ['menu', '#menu'], ['wa_numbers', ''], ['wa_picker', ''], ['meta_form', '']];
+const VIEWS = [['android-360', 360, 740, 2, true], ['iphone-375', 375, 812, 2, true], ['iphone-390', 390, 844, 3, true], ['iphone-430', 430, 932, 3, true], ['tablet-768', 768, 1024, 2, false], ['desktop-1440', 1440, 900, 1, false]];
+const STATES = [['dashboard', ''], ['dashboard', '#assistant'], ['dashboard_nolink', ''], ['preview', ''], ['menu', '#menu'], ['wa_picker', ''], ['meta_form', '']];
 (async () => {
   const br = await chromium.launch(), problems = [];
   for (const [vn, w, h, sc, mob] of VIEWS) {

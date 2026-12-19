@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """صفحات HTML عربية (RTL) بسيطة. كل نص متغيّر يمر عبر esc()."""
 import html, re, urllib.parse
-from . import objectives, errdiag, ui
+from . import objectives, errdiag, ui, dash_ui
 
 esc = lambda v: html.escape(str(v if v is not None else ""), quote=True)
 CSS = """
@@ -341,7 +341,7 @@ def menu_html():
     contact = ("<h3>تواصل معنا مباشرة</h3><a class=\"wa\" href=\"https://wa.me/%s\" target=\"_blank\" rel=\"noopener noreferrer\">%s<span>واتساب: %s</span></a><a class=\"tel\" href=\"tel:%s\">%s</a>" % (SUPPORT_WA, SUPPORT_ICON, CONTACT_PHONE, CONTACT_PHONE, CONTACT_PHONE))
     out = ("<form method=\"post\" action=\"/logout\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><button class=\"g\">تسجيل الخروج</button></form>" % esc(csrf)) if csrf else ""
     js = "<script src=\"/static/menu.js\" defer></script>" if (bal and bal.get("read_id")) else ""
-    return ("<a class=\"burger\" href=\"#menu\" aria-label=\"القائمة\"><i></i><i></i><i></i>%s</a><div class=\"menu\" id=\"menu\"><a class=\"back\" href=\"#\" aria-label=\"إغلاق\"></a><div class=\"sheet\"><div class=\"hd\"><b>القائمة</b><a href=\"#\" aria-label=\"إغلاق\">×</a></div>%s%s%s%s%s</div></div>%s" % (nb, acct, balh, about, contact, out, js))
+    return ("<a class=\"burger\" href=\"#menu\" aria-label=\"القائمة\"><i></i><i></i><i></i>%s</a><div class=\"menu\" id=\"menu\"><a class=\"back\" href=\"#\" aria-label=\"إغلاق\"></a><div class=\"sheet\"><div class=\"hd\"><b>القائمة</b><a href=\"#\" aria-label=\"إغلاق\">×</a></div>%s%s%s%s%s</div></div>%s%s" % (nb, acct, balh, about, contact, out, js, dash_ui.bottom_nav(getattr(CTX, "path", ""))))
 
 
 
@@ -357,7 +357,7 @@ def page(title, body, nav="", public=False):
             "<meta name=\"theme-color\" content=\"#111B45\"><link rel=\"manifest\" href=\"/manifest.webmanifest\"><link rel=\"apple-touch-icon\" href=\"/icons/apple-touch-icon.png\"><meta name=\"apple-mobile-web-app-capable\" content=\"yes\"><meta name=\"mobile-web-app-capable\" content=\"yes\">"
             "<meta name=\"apple-mobile-web-app-title\" content=\"الإعلانات\"><meta name=\"apple-mobile-web-app-status-bar-style\" content=\"black-translucent\">"
             "%s<title>%s</title><style>%s</style></head><body><div class=\"bg\"><span></span><span></span><span></span></div>%s<div class=\"w\">%s%s%s</div>%s<script src=\"/static/pwa.js\" defer></script></body></html>"
-            % (meta, esc(title), CSS + ui.UI_CSS, SUPPORT, nav, body, company_footer() if public else "", menu_html()))
+            % (meta, esc(title), CSS + ui.UI_CSS + dash_ui.DASH_CSS, SUPPORT, nav, body, company_footer() if public else "", menu_html()))
 
 
 # v92: الجهة القانونية المشغِّلة للموقع (تظهر بتذييل كل صفحة عامة وبصفحة /about): فيسبوك يطابق «التحقق من النشاط التجاري» مع ما يظهر بالموقع. الاسم حرفياً كما بشهادة تأسيس الشركة (وزارة التجارة، دائرة تسجيل الشركات).
@@ -604,7 +604,11 @@ def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None, links=Non
             ("ربطت حساباتك: نفحصها الحين فحص الأمان قبل الرفع (دقيقتين تقريباً). الصفحة تتحدّث لحالها." if accounts else "حسابك قيد الإعداد: اربط حسابك الإعلاني (تيك توك أو فيسبوك أو سناب) ويصير جاهزاً للرفع تلقائياً خلال دقائق.") if st in ("TESTING", "CONFIGURATION_REQUIRED") else "حسابك يتجهّز؛ حدّث الصفحة بعد شوي.")
     cta = ("<p><a class=\"b\" href=\"/link\">🔗 اربط حسابك الإعلاني الآن (الخطوة 1)</a></p>" if not accounts            # v83: العميل الجديد زره الأول الربط (قبل كان «ابدأ حملة» والربط بآخر الصفحة فأغلبهم ما يربطون)
            else "<p><a class=\"b\" href=\"/launch\">%s ابدأ حملة</a> <a class=\"b yes\" href=\"/campaigns\">%s حملاتي: متابعة وإيقاف وتشغيل</a></p>" % (ui.icon("rocket"), ui.icon("chart")))
-    hero = "<div class=\"hero\"><h1>أهلاً، <span>%s</span></h1><div>%s</div></div>%s" % (esc(name), chip, cta)
+    chat_on = chat is not None
+    has_cta = "" if accounts else cta      # v126: بلا حساب مربوط زر الربط يبقى الأول؛ مع حسابات تغطيه «المهام السريعة» والشريط السفلي
+    n_on = sum(1 for c in (campaigns or []) if isinstance(c, dict) and str(c.get("status") or "").upper() in ACTIVE_STATES); n_off = len([c for c in (campaigns or []) if isinstance(c, dict)]) - n_on
+    hero = (dash_ui.header((chat or {}).get("unread"), chat_on) + dash_ui.hero(name, chip, dash_ui.agent_state(chat), chat_on) + has_cta
+            + dash_ui.quick(csrf, chat_on, bool(accounts)) + dash_ui.stats(n_on, n_off, bool(accounts)))
     hint = onboarding_card(accounts, st, campaigns) + hint
     hint = employee_card(report) + hint
     fb = [a for a in accounts if a.get("platform") == "meta"]; tt = [a for a in accounts if a.get("platform") == "tiktok"]; sn = [a for a in accounts if a.get("platform") == "snapchat"]
@@ -649,7 +653,7 @@ def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None, links=Non
                                        LOGO["tiktok"], LOGO["meta"], (("<a class=\"b fb\" href=\"%s\">%s</a>" % (esc(links.get("meta_share") or links["meta"]), "ربط فيسبوك بالمشاركة" if links.get("meta_share") else "سجّل بفيسبوك")) if (links.get("meta") or links.get("meta_share")) else soon("ربط فيسبوك")), LOGO["snapchat"],
                                        (("<a class=\"b snap\" href=\"%s\">اربط سناب شات</a>" % esc(links["snapchat"])) if links.get("snapchat") else soon("ربط سناب شات"))))
     shopc = ("<a class=\"c shopcard\" href=\"/shops\" style=\"display:block;text-decoration:none;color:inherit;background:linear-gradient(135deg,#7438C8,#E83EAA);border:0\"><div style=\"display:flex;gap:12px;align-items:center\"><span style=\"font-size:2rem\">🏪</span><div><b style=\"font-size:1.15rem\">المحل الرقمي</b><div class=\"m\" style=\"color:#ffffffd9\">منيو بالصور + عروض + QR لمطعمك أو محلك، وتعدّله بنفسك بأي وقت ‹</div></div></div></a>")      # v73
-    body = (nav + hero + (start if not accounts else "") + shopc + growth + (trial_banner(who.get("trial_ends_at")) or quota_banner(who)) + (("<div class=\"c\">%s</div>" % msg("e", note)) if note else "") + hint + ("" if not accounts else lcard) + radios + "<div class=\"tiles\">" + tiles + "</div>" + panels + site_blocks(rev, csrf, True))
+    body = ("<div class=\"dv2\">" + hero + (start if not accounts else "") + shopc + growth + (trial_banner(who.get("trial_ends_at")) or quota_banner(who)) + (("<div class=\"c\">%s</div>" % msg("e", note)) if note else "") + hint + ("" if not accounts else lcard) + radios + "<div class=\"tiles\">" + tiles + "</div>" + panels + dash_ui.recent(campaigns, ACTIVE_STATES, LOGO) + "</div>" + site_blocks(rev, csrf, True))
     out = page("لوحة التحكم", body + assistant_widget(csrf, chat))
     if accounts and st in ("TESTING", "CONFIGURATION_REQUIRED") and not (chat and chat.get("pending")):      # ربط وينتظر الفحص التلقائي: تحديث كل 15 ثانية بدل «حدّث الصفحة»
         out = out.replace("<title>", "<meta http-equiv=\"refresh\" content=\"15\"><title>", 1)

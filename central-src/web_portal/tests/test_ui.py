@@ -31,7 +31,7 @@ class T(unittest.TestCase):
         h = P.menu_html()
         for href, label in (("/", "اللوحة"), ("/campaigns", "حملاتي"), ("/launch", "ابدأ حملة"), ("/plans", "الباقات"), ("/pages", "صفحات الهبوط"), ("/orders", "الطلبات")):
             self.assertRegex(h, r'<a class="ni k-\w+" href="%s"[^>]*><span class="ni-i"><svg.*?</svg></span><span>%s</span>' % (re.escape(href), label), href)         # نفس الاسم والوجهة + أيقونة SVG
-        self.assertEqual(h.count('aria-current="page"'), 1); self.assertRegex(h, r'href="/campaigns" aria-current="page"'); self.assertIn('class="nb"', h)
+        mn = re.search(r'<nav class="mnav".*?</nav>', h, re.S).group(0); self.assertEqual(mn.count('aria-current="page"'), 1); self.assertRegex(h, r'href="/campaigns" aria-current="page"'); self.assertIn('class="nb"', h)
         P.CTX.path = "/pages/abc"; h2 = P.menu_html(); self.assertRegex(h2, r'href="/pages" aria-current="page"'); self.assertNotRegex(h2, r'href="/" aria-current')
         P.CTX.path = "/"; self.assertRegex(P.menu_html(), r'href="/" aria-current="page"')
 
