@@ -1272,12 +1272,28 @@ def launch_steps(n):
     return "<p class=\"m\" style=\"display:flex;gap:10px;flex-wrap:wrap\">%s</p>" % " ← ".join(("<b style=\"color:#fff\">%s</b>" if k == n else "%s") % esc(l) for k, l in enumerate(labs, 1))
 
 
-def launch_platforms_page(accounts):
+PLAT_BLOCKED = {"meta": "فيسبوك/إنستغرام موقوف مؤقتاً عندك: صلاحية حسابك الإعلاني بميتا ناقصة (الربط يحتاج مراجعة). تيك توك ما يتأثر.",
+                "tiktok": "تيك توك موقوف مؤقتاً عندك: ربط الحساب يحتاج مراجعة. فيسبوك وسناب ما يتأثران.",
+                "snapchat": "سناب شات موقوف مؤقتاً عندك: ربط الحساب يحتاج مراجعة. باقي المنصات ما تتأثر."}
+
+
+def blocked_note(plat):
+    """سطر شرح عندما تكون المنصة مغلقة للمستخدم (features.<plat>=false) + رابط الدعم؛ يستعمل بالمنتقي وبرفض الإرسال."""
+    return "%s <a href=\"%s\" target=\"_blank\" rel=\"noopener noreferrer\">كلّم الدعم</a> حتى نرجّعها بعد ما نتأكد من الربط." % (esc(PLAT_BLOCKED.get(plat, "المنصة موقوفة مؤقتاً عندك.")), "https://wa.me/" + SUPPORT_WA)
+
+
+def blocked_page(plat):
+    return page("المنصة موقوفة مؤقتاً", "<div class=\"c\"><h1>%s موقوف مؤقتاً</h1><p>%s</p><p class=\"m\">ما انخلق شي ولا انصرف شي.</p><p><a href=\"/launch\">‹ رجوع لاختيار منصة ثانية</a></p></div>" % (esc(PLAT.get(plat, "المنصة")), blocked_note(plat)))
+
+
+def launch_platforms_page(accounts, flags=None):
     """«ابدأ حملة» الخطوة 1: اختر المنصة فقط (3 بطاقات). الباقي (الحساب ثم الهدف) بالخطوات التالية."""
-    by = launch_accounts_by_platform(accounts); cards = []
+    by = launch_accounts_by_platform(accounts); cards = []; flags = flags if isinstance(flags, dict) else {}
     for p in objectives.PLATFORMS:
         n = len(by[p]); logo = LOGO.get({"meta": "meta", "snapchat": "snapchat", "tiktok": "tiktok"}[p], "")
-        if p == "snapchat" and plan_of().get("snapchat") is False:
+        if flags.get(p) is False:      # v129: منصة مغلقة لهذا العميل (عزل الحارس/المراجعة): نوضح السبب من البداية بدل فشل الرفعة بآخر المعالج
+            cards.append("<div class=\"row\" style=\"opacity:.85;cursor:default\">%s<div class=\"nm\"><b>%s</b><small>🔒 موقوف مؤقتاً</small><small style=\"white-space:normal;display:block;margin-top:4px\">%s</small></div></div>" % (logo, esc(objectives.PLAT_AR[p]), blocked_note(p)))
+        elif p == "snapchat" and plan_of().get("snapchat") is False:
             cards.append("<a class=\"row\" href=\"/plans\" style=\"opacity:.65\">%s<div class=\"nm\"><b>%s</b><small>🔒 غير مشمول بباقتك</small></div><span class=\"go\">ترقية ‹</span></a>" % (logo, esc(objectives.PLAT_AR[p])))
         elif n: cards.append("<a class=\"row\" href=\"/launch?p=%s\">%s<div class=\"nm\"><b>%s</b><small>%d %s</small></div><span class=\"go\">اختر ‹</span></a>" % (_PQ[p], logo, esc(objectives.PLAT_AR[p]), n, "حساب" if n == 1 else "حسابات"))
         else: cards.append("<a class=\"row\" href=\"%s\" style=\"opacity:.7\">%s<div class=\"nm\"><b>%s</b><small>ما عندك حساب مربوط</small></div><span class=\"go\">اربط حسابك ‹</span></a>" % (_LAUNCH_LINK[p], logo, esc(objectives.PLAT_AR[p])))

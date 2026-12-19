@@ -46,6 +46,7 @@ class Store:
     def _js(r): return json.loads(r) if isinstance(r, str) else r
 
     def launch_enabled(self, uid): return bool(self._one("SELECT web.launch_enabled(%s::uuid)", (uid,)))
+    def platform_flags(self, uid): return self._js(self._one("SELECT web.platform_flags(%s::uuid)", (uid,)))      # v129: {tiktok,meta,snapchat: bool} (false = معزولة عنده)
     def launch_state(self, uid): return str(self._one("SELECT web.launch_state(%s::uuid)", (uid,)) or "off")      # ok | preparing | off
     def chat_enabled(self, uid): return bool(self._one("SELECT web.chat_enabled(%s::uuid)", (uid,)))
     def signup_create(self, name, email, pwd, ip_hash, token_hash, phone=""): self._one("SELECT web.signup_create(%s, %s, %s, %s, %s, %s)", (name, email, pwd, ip_hash, token_hash, phone))

@@ -797,6 +797,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 if not acct: return self.send(404, pages.message_page("غير موجود", "هذا الحساب مو من حساباتك."))
                 if not store.launch_enabled(uid): return self.send(403, pages.message_page("غير مفعّل", "الرفع من الموقع غير مفعّل لحسابك بعد."))
             except Exception as e: return self.act_error(e)
+            _pl = "snapchat" if snap else "meta" if meta else "tiktok"
+            if self.platform_flags_of(uid).get(_pl) is False: return self.send(403, pages.blocked_page(_pl))      # v129: دفاع بالعمق (لو دخل بالرابط مباشرة)
             if not meta and not snap:      # v112: فحص مسبق قبل بناء الخطة: السبب بالعربي قبل التأكيد بدل فشل بعده
                 msg = pages.TT_PREFLIGHT_MSG.get(self.tt_preflight_of(uid, acct_id))
                 if msg: return self.send(400, pages.message_page("حسابك غير جاهز للرفع", msg))
@@ -1126,12 +1128,20 @@ def make_handler(store, cookie_secure=True, cfg=None):
             csrf, ck = self.csrf_cookie(); pages.CTX.who = who; pages.CTX.csrf = csrf
             plat = (urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, max_num_fields=4).get("p") or [""])[0]
             if plat == "snapchat" and (who.get("plan") or {}).get("snapchat") is False: plat = ""      # باقة 2: سناب غير مشمول (القفل الحقيقي بالقاعدة)
+            flags = self.platform_flags_of(who["user_id"])      # v129: منصة مغلقة لهذا العميل = نوضح السبب من البداية (كل منصة بمسارها، ما حد يأثر على الثاني)
+            if plat in objectives.PLATFORMS and flags.get(plat) is False: plat = ""
             if plat in objectives.PLATFORMS:
                 acc = pages.launch_accounts_by_platform(accts)[plat]
                 if not acc: return self.send(302, "", location={"tiktok": "/link/tiktok", "meta": "/link/facebook", "snapchat": "/link/snapchat"}[plat])
                 if len(acc) == 1: return self.send(302, "", location=pages._LAUNCH_PATH[plat] % acc[0]["external_id"])
                 return self.send(200, pages.launch_accounts_page(plat, accts), cookies=ck)
-            return self.send(200, pages.launch_platforms_page(accts), cookies=ck)
+            return self.send(200, pages.launch_platforms_page(accts, flags), cookies=ck)
+
+        def platform_flags_of(self, uid):
+            """v129: {tiktok,meta,snapchat: bool}؛ أي فشل/غياب = {} (ما نمنع شي، الفحص الحقيقي يبقى عند الـBroker)."""
+            try: r = store.platform_flags(uid)
+            except Exception as e: log("platform_flags_error %s" % type(e).__name__); return {}
+            return r if isinstance(r, dict) else {}
 
         def wa_eligible(self, uid, acct):
             """«أرقام واتساب» انحذفت من الموقع: ما في قائمة أرقام بنموذج الحملة (يبقى إدخال الرقم يدوياً)."""

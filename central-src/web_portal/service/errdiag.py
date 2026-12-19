@@ -36,6 +36,10 @@ RULES = [
 SCOPE = {"photo": "meta", "page": "meta", "adperm": "meta",
          "spark_gone": "tiktok", "video_link": "tiktok", "spark": "tiktok", "spark_unusable": "tiktok", "tt_page": "tiktok", "pixel_event": "tiktok"}
 KIND_PLAT = {"tiktok_launch": "tiktok", "meta_launch": "meta", "snap_launch": "snap"}
+NOT_ENABLED = {"meta": ("⚙️", "فيسبوك/إنستغرام موقوف مؤقتاً عندك", "النظام أوقف فيسبوك على حسابك لأن صلاحية حسابك الإعلاني بميتا ناقصة (ما تكفي لإنشاء الحملات)، فما نقدر ننشئ حملة عليه. ما انصرف ولا انخلق شي. تيك توك ما يتأثر.",
+                         "افتح إعدادات الأعمال بميتا ← الحسابات الإعلانية ← اختر حسابك ← الشركاء، وأعطِ شريكنا صلاحية «إدارة الحملات»، وبعدها كلّم الدعم برقم الرفعة حتى نرجّع فيسبوك لحسابك."),
+               "tiktok": ("⚙️", "تيك توك موقوف مؤقتاً عندك", "تيك توك مو مفعّل لحسابك بالنظام حالياً (الربط يحتاج مراجعة)، فما نقدر ننشئ حملة عليه. ما انصرف ولا انخلق شي. فيسبوك وسناب ما يتأثران.", "كلّم الدعم برقم الرفعة حتى نفعّله لحسابك بعد ما نتأكد من ربطك."),
+               "snap": ("⚙️", "سناب شات موقوف مؤقتاً عندك", "سناب شات مو مفعّل لحسابك بالنظام حالياً (الربط يحتاج مراجعة)، فما نقدر ننشئ حملة عليه. ما انصرف ولا انخلق شي. باقي المنصات ما تتأثر.", "كلّم الدعم برقم الرفعة حتى نفعّله لحسابك بعد ما نتأكد من ربطك.")}
 NOT_READY_TT = ("🛡️", "حسابك قيد المراجعة الأمنية (مو انقطاع ربط)", "فحص الأمان الدوري للنظام أوقف الرفع مؤقتاً لحسابك لأن أحد الفحوص ما نجح أو انتهت صلاحيته. ربط تيك توك نفسه غالباً سليم، وما انصرف ولا انخلق شي.")
 OTHER = ("other", "❓", "خطأ غير مصنّف", "المنصة رفضت الطلب وما قدرنا نحدد السبب بالضبط من ردّها.", "جرّب مرة ثانية، وإذا نفس الشي ابعث رقم الرفعة للدعم حتى نراجعها.", "none")
 
@@ -91,6 +95,7 @@ def diagnose(message, result=None, kind=None):
         if plat and SCOPE.get(cat) not in (None, plat): continue      # p361: قاعدة منصة ثانية ما تنطبق (خطأ تيك توك ما يطلع «صفحة فيسبوك» ولا العكس)
         if re.search(rx, hay, re.I):
             if cat == "not_ready" and plat == "tiktok": icon, title, why = NOT_READY_TT
+            if cat == "not_enabled" and plat in NOT_ENABLED: icon, title, why, fix = NOT_ENABLED[plat]      # v129: نص حسب المنصة (مو «تيك توك أو المنصة المطلوبة» لفشل فيسبوك)
             if cat == "country": why, fix = _country_text(result)
             if cat == "page": why, fix = _page_text(result, why, fix)
             return {"cat": cat, "icon": icon, "title": title, "why": why, "fix": fix, "action": action, "partial": _partial(message, result), "page_id": _page_id(result) if cat == "page" else "", "plain_ok": cat == "spark" and "Interactive" in title}      # v107: يعرض زر «ارفعها كفيديو عادي» (بموافقة العميل)
