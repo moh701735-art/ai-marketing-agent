@@ -23,6 +23,8 @@ input:focus{border-color:var(--pink);box-shadow:0 0 0 4px #ff3d8b33}
 button,a.b{display:inline-block;background:linear-gradient(90deg,var(--pink),#c026d3 70%,#7c3aed);background-size:180% 100%;color:#fff;border:0;border-radius:12px;padding:12px 22px;font-size:1rem;margin-top:14px;cursor:pointer;text-decoration:none;font-weight:600;box-shadow:0 10px 28px -10px #ff3d8bcc;transition:transform .6s cubic-bezier(.2,.7,.2,1),box-shadow .6s,background-position 1s}
 button:hover,a.b:hover{transform:translateY(-2px);background-position:100% 0;box-shadow:0 16px 34px -10px #ff3d8bf0}
 button.g{background:rgba(255,255,255,.12);box-shadow:none;border:1px solid rgba(255,255,255,.24)}
+button.full{display:block;width:100%;min-height:50px}.or{display:flex;align-items:center;gap:10px;color:var(--mut);font-size:.9rem;margin:16px 0 2px}.or:before,.or:after{content:"";flex:1;height:1px;background:rgba(255,255,255,.18)}
+a.b.alt{display:flex;width:100%;min-height:50px;margin-top:12px;background:transparent;border:1.5px solid #16A879;box-shadow:none;color:#fff}a.b.alt:hover{background:rgba(22,168,121,.14);box-shadow:none}.lgnote{text-align:center;margin:.6rem 0 0}
 a{color:var(--pink2)}
 table{width:100%;border-collapse:collapse;font-size:.92rem}th,td{padding:9px 8px;border-bottom:1px solid rgba(255,255,255,.12);text-align:right}
 .e{background:#ff3d8b26;border:1px solid #ff3d8b66;color:#ffd3e6;padding:11px 13px;border-radius:12px}
@@ -397,16 +399,19 @@ def welcome_page(csrf, rev=None, extra=""):
     """v65: بوابة الضيف: زرّان كبيران فقط (إنشاء حساب / تسجيل دخول) + وعد «أول 3 حملات وأول صفحة هبوط مجاناً»."""
     return page("أهلاً بك", "<div class=\"c\" style=\"text-align:center\"><h1>ارفع حملاتك الإعلانية من مكان واحد</h1>"
                 "<p class=\"m\">تيك توك · فيسبوك · إنستغرام · سناب شات<br>أول <b>3 حملات</b> وأول <b>صفحة هبوط</b> مجاناً، بدون بطاقة وبدون التزام.</p>"
-                "<a class=\"b\" style=\"%s\" href=\"/signup\">✨ إنشاء حساب مجاني</a>"
+                "<a class=\"b\" style=\"%s\" href=\"/signup\">إنشاء حساب مجاني</a>"
                 "<a class=\"b\" style=\"%s;background:transparent;border:1px solid var(--pink);box-shadow:none\" href=\"/login\">تسجيل دخول</a></div>" % (BIG, BIG)
                 + fb_login_btn(True) + extra + how_block() + site_blocks(rev, csrf, False), public=True)
 
 
 def login_page(csrf, error="", ok="", rev=None):
-    return page("تسجيل الدخول", ("<div class=\"c\"><a class=\"b\" style=\"%s\" href=\"/signup\">✨ إنشاء حساب مجاني (أول 3 حملات + صفحة هبوط)</a></div>" % BIG) + fb_login_btn() + "<div class=\"c\"><h1>تسجيل الدخول</h1>%s%s<form method=\"post\" action=\"/login\" autocomplete=\"on\">"
+    """v128: شكل التطبيقات الرسمية: نموذج الدخول أول شي، وتحته فاصل «أو» وزر ثانوي «إنشاء حساب مجاني» (بدل البانر الكبير فوق)."""
+    return page("تسجيل الدخول", fb_login_btn() + "<div class=\"c\"><h1>تسجيل الدخول</h1>%s%s<form method=\"post\" action=\"/login\" autocomplete=\"on\">"
                 "<input type=\"hidden\" name=\"csrf\" value=\"%s\"><label>البريد الإلكتروني</label><input name=\"email\" type=\"email\" required autocomplete=\"username\">"
-                "<label>كلمة السر</label><input name=\"password\" type=\"password\" required autocomplete=\"current-password\"><button>دخول</button></form>"
-                "<p style=\"text-align:center;margin:.8rem 0 0\"><a href=\"/forgot\">نسيت كلمة السر؟</a></p></div>" % (msg("e", error), msg("o", ok), esc(csrf)) + how_block() + site_blocks(rev, csrf, False), public=True)
+                "<label>كلمة السر</label><input name=\"password\" type=\"password\" required autocomplete=\"current-password\"><button class=\"full\">دخول</button></form>"
+                "<p style=\"text-align:center;margin:.8rem 0 0\"><a href=\"/forgot\">نسيت كلمة السر؟</a></p>"
+                "<div class=\"or\" role=\"separator\">أو</div><a class=\"b alt\" href=\"/signup\">إنشاء حساب مجاني</a>"
+                "<p class=\"m lgnote\">أول <b>3 حملات</b> وأول <b>صفحة هبوط</b> مجاناً، بدون بطاقة.</p></div>" % (msg("e", error), msg("o", ok), esc(csrf)) + how_block() + site_blocks(rev, csrf, False), public=True)
 
 
 def signup_page(csrf, error="", name="", email="", rev=None, phone=""):

@@ -122,3 +122,14 @@ class PerfCard(unittest.TestCase):
         self.assertEqual(D.perf_card(None), "")
         self.assertNotIn("dperf", D.stats(1, 2, True)); h = D.stats(1, 2, True, D.perf_summary([self.G(3.5, 7)]))
         self.assertIn("dperf", h); self.assertIn("$3.50", h); self.assertIn("$0.50", h); self.assertIn("حملاتي", h)
+
+
+class LoginLayout(unittest.TestCase):
+    """v128: «إنشاء حساب مجاني» داخل بطاقة الدخول (بعد النموذج وفاصل «أو»)، بلا بانر كبير فوق."""
+    def test_signup_button_inside_card_after_form(self):
+        h = P.login_page("tok")
+        i_form, i_or, i_btn = h.index('action="/login"'), h.index('class="or"'), h.index('class="b alt" href="/signup"')
+        self.assertTrue(i_form < i_or < i_btn)
+        self.assertLess(h.index("<h1>تسجيل الدخول</h1>"), i_btn)
+        self.assertNotIn("✨", h); self.assertNotIn("(أول 3 حملات + صفحة هبوط)", h)
+        self.assertEqual(h.count('href="/signup"'), 1); self.assertIn('class="full"', h)
