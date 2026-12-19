@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """v126: واجهة الموبايل (Mobile First) للوحة العميل: رأس العلامة، بطاقة ترحيب الموظف الذكي، مهام سريعة، نظرة سريعة، آخر الحملات، وشريط تنقل سفلي ثابت.
 وحدة نقية (HTML/CSS فقط) بلا I/O ولا منطق عمل: كل رقم/حالة يأتي من بيانات اللوحة الحقيقية الممرَّرة، وكل زر يشير لمسار موجود فعلاً. ما نخترع أرقام (لا صرف/نتائج وهمية)."""
-import html, re
+import datetime, html, re
 from . import ui
 
 esc = lambda v: html.escape(str(v if v is not None else ""), quote=True)
@@ -72,11 +72,47 @@ def quick(csrf, chat_on, has_accounts):
     return "<nav class=\"dqs\" aria-label=\"مهام سريعة\">%s%s</nav>" % (rest, new)
 
 
-def stats(on, off, manage=False):
-    """نظرة سريعة من بيانات اللوحة نفسها: حملات نشطة وغير نشطة (بلا صرف/نتائج مخترعة) + رابط «حملاتي» لإدارتها (إيقاف/تشغيل/متابعة)."""
+def perf_summary(items):
+    """ملخص أداء حقيقي من سجل الحارس (guard.spend_usd/results لحملات رفعها المستخدم من الموقع، آخر فحص للنظام): مجموع الصرف بالدولار والنتائج وتكلفة النتيجة. بلا حملة عليها قراءة = None (ما نعرض أصفاراً مخترعة)."""
+    sp = rs = 0.0; n = 0; last = None
+    for c in (items or []):
+        g = (c or {}).get("guard") if isinstance(c, dict) else None
+        if not isinstance(g, dict) or g.get("spend_usd") is None: continue
+        try: v = float(g.get("spend_usd"))
+        except (TypeError, ValueError): continue
+        n += 1; sp += v
+        try: rs += float(g.get("results") or 0)
+        except (TypeError, ValueError): pass
+        t = str(g.get("checked_at") or "")
+        if t and (last is None or t > last): last = t
+    if not n: return None
+    ago = None
+    if last:
+        try:
+            dt = datetime.datetime.fromisoformat(last.replace("Z", "+00:00"))
+            if dt.tzinfo is None: dt = dt.replace(tzinfo=datetime.timezone.utc)
+            ago = max(0, int((datetime.datetime.now(datetime.timezone.utc) - dt).total_seconds() // 60))
+        except ValueError: ago = None
+    return {"spend": round(sp, 2), "results": int(rs), "cost": (round(sp / rs, 2) if rs > 0 else None), "n": n, "ago": ago}
+
+
+def perf_card(perf):
+    if not perf: return ""
+    def ago(m):
+        if m is None: return ""
+        return "قبل لحظات" if m < 2 else "قبل %d دقيقة" % m if m < 60 else "قبل %d ساعة" % (m // 60) if m < 1440 else "قبل %d يوم" % (m // 1440)
+    cell = lambda lab, val, k: "<div class=\"pf k-%s\"><b>%s</b><small>%s</small></div>" % (k, val, esc(lab))
+    cost = ("$%.2f" % perf["cost"]) if perf.get("cost") is not None else "-"
+    note = "حملاتك اللي رفعتها من الموقع (%d)، إجمالي صرفها لحد آخر فحص%s. «نتيجة» = رسالة أو نقرة أو تفاعل حسب هدف كل حملة." % (perf["n"], (" " + ago(perf.get("ago"))) if perf.get("ago") is not None else "")
+    return ("<section class=\"dperf\" aria-label=\"الصرف والنتائج\"><div class=\"pfs\">%s%s%s</div><p>%s</p></section>" % (
+        cell("إجمالي الصرف", "$%.2f" % perf["spend"], "pink"), cell("النتائج", "%d" % perf["results"], "green"), cell("تكلفة النتيجة", cost, "blue"), esc(note)))
+
+
+def stats(on, off, manage=False, perf=None):
+    """نظرة سريعة من بيانات اللوحة نفسها: حملات نشطة وغير نشطة + (إن وُجد سجل حارس حقيقي) الصرف والنتائج وتكلفة النتيجة + رابط «حملاتي»."""
     card = lambda n, lab, ic, k: "<div class=\"ds k-%s\"><span class=\"si\">%s</span><b>%s</b><small>%s</small></div>" % (k, ui.icon(ic), n, esc(lab))
     mg = ("<a class=\"dall\" href=\"/campaigns\">%s حملاتي: متابعة وإيقاف وتشغيل <span aria-hidden=\"true\">‹</span></a>" % ui.icon("chart")) if manage else ""
-    return "<section class=\"dstats\" aria-label=\"نظرة سريعة\">%s%s%s</section>" % (card(on, "حملات نشطة", "rocket", "green"), card(off, "حملات غير نشطة", "clock", "blue"), mg)
+    return "<section class=\"dstats\" aria-label=\"نظرة سريعة\">%s%s%s%s</section>" % (card(on, "حملات نشطة", "rocket", "green"), card(off, "حملات غير نشطة", "clock", "blue"), perf_card(perf), mg)
 
 
 def recent(camps, active_states, plat_logo):
@@ -124,6 +160,12 @@ DASH_CSS = """
 .dq>button:hover,a.dq:hover{background:#fff;box-shadow:0 16px 30px -16px #000d}.dq .qi{width:36px;height:36px;border-radius:12px;display:grid;place-items:center;color:#fff;background:var(--k,#7438C8)}.dq .qi .ic{width:20px;height:20px}
 .dq .ql{font-size:.74rem;line-height:1.25;font-weight:700}
 .dq.k-violet{--k:#7438C8}.dq.k-pink{--k:#E83EAA}.dq.k-blue{--k:#2585E8}.dq.k-green{--k:#16A879}
+.dperf{grid-column:1/-1;margin:0;padding:14px;border-radius:20px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12)}
+.dperf .pfs{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.dperf .pf{text-align:center;padding:10px 4px;border-radius:14px;background:rgba(17,27,69,.55);border:1px solid var(--k,rgba(255,255,255,.12))}
+.dperf .pf b{display:block;font-size:1.05rem;line-height:1.3;color:#fff;direction:ltr}.dperf .pf small{display:block;font-size:.7rem;opacity:.8;margin-top:2px}
+.dperf .pf.k-pink{--k:#E83EAA}.dperf .pf.k-green{--k:#16A879}.dperf .pf.k-blue{--k:#2585E8}
+.dperf p{margin:10px 2px 0;font-size:.72rem;line-height:1.5;opacity:.7}
 .dstats{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin:0 0 var(--g)}
 .dall{grid-column:1/-1;display:flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:0 14px;border-radius:16px;background:rgba(37,133,232,.9);color:#fff;font-weight:700;font-size:.9rem;text-decoration:none;box-shadow:0 12px 26px -16px #2585E8}.dall .ic{width:20px;height:20px}.dall:active{transform:scale(.98)}
 .ds{background:rgba(255,255,255,.94);color:#111B45;border-radius:18px;padding:12px 8px 10px;text-align:center;box-shadow:0 12px 26px -18px #000c;min-width:0}

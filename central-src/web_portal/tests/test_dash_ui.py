@@ -94,7 +94,7 @@ class T(unittest.TestCase):
         self.assertIn("env(safe-area-inset-bottom)", css); self.assertIn("@media (min-width:768px)", css); self.assertIn("@media (min-width:1100px)", css)
         for rule in re.findall(r"(?m)^([^@/\s{][^{]*)\{", css.split("/* ---- الشريط السفلي")[0]):      # قبل قسم الشريط: كل قاعدة مقيّدة بـ.dv2 أو بمكوّنات اللوحة الجديدة فقط
             for sel in rule.split(","):
-                self.assertRegex(sel.strip(), r"^(\.dv2|\.dbrand|\.dlogo|\.dbell|\.bdot|\.dhero|\.dimg|\.dtx|\.dpill|\.dchat|\.dall|\.dq|a\.dq|\.ds|\.drec|\.drh|\.rl|\.rn|\.rs|:root)", sel)
+                self.assertRegex(sel.strip(), r"^(\.dv2|\.dbrand|\.dlogo|\.dbell|\.bdot|\.dhero|\.dimg|\.dtx|\.dpill|\.dchat|\.dall|\.dperf|\.dq|a\.dq|\.ds|\.drec|\.drh|\.rl|\.rn|\.rs|:root)", sel)
 
     def test_14_hero_image_served(self):
         self.assertEqual(emp_img.EMP_HERO_WEBP[:4], b"RIFF"); self.assertEqual(emp_img.EMP_HERO_WEBP[8:12], b"WEBP"); self.assertLess(len(emp_img.EMP_HERO_WEBP), 40000)
@@ -102,3 +102,23 @@ class T(unittest.TestCase):
 
 
 if __name__ == "__main__": unittest.main()
+
+
+class PerfCard(unittest.TestCase):
+    """v127: صرف/نتائج حقيقية من سجل الحارس فقط؛ بلا بيانات = ما تظهر البطاقة (لا أصفار مخترعة)."""
+    G = lambda s, sp, rs: {"guard": {"spend_usd": sp, "results": rs, "checked_at": "2026-12-19T14:00:00+00:00"}}
+
+    def test_sums_and_cost(self):
+        p = D.perf_summary([self.G(3.5, 7), self.G(1.5, 0), {"guard": None}, {"name": "x"}])
+        self.assertEqual((p["spend"], p["results"], p["cost"], p["n"]), (5.0, 7, 0.71, 2))
+
+    def test_none_without_guard_data(self):
+        self.assertIsNone(D.perf_summary([])); self.assertIsNone(D.perf_summary([{"guard": None}, {"guard": {"spend_usd": None}}])); self.assertIsNone(D.perf_summary(None))
+
+    def test_no_cost_when_zero_results(self):
+        p = D.perf_summary([self.G(2, 0)]); self.assertIsNone(p["cost"]); self.assertIn("-", D.perf_card(p))
+
+    def test_card_hidden_and_shown(self):
+        self.assertEqual(D.perf_card(None), "")
+        self.assertNotIn("dperf", D.stats(1, 2, True)); h = D.stats(1, 2, True, D.perf_summary([self.G(3.5, 7)]))
+        self.assertIn("dperf", h); self.assertIn("$3.50", h); self.assertIn("$0.50", h); self.assertIn("حملاتي", h)

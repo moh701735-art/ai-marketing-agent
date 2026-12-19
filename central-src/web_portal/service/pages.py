@@ -589,7 +589,7 @@ def employee_card(report):
             "<p><a class=\"b\" href=\"#assistant\">ردّ على الموظف (نعم/طفّي/بدّل/كرر)</a></p></div>" % (esc(ago), esc(str(report.get("body"))[:2900])))
 
 
-def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None, links=None, rev=None, report=None, growth=""):
+def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None, links=None, rev=None, report=None, growth="", perf=None):
     links = links or {}
     name = who.get("name") or ""
     nav = ("<div class=\"c top\"><div class=\"who\"><div class=\"av\">%s</div><div><b>%s</b><div class=\"m\" dir=\"ltr\">%s</div></div></div>"
@@ -608,7 +608,7 @@ def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None, links=Non
     has_cta = "" if accounts else cta      # v126: بلا حساب مربوط زر الربط يبقى الأول؛ مع حسابات تغطيه «المهام السريعة» والشريط السفلي
     n_on = sum(1 for c in (campaigns or []) if isinstance(c, dict) and str(c.get("status") or "").upper() in ACTIVE_STATES); n_off = len([c for c in (campaigns or []) if isinstance(c, dict)]) - n_on
     hero = (dash_ui.header((chat or {}).get("unread"), chat_on) + dash_ui.hero(name, chip, dash_ui.agent_state(chat), chat_on) + has_cta
-            + dash_ui.quick(csrf, chat_on, bool(accounts)) + dash_ui.stats(n_on, n_off, bool(accounts)))
+            + dash_ui.quick(csrf, chat_on, bool(accounts)) + dash_ui.stats(n_on, n_off, bool(accounts), perf))
     hint = onboarding_card(accounts, st, campaigns) + hint
     hint = employee_card(report) + hint
     fb = [a for a in accounts if a.get("platform") == "meta"]; tt = [a for a in accounts if a.get("platform") == "tiktok"]; sn = [a for a in accounts if a.get("platform") == "snapchat"]

@@ -5,7 +5,7 @@ import hashlib, hmac, json, os, re, secrets, sys, time, urllib.parse
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import delegate as dgm, dg_pages, emp_img, errdiag, growth_routes, launch, lp_pages, lp_render, objectives, pages, pwd_routes, security as sec, shop_routes, wa_pages
+from . import dash_ui, delegate as dgm, dg_pages, emp_img, errdiag, growth_routes, launch, lp_pages, lp_render, objectives, pages, pwd_routes, security as sec, shop_routes, wa_pages
 
 MAX_BODY = 16384
 LP_ID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"; LP_IMG_RE = re.compile("/pages/(" + LP_ID + ")/image"); LP_ID_RE = re.compile(LP_ID)
@@ -399,7 +399,9 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 pages.CTX.bal = self.menu_bal(who["user_id"])
                 try: report = store.latest_report(who["user_id"])
                 except Exception as e: log("latest_report_error %s" % type(e).__name__); report = None
-                return self.send(200, pages.dashboard_page(csrf, who, accts, camps, note, self.chat_of(who["user_id"]), self.link_buttons(), self.rev_of(who["user_id"]), report, growth=growth_routes.dash_card(self, store, cfg, who["user_id"])), cookies=ck)
+                try: perf = dash_ui.perf_summary(store.my_campaigns(who["user_id"]))      # v127: صرف/نتائج حقيقية من سجل الحارس (DB فقط)، أي فشل = ما نعرض البطاقة
+                except Exception as e: log("perf_error %s" % type(e).__name__); perf = None
+                return self.send(200, pages.dashboard_page(csrf, who, accts, camps, note, self.chat_of(who["user_id"]), self.link_buttons(), self.rev_of(who["user_id"]), report, growth=growth_routes.dash_card(self, store, cfg, who["user_id"]), perf=perf), cookies=ck)
             return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
 
         # ---- POST ----
