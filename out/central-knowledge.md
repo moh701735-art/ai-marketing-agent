@@ -677,3 +677,5 @@ Ingress intercepts the legacy callback `wz:ac:act_<digits>` (Meta account) and r
 - **v126 (2026-12-19، منشور):** لوحة موبايل أولاً: `service/dash_ui.py` + `DASH_CSS` + شريط سفلي `.bnav` لكل صفحات المسجّل؛ واجهة فقط. تفاصيل بـ`web_portal/docs/CHANGELOG.md`. للنشر: patch لـ`pages.py`, `app.py`, `emp_img.py`, `dash_ui.py` ثم إعادة تشغيل حاوية البوابة (ACTIVE=0).
 - **v125.2 (2026-12-19):** تسجيل الدخول بفيسبوك مُطفّى بالإعداد (`ops/web-portal.py install-fb-login --off`؛ `META_LOGIN_REDIRECT` محذوف، `META_APP_ID` باقٍ لربط الإعلانات). 0 مستخدم fb. نسخ احتياطية: `web_portal/linker.env.prefb`, `web.env.prefb`.
 - **v125.1 (2026-12-18):** حارس تيك توك صار فيه تمريرة سريعة (`Guardian.fast`، ~5 د): عميل ويب NEEDS_REVIEW وفيسبوك فقط هو الفاشل ← عزل فيسبوك فوراً (علي `t-dffe8c9a9e` رجع READY). عملاء NEEDS_REVIEW الباقيين (18-12): tipa-mohammed وzaid-hassan = «No permission to operate advertiser» بتيك توك (يحتاجون إعادة ربط)، omar-iyad = لا منصة صالحة (R11 warn).
+
+- **إيقاف tipa-mohammed وzaid-hassan (2026-12-19):** بأمر المالك صارا `SUSPENDED` (إيقاف قابل للرجوع، البيانات محفوظة). الجاهزية: READY 20، NEEDS_REVIEW 4، TESTING 52، SUSPENDED 2.
