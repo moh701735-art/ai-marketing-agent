@@ -13,7 +13,7 @@ class T(unittest.TestCase):
 
     def test_meta_blocked_tiktok_open(self):
         h = P.launch_platforms_page(ACC, {"tiktok": True, "meta": False, "snapchat": True})
-        self.assertIn("موقوف مؤقتاً", h); self.assertIn("صلاحية حسابك الإعلاني بميتا", h); self.assertIn("wa.me/", h)
+        self.assertIn("موقوف مؤقتاً", h); self.assertIn("مربوط وظاهر عندنا", h); self.assertIn("إدارة الحملات", h); self.assertIn("wa.me/", h)
         self.assertIn('href="/launch?p=tiktok"', h); self.assertNotIn('href="/launch?p=meta"', h)
 
     def test_tiktok_blocked_meta_open(self):
