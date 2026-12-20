@@ -1,3 +1,6 @@
+## v129 — **منشورة 2026-12-20** (هجرة 135 + pages/app/store/errdiag؛ ACTIVE=0، healthz/login=200، `web.platform_flags(علي)` = {meta:false,tiktok:true,snapchat:false}). تراجع: `.pre129` + صورة `prev129` (الدالة غير ضارة وتُترك).
+- فيديو شرح جديد بـ«🎓 فيديوهات الشرح» (بيانات فقط، `web.tutorial_videos` id=3، sort=9 = الأول): «تسجيل الدخول بحسابات إعلانية تيك توك» / «حتى ترفع أول حملاتك من داخل الموقع الإلكتروني مالتنا» (youtube zyPPr2QBHeo). إخفاؤه: `UPDATE web.tutorial_videos SET status='hidden' WHERE id=3`.
+
 ## v129 — عزل مسارات المنصات بالواجهة (فيسبوك/تيك توك/سناب) (2026-12-19) — مبنية ومختبرة محلياً، **غير منشورة** بانتظار موافقة المالك
 - السبب: عند علي (`t-dffe8c9a9e`) فيسبوك معزول (`features.meta=false` من الحارس لأن صلاحية ads_management بميتا ناقصة) واللوحة ما تعرف، فكملّه المعالج كله وفشل بالنهاية بـ`platform_not_enabled` وبرسالة مضلّلة (تيك توك).
 - `db/135_web_platform_flags.sql` (+down): `web.platform_flags(uid)` قراءة فقط، تعيد `{tiktok,meta,snapchat}`؛ منح `web_rt`. `store.platform_flags`، `app.platform_flags_of` (أي فشل = {} = السلوك القديم).
