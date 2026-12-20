@@ -601,6 +601,14 @@ class TProbe(unittest.TestCase):
             return 200, {"success": True}
         self.assertEqual(wl.meta_probe("act_30071130", TOKEN, post)[0], "ok"); self.assertEqual(len(calls), 2); self.assertTrue(all(c["execution_options"] == '["validate_only"]' for c in calls))
 
+    def test_03b_probe_retries_on_subcode_4834011_with_generic_message(self):
+        calls = []
+        def post(path, params, timeout=30):
+            calls.append(dict(params))
+            if "is_adset_budget_sharing_enabled" not in params: return 400, {"error": {"code": 100, "error_subcode": 4834011, "message": "Invalid parameter"}}
+            return 200, {"success": True}
+        self.assertEqual(wl.meta_probe("act_30071130", TOKEN, post)[0], "ok"); self.assertEqual(len(calls), 2)
+
     def test_04_probe_refuses_bad_inputs_without_calling_graph(self):
         def post(*a, **k): raise AssertionError("must not call")
         for acct, tok in (("act_1", TOKEN), ("bad", TOKEN), ("act_30071130", "short"), ("", ""), (None, None)): self.assertEqual(wl.meta_probe(acct, tok, post)[0], "unknown")

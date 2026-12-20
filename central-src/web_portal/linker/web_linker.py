@@ -188,7 +188,7 @@ def meta_probe(acct, tok, post=graph_post):
     base = {"name": "zz-permission-check", "objective": "OUTCOME_TRAFFIC", "status": "PAUSED", "special_ad_categories": "[\"NONE\"]", "execution_options": "[\"validate_only\"]", "access_token": tok}
     st, j = post("/%s/campaigns" % acct, base)
     er = (j or {}).get("error") if isinstance(j, dict) else None
-    if isinstance(er, dict) and er.get("code") == 100 and "is_adset_budget_sharing_enabled" in str(er.get("message") or ""):
+    if isinstance(er, dict) and er.get("code") == 100 and ("is_adset_budget_sharing_enabled" in str(er.get("message") or "") or str(er.get("error_subcode")) == "4834011"):
         st, j = post("/%s/campaigns" % acct, {**base, "is_adset_budget_sharing_enabled": "false"})
     state, det = classify_probe(st, j)
     return state, scrub(det, tok)
