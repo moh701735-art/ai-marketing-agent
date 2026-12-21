@@ -114,8 +114,8 @@ class TCard(unittest.TestCase):
         return {"unread": unread, "messages": [{"msg_id": 5, "role": "assistant", "body": "هلا 👋 شلونك <b>؟", "payload": {"kind": "alert", "sub": sub}}]}
 
     def test_01_card_for_checkin_and_lowbal(self):
-        c = dash_ui.proactive_card(self.chat("checkin")); self.assertIn('class="pcard"', c); self.assertIn('href="#assistant"', c); self.assertIn("&lt;b&gt;", c)
-        self.assertIn("pcard low", dash_ui.proactive_card(self.chat("lowbal")))
+        c = dash_ui.proactive_card(self.chat("checkin")); self.assertIn('class="dchatcard"', c); self.assertIn('href="#assistant"', c); self.assertIn("&lt;b&gt;", c)
+        self.assertIn("dchatcard low", dash_ui.proactive_card(self.chat("lowbal")))
 
     def test_02_no_card_when_read_or_other_alerts_or_no_chat(self):
         self.assertEqual(dash_ui.proactive_card(self.chat("checkin", 0)), ""); self.assertEqual(dash_ui.proactive_card(None), "")
