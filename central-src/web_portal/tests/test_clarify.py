@@ -99,6 +99,12 @@ class TFlow(unittest.TestCase):
         (r,) = d.outs; self.assertIn("تريد تكمل حملة", r["body"]); self.assertNotIn("المحفوظ عندي", r["body"]); self.assertEqual(json.loads(r["state"])["form"]["budget"], 16)
         d = self.chat("هههه", cstate=form); (r,) = d.outs; self.assertIn("ما فهمت", r["body"]); self.assertIn("المحفوظ عندي", r["body"])        # الوكيل غير متاح ← الرد القديم (الحالة محفوظة)
 
+    def test_05_free_worded_ask_with_open_form_completes_extend(self):
+        form = {"form": {"platform": "facebook", "budget": 16, "currency": "USD", "days": 5}}
+        h = [{"r": "u", "t": "مددها"}, {"r": "a", "t": "تدلل، شكد تريد أمدد لك حملة «نور 17» (الأحدث)؟ (مثلاً: يوم، يومين، أو 24 ساعة)"}]
+        d = self.chat("يومين", h, cstate=form); (r,) = d.outs
+        self.assertIn("جاري تمديد «نور 17» 48 ساعة", r["body"]); self.assertNotIn("استلمت وحفظت", r["body"]); self.assertEqual(d.writes[0]["acct"], JL["id"])
+
 
 if __name__ == "__main__":
     unittest.main()

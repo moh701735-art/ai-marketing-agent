@@ -1932,8 +1932,10 @@ def process_chat(deps, out=print, spawn=_spawn):
         if campaign_chat(deps, ctx, uid, tid, eff_text, cur_state, can_launch, reply, spawn, out, pick=eff_pick): return True
     except Exception as e: out("campaign_chat error %s" % type(e).__name__)
     def _ilk(acct, names): return lookup_interests(deps, read_ctx(deps, tid), acct, names)      # كسول: يُستدعى فقط لما العميل يكتب اهتمامات
-    try: r = assistant.handle(j.get("text"), ctx.get("accounts") or [], {**(ctx.get("opts") or {}), "obj_enabled": read_obj_enabled(), "interest_lookup": _ilk}, ctx.get("state"))
-    except Exception as e: out("assistant error %s" % type(e).__name__); reply("صار خطأ بفهم الرسالة. اكتبها من جديد أو اكتب «إلغاء».", st="failed"); return True
+    if clar and ctx.get("assist"): r = {"unknown": True, "reply": assistant.HELP}      # v137b: الرد يكمّل سؤال توضيح على حملة ← للوكيل مباشرة، النموذج المفتوح ما ياخذ «يومين» كمدة حملته
+    else:
+        try: r = assistant.handle(j.get("text"), ctx.get("accounts") or [], {**(ctx.get("opts") or {}), "obj_enabled": read_obj_enabled(), "interest_lookup": _ilk}, ctx.get("state"))
+        except Exception as e: out("assistant error %s" % type(e).__name__); reply("صار خطأ بفهم الرسالة. اكتبها من جديد أو اكتب «إلغاء».", st="failed"); return True
     if (r.get("launch") or r.get("pause")) and not can_launch:
         reply(TRIAL_NO_LAUNCH, None, None); return True
     if r.get("launch"):

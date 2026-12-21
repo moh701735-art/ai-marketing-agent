@@ -100,6 +100,21 @@ def is_ask(t):
     return any(t.startswith(m) for m in ASK_MARKS)
 
 
+_MGMT = re.compile("(?:%s|%s|%s)" % (campaign_nlu._EXTEND, campaign_nlu._PAUSE, campaign_nlu._RESUME))
+
+
+def free_ask(a, u):
+    """سؤال حر من الموظف (ينتهي بـ؟) على أمر إدارة حملة (تمديد/إيقاف/تشغيل) ← الرد القصير بعده يكمّل الأمر."""
+    a = str(a or "").rstrip()
+    return ("؟" in a[-90:] or "?" in a[-90:]) and bool(_MGMT.search(str(u or "")) or _MGMT.search(campaign_nlu.norm(u or "")))
+
+
+def ask_context(a):
+    """أسماء الحملات بين «» + «الأحدث» من نص السؤال: تدخل بالأمر المُعاد بناؤه (مثل «مددها» ← «مددها نور 17 الأحدث يومين»)."""
+    names = re.findall("«([^»]{1,80})»", str(a or ""))
+    return " ".join(names) + (" الأحدث" if "الأحدث" in str(a or "") else "")
+
+
 def clarify(hist, text, max_depth=3):
     """hist: [{r:'u'|'a', t}] من الأقدم للأحدث (ما قبل الرسالة الحالية). لو آخر رد للموظف كان سؤال توضيح والرسالة الحالية رد قصير ← يرجع
     {'text': الأمر الأصلي + الردود, 'pick': رقم القائمة|None}؛ وإلا None. الرد برقم/ترتيب يختار من القائمة المعروضة (نبني القائمة من الأمر الأصلي بدون الرد)."""
@@ -108,8 +123,12 @@ def clarify(hist, text, max_depth=3):
     n = campaign_nlu.norm(t)
     if len(campaign_nlu.toks(t)) > 8 or re.search(campaign_nlu._LAUNCH, n) or campaign_nlu.parse(t): return None      # أمر جديد قائم بذاته
     chain, i, depth = [], len(hist) - 1, 0
-    while i >= 1 and depth < max_depth and isinstance(hist[i], dict) and hist[i].get("r") == "a" and is_ask(hist[i].get("t")) and isinstance(hist[i - 1], dict) and hist[i - 1].get("r") == "u":
-        chain.insert(0, str(hist[i - 1].get("t") or "")); i -= 2; depth += 1
+    while i >= 1 and depth < max_depth and isinstance(hist[i], dict) and hist[i].get("r") == "a" and isinstance(hist[i - 1], dict) and hist[i - 1].get("r") == "u":
+        a_t, u_t = str(hist[i].get("t") or ""), str(hist[i - 1].get("t") or "")
+        if is_ask(a_t): chain.insert(0, u_t)
+        elif free_ask(a_t, u_t): chain.insert(0, u_t + " " + ask_context(a_t))      # سؤال بصياغة حرة من الذكاء الاصطناعي («شكد تريد أمدد لك «نور 17»؟»)
+        else: break
+        i -= 2; depth += 1
     if not depth: return None
     pk = campaign_nlu.ordinal(t)
     if pk is not None: return {"text": " ".join(chain), "pick": pk}
