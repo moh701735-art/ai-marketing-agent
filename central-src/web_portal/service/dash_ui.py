@@ -39,6 +39,20 @@ def agent_state(chat):
     return ("ok", "متصل وجاهز للعمل")
 
 
+def proactive_card(chat):
+    """v138: بطاقة أعلى الصفحة (مثل إشعار الهاتف) لما الموظف الذكي يبادر ويراسل العميل (تفقّد/رصيد منخفض) ولسه ما قراه. من بيانات الخادم فقط؛ تختفي بعد فتح المحادثة (يصير مقروء)."""
+    import html as _h
+    try: n = max(0, int((chat or {}).get("unread") or 0))
+    except (TypeError, ValueError): n = 0
+    if not n: return ""
+    msgs = [m for m in ((chat or {}).get("messages") or []) if isinstance(m, dict) and m.get("role") == "assistant" and isinstance(m.get("payload"), dict) and m["payload"].get("kind") in ("alert", "stop", "report")][-n:]
+    pick = next((m for m in reversed(msgs) if m["payload"].get("sub") in ("checkin", "lowbal")), None)
+    if not pick: return ""
+    low = pick["payload"].get("sub") == "lowbal"; body = " ".join(str(pick.get("body") or "").split())[:120]
+    return ("<a class=\"pcard%s\" href=\"#assistant\"><span class=\"pav\">%s</span><span class=\"ptx\"><b>%s</b><small>%s</small></span><span class=\"pgo\">افتح المحادثة</span></a>"
+            % (" low" if low else "", "⚠️" if low else "🤖", "تنبيه من الموظف الذكي" if low else "الموظف الذكي يسلّم عليك", _h.escape(body)))
+
+
 def header(unread=0, chat_on=False):
     """رأس العلامة: الشعار + الاسم (وسط الصف بين زرّي القائمة والدعم الثابتين) + جرس: يفتح المحادثة (مع عدد غير المقروء) أو تقارير الإيميل."""
     href, lab = ("#assistant", "رسائل الموظف الذكي") if chat_on else ("/email-reports", "التقارير")
@@ -160,7 +174,7 @@ DASH_CSS = """
 .dv2 .dh{display:flex;align-items:center;justify-content:center;min-height:56px;margin:0 0 6px;position:relative}
 .dbrand{display:flex;align-items:center;gap:9px;min-width:0}.dlogo{width:38px;height:38px;flex:none;filter:drop-shadow(0 4px 10px #7438C8aa)}
 .dbrand b{display:block;font-size:1.12rem;line-height:1.15;letter-spacing:.2px}.dbrand small{display:block;font-size:.66rem;color:var(--mut);line-height:1.3;max-width:150px}
-.dbell{display:none;text-decoration:none}.bdot{position:absolute;top:-6px;left:-6px;min-width:18px;padding:1px 5px;border-radius:99px;background:#e11d48;color:#fff;font:700 11px/16px system-ui,sans-serif;text-align:center;box-shadow:0 0 0 2px #0b1220}
+.pcard{display:flex;align-items:center;gap:10px;margin:8px 0;padding:10px 12px;border-radius:16px;background:#fff;color:#0f172a;text-decoration:none;box-shadow:0 6px 22px rgba(15,23,42,.22);border:1px solid #cbd5e1;animation:pin .45s ease-out}.pcard.low{border-color:#e11d48}.pav{font-size:26px}.ptx{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}.ptx b{font-size:14px}.ptx small{font-size:12.5px;color:#475569;line-height:1.5;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}.pgo{font-size:12px;font-weight:700;color:#2563eb;white-space:nowrap}@keyframes pin{from{transform:translateY(-14px);opacity:0}to{transform:none;opacity:1}}.dbell{display:none;text-decoration:none}.bdot{position:absolute;top:-6px;left:-6px;min-width:18px;padding:1px 5px;border-radius:99px;background:#e11d48;color:#fff;font:700 11px/16px system-ui,sans-serif;text-align:center;box-shadow:0 0 0 2px #0b1220}
 .dhero{position:relative;display:block;min-height:232px;overflow:hidden;border-radius:24px;margin:8px 0 var(--g);background:linear-gradient(135deg,#5b2bb0,#7438C8 45%,#2c2f9a);border:1px solid rgba(255,255,255,.2);box-shadow:0 22px 46px -22px #7438C8cc;isolation:isolate}
 .dimg{position:absolute;z-index:0;left:0;bottom:0;height:100%;width:auto;max-width:55%;object-fit:cover;object-position:left bottom;-webkit-mask-image:linear-gradient(to right,#000 62%,transparent 100%);mask-image:linear-gradient(to right,#000 62%,transparent 100%)}
 .dtx{position:relative;z-index:1;width:57%;padding:16px 16px 16px 4px;box-sizing:border-box}

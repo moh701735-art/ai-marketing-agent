@@ -612,7 +612,7 @@ def dashboard_page(csrf, who, accounts, campaigns, note="", chat=None, links=Non
     chat_on = chat is not None
     has_cta = "" if accounts else cta      # v126: بلا حساب مربوط زر الربط يبقى الأول؛ مع حسابات تغطيه «المهام السريعة» والشريط السفلي
     n_on = sum(1 for c in (campaigns or []) if isinstance(c, dict) and str(c.get("status") or "").upper() in ACTIVE_STATES); n_off = len([c for c in (campaigns or []) if isinstance(c, dict)]) - n_on
-    hero = (dash_ui.header((chat or {}).get("unread"), chat_on) + dash_ui.hero(name, chip, dash_ui.agent_state(chat), chat_on) + has_cta
+    hero = (dash_ui.header((chat or {}).get("unread"), chat_on) + dash_ui.proactive_card(chat) + dash_ui.hero(name, chip, dash_ui.agent_state(chat), chat_on) + has_cta
             + dash_ui.quick(csrf, chat_on, bool(accounts)) + dash_ui.stats(n_on, n_off, bool(accounts), perf, fbs))
     hint = onboarding_card(accounts, st, campaigns) + hint
     hint = employee_card(report) + hint

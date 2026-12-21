@@ -11,7 +11,7 @@ ROOT = os.environ.get("WEB_ACTIONS_ROOT", "/opt/central")
 sys.path.insert(0, os.path.join(ROOT, "web_portal"))
 ALLOWED_OPS = {"tiktok.read_pixels": "tiktok", "meta.list_page_videos": "meta", "meta.list_page_posts": "meta", "meta.page_media": "meta", "tiktok.read_bc_balance": "tiktok", "meta.read_account": "meta", "tiktok.read_advertiser": "tiktok", "tiktok.launch_spark": "tiktok", "tiktok.pause_by_name": "tiktok", "meta.launch_whatsapp": "meta", "llm.assist": "llm", "llm.agent": "llm", "tiktok.read_campaigns": "tiktok", "tiktok.read_report": "tiktok", "tiktok.read_instant_pages": "tiktok", "tiktok.recommend_interests": "tiktok", "meta.read_insights": "meta", "meta.suggest_interests": "meta", "meta.read_campaigns": "meta", "meta.get_object": "meta", "meta.set_status": "meta", "snapchat.launch_draft": "snapchat", "snapchat.t_regions": "snapchat", "snapchat.t_interests": "snapchat", "snapchat.media_list": "snapchat", "snapchat.set_status": "snapchat", "snapchat.stats": "snapchat", "tiktok.set_campaign_status": "tiktok", "tiktok.read_message_event_set": "tiktok", "tiktok.read_adgroups": "tiktok", "tiktok.extend_adgroup": "tiktok"}   # العملية → المنصة (قائمة بيضاء بالكود فقط)
 from service import errdiag, launch, objectives, prevalidate   # noqa: E402  (وحدات نقية بدون شبكة)
-from actions import agent, assistant, campaign_nlu, mailer, pages_pub, review, tt_guardian, wa_gateway, wa_numbers   # noqa: E402
+from actions import agent, assistant, campaign_nlu, mailer, pages_pub, proactive, review, tt_guardian, wa_gateway, wa_numbers   # noqa: E402
 
 PG = os.environ.get("PG_CONTAINER", "central-stg-pg")
 NET = os.environ.get("BROKER_NETWORK", "central-stg_backend")
@@ -1924,6 +1924,14 @@ def process_chat(deps, out=print, spawn=_spawn):
         keep = lambda body, payload=None, state=None, st="done": reply(body, payload, state if state is not None else cur_state, st)      # v69: ردود الاقتراحات ما تمسح حملة قيد التجهيز
         try: return handle_proposal(deps, ctx, uid, tid, rv, props, keep, spawn, out)
         except Exception as e: out("proposal error %s" % type(e).__name__); reply("صار خطأ بتنفيذ ردّك. جرّب من جديد أو اكتب الأمر كامل.", st="failed"); return True
+    if proactive.is_optout(j.get("text")) or proactive.is_optin(j.get("text")):      # v138: «لا تراسلني» / «فعّل المبادرة» (تفقّد الخمول فقط؛ تنبيه الرصيد يبقى)
+        on = proactive.is_optin(j.get("text")); reply(proactive.OPTIN_REPLY if on else proactive.OPTOUT_REPLY, {"sub": "optin" if on else "optout"}, cur_state); return True
+    if proactive.is_balance_q(j.get("text")):      # v138: «شكد رصيدي؟» ← قراءة حقيقية (بخيط مستقل)، بدون ما نمسح حملة قيد التجهيز
+        def do_bal():
+            try: txt = format_balances(read_menu_balances(deps, read_ctx(deps, tid), tid))
+            except Exception as e: out("balance chat failed: %s" % scrub(e, 100)); txt = "ما كدرت أقرأ رصيدك الحين (%s). جرّب بعد شوي أو شوف الأرصدة من لوحة الموقع." % scrub(e, 80)
+            reply(txt, None, cur_state)
+        spawn(do_bal); return True
     clar = None      # v137: رد قصير على سؤال توضيح من الموظف («بحساب بنين وداليا»، «اخر وحده»، «2»، «يومين») يكمّل الأمر الأصلي
     try: clar = agent.clarify(json.loads(deps.psql(CHAT_HIST_SQL.format(u=uid, mid=int(mid))) or "[]"), j.get("text"))
     except Exception: clar = None
@@ -2089,6 +2097,66 @@ def process_review(deps, out=print, now=time.time):
         try: deps.psql(REVIEW_MSG_SQL, {"u": uid, "body": m, "payload": json.dumps(pl, ensure_ascii=False)})
         except Exception as e: out("review send failed: %s" % scrub(e, 100)); break
     out("review sent %s (%d campaigns)" % (uid[:8], len(items))); return True
+
+
+def format_balances(m):
+    """نص رد «شكد رصيدي؟» من read_menu_balances (نصوص جاهزة؛ المفقود «غير متاح»)."""
+    g = lambda k: (m.get(k) or {}).get("text") or "غير متاح"
+    return "💰 أرصدتك الحين:\n• تيك توك: %s\n• فيسبوك: %s\n• سناب شات: %s" % (g("tiktok"), g("meta"), g("snap"))
+
+
+# ---- v138: الموظف الذكي يبادر: تنبيه رصيد تيك توك المنخفض + تفقّد العميل الخامل (5 ساعات، مرة باليوم، 9ص–10م بغداد). الحالة من web.chat_messages (payload.sub) بدون جداول جديدة ----
+PROACT_SQL = ("SELECT jsonb_build_object('user_id', u.user_id, 'tenant_id', u.tenant_id, "
+              "'activity', extract(epoch from greatest(coalesce((SELECT max(m.created_at) FROM web.chat_messages m WHERE m.user_id = u.user_id AND m.role = 'user'), 'epoch'::timestamptz), coalesce(u.last_login_at, 'epoch'::timestamptz), "
+              "coalesce((SELECT max(s.last_seen_at) FROM web.sessions s WHERE s.user_id = u.user_id), 'epoch'::timestamptz), u.created_at))::bigint, "
+              "'checkin', extract(epoch from coalesce((SELECT max(m.created_at) FROM web.chat_messages m WHERE m.user_id = u.user_id AND m.payload->>'sub' = 'checkin'), 'epoch'::timestamptz))::bigint, "
+              "'lowbal', extract(epoch from coalesce((SELECT max(m.created_at) FROM web.chat_messages m WHERE m.user_id = u.user_id AND m.payload->>'sub' = 'lowbal'), 'epoch'::timestamptz))::bigint, "
+              "'optout', coalesce((SELECT m.payload->>'sub' FROM web.chat_messages m WHERE m.user_id = u.user_id AND m.payload->>'sub' IN ('optout','optin') ORDER BY m.msg_id DESC LIMIT 1), '') = 'optout', "
+              "'hour', extract(hour from now() AT TIME ZONE 'Asia/Baghdad')::int, 'day', extract(doy from now() AT TIME ZONE 'Asia/Baghdad')::int)::text "
+              "FROM web.users u WHERE u.status = 'active' AND (u.trial_ends_at IS NULL OR u.trial_ends_at > now()) AND web.chat_enabled(u.user_id) "
+              "AND coalesce(u.last_login_at, u.created_at) > now() - interval '30 days' ORDER BY u.user_id;")
+_PROACT_TRIED, _PROACT_BAL = {}, {}      # بالذاكرة: آخر محاولة لكل (مستخدم، نوع) حتى ما نعيد المحاولة كل دقيقة لو الإرسال ما انكتب
+
+
+def tiktok_balances(deps, ctx, tid):
+    """أرصدة تيك توك رقمية [{label, balance, currency}]: رصيد الـBC إذا مضبوط وإلا لكل حساب (أول 6). قراءة فقط؛ الفاشل يُتجاهل."""
+    try:
+        bc = read_bc_balance(deps, ctx, tid)
+        if bc.get("balance") is not None: return [{"label": "رصيد الوكالة", "balance": bc["balance"], "currency": bc.get("currency") or ""}]
+        return []
+    except RuntimeError: pass
+    rows = [l.split("|") for l in (deps.psql(MENU_ACCTS_SQL, {"tid": tid}) or "").splitlines() if l.count("|") == 2]
+    res = []
+    for r in [r for r in rows if r[0] == "tiktok" and re.fullmatch(r"[0-9]{5,25}", r[1])][:6]:
+        try: b = read_balance(deps, ctx, r[1])
+        except Exception: continue
+        if isinstance(b, dict) and b.get("balance") is not None: res.append({"label": "حساب %s" % r[1][-6:], "balance": b["balance"], "currency": b.get("currency") or r[2]})
+    return res
+
+
+def process_proactive(deps, out=print, now=time.time):
+    """مبادرات الموظف: مستخدم واحد لكل استدعاء (دوري). تفقّد الخمول أولاً (رخيص: DB فقط)، بعده فحص رصيد تيك توك (مرة بالساعة لكل مستخدم). يرجع True لو أرسل شي."""
+    try: rows = [json.loads(x) for x in (deps.psql(PROACT_SQL) or "").splitlines() if x.strip()]
+    except Exception as e: out("proact list failed: %s" % scrub(e, 100)); return False
+    t = now()
+    def send(uid, body, sub):
+        _PROACT_TRIED[(uid, sub)] = t
+        deps.psql(REVIEW_MSG_SQL, {"u": uid, "body": body, "payload": json.dumps({"kind": "alert", "sub": sub}, ensure_ascii=False)}); return True
+    for j in rows:
+        uid, tid = str(j.get("user_id") or ""), str(j.get("tenant_id") or "")
+        if not (UUID_RE.fullmatch(uid) and UUID_RE.fullmatch(tid)): continue
+        if t - _PROACT_TRIED.get((uid, "checkin"), 0) > 3600 and proactive.checkin_due(t, j.get("activity"), max(j.get("checkin") or 0, _PROACT_TRIED.get((uid, "checkin"), 0)), j.get("hour", 0), j.get("optout")):
+            try: send(uid, proactive.checkin_text(uid, j.get("day") or 0), "checkin"); out("proact checkin %s" % uid[:8]); return True
+            except Exception as e: out("proact checkin failed: %s" % scrub(e, 100)); return False
+        if t - _PROACT_BAL.get(uid, 0) < proactive.BAL_CHECK_GAP_S or t - max(j.get("lowbal") or 0, _PROACT_TRIED.get((uid, "lowbal"), 0)) < proactive.LOWBAL_GAP_H * 3600: continue
+        _PROACT_BAL[uid] = t
+        try: items = proactive.low_items(tiktok_balances(deps, read_ctx(deps, tid), tid))
+        except Exception as e: out("proact balance read failed: %s" % scrub(e, 100)); return False      # غير جاهز/مو مربوط: بدون ضجيج
+        if items:
+            try: send(uid, proactive.lowbal_text(items), "lowbal"); out("proact lowbal %s" % uid[:8]); return True
+            except Exception as e: out("proact lowbal failed: %s" % scrub(e, 100)); return False
+        return False
+    return False
 
 
 def _post(deps, uid, tid, body, kind="alert"):
@@ -2322,6 +2390,7 @@ def main():
     threading.Thread(target=loop, args=(process_chat, "chat", 2.5, 0.25, "chat"), daemon=True).start()      # المحادثة بخيطها: ما تنتظر رفعة طويلة
     threading.Thread(target=loop, args=(process_signup, "signup", 15, 0.3, "signup"), daemon=True).start()
     threading.Thread(target=loop, args=(process_notify, "notify", 120, 5), daemon=True).start()
+    threading.Thread(target=loop, args=(process_proactive, "proact", 60, 10), daemon=True).start()      # مبادرات الموظف: تنبيه رصيد + تفقّد العميل الخامل (v138)
     threading.Thread(target=loop, args=(process_review, "review", 60, 10), daemon=True).start()      # تقرير الحملات الساعي والاقتراحات (v51)
     threading.Thread(target=loop, args=(pages_pub.process, "pages", 20, 5), daemon=True).start()      # نشر صفحات الهبوط للسيرفر الثاني + إشعار الطلبات (v55)
     threading.Thread(target=loop, args=(process_admin_cmds, "admin", 20, 1, "admin"), daemon=True).start()      # أوامر اشتراكات المالك من /admin (v56c)
