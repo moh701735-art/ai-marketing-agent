@@ -53,8 +53,7 @@ def track(h, store, ev, src=None, gv=None):
 
 def landing_extra(h, store):
     """للصفحة الرئيسية للضيف: (html إضافي، كوكيز). فارغ لو الفحص مطفي ← الصفحة القديمة كما هي بايت بايت."""
-    if not flags(store).get("analyzer_on"): return "", []
-    gv, ck = _gv_new(h); track(h, store, "landing_view", gv=gv); return gp.landing_cta(), ck
+    return "", []      # الفحص المجاني أُزيل من الموقع (2026-12-21)
 
 
 def _off(h): return h.send(404, pages.message_page("غير متاح", "الفحص المجاني غير متاح حالياً."), extra={"Cache-Control": "no-store"})
@@ -173,7 +172,7 @@ def signup_note(h, store, token_hash):
 
 def dash_card(h, store, cfg, uid):
     """بطاقات النمو بلوحة التحكم: ملخص اليوم (فقط والميزة شغّالة وفي بيانات حديثة) + بطاقة الدعوة. فاضية لو الاثنين مطفيين."""
-    f = flags(store); out = gp.check_card() if f.get("analyzer_on") else ""
+    f = flags(store); out = ""
     if f.get("digest_on"):
         try:
             src = store.growth_digest_src(uid) or {}; d = gd.build(src.get("now"), src.get("prev"), int(time.time() // 86400))

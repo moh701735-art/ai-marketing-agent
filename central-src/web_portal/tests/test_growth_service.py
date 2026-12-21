@@ -109,55 +109,15 @@ class T(unittest.TestCase):
         self.assertEqual(self.cl.req("POST", "/growth/ev", {"csrf": t, "ev": "share_click"})[0], 204); self.assertEqual(self.st.events, [])
         self.st.fail = True; growth_routes.clear_cache(); self.assertEqual(self.cl.req("GET", "/check")[0], 404)         # فشل قراءة الإعدادات = مطفي
 
-    def test_02_landing_cta_form_and_headers(self):
-        self.on(); s, b, h = self.cl.req("GET", "/"); self.assertIn('href="/check"', b); self.assertRegex(self.cl.jar["gv"], "^[0-9a-f]{32}$"); self.assertIn(("landing_view", self.cl.jar["gv"]), self.st.events)
-        s, b, h = self.cl.req("GET", "/check"); self.assertEqual(s, 200)
-        for k in ("tiktok", "facebook", "instagram", "snapchat"): self.assertIn('value="%s"' % k, b)
-        self.assertIn('name="hp_field"', b); self.assertIn('name="csrf"', b); self.assertNotIn('name="name"', b); self.assertNotIn('name="phone"', b); self.assertNotIn('name="email"', b)      # لا نطلب أي بيانات شخصية
-        self.assertIn("قراءة لقطة الشاشة", b); self.assertEqual(h["cache-control"], "no-store"); self.assertIn("script-src 'self'", h["content-security-policy"])
-        self.assertEqual(len(re.findall(r"<script(?![^>]*\bsrc=)", b)), 0)                                              # بلا سكربت inline
-        self.assertIn("gv=", self.cl.req("GET", "/check")[2].get("set-cookie", "") + "gv=") ; self.assertIn(("check_view", self.cl.jar["gv"]), self.st.events)
-
-    def test_03_submit_report_cta_missing_data_and_no_pii(self):
-        self.on(); r = self.submit(); self.assertEqual(r[0], 302); tok = self.tok(r)
-        s, b, h = self.cl.req("GET", "/check/" + tok); self.assertEqual(s, 200)
-        for t in ("التقييم:", "نقاط القوة", "اقتراحات عملية", "اختبار جديد", "بيانات ناقصة", "هذا تحليل أولي لإعلانك", 'href="/signup"', 'href="/check/plans"', 'href="/login"', "عدد الرسائل مو عدد المبيعات", "المبيعات الفعلية"): self.assertIn(t, b)
-        self.assertIn("79", b)                                                                                           # الصرف المحوّل ($79.39) يظهر لصاحب التحليل
-        row = next(iter(self.st.rows.values())); self.assertNotIn("name", json.dumps(row["input"])); self.assertRegex(row["ip"], "^[0-9a-f]{64}$"); self.assertNotIn("127.0.0.1", json.dumps({k: v for k, v in row.items() if k != "t"}))
-        self.assertEqual(self.cl.req("GET", "/check/" + "z" * 43)[0], 404); self.assertEqual(self.cl.req("GET", "/check/short")[0], 404)
-        s, b, _ = self.cl.req("GET", "/check/plans"); self.assertEqual(s, 200); self.assertIn("Starter", b)               # «شاهد الباقات» تشتغل للزائر
-
-    def test_04_validation_honeypot_and_limits(self):
-        self.on(); r = self.submit(spend="0"); self.assertEqual(r[0], 400); self.assertIn("الميزانية", r[1]); self.assertEqual(self.st.rows, {})
-        r = self.submit(platform="youtube"); self.assertEqual(r[0], 400); r = self.submit(messages="1.5"); self.assertEqual(r[0], 400); self.assertIn('value="123456"', r[1])      # القيم المدخلة تبقى بالنموذج
-        r = self.submit(hp_field="bot"); self.assertEqual((r[0], len(self.st.rows)), (200, 0))                                              # بوت
-        for _ in range(3): self.assertEqual(self.submit()[0], 302)
-        r = self.submit(); self.assertEqual(r[0], 429); self.assertIn("للحد المجاني", r[1]); self.assertEqual(len(self.st.rows), 3)
-        self.st.fail = False; self.st.growth_submit = lambda *a: (_ for _ in ()).throw(RuntimeError("boom")); self.assertEqual(self.submit(Client(self.port))[0], 503)  # خطأ غير معروف ← رسالة عامة بدون تفاصيل
-
-    def test_05_share_flag_public_page_is_safe_and_png(self):
-        self.on(); r = self.submit(); tok = self.tok(r); share = growth_routes.share_of(tok); b = self.cl.req("GET", "/check/" + tok)[1]
-        self.assertNotIn("شارك التقرير", b)                                                                                 # الروابط العامة مطفية
-        self.assertEqual(self.cl.req("GET", "/r/" + share)[0], 404)
-        self.on(reports_on=True); b = self.cl.req("GET", "/check/" + tok)[1]; self.assertIn("شارك التقرير", b); self.assertIn("/r/" + share, b); self.assertNotIn("/r/" + tok, b); self.assertIn("بطاقة الصورة قيد التجهيز", b)
-        s, pb, h = self.cl.req("GET", "/r/" + share); self.assertEqual(s, 200); self.assertEqual(h["x-robots-tag"], "noindex, nofollow"); self.assertIn("og:image", pb); self.assertIn("/icons/icon-512.png", pb)
-        for secret in ("123456", "123,456", "79.39", "777", "98765", "98,765", "4321", "4,321"): self.assertNotIn(secret, pb, secret)          # لا ميزانية ولا أعداد بالرابط العام
-        self.assertIn("افحص إعلانك أنت مجاناً", pb); self.assertIn("mohammedai", pb.lower().replace(" ", "")) if False else None
-        self.assertEqual(self.cl.req("GET", "/r/" + tok)[0], 404); self.assertEqual(self.cl.req("GET", "/check/" + share)[0], 404)       # المفتاحان منفصلان (الرمز العام ما يفتح صفحة المالك)
-        self.assertEqual(self.cl.req("GET", "/r/%s.png" % share)[0], 404)
-        row = next(iter(self.st.rows.values())); row["png"] = b"\x89PNG" + b"\0" * 200; row["png_status"] = "done"
-        s, ib, h = self.cl.req("GET", "/r/%s.png" % share); self.assertEqual((s, h["content-type"]), (200, "image/png")); self.assertIn("max-age=300", h["cache-control"])
-        s, pb, _ = self.cl.req("GET", "/r/" + share); self.assertIn("/r/%s.png" % share, pb)
-        csrf = self.cl.csrf("/check/" + tok); r = self.cl.req("POST", "/check/%s/share" % tok, {"csrf": csrf, "show": "1"}); self.assertEqual(r[0], 302)
-        s, pb, _ = self.cl.req("GET", "/r/" + share); self.assertIn("79.39", pb); self.assertEqual(row["png_status"], "pending")      # أظهر الأرقام صراحةً ← تظهر وتعاد بطاقة الصورة
-        r = self.cl.req("POST", "/check/%s/share" % tok, {"csrf": csrf}); s, pb, _ = self.cl.req("GET", "/r/" + share); self.assertNotIn("79.39", pb)   # الإخفاء مرة ثانية
-        self.assertEqual(self.cl.req("POST", "/check/%s/share" % tok, {"show": "1"})[0], 403)                                             # CSRF
-
-    def test_06_beacon_events_only_known_and_counted(self):
-        self.on(); self.cl.req("GET", "/check"); gv = self.cl.jar["gv"]; t = self.cl.csrf("/check"); n0 = len(self.st.events)
-        self.assertEqual(self.cl.req("POST", "/growth/ev", {"csrf": t, "ev": "share_click"})[0], 204); self.assertIn(("share_click", gv), self.st.events)
-        self.cl.req("POST", "/growth/ev", {"csrf": t, "ev": "check_done"}); self.cl.req("POST", "/growth/ev", {"csrf": t, "ev": "<script>"}); self.assertEqual(len(self.st.events), n0 + 1)      # الأحداث اللي يحسبها الخادم ما تُقبل من الزائر
-        self.assertEqual(self.cl.req("POST", "/growth/ev", {"ev": "share_click"})[0], 403)
+    def test_02_free_tester_removed_even_when_flag_on(self):
+        """2026-12-21: «اختبر حملتك» أُزيل نهائياً من الموقع: لا مسارات ولا زر بالرئيسية ولا بطاقة بلوحة التحكم حتى لو analyzer_on."""
+        self.on(reports_on=True)
+        for p in ("/check", "/check/plans", "/check/" + "a" * 43, "/r/" + "a" * 43, "/r/" + "a" * 43 + ".png"): self.assertEqual(self.cl.req("GET", p)[0], 404, p)
+        t = self.cl.csrf("/login"); self.assertEqual(self.cl.req("POST", "/check", {"csrf": t, **FORM})[0], 404); self.assertEqual(self.st.rows, {})
+        s, b, _ = self.cl.req("GET", "/"); self.assertEqual(s, 200); self.assertNotIn("/check", b); self.assertNotIn("gv", self.cl.jar)
+        self.login_as(); self.st.admin = {"fb_waiting": [], "totals": {"users": 1}, "users": []}
+        b = self.cl.req("GET", "/")[1]; self.assertNotIn("اختبر حملتك", b); self.assertNotIn('href="/check"', b); self.assertNotIn("المحل الرقمي", b); self.assertNotIn('href="/shops"', b)
+        for p in ("/shops", "/m/abc", "/admin/shops", "/static/shop.js"): self.assertIn(self.cl.req("GET", p)[0], (404, 302), p)
 
     def test_07_admin_center_only_for_admin_and_csrf(self):
         self.assertEqual(self.cl.req("GET", "/admin/growth")[2]["location"], "/login")
@@ -232,16 +192,10 @@ class T(unittest.TestCase):
 
     # ---------- v84c/d: القياس والملخص اليومي ----------
     def test_13_signup_note_called_with_gv_and_failure_is_harmless(self):
-        self.on(); cl = Client(self.port); cl.req("GET", "/check"); gv = cl.jar["gv"]; s, b, h = self.signup_post(cl); self.assertEqual((s, h["location"]), (302, "/signup/wait"))
+        self.on(); cl = Client(self.port); gv = ""; s, b, h = self.signup_post(cl); self.assertEqual((s, h["location"]), (302, "/signup/wait"))
         th = next(iter(self.st.signups)); self.assertEqual(self.st.notes, [(th, gv)])
         self.st.note_fail = True; c2 = Client(self.port); s, b, h = self.signup_post(c2, email="q@x.co"); self.assertEqual((s, h["location"]), (302, "/signup/wait"))      # فشل القياس ما يعطّل التسجيل
         self.st.note_fail = False; c3 = Client(self.port); self.signup_post(c3, email="w@x.co"); self.assertEqual(self.st.notes[-1][1], "")                                  # زائر بلا كوكي: gv فاضي
-
-    def test_16_dashboard_check_button_only_when_analyzer_on(self):
-        self.login_as(); self.st.admin = {"fb_waiting": [], "totals": {"users": 1}, "users": []}
-        self.st.cfg["analyzer_on"] = False; growth_routes.clear_cache(); self.assertNotIn("اختبر حملتك", self.cl.req("GET", "/")[1])
-        self.st.cfg["analyzer_on"] = True; growth_routes.clear_cache(); b = self.cl.req("GET", "/")[1]
-        self.assertIn("اختبر حملتك: ناجحة أم فاشلة؟", b); self.assertIn('href="/check"', b)
 
     def test_14_dashboard_digest_card_only_when_on_and_fresh(self):
         from tests.test_growth_digest import C

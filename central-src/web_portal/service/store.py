@@ -177,32 +177,6 @@ class Store:
     def chat_list(self, uid, n=30): return self._js(self._one("SELECT web.chat_list(%s::uuid, %s)", (uid, n))) or {"pending": False, "messages": []}
 
 
-    # ---- المحل الرقمي (هجرة 114، v73): كل الدوال تتحقق من المستخدم/الباقة بالقاعدة
-    def shop_list(self, uid): return self._js(self._one("SELECT web.shop_list(%s::uuid)", (uid,))) or []
-    def shop_get(self, uid, shop): return self._js(self._one("SELECT web.shop_get(%s::uuid, %s::uuid)", (uid, shop)))
-    def shop_save(self, uid, shop, hint, c): return self._js(self._one("SELECT web.shop_save(%s::uuid, %s::uuid, %s, %s::jsonb)", (uid, shop, hint, json.dumps(c, ensure_ascii=False))))
-    def shop_section_save(self, uid, shop, section, name): return self._one("SELECT web.shop_section_save(%s::uuid, %s::uuid, %s::uuid, %s)", (uid, shop, section, name))
-    def shop_section_del(self, uid, shop, section): return bool(self._one("SELECT web.shop_section_del(%s::uuid, %s::uuid, %s::uuid)", (uid, shop, section)))
-    def shop_item_save(self, uid, shop, item, section, name, price, descr, available=True, old_price=None, details="", sizes=(), colors=()):
-        return self._one("SELECT web.shop_item_save(%s::uuid, %s::uuid, %s::uuid, %s::uuid, %s, %s::bigint, %s, %s, %s::bigint, %s, %s::text[], %s::text[])",
-                         (uid, shop, item, section, name, price, descr, bool(available), old_price, details or "", list(sizes or ()), list(colors or ())))
-    def shop_order_create(self, slug, item, name, phone, gov, district, notes, qty, size, color, source, ip_hash, ref):
-        """طلب شراء مجهول من صفحة منتج بمحل حيّ (بدون جلسة). يرفع bad_order/item_unavailable/shop_not_live/rate_limited."""
-        return self._js(self._one("SELECT web.shop_order_create_public(%s, %s::uuid, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s)",
-                                  (slug, item, name, phone, gov, district or None, notes or None, int(qty), size or None, color or None, json.dumps(source or {}, ensure_ascii=False), ip_hash, ref)))
-    def shop_item_set(self, uid, shop, item, available): return bool(self._one("SELECT web.shop_item_set(%s::uuid, %s::uuid, %s::uuid, %s)", (uid, shop, item, bool(available))))
-    def shop_item_del(self, uid, shop, item): return bool(self._one("SELECT web.shop_item_del(%s::uuid, %s::uuid, %s::uuid)", (uid, shop, item)))
-    def shop_offer_save(self, uid, shop, offer, title, detail, price, old, d_from, d_to):
-        return self._one("SELECT web.shop_offer_save(%s::uuid, %s::uuid, %s::uuid, %s, %s, %s::bigint, %s::bigint, %s::date, %s::date)", (uid, shop, offer, title, detail, price, old, d_from, d_to))
-    def shop_offer_set(self, uid, shop, offer, active, delete=False): return bool(self._one("SELECT web.shop_offer_set(%s::uuid, %s::uuid, %s::uuid, %s, %s)", (uid, shop, offer, active, bool(delete))))
-    def shop_image_put(self, uid, shop, ref, mime, data): return bool(self._one("SELECT web.shop_image_put(%s::uuid, %s::uuid, %s, %s, %s)", (uid, shop, ref, mime, data)))
-    def shop_image_get(self, uid, shop, ref): return self._img("SELECT mime, data FROM web.shop_image_get(%s::uuid, %s::uuid, %s)", (uid, shop, ref))
-    def shop_publish(self, uid, shop, live): return self._one("SELECT web.shop_publish(%s::uuid, %s::uuid, %s)", (uid, shop, bool(live)))
-    def shop_delete(self, uid, shop): return bool(self._one("SELECT web.shop_delete(%s::uuid, %s::uuid)", (uid, shop)))
-    def shop_public(self, slug): return self._js(self._one("SELECT web.shop_public(%s)", (slug,)))      # عامة بلا دخول: None لو مو حيّ
-    def shop_public_image(self, slug, ref): return self._img("SELECT mime, data FROM web.shop_public_image(%s, %s)", (slug, ref))
-    def shop_admin_list(self, uid): return self._js(self._one("SELECT web.shop_admin_list(%s::uuid)", (uid,)))      # يرفع forbidden لغير المدير
-    def shop_admin_off(self, uid, shop, off): return bool(self._one("SELECT web.shop_admin_off(%s::uuid, %s::uuid, %s)", (uid, shop, bool(off))))
 
     # ---- منظومة النمو (هجرة 119، v84a): الفحص المجاني + التقارير العامة + أحداث القياس + مركز النمو. كل الحدود بالقاعدة.
     def growth_cfg_public(self): return self._js(self._one("SELECT web.growth_cfg_public()")) or {}

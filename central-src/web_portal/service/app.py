@@ -5,7 +5,7 @@ import hashlib, hmac, json, os, re, secrets, sys, time, urllib.parse
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import dash_ui, delegate as dgm, dg_pages, emp_img, errdiag, growth_routes, launch, lp_pages, lp_render, objectives, pages, pwd_routes, security as sec, shop_routes, wa_pages
+from . import dash_ui, delegate as dgm, dg_pages, emp_img, errdiag, growth_routes, launch, lp_pages, lp_render, objectives, pages, pwd_routes, security as sec, wa_pages
 
 MAX_BODY = 16384
 LP_ID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"; LP_IMG_RE = re.compile("/pages/(" + LP_ID + ")/image"); LP_ID_RE = re.compile(LP_ID)
@@ -52,8 +52,6 @@ try: VIDEOS_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "
 except OSError: VIDEOS_JS = ""
 try: WEBPX_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "webpx.js"), encoding="utf-8").read()      # v86: بكسل/حدث تحويلات موقع ويب بنموذج تيك توك
 except OSError: WEBPX_JS = ""
-try: SHOP_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "shop.js"), encoding="utf-8").read()
-except OSError: SHOP_JS = ""
 try: GROWTH_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "growth.js"), encoding="utf-8").read()
 except OSError: GROWTH_JS = ""
 try: CHAT_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "chat.js"), encoding="utf-8").read()
@@ -355,11 +353,9 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/static/lppx.js": return self.send(200 if LPPX_JS else 404, LPPX_JS, "application/javascript; charset=utf-8", extra=JSC)
             if path == "/static/videos.js": return self.send(200 if VIDEOS_JS else 404, VIDEOS_JS, "application/javascript; charset=utf-8", extra=JSC)
             if path == "/static/webpx.js": return self.send(200 if WEBPX_JS else 404, WEBPX_JS, "application/javascript; charset=utf-8", extra=JSC)
-            if path == "/static/shop.js": return self.send(200 if SHOP_JS else 404, SHOP_JS, "application/javascript; charset=utf-8", extra=JSC)
             if path in ("/forgot", "/forgot/reset"): return pwd_routes.get(self, store, path)      # v74: نسيت كلمة السر (عامة بلا دخول)
-            if path.startswith("/m/"): return shop_routes.pub_get(self, store, cfg, path)      # v73: صفحة المحل العامة (بلا دخول)
             if path.startswith("/ref/"): return growth_routes.ref_get(self, store, path)      # v84b: رابط دعوة (عام)
-            if path == "/static/growth.js" or path == "/check" or path.startswith("/check/") or path.startswith("/r/"): return growth_routes.get(self, store, cfg, path)      # v84a: الفحص المجاني (مطفي افتراضياً)
+            if path == "/static/growth.js": return growth_routes.get(self, store, cfg, path)      # v84a: الفحص المجاني (مطفي افتراضياً)
             if path == "/static/menu.js": return self.send(200 if MENU_JS else 404, MENU_JS, "application/javascript; charset=utf-8", extra=JSC)
             if path == "/static/fb.js": return self.send(200 if FB_JS else 404, FB_JS, "application/javascript; charset=utf-8", extra=JSC)
             if path == "/static/acct.js": return self.send(200 if ACCT_JS else 404, ACCT_JS, "application/javascript; charset=utf-8", extra=JSC)
@@ -404,10 +400,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/agents": return self.agents_view()
             if path == "/plans": return self.plans_view()
             if path in ("/pages", "/pages/new", "/orders", "/orders.csv") or path.startswith("/pages/"): return self.lp_get(path)
-            if path == "/admin/shops": return shop_routes.admin_get(self, store, cfg)
             if path == "/referrals": return growth_routes.ref_page_get(self, store, cfg)      # v84b: صفحة دعوة الأصدقاء (بعد الدخول)
             if path == "/admin/growth": return growth_routes.admin_get(self, store)      # v84a: مركز النمو (أدمن)
-            if path == "/shops" or path.startswith("/shops/"): return shop_routes.owner_get(self, store, cfg, path)
             if path == "/admin/pages" or path.startswith("/admin/pages/"): return self.lp_admin_get(path)
             if path == "/topup" or path.startswith("/topup/"): return self.topup_view(path)
             if path == "/launch": return self.launch_hub()
@@ -439,14 +433,12 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/internal/order": return self.internal_order()
             mimg = LP_IMG_RE.fullmatch(path)
             if mimg: return self.lp_image_upload(mimg.group(1))
-            if re.fullmatch("/shops/" + LP_ID + "/img", path): return shop_routes.image_upload(self, store, path)
             f = self.form()
             if f is None: return self.send(413, "too large", "text/plain")
-            if shop_routes.ORDER_RE.fullmatch(path): return shop_routes.order_post(self, store, cfg, path, f)      # زائر مجهول بلا جلسة: honeypot + حدود القاعدة بدل CSRF
             if not sec.csrf_ok(self.cookies().get("csrf"), f.get("csrf")):
                 if self.headers.get("X-Chat") == "1": return self.send(403, json.dumps({"error": "انتهت الجلسة. حدّث الصفحة وحاول من جديد."}, ensure_ascii=False), "application/json; charset=utf-8")
                 return self.send(403, pages.message_page("انتهت الجلسة", "حدّث الصفحة وحاول من جديد."))
-            if path in ("/check", "/growth/ev") or re.fullmatch(r"/check/[A-Za-z0-9_-]{32,64}/share", path): return growth_routes.post(self, store, cfg, path, f)      # v84a (CSRF مطبّق أعلاه)
+            if path == "/growth/ev": return growth_routes.post(self, store, cfg, path, f)      # v84a (CSRF مطبّق أعلاه)
             if path == "/admin/growth/set": return growth_routes.admin_post(self, store, f)
             if path == "/admin/growth/ref": return growth_routes.admin_ref_post(self, store, f)
             if path == "/login": return self.login(f)
@@ -474,8 +466,6 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path.startswith("/agents/"): return self.agents_post(path, f)      # v122: لوحة المالك
             if path in ("/pages/save", "/orders/status", "/orders/delete") or (path.startswith("/pages/") and path.count("/") in (3, 4)): return self.lp_post(path, f)
             if path == "/admin/pages/decide": return self.lp_admin_decide(f)
-            if path == "/admin/shops/off": return shop_routes.admin_post(self, store, f)
-            if path == "/shops/new" or path.startswith("/shops/"): return shop_routes.owner_post(self, store, cfg, path, f)
             if path.startswith("/invite/"): return self.invite(path[len("/invite/"):], f)
             return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
 
