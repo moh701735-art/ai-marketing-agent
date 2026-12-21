@@ -145,13 +145,13 @@ def recent(camps, active_states, plat_logo):
 
 
 def bottom_nav(path):
-    """شريط تنقل سفلي ثابت: الرئيسية · الحملات · (+ إنشاء حملة بالمنتصف) · التقارير · الحساب (يفتح لوحة الحساب/الأرصدة/الخروج). كلها صفحات موجودة."""
+    """شريط تنقل سفلي ثابت: الرئيسية · الحملات · (+ إنشاء حملة بالمنتصف) · حملة مزدوجة · الحساب (يفتح لوحة الحساب/الأرصدة/الخروج). كلها صفحات موجودة."""
     p = str(path or "")
     on = lambda href: (p == "/") if href == "/" else (p == href or p.startswith(href + "/"))
     def it(href, label, ic):
         return "<a class=\"bi%s\" href=\"%s\"%s>%s<span>%s</span></a>" % (" on" if on(href) else "", href, " aria-current=\"page\"" if on(href) else "", _ic(ic), label)
     return ("<nav class=\"bnav\" aria-label=\"التنقل السفلي\">%s%s<a class=\"bplus\" href=\"/launch\" aria-label=\"إنشاء حملة\">%s</a>%s<a class=\"bi\" href=\"#menu\">%s<span>الحساب</span></a></nav>"
-            % (it("/", "الرئيسية", "home"), it("/campaigns", "الحملات", "layers"), _ic("plus"), it("/email-reports", "التقارير", "bars"), _ic("user")))
+            % (it("/", "الرئيسية", "home"), it("/campaigns", "الحملات", "layers"), _ic("plus"), it("/launch/dual", "مزدوجة", "rocket"), _ic("user")))
 
 
 DASH_CSS = """

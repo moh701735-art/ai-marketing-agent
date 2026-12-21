@@ -1080,6 +1080,57 @@ class T(unittest.TestCase):
         s, b, _ = self.cl.req("POST", "/launch/preview", {**self.MFORM, "countries": ["EG"], "csrf": tok}); self.assertEqual(s, 400); self.assertIn("غير مسموحة", b)          # تزوير النموذج: دولة غير مفعّلة
         s, b, _ = self.cl.req("POST", "/launch/preview", {**self.MFORM, "countries": ["IQ", "SA"], "provinces": ["بغداد"], "csrf": tok}); self.assertEqual(s, 400); self.assertIn("العراق وحده", b)
 
+    DFORM = {"name": "مزدوجة", "whatsapp": "07701234567", "days": "1", "meta_account": "act_1419858500253406", "post": "https://fb.watch/abcDEF123/", "page_id": "", "placement": "both", "meta_budget": "5", "meta_currency": "USD",
+             "tt_account": "7593807340588253185", "codes": "AbCdEf123456", "tt_budget": "25000", "tt_currency": "IQD"}
+
+    def dual_ready(self):
+        self.st.extra_accts = [self.ACCT, self.MACCT]; self.st.launch_on = True; self.login(); return self.cl.csrf("/launch/dual")
+
+    def test_11h_dual_form_requires_login_and_both_linked_accounts(self):
+        s, b, h = self.cl.req("GET", "/launch/dual"); self.assertEqual(s, 302)
+        self.st.launch_on = True; self.login(); self.st.extra_accts = [self.ACCT]
+        s, b, _ = self.cl.req("GET", "/launch/dual"); self.assertEqual(s, 400); self.assertIn("/link/facebook", b)
+        self.st.extra_accts = [self.MACCT]; s, b, _ = self.cl.req("GET", "/launch/dual"); self.assertEqual(s, 400); self.assertIn("/link/tiktok", b)
+        self.st.extra_accts = [self.ACCT, self.MACCT]; s, b, _ = self.cl.req("GET", "/launch/dual"); self.assertEqual(s, 200)
+        for frag in ('name="meta_account"', 'name="tt_account"', 'name="post"', 'name="codes"', 'name="meta_budget"', 'name="tt_budget"', "/launch/dual/preview"): self.assertIn(frag, b, frag)
+
+    def test_11h_dual_preview_both_ok_creates_two_drafts_and_one_confirm_form(self):
+        tok = self.dual_ready()
+        s, b, _ = self.cl.req("POST", "/launch/dual/preview", {**self.DFORM, "csrf": tok}); self.assertEqual(s, 200)
+        acts = list(self.st.actions.values()); self.assertEqual(len(acts), 2); self.assertEqual({a["status"] for a in acts}, {"draft"})
+        self.assertEqual({a["acct"] for a in acts}, {"act_1419858500253406", "7593807340588253185"})
+        for n in ("a1", "t1", "a2", "t2"): self.assertIn('name="%s"' % n, b, n)
+        self.assertIn("/launch/dual/confirm", b)
+
+    def test_11h_dual_preview_one_fails_other_keeps_own_confirm_and_error_is_shown(self):
+        tok = self.dual_ready()
+        s, b, _ = self.cl.req("POST", "/launch/dual/preview", {**self.DFORM, "codes": "", "csrf": tok}); self.assertEqual(s, 200)
+        self.assertEqual(len(self.st.actions), 1); self.assertEqual(list(self.st.actions.values())[0]["acct"], "act_1419858500253406")
+        self.assertIn("/launch/confirm", b); self.assertNotIn('name="a2"', b)
+
+    def test_11h_dual_preview_both_fail_rerenders_form_with_error_and_no_drafts(self):
+        tok = self.dual_ready()
+        s, b, _ = self.cl.req("POST", "/launch/dual/preview", {**self.DFORM, "codes": "", "post": "", "csrf": tok}); self.assertEqual(s, 400)
+        self.assertEqual(getattr(self.st, "actions", {}), {}); self.assertIn('name="meta_account"', b)
+
+    def test_11h_dual_preview_needs_csrf_and_login(self):
+        tok = self.dual_ready()
+        s, b, _ = self.cl.req("POST", "/launch/dual/preview", {**self.DFORM}); self.assertIn(s, (400, 403)); self.assertEqual(getattr(self.st, "actions", {}), {})
+
+    def test_11h_dual_confirm_confirms_each_platform_honestly(self):
+        tok = self.dual_ready()
+        self.cl.req("POST", "/launch/dual/preview", {**self.DFORM, "csrf": tok})
+        # نلتقط التوكنات الحقيقية من صفحة المراجعة
+        s, b, _ = self.cl.req("POST", "/launch/dual/preview", {**self.DFORM, "csrf": tok}); ids = list(self.st.actions)
+        import re as _re
+        val = lambda n: _re.search(r'name="%s" value="([^"]+)"' % n, b).group(1)
+        a1, t1, a2, t2 = val("a1"), val("t1"), val("a2"), val("t2")
+        s, b2, _ = self.cl.req("POST", "/launch/dual/confirm", {"a1": a1, "t1": t1, "a2": a2, "t2": "0" * 32, "csrf": tok}); self.assertEqual(s, 200)
+        self.assertEqual(self.st.actions[a1]["status"], "confirmed"); self.assertEqual(self.st.actions[a2]["status"], "draft")
+        self.assertIn("/action/" + a1, b2)
+        s, b3, _ = self.cl.req("POST", "/launch/dual/confirm", {"a1": "x", "t1": "y", "a2": a2, "t2": t2, "csrf": tok}); self.assertEqual(s, 200)
+        self.assertEqual(self.st.actions[a2]["status"], "confirmed")
+
     def test_11g2_facebook_health_card_and_preview_block_only_on_explicit_fresh_bad_state(self):
         """v80b: الفحص الاستباقي: noaccess/perm حديث (<24س) ← بطاقة + منع الرفع برسالة الحل بدون إنشاء مسودة. ok/unknown/قديم/فشل القراءة ← يمر عادي."""
         self.st.extra_accts = [self.MACCT]; self.st.launch_on = True; self.login(); P = "/account/meta/act_1419858500253406"; tok = self.cl.csrf(P)

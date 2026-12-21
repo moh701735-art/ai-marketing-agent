@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """بوابة الزبائن (نسخة 1: دخول بدعوة + لوحة قراءة فقط). خادم HTTP صغير بدون مكتبات خارجية عدا psycopg.
 متغيرات البيئة: WEB_DB_DSN (إلزامي)، WEB_PORT (8090)، WEB_COOKIE_SECURE (1). يشتغل خلف Caddy فقط (HTTPS يُنهى هناك)."""
-import hashlib, hmac, json, os, re, secrets, sys, time, urllib.parse
+import hashlib, hmac, html, json, os, re, secrets, sys, time, urllib.parse
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -405,6 +405,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/admin/pages" or path.startswith("/admin/pages/"): return self.lp_admin_get(path)
             if path == "/topup" or path.startswith("/topup/"): return self.topup_view(path)
             if path == "/launch": return self.launch_hub()
+            if path == "/launch/dual": return self.launch_dual_form()      # v136b: حملة مزدوجة (ميتا + تيك توك) بخطوة وحدة
             if path == "/admin": return self.admin_view()
             if path == "/":
                 who = self.session()
@@ -455,6 +456,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/link/facebook-share/cancel": return self.share_cancel_post()
             if path == "/link/facebook-share/recheck": return self.share_recheck_post()
             if path == "/launch/preview": return self.launch_preview(f)
+            if path == "/launch/dual/preview": return self.launch_dual_preview(f)
+            if path == "/launch/dual/confirm": return self.launch_dual_confirm(f)
             if path == "/launch/confirm": return self.launch_confirm(f)
             if path == "/launch/plain": return self.launch_plain(f)
             if path == "/campaign/status": return self.campaign_status(f)
@@ -888,6 +891,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             else: plan, err = launch.build_snap_plan(f, acct_in, opts) if snap else launch.build_meta_plan(f, acct_in, opts) if meta else launch.build_plan(f, acct_in, opts)
             if plan and ou: objectives.apply_to_plan(plan, plat, ou)
             if err:
+                self._dual_err = err
                 csrf, ck = self.csrf_cookie()
                 return self.send(400, pages.snap_account_page(csrf, who, acct, True, [], err, f, None, tgt, med) if snap else pages.meta_account_page(csrf, who, acct, True, [], err, f, None, opts.get("pages"), opts.get("countries")) if meta else pages.account_page(csrf, who, acct, True, [], err, f, opts, dg=bool(dg)), cookies=ck)
             token = secrets.token_hex(16); idem = "wa-" + secrets.token_hex(15)
@@ -897,6 +901,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if o:                                                                # تسجيل الهدف الموحد على المسودة: غير حرج (فشله ما يمنع المراجعة)
                 try: store.action_tag_objective(uid, r["action_id"], o["unified"], o["platform_objective"], o["optimization"], o["event"])
                 except Exception as e: log("obj_tag_error %s" % type(e).__name__)
+            self._dual_out = {"action_id": r["action_id"], "token": token, "plan": plan}      # v136b: تقرأه الحملة المزدوجة بعد التقاط الرد
             csrf, ck = self.csrf_cookie()
             return self.send(200, pages.preview_page(csrf, acct, plan, r["action_id"], token), cookies=ck)
 
@@ -1447,6 +1452,66 @@ def make_handler(store, cookie_secure=True, cfg=None):
             log("launch_plain_draft %s" % str(r.get("action_id"))[:8])
             csrf, ck = self.csrf_cookie()
             return self.send(200, pages.preview_page(csrf, acct, plan, r["action_id"], token), cookies=ck)
+
+        def _capture_preview(self, f):
+            """v136b: يشغّل launch_preview نفسه (كل فحوصاته) لمنصة وحدة ويلتقط الرد بدل إرساله. يرجع (ok, out|None, error_text)."""
+            got = []; real = self.send; self._dual_out = None; self._dual_err = ""
+            self.send = lambda status, body="", *a, **k: got.append((status, body))
+            try: self.launch_preview(dict(f))
+            except Exception as e: log("dual_preview_error %s" % type(e).__name__); return False, None, "خطأ مؤقت. حاول بعد قليل."
+            finally: self.__dict__.pop("send", None)
+            st, body = got[0] if got else (500, "")
+            if st == 200 and self._dual_out: return True, self._dual_out, ""
+            if self._dual_err: return False, None, str(self._dual_err)[:300]
+            mm = re.search(r"<h1[^>]*>(.*?)</h1>.*?<p[^>]*>(.*?)</p>", str(body), re.S)
+            txt = re.sub(r"<[^>]+>", "", (mm.group(1) + ": " + mm.group(2)) if mm else "")
+            return False, None, (html.unescape(txt).strip()[:300] or "تعذّر تجهيز هذي الحملة.")
+
+        def launch_dual_form(self, v=None, err=""):
+            who = self.session()
+            if not who: return self.send(302, "", location="/login")
+            uid = who["user_id"]
+            try: dash = store.dashboard(uid) or {}
+            except Exception as e: log("launch_dual_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
+            by = pages.launch_accounts_by_platform([a for a in (dash.get("accounts") or []) if isinstance(a, dict)])
+            flags = self.platform_flags_of(uid)
+            for pl, link in (("meta", "/link/facebook"), ("tiktok", "/link/tiktok")):
+                if flags.get(pl) is False: return self.send(403, pages.blocked_page(pl))
+                if not by[pl]: return self.send(400, pages.message_page("ناقص ربط", "الحملة المزدوجة تحتاج حساب فيسبوك وحساب تيك توك مربوطين. اربط الناقص من هنا: %s" % link))
+            try: pgs = store.fb_pages(uid)
+            except Exception as e: log("fb_pages_error %s" % type(e).__name__); pgs = []
+            csrf, ck = self.csrf_cookie(); pages.CTX.who = who; pages.CTX.csrf = csrf
+            return self.send(200 if not err else 400, pages.dual_form_page(csrf, by["meta"], by["tiktok"], pgs, v, err), cookies=ck)
+
+        def launch_dual_preview(self, f):
+            who = self.session()
+            if not who: return self.send(302, "", location="/login")
+            base = {k: str(f.get(k, ""))[:600] for k in ("name", "whatsapp", "days", "post", "page_id", "placement", "meta_account", "meta_budget", "meta_currency", "tt_account", "tt_budget", "tt_currency", "codes")}
+            nm = launch.clean_text(base["name"], 90) or "حملة موقع"
+            fm = {"platform": "meta", "objective": "whatsapp", "account": base["meta_account"], "post": base["post"], "page_id": base["page_id"], "placement": base["placement"] or "both", "budget": base["meta_budget"], "currency": base["meta_currency"], "days": base["days"], "name": nm + " - ميتا", "whatsapp": base["whatsapp"]}
+            ft = {"platform": "tiktok", "objective": "whatsapp", "account": base["tt_account"], "codes": base["codes"], "vsrc": "code", "budget": base["tt_budget"], "currency": base["tt_currency"], "days": base["days"], "name": nm + " - تيك توك", "whatsapp": base["whatsapp"]}
+            items = []
+            for plat, ff, title, label in (("meta", fm, "ميتا: فيسبوك + إنستغرام", "ميتا"), ("tiktok", ft, "تيك توك", "تيك توك")):
+                ok, out, er = self._capture_preview(ff)
+                items.append({"plat": plat, "title": title, "label": label, "ok": ok, "error": er, **(out or {})})
+            if not any(i["ok"] for i in items): return self.launch_dual_form(base, "؛ ".join("%s: %s" % (i["label"], i["error"]) for i in items))
+            csrf, ck = self.csrf_cookie(); pages.CTX.who = who; pages.CTX.csrf = csrf
+            log("dual_preview ok=%s" % ",".join(i["plat"] for i in items if i["ok"]))
+            return self.send(200, pages.dual_preview_page(csrf, items), cookies=ck)
+
+        def launch_dual_confirm(self, f):
+            who = self.session()
+            if not who: return self.send(302, "", location="/login")
+            res = []
+            for plat, title, ak, tk in (("meta", "ميتا: فيسبوك + إنستغرام", "a1", "t1"), ("tiktok", "تيك توك", "a2", "t2")):
+                aid, token = str(f.get(ak, "")), str(f.get(tk, ""))
+                if not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", aid) or not re.fullmatch(r"[0-9a-f]{32}", token):
+                    res.append({"plat": plat, "title": title, "ok": False, "error": "طلب غير صالح.", "action_id": ""}); continue
+                try: store.action_confirm(who["user_id"], aid, sec.token_hash(token)); res.append({"plat": plat, "title": title, "ok": True, "action_id": aid, "error": ""}); log("dual_confirmed %s %s" % (plat, aid[:8]))
+                except Exception as e:
+                    msg = str(e); txt = next((t for k, (c, t) in self.ACT_ERR.items() if k in msg), "انتهت المراجعة أو صار خطأ مؤقت.")
+                    log("dual_confirm_error %s %s" % (plat, type(e).__name__)); res.append({"plat": plat, "title": title, "ok": False, "error": txt, "action_id": aid})
+            return self.send(200, pages.dual_done_page(res))
 
         def launch_confirm(self, f):
             who = self.session()

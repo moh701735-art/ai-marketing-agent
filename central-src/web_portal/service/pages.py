@@ -298,7 +298,7 @@ def mail_page(csrf, st, note="", ok=""):
     return page("التقارير على الإيميل", "<div class=\"c\">%s%s%s<p><a href=\"/\">‹ رجوع</a></p></div>" % (head, msg, body))
 
 
-MENU_ITEMS = (("/", "اللوحة", "dashboard", "pink"), ("/campaigns", "حملاتي", "chart", "blue"), ("/launch", "ابدأ حملة", "rocket", "pink"), ("/email-reports", "التقارير على الإيميل", "bell", "blue"),
+MENU_ITEMS = (("/", "اللوحة", "dashboard", "pink"), ("/campaigns", "حملاتي", "chart", "blue"), ("/launch", "ابدأ حملة", "rocket", "pink"), ("/launch/dual", "حملة مزدوجة", "panels", "violet"), ("/email-reports", "التقارير على الإيميل", "bell", "blue"),
               ("/agents", "الوكيل", "bot", "violet"),
               ("/plans", "الباقات", "gem", "violet"), ("/pages", "صفحات الهبوط", "panels", "blue"), ("/orders", "الطلبات", "package", "violet"))
 
@@ -972,6 +972,67 @@ def preview_page(csrf, acct, plan, action_id, token):
             "<div class=\"btns\"><form method=\"post\" action=\"/launch/confirm\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><input type=\"hidden\" name=\"action_id\" value=\"%s\"><input type=\"hidden\" name=\"token\" value=\"%s\"><button class=\"go\" type=\"submit\">تأكيد وارفع</button></form>"
             "<a class=\"b neutral\" href=\"/account/%s/%s\">إلغاء وتعديل</a></div><p class=\"m\">المراجعة صالحة 15 دقيقة.</p></div>" % (rows, esc(warn), esc(csrf), esc(action_id), esc(token), "snapchat" if snap else "meta" if meta else "tiktok", esc(acct.get("external_id"))))
     return page("مراجعة الحملة", body)
+
+
+def _dual_seg(name, key, val, opts):
+    return "<div class=\"seg\">%s</div>" % "".join("<input type=\"radio\" name=\"%s\" id=\"%s-%s\" value=\"%s\"%s><label for=\"%s-%s\">%s</label>" % (name, key, k, k, " checked" if k == val else "", key, k, esc(l)) for k, l in opts)
+
+
+def dual_form_page(csrf, meta_accts, tt_accts, pgs, v=None, err=""):
+    """v136b: نموذج «حملة مزدوجة» (رسائل واتساب): ميتا (فيسبوك+إنستغرام) + تيك توك بخطوة وحدة. ميزانية كل منصة منفصلة. كل منصة تنبني بنفس بناة الخطط ومراجعتها ومحققاتها."""
+    v = v or {}; g = lambda k, d="": esc(v.get(k, d))
+    sel = lambda name, accts: "<select name=\"%s\" required>%s</select>" % (name, "".join("<option value=\"%s\"%s>%s · %s</option>" % (esc(a["external_id"]), " selected" if str(v.get(name, "")) == str(a["external_id"]) else "", esc(a.get("name") or a["external_id"]), esc(a.get("currency") or "-")) for a in accts))
+    cur = lambda name, key, acct_cur: _dual_seg(name, key, v.get(name) or ("IQD" if acct_cur == "IQD" else "USD"), (("IQD", "دينار"), ("USD", "دولار")))
+    pgs = [p for p in (pgs or []) if isinstance(p, dict) and re.fullmatch(r"[0-9]{5,25}", str(p.get("id") or ""))]
+    psel = (("<label>الصفحة (المنشور لازم يكون منها)</label><select name=\"page_id\" required>%s</select>" % "".join("<option value=\"%s\"%s>%s</option>" % (esc(p["id"]), " selected" if str(v.get("page_id", "")) == str(p["id"]) else "", esc(p.get("name") or p["id"])) for p in pgs))
+            if pgs else "<div class=\"warn\">ما في صفحة فيسبوك مربوطة بحسابك. اربط صفحة من «ربط فيسبوك بالمشاركة» أول.</div>")
+    pl = _dual_seg("placement", "dpl", v.get("placement") if v.get("placement") in ("fb", "ig", "both") else "both", (("both", "فيسبوك + إنستغرام"), ("fb", "فيسبوك فقط"), ("ig", "إنستغرام فقط")))
+    e = ("<div class=\"c\">%s</div>" % msg("e", err)) if err else ""
+    body = ("<div class=\"c card\"><h1>🚀 حملة مزدوجة</h1><p class=\"m\">ترفع حملة رسائل واتساب على <b>ميتا (فيسبوك + إنستغرام)</b> و<b>تيك توك</b> مع بعض. كل منصة لها ميزانيتها، وتراجع الاثنين قبل ما يرفع أي شي.</p></div>" + e +
+            "<form method=\"post\" action=\"/launch/dual/preview\" autocomplete=\"off\"><input type=\"hidden\" name=\"csrf\" value=\"%s\">" % esc(csrf) +
+            "<div class=\"c card\"><h2>معلومات مشتركة</h2><label>اسم الحملة</label><input name=\"name\" maxlength=\"100\" value=\"%s\" placeholder=\"مثال: عرض الشتاء\">"
+            "<label>رقم واتساب (07XXXXXXXXX)</label><input name=\"whatsapp\" inputmode=\"numeric\" maxlength=\"20\" dir=\"ltr\" required value=\"%s\">"
+            "<label>عدد الأيام (1 إلى 30)</label><input name=\"days\" inputmode=\"numeric\" maxlength=\"2\" required value=\"%s\"></div>" % (g("name"), g("whatsapp"), g("days", "3")) +
+            "<div class=\"c card\"><h2>%s ميتا (فيسبوك + إنستغرام)</h2><label>حساب فيسبوك الإعلاني</label>%s%s"
+            "<label>رابط منشور الفيديو/الريل من فيسبوك</label><input name=\"post\" type=\"url\" dir=\"ltr\" required maxlength=\"300\" value=\"%s\" placeholder=\"https://www.facebook.com/…\">%s"
+            "<label>أماكن العرض</label>%s<label>الميزانية الكلية</label><input name=\"meta_budget\" inputmode=\"decimal\" required maxlength=\"12\" value=\"%s\">%s</div>" % (LOGO["meta"], sel("meta_account", meta_accts), "", g("post"), psel, pl, g("meta_budget"), cur("meta_currency", "mc", (meta_accts[0].get("currency") if meta_accts else "")) ) +
+            "<div class=\"c card\"><h2>%s تيك توك</h2><label>حساب تيك توك الإعلاني</label>%s"
+            "<label>كود Spark (من فيديو منشور بحسابك)</label><textarea name=\"codes\" rows=\"2\" dir=\"ltr\" required maxlength=\"600\">%s</textarea>"
+            "<label>الميزانية الكلية</label><input name=\"tt_budget\" inputmode=\"decimal\" required maxlength=\"12\" value=\"%s\">%s</div>" % (LOGO["tiktok"], sel("tt_account", tt_accts), g("codes"), g("tt_budget"), cur("tt_currency", "tc", (tt_accts[0].get("currency") if tt_accts else ""))) +
+            "<div class=\"btns\"><button class=\"go\" type=\"submit\">راجع الحملتين</button><a class=\"b neutral\" href=\"/launch\">رجوع</a></div></form>")
+    return page("حملة مزدوجة", body)
+
+
+def dual_preview_page(csrf, items):
+    """items: [{plat:'meta'|'tiktok', title, ok, plan, action_id, token, error}]. لو الاثنين جاهزين: زر تأكيد واحد؛ ولو واحد فشل: التأكيد لكل منصة بزرها وتبقى الثانية بسببها (ما في نجاح مزيّف)."""
+    cards = []; ready = [i for i in items if i["ok"]]
+    for i in items:
+        if i["ok"]:
+            rows = "".join("<dt>%s</dt><dd>%s</dd>" % (esc(k), esc(v)) for k, v in i["plan"]["card"])
+            one = ("" if len(ready) == 2 else "<form method=\"post\" action=\"/launch/confirm\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><input type=\"hidden\" name=\"action_id\" value=\"%s\"><input type=\"hidden\" name=\"token\" value=\"%s\"><button class=\"go\" type=\"submit\">تأكيد وارفع %s فقط</button></form>" % (esc(csrf), esc(i["action_id"]), esc(i["token"]), esc(i["label"])))
+            cards.append("<div class=\"c card\"><h2>%s %s</h2><dl>%s</dl>%s</div>" % (LOGO[i["plat"]], esc(i["title"]), rows, one))
+        else:
+            cards.append("<div class=\"c card\"><h2>%s %s</h2>%s<p class=\"m\">ما تجهّزت هذي الحملة، فلا شي انرفع لها. عدّل البيانات وحاول من جديد.</p></div>" % (LOGO[i["plat"]], esc(i["title"]), msg("e", i["error"])))
+    if len(ready) == 2:
+        m, t = ready[0], ready[1]
+        both = ("<div class=\"c card\"><div class=\"warn\">⚠️ بعد «تأكيد الاثنين» تنرفع الحملتين وتنفعّلان وتصرفان من رصيد كل حساب. التأكيد ما يعني نجاح الرفع: تابع كل منصة بصفحتها بعد التأكيد.</div>"
+                "<form method=\"post\" action=\"/launch/dual/confirm\"><input type=\"hidden\" name=\"csrf\" value=\"%s\">"
+                "<input type=\"hidden\" name=\"a1\" value=\"%s\"><input type=\"hidden\" name=\"t1\" value=\"%s\"><input type=\"hidden\" name=\"a2\" value=\"%s\"><input type=\"hidden\" name=\"t2\" value=\"%s\">"
+                "<div class=\"btns\"><button class=\"go\" type=\"submit\">تأكيد الاثنين وارفع</button><a class=\"b neutral\" href=\"/launch/dual\">إلغاء وتعديل</a></div></form><p class=\"m\">المراجعة صالحة 15 دقيقة.</p></div>" % (esc(csrf), esc(m["action_id"]), esc(m["token"]), esc(t["action_id"]), esc(t["token"])))
+    else:
+        both = "<div class=\"c card\"><div class=\"btns\"><a class=\"b neutral\" href=\"/launch/dual\">رجوع وتعديل</a></div></div>"
+    return page("مراجعة الحملة المزدوجة", "<div class=\"c card\"><h1>راجع الحملتين قبل الرفع</h1></div>" + "".join(cards) + both)
+
+
+def dual_done_page(results):
+    """results: [{title, plat, action_id, ok, error}]: كل منصة بحالتها الفعلية (التأكيد ≠ تم الرفع)."""
+    rows = []
+    for r in results:
+        if r["ok"]: rows.append("<div class=\"c card\"><h2>%s %s</h2><p class=\"o\"><b>تأكدت</b> وانرسلت للتنفيذ.</p><div class=\"btns\"><a class=\"b\" href=\"/action/%s\">تابع حالتها ‹</a></div></div>" % (LOGO[r["plat"]], esc(r["title"]), esc(r["action_id"])))
+        else: rows.append("<div class=\"c card\"><h2>%s %s</h2>%s<p class=\"m\">ما تأكدت (لا شي انرفع لها). ارجع وراجعها من جديد.</p></div>" % (LOGO[r["plat"]], esc(r["title"]), msg("e", r["error"])))
+    allok = all(r["ok"] for r in results)
+    head = "<div class=\"c card\"><h1>%s</h1><p class=\"m\">التأكيد يعني انرسل الطلب للتنفيذ، مو إن الحملة انرفعت. صفحة كل منصة تنعرض فيها الحالة الحقيقية.</p></div>" % ("انرسلت الحملتين للتنفيذ" if allok else "نتيجة التأكيد")
+    return page("نتيجة الحملة المزدوجة", head + "".join(rows) + "<p><a href=\"/campaigns\">كل حملاتي ‹</a></p>")
 
 
 def action_page(a, csrf="", who=None):

@@ -27,7 +27,7 @@ class T(unittest.TestCase):
 
     def test_02_bottom_nav_links_are_real(self):
         nav = re.search(r"<nav class=\"bnav\".*?</nav>", dash(), re.S).group(0)
-        self.assertEqual(re.findall(r"href=\"([^\"]+)\"", nav), ["/", "/campaigns", "/launch", "/email-reports", "#menu"])
+        self.assertEqual(re.findall(r"href=\"([^\"]+)\"", nav), ["/", "/campaigns", "/launch", "/launch/dual", "#menu"])
         self.assertEqual(len(re.findall(r"class=\"bi", nav)), 4)
         self.assertIn("bplus", nav)
         self.assertIn("aria-current=\"page\"", nav)
