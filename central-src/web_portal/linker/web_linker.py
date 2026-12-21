@@ -653,6 +653,37 @@ def agency_creds(cfg, now=time.time):
     return tok, uid
 
 
+ACCT_TASKS = "['MANAGE','ADVERTISE','ANALYZE','DRAFT']"
+PAGE_TASKS = "['MANAGE','CREATE_CONTENT','MODERATE','ADVERTISE','ANALYZE']"
+
+
+def assign_agency_user(call, post, tok, acct, page_ids=()):
+    """v131: الحساب/الصفحة مشاركين مع بزنس الوكالة كشريك، لكن ميتا ترفض إنشاء الحملات إلا لو شخص التوكن معيّن عليهم.
+    نعيّنه تلقائياً بدل ما يسويها المالك يدوياً لكل عميل. best-effort: ما يفشّل الربط أبداً. يرجّع (حالة، ملاحظة): ok | skip | fail."""
+    try:
+        bids = [str(b.get("id") or "") for b in _paged(call, "/me/businesses", {"fields": "id"}, tok, cap=50)]
+        bids = [b for b in bids if re.fullmatch(r"[0-9]{5,25}", b)]
+        mine = {}
+        for b in _paged(call, "/me/business_users", {"fields": "id,business"}, tok, cap=100):
+            bz = str(((b.get("business") or {}) if isinstance(b.get("business"), dict) else {}).get("id") or "")
+            if bz and re.fullmatch(r"[0-9]{5,25}", str(b.get("id") or "")): mine[bz] = str(b.get("id"))
+        for bid in bids:
+            if bid not in mine: continue
+            rows = _paged(call, "/%s/client_ad_accounts" % bid, {"fields": "id"}, tok) + _paged(call, "/%s/owned_ad_accounts" % bid, {"fields": "id"}, tok)
+            if acct not in {str(r.get("id") or "") for r in rows}: continue
+            st, j = post("/%s/assigned_users" % acct, {"user": mine[bid], "tasks": ACCT_TASKS, "business": bid, "access_token": tok})
+            if st != 200 or not (isinstance(j, dict) and j.get("success")): return "fail", "تعيين الوكالة على الحساب ما نجح (http %s)" % st
+            bad = 0
+            for pid in list(page_ids)[:5]:
+                if not PAGE_RE.fullmatch(str(pid)): continue
+                sp, jp = post("/%s/assigned_users" % pid, {"user": mine[bid], "tasks": PAGE_TASKS, "business": bid, "access_token": tok})
+                if sp != 200 or not (isinstance(jp, dict) and jp.get("success")): bad += 1
+            return "ok", ("تعيين الوكالة على الحساب تم" + ((" (الصفحات: %d ما تعيّنت)" % bad) if bad else " وعلى الصفحات"))
+        return "skip", "الحساب مو ضمن شراكات الوكالة"
+    except Exception as e:
+        return "fail", "تعيين الوكالة تعذّر (%s)" % type(e).__name__
+
+
 def share_check(deps, cfg, row, call=graph_get, now=time.time, post=graph_post):
     """يتحقق من الطلب بتوكن الإدارة: الحساب مقروء (يعني مشارك فعلاً)، نشط، عملته USD/IQD ومطابقة لعميلك، مو مربوط بعميل ثاني؛ والصفحات المقروءة فقط. يرجّع (حساب، صفحات، ملاحظات)."""
     tok, uid = agency_creds(cfg, now)
@@ -665,6 +696,10 @@ def share_check(deps, cfg, row, call=graph_get, now=time.time, post=graph_post):
     cur = str(j.get("currency") or "").upper()[:3]; name = scrub(j.get("name") or acct, tok)[:80]
     if cur not in ("USD", "IQD"): raise Stop("عملة هذا الحساب (%s) غير مدعومة (USD أو IQD فقط)." % (cur or "؟"))
     if str(j.get("account_status") or "") != "1": raise Stop("هذا الحساب الإعلاني غير نشط (غالباً الدفع/الفاتورة بميتا). عدّل طريقة الدفع بإدارة الأعمال وجرّب من جديد.")
+    assign_note = ""
+    if str(cfg.get("FB_AUTO_ASSIGN") or "1") != "0":      # v131: تعيين شخص الوكالة تلقائياً (يوقفه FB_AUTO_ASSIGN=0)
+        ast, anote = assign_agency_user(call, post, tok, acct, [str(x) for x in (row.get("page_ids") or [])])
+        assign_note = anote if ast == "fail" else ""
     try: lvl = int(cfg.get("META_PROBE") or 0)
     except ValueError: lvl = 0
     if lvl >= 2:      # v80b: مقروء لكن هل نقدر ننشئ؟ (validate_only). نقص صلاحية صريح = الطلب ينتظر (مو done) برسالة بالخطوات؛ بدون هالفحص ينجح الربط ويفشل الرفع بعدين. غير محسوم ما يمنع.
@@ -674,7 +709,7 @@ def share_check(deps, cfg, row, call=graph_get, now=time.time, post=graph_post):
     taken = set(deps.psql("SELECT external_id FROM core.ad_accounts WHERE platform = 'meta' AND unlinked_at IS NULL AND tenant_id <> :'tid'::uuid;", {"tid": tid}).split())
     if acct in taken: raise Stop("هذا الحساب مربوط أصلاً بحساب ثاني. إذا هو حسابك تواصل مع الإدارة.")
     ptaken = set(deps.psql("SELECT page_id FROM core.pages WHERE unlinked_at IS NULL AND tenant_id <> :'tid'::uuid;", {"tid": tid}).split())
-    pages, notes = [], []
+    pages, notes = [], ([assign_note] if assign_note else [])
     for pid in (row.get("page_ids") or [])[:5]:
         pid = str(pid)
         if not PAGE_RE.fullmatch(pid): continue

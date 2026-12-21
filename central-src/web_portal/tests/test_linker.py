@@ -680,6 +680,35 @@ class THealth(unittest.TestCase):
         d = self.HD([]); d.psql = lambda sql, v=None: (_ for _ in ()).throw(RuntimeError("db"))
         self.assertEqual(wl.process_health(d, {"FB_AGENCY_TOKEN": self.TOK_, "FB_AGENCY_UID": self.UID, "META_PROBE": "1"}, lambda m: None), 0)
 
+class TAssignAgency(unittest.TestCase):
+    """v131: تعيين شخص الوكالة تلقائياً على الحساب/الصفحات المشاركة (best-effort، ما يفشّل الربط)."""
+    ACCT = "act_1185788763836571"
+
+    def graph(self, in_client=True):
+        def g(path, q, timeout=30):
+            if path == "/me/businesses": return 200, {"data": [{"id": "111111"}, {"id": "902995544761908"}]}
+            if path == "/me/business_users": return 200, {"data": [{"id": "122360652998194750", "business": {"id": "902995544761908"}}]}
+            if path == "/902995544761908/client_ad_accounts": return 200, {"data": [{"id": self.ACCT}] if in_client else []}
+            return 200, {"data": []}
+        return g
+
+    def test_01_assigns_account_and_pages_with_business_user(self):
+        posts = []
+        def post(path, params, timeout=30): posts.append((path, dict(params))); return 200, {"success": True}
+        st, note = wl.assign_agency_user(self.graph(), post, TOKEN, self.ACCT, ["109876543210987", "bad"])
+        self.assertEqual(st, "ok"); self.assertEqual([p[0] for p in posts], ["/%s/assigned_users" % self.ACCT, "/109876543210987/assigned_users"])
+        self.assertEqual(posts[0][1]["user"], "122360652998194750"); self.assertEqual(posts[0][1]["business"], "902995544761908"); self.assertIn("ADVERTISE", posts[0][1]["tasks"])
+
+    def test_02_skip_when_account_not_in_agency_business(self):
+        def post(*a, **k): raise AssertionError("must not post")
+        self.assertEqual(wl.assign_agency_user(self.graph(False), post, TOKEN, self.ACCT)[0], "skip")
+
+    def test_03_failure_is_reported_not_raised(self):
+        self.assertEqual(wl.assign_agency_user(self.graph(), lambda *a, **k: (400, {"error": {"code": 200}}), TOKEN, self.ACCT)[0], "fail")
+        def boom(*a, **k): raise RuntimeError("x")
+        self.assertEqual(wl.assign_agency_user(self.graph(), boom, TOKEN, self.ACCT)[0], "fail")
+
+
 class TShareProbe(unittest.TestCase):
     """v80b: مع META_PROBE=2 الربط بالمشاركة يتحقق من الإنشاء؛ بدونه (الافتراضي) السلوك القديم حرفياً."""
     def go(self, d, post, cfg):
