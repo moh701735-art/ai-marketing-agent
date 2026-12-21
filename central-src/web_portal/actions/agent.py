@@ -71,9 +71,10 @@ def narrow(cs, texts):
     return hit if hit and len(hit) < len(cs) else cs
 
 
-def resolve(name, camps, fallback_text="", strict=False, texts=(), prefer=None):
+def resolve(name, camps, fallback_text="", strict=False, texts=(), prefer=None, pick=None):
     """اسم الحملة من الوكيل ← ('one', camp) | ('many', [camp..]) | ('none', None). المقارنة على قائمة الحملات الحقيقية فقط.
-    v125: عند التطابق المتعدد: narrow (اسم الحساب بالنص) ثم prefer (الحملة النشطة الوحيدة)؛ وإلا يبقى «many» ويُسأل العميل."""
+    v125: عند التطابق المتعدد: narrow (اسم الحساب بالنص) ثم prefer (الحملة النشطة الوحيدة)؛ وإلا يبقى «many» ويُسأل العميل.
+    v137: «الأحدث/آخر وحدة/الأقدم» أو رقم من القائمة (pick) يحسم بعد السؤال."""
     names = [{"name": c["name"], "c": c} for c in camps]
     ms = campaign_nlu.match(name or "", names, strict=strict) if campaign_nlu.toks(name or "") else []
     if not ms and fallback_text: ms = campaign_nlu.match(fallback_text, names, strict=strict)
@@ -83,10 +84,36 @@ def resolve(name, camps, fallback_text="", strict=False, texts=(), prefer=None):
     if len(cs) > 1 and prefer and len({campaign_nlu.norm(c["name"]) for c in cs}) == 1:      # تفضيل النشطة فقط لو الاسم نفسه حرفياً (إعادة رفع/حسابات)؛ أسماء مختلفة تُسأل
         pf = [c for c in cs if prefer(c)]
         if len(pf) == 1: cs = pf
-    if len(cs) > 1 and re.search(r"\b(?:الاحدث|احدث|الاخير[هة]?|اخر|الجديد[هة]?)\b", campaign_nlu.norm(" ".join(list(texts) or [fallback_text]))):
-        cs = [max(cs, key=lambda c: float((c.get("act") or {}).get("created") or 0))]      # «الأحدث/الأخيرة» صريحة من العميل
+    if len(cs) > 1:
+        ch = campaign_nlu.choose(cs, " ".join(list(texts) or [fallback_text]) if pick is None else "", pick)      # «الأحدث/الأقدم» أو رقم القائمة
+        if ch: cs = [ch]
     if len(cs) > 1: return "many", cs
     return "one", cs[0]
+
+
+# رسائل «أسألك قبل ما أنفّذ»: الرد القصير اللي بعدها (حساب/رقم/آخر وحدة/المدة) يكمّل الأمر الأصلي بدل ما يُعامل كرسالة جديدة (v137)
+ASK_MARKS = ("عندي أكثر من حملة تشبه هذا الاسم", "كم تريد أمدّد")
+
+
+def is_ask(t):
+    t = str(t or "").lstrip()
+    return any(t.startswith(m) for m in ASK_MARKS)
+
+
+def clarify(hist, text, max_depth=3):
+    """hist: [{r:'u'|'a', t}] من الأقدم للأحدث (ما قبل الرسالة الحالية). لو آخر رد للموظف كان سؤال توضيح والرسالة الحالية رد قصير ← يرجع
+    {'text': الأمر الأصلي + الردود, 'pick': رقم القائمة|None}؛ وإلا None. الرد برقم/ترتيب يختار من القائمة المعروضة (نبني القائمة من الأمر الأصلي بدون الرد)."""
+    t = str(text or "").strip()
+    if not t or not isinstance(hist, list) or len(hist) < 2: return None
+    n = campaign_nlu.norm(t)
+    if len(campaign_nlu.toks(t)) > 8 or re.search(campaign_nlu._LAUNCH, n) or campaign_nlu.parse(t): return None      # أمر جديد قائم بذاته
+    chain, i, depth = [], len(hist) - 1, 0
+    while i >= 1 and depth < max_depth and isinstance(hist[i], dict) and hist[i].get("r") == "a" and is_ask(hist[i].get("t")) and isinstance(hist[i - 1], dict) and hist[i - 1].get("r") == "u":
+        chain.insert(0, str(hist[i - 1].get("t") or "")); i -= 2; depth += 1
+    if not depth: return None
+    pk = campaign_nlu.ordinal(t)
+    if pk is not None: return {"text": " ".join(chain), "pick": pk}
+    return {"text": " ".join(chain + [t]), "pick": None}
 
 
 def results_text(blocks):

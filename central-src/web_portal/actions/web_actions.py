@@ -1641,7 +1641,7 @@ def campaign_headline(it, compact=False):
     return "%s حملة %s · «%s»%s\n%s" % (em, w, name, (" · رُفعت " + when) if when else "", " · ".join(parts))
 
 
-def campaign_chat(deps, ctx, uid, tid, text, cur_state, can_launch, reply, spawn, out=print, now=time.time, sleep=time.sleep):
+def campaign_chat(deps, ctx, uid, tid, text, cur_state, can_launch, reply, spawn, out=print, now=time.time, sleep=time.sleep, pick=None):
     """v116 «الموظف برو ماكس»: أسئلة الحملات بالاسم (حالة/قائمة/إيقاف/تمديد/تشغيل). يرجّع True إذا عالج الرسالة، False = يكمل للمنطق العادي. الأرقام من الكود فقط."""
     intent = campaign_nlu.parse(text)
     try: acts = [json.loads(x) for x in deps.psql(REVIEW_ACTIONS_SQL, {"u": uid}).splitlines() if x.strip()]
@@ -1667,6 +1667,9 @@ def campaign_chat(deps, ctx, uid, tid, text, cur_state, can_launch, reply, spawn
     if len(ms) > 1:
         nc = agent.narrow([m["c"] for m in ms], [text])      # v125: «بحساب X» يحسم الأسماء المتطابقة
         ms = [m for m in ms if m["c"] in nc]
+    if len(ms) > 1:      # v137: «الأحدث/آخر وحدة» أو رقم من القائمة المعروضة يحسم بدل ما نسأل مرة ثانية
+        ch = campaign_nlu.choose([m["c"] for m in ms], text if pick is None else "", pick)
+        if ch: ms = [m for m in ms if m["c"] is ch]
     if len(ms) > 1:
         reply(agent.ask_many([m["c"] for m in ms]), None, cur_state); return True
     chosen = [ms[0]["c"]] if ms else camps[:20]
@@ -1752,7 +1755,7 @@ def _agent_conn(deps, uid, ctx):
 AGENT_OFF = {"until": 0.0}      # Broker بدون llm.agent (قبل p307) أو رافضها: ما نكرر نداءً فاشلاً بكل رسالة (5 دقايق)
 
 
-def agent_chat(deps, ctx, uid, tid, mid, text, cur_state, can_launch, reply, spawn, out=print, now=time.time, sleep=time.sleep):
+def agent_chat(deps, ctx, uid, tid, mid, text, cur_state, can_launch, reply, spawn, out=print, now=time.time, sleep=time.sleep, pick=None):
     """v118: الوكيل. True = عالج الرسالة (ردّ). False = ما كدر (Broker ما فيه llm.agent/خطأ) فيرجع المنادي للمساعد القديم. الأرقام/التنفيذ من الكود فقط."""
     if now() < AGENT_OFF["until"]: return False
     try: hist = json.loads(deps.psql(CHAT_HIST_SQL.format(u=uid, mid=int(mid))) or "[]")
@@ -1813,7 +1816,7 @@ def agent_chat(deps, ctx, uid, tid, mid, text, cur_state, can_launch, reply, spa
                 if hidden and st == "active": b += "\n\nغير النشطة (%d) ما انعرضت: قل «كل حملاتي»." % hidden
             blocks.append(b); facts.append("list_campaigns(%s): %d" % (st, len(sel)))
         elif t == "campaign_status":
-            kind, cm = agent.resolve(a.get("name"), live, text, texts=utexts, prefer=is_active)
+            kind, cm = agent.resolve(a.get("name"), live, text, texts=utexts, prefer=is_active, pick=pick)
             if kind == "many": keep(agent.ask_many(cm), None); return True
             if kind == "none": blocks.append("ما لقيت حملة بهذا الاسم. حملاتك: " + ("، ".join("«%s»" % c_["name"] for c_ in live[:8]) or "لا توجد")); continue
             it = by_src[cm["src"]]; k = review.card(it); k["headline"] = campaign_headline(it)
@@ -1842,7 +1845,7 @@ def agent_chat(deps, ctx, uid, tid, mid, text, cur_state, can_launch, reply, spa
             except Exception as e: out("agent launch parse error %s" % type(e).__name__); keep("ما قدرت أحوّل طلبك لحملة. اكتب التفاصيل (الحساب، الهدف، الميزانية، الأيام).", None); return True
             if r.get("launch"): create_draft(deps, uid, r, reply, out); return True
             reply(r.get("reply") or assistant.HELP, None, r.get("state") or cur_state); return True
-        kind, cm = agent.resolve(a.get("name"), live or camps, text, strict=(t == "pause_campaign"), texts=utexts, prefer=is_active)
+        kind, cm = agent.resolve(a.get("name"), live or camps, text, strict=(t == "pause_campaign"), texts=utexts, prefer=is_active, pick=pick)
         if kind == "many": keep(agent.ask_many(cm), None); return True
         if kind == "none": keep("ما لقيت حملة بهذا الاسم. حملاتك: " + ("، ".join("«%s»" % c_["name"] for c_ in (live or camps)[:8]) or "لا توجد"), None); return True
         if t == "extend_campaign":
@@ -1921,8 +1924,12 @@ def process_chat(deps, out=print, spawn=_spawn):
         keep = lambda body, payload=None, state=None, st="done": reply(body, payload, state if state is not None else cur_state, st)      # v69: ردود الاقتراحات ما تمسح حملة قيد التجهيز
         try: return handle_proposal(deps, ctx, uid, tid, rv, props, keep, spawn, out)
         except Exception as e: out("proposal error %s" % type(e).__name__); reply("صار خطأ بتنفيذ ردّك. جرّب من جديد أو اكتب الأمر كامل.", st="failed"); return True
+    clar = None      # v137: رد قصير على سؤال توضيح من الموظف («بحساب بنين وداليا»، «اخر وحده»، «2»، «يومين») يكمّل الأمر الأصلي
+    try: clar = agent.clarify(json.loads(deps.psql(CHAT_HIST_SQL.format(u=uid, mid=int(mid))) or "[]"), j.get("text"))
+    except Exception: clar = None
+    eff_text, eff_pick = (clar["text"], clar["pick"]) if clar else (j.get("text"), None)
     try:      # v116: أسئلة/أوامر الحملات بالاسم (حالة/قائمة/إيقاف/تمديد/تشغيل) قبل منطق رفع حملة جديدة
-        if campaign_chat(deps, ctx, uid, tid, j.get("text"), cur_state, can_launch, reply, spawn, out): return True
+        if campaign_chat(deps, ctx, uid, tid, eff_text, cur_state, can_launch, reply, spawn, out, pick=eff_pick): return True
     except Exception as e: out("campaign_chat error %s" % type(e).__name__)
     def _ilk(acct, names): return lookup_interests(deps, read_ctx(deps, tid), acct, names)      # كسول: يُستدعى فقط لما العميل يكتب اهتمامات
     try: r = assistant.handle(j.get("text"), ctx.get("accounts") or [], {**(ctx.get("opts") or {}), "obj_enabled": read_obj_enabled(), "interest_lookup": _ilk}, ctx.get("state"))
@@ -1943,19 +1950,19 @@ def process_chat(deps, out=print, spawn=_spawn):
             except Exception as e: out("pause reply write failed: %s" % scrub(e, 160))
         spawn(do_pause)
         return True
-    if r.get("unknown") and ctx.get("assist"):
+    if (r.get("unknown") or r.get("soft_unknown")) and ctx.get("assist"):      # v137: حملة قيد التجهيز + رسالة ما فهمها النموذج ← للوكيل الذكي بدل «ما فهمت» الجافة
         try:      # v116: حملات العميل الأخيرة (أسماء فقط) تدخل سياق الذكاء الاصطناعي حتى يجاوب عن حملاته بدل شرح عام
             cl = _camp_list([json.loads(x) for x in deps.psql(REVIEW_ACTIONS_SQL, {"u": uid}).splitlines() if x.strip()])
             if cl: ctx["camps_line"] = "حملاتك الأخيرة من الموقع: " + "، ".join("«%s»" % c["name"] for c in cl[:10]) + ". إذا سأل عن حملة منها اطلب منه يكتب اسمها مع «شلون» أو «شكد صرفت» حتى أعرض له أرقامها الحقيقية؛ لا تخترع أرقام."
         except Exception: pass
         def do_assist():      # بخيط مستقل: الذكاء الاصطناعي ياخذ ثواني وما لازم يوقّف بقية الرسائل
             try:
-                if agent_chat(deps, ctx, uid, tid, mid, j.get("text"), cur_state, can_launch, reply, spawn, out): return      # v118: الوكيل (يرجع False إذا Broker ما فيه llm.agent/فشل ← المساعد القديم)
+                if agent_chat(deps, ctx, uid, tid, mid, eff_text, cur_state, can_launch, reply, spawn, out, pick=eff_pick): return      # v118: الوكيل (يرجع False إذا Broker ما فيه llm.agent/فشل ← المساعد القديم)
             except Exception as e: out("agent error %s" % type(e).__name__)
             txt, ok = ask_assist(deps, uid, tid, mid, j.get("text"), ctx)
             if ok:
                 txt = assistant.sanitize_assist(txt) or ("ما فهمت سؤالك بالضبط. اكتبه بكلمات ثانية" + ((". وحملتك قيد التجهيز باقية محفوظة: " + assistant.form_status(cur_state, ctx.get("accounts") or [])) if cur_state and cur_state.get("form") else "."))
-            reply(txt if ok else assistant.HELP + ASSIST_DOWN, None, cur_state)      # v69: جواب الذكاء الاصطناعي ما يمسح حالة الحملة الجارية
+            reply(txt if ok else (r["reply"] if r.get("soft_unknown") else assistant.HELP + ASSIST_DOWN), None, cur_state)      # v69: جواب الذكاء الاصطناعي ما يمسح حالة الحملة الجارية
         spawn(do_assist); return True
     reply(r.get("reply") or assistant.HELP, None, r.get("state") or None); return True
 
