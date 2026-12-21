@@ -1099,7 +1099,8 @@ class T(unittest.TestCase):
         self.st.launch_on = False; s, b, _ = self.cl.req("GET", "/account/meta/act_1419858500253406"); self.assertEqual(s, 200); self.assertIn("متوقف لحسابك", b); self.assertNotIn('name="post"', b)
         self.st.launch_on = True; s, b, _ = self.cl.req("GET", "/account/meta/act_1419858500253406"); self.assertEqual(s, 200)
         for frag in ('name="post"', 'name="platform" value="meta"', 'value="act_1419858500253406"', 'id="o-awareness"', 'name="whatsapp"', 'name="url"', "Ads Manager"): self.assertIn(frag, b, frag)
-        self.assertIn('class="fld only f-nw"', b); self.assertIn("#o-awareness:checked~.f-nw", b); self.assertIn("سيمو &lt;i&gt;x&lt;/i&gt;", b); self.assertNotIn("<i>x</i>", b); self.assertNotIn('name="codes"', b)                                    # لا نموذج تيك توك
+        self.assertNotIn('class="fld only f-nw"', b); self.assertIn("حتى 150", b); self.assertIn("بما فيها الرسائل", b)      # v135: العمر والجنس ظاهران لكل الأهداف بما فيها الرسائل
+        self.assertIn("سيمو &lt;i&gt;x&lt;/i&gt;", b); self.assertNotIn("<i>x</i>", b); self.assertNotIn('name="codes"', b)                                    # لا نموذج تيك توك
         for bad in ("/account/meta/act_2222222", "/account/meta/act_9999999", "/account/meta/111", "/account/tiktok/act_1419858500253406", "/account/meta/act_1;x"): self.assertEqual(self.cl.req("GET", bad)[0], 404, bad)
         tok = self.cl.csrf("/account/meta/act_1419858500253406")
         s, b, _ = self.cl.req("POST", "/launch/preview", {**self.MFORM, "csrf": tok}); self.assertEqual(s, 200); self.assertIn("الحارس الذكي مطفأ", b); self.assertNotIn("حارس الصرف يراقب الحملة", b); self.assertIn("/account/meta/act_1419858500253406", b); self.assertNotIn("/account/tiktok/", b)

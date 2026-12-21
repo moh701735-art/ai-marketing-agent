@@ -23,7 +23,7 @@
 (function () {
   var q = document.getElementById('iq'), btn = document.getElementById('ib'), res = document.getElementById('ires'), sel = document.getElementById('isel'), msg = document.getElementById('imsg'), cnt = document.getElementById('icnt');
   if (!q || !btn || !res || !sel || !window.fetch) return;
-  var meta = q.getAttribute('data-plat') === 'meta', MAX = 50, SHOW = meta ? 30 : 15, picked = {}, pool = [], busy = false;
+  var meta = q.getAttribute('data-plat') === 'meta', MAX = meta ? 150 : 50, SHOW = meta ? 30 : 15, picked = {}, pool = [], busy = false;
   function fmt(n) { n = Number(n) || 0; return n >= 1e6 ? (Math.round(n / 1e5) / 10 + ' مليون') : n >= 1e3 ? (Math.round(n / 100) / 10 + ' ألف') : String(n); }
   function nPicked() { return Object.keys(picked).length; }
   function drawSel() {

@@ -298,7 +298,7 @@ PHOTO_POST_MSG = "هذا رابط صورة. الحملة تحتاج رابط ف�
 PLAIN_POST_NOTE = "هذا رابط منشور عادي (مو فيديو/ريل). فيسبوك يرفض الحملة إذا المنشور بدون فيديو: انسخ رابط الريل/الفيديو نفسه (/reel أو /videos أو /share/r أو /share/v أو fb.watch)."
 
 
-META_ALLOWED = {"objective_key", "post_url", "budget_usd", "days", "name", "budget_mode", "countries", "activate_now", "whatsapp", "link_url", "age_min", "age_max", "genders", "page_id", "provinces", "placements", "interests", "guard"}
+META_ALLOWED = {"objective_key", "post_url", "budget_usd", "days", "name", "budget_mode", "countries", "activate_now", "whatsapp", "link_url", "age_min", "age_max", "genders", "gender", "page_id", "provinces", "placements", "interests", "guard"}
 IQ_PROVINCES = ("بغداد", "البصرة", "نينوى", "أربيل", "السليمانية", "دهوك", "كركوك", "الأنبار", "ديالى", "صلاح الدين", "بابل", "كربلاء", "النجف", "القادسية", "ذي قار", "ميسان", "المثنى", "واسط")
 GENDER_META = {"male": ["1"], "female": ["2"]}
 # v53: أماكن عرض فيسبوك/إنستغرام (قيم Broker: facebook_feed/reels/stories، instagram_feed/reels/stories). Messenger/Audience Network/الباقي خارج الاختيار.
@@ -306,7 +306,7 @@ META_PLACE = {"fb": ["facebook_feed", "facebook_reels", "facebook_stories"], "ig
 META_PLACE["both"] = META_PLACE["fb"] + META_PLACE["ig"]
 META_PLACE_AR = {"fb": "فيسبوك فقط (فيد، ريلز، ستوري)", "ig": "إنستغرام فقط (فيد، ريلز، ستوري)", "both": "فيسبوك + إنستغرام (فيد، ريلز، ستوري)"}
 META_PLACE_TOKENS = frozenset(META_PLACE["both"])
-META_MAX_INTERESTS = 50
+META_MAX_INTERESTS = 150      # v135: كان 50؛ البروكر لازم يقبل 150 قبل نشر الموقع
 
 
 def build_meta_plan(form, acct, opts=None):
@@ -376,20 +376,24 @@ def build_meta_plan(form, acct, opts=None):
             u = str(form.get("url") or "").strip()
             if not URL_RE.fullmatch(u): return None, "اكتب رابط الموقع كاملاً يبدأ بـ https://"
             params["link_url"] = u; extra = "الرابط: " + u
-        ages = {}
-        for k in ("age_min", "age_max"):
-            raw = str(form.get(k) or "").strip().translate(AR_DIGITS)
-            if raw:
-                if not re.fullmatch(r"[0-9]{2}", raw) or not 18 <= int(raw) <= 65: return None, "العمر لازم بين 18 و 65."
-                ages[k] = int(raw)
-        if len(ages) == 2 and ages["age_min"] > ages["age_max"]: return None, "العمر «من» لازم يكون أصغر أو يساوي «إلى»."
-        params.update(ages)
-        if form.get("gender") in GENDER_META: params["genders"] = GENDER_META[form["gender"]]
+    ages = {}      # v135: الجنس والعمر لكل الأهداف (قبل كانت لغير الرسائل فقط)؛ البروكر يقبلها أصلاً بعملية الرسائل (gender|age_min|age_max)
+    for k in ("age_min", "age_max"):
+        raw = str(form.get(k) or "").strip().translate(AR_DIGITS)
+        if raw:
+            if not re.fullmatch(r"[0-9]{2}", raw) or not 18 <= int(raw) <= 65: return None, "العمر لازم بين 18 و 65."
+            ages[k] = int(raw)
+    if len(ages) == 2 and ages["age_min"] > ages["age_max"]: return None, "العمر «من» لازم يكون أصغر أو يساوي «إلى»."
+    params.update(ages)
+    if form.get("gender") in GENDER_META:      # رسائل: مفتاح البروكر الأصلي gender=male|female؛ بقية الأهداف: genders=["1"|"2"]
+        if obj == "whatsapp": params["gender"] = form["gender"]
+        else: params["genders"] = GENDER_META[form["gender"]]
     card = [("الحساب", "%s (%s)" % (clean_text(acct.get("name"), 60) or acct["id"], acur)), ("المنصة", "فيسبوك/إنستغرام"), ("الهدف", META_OBJECTIVES[obj])] + ([("الصفحة", page_name)] if page_name else []) + [
             ("الميزانية الإجمالية", "%s %s ≈ %.2f$ (إجمالي، مو يومي)" % (("{:,}".format(int(round(v))) if ucur == "IQD" else "%.2f" % v), "دينار" if ucur == "IQD" else "دولار", usd)),
             ("المدة", "%d يوم" % days), ("المنشور", post[:80]), ("الاسم", name)]
     if extra: card.append(("التفاصيل", extra))
     card.append(("الدول", "، ".join(COUNTRY_AR.get(c, c) for c in cs) + ((" — " + "، ".join(provs)) if provs else "")))
+    if ages: card.append(("العمر", (("من %s" % ages["age_min"] if "age_min" in ages else "") + (" إلى %s" % ages["age_max"] if "age_max" in ages else "")).strip()))      # v135
+    if params.get("gender") or params.get("genders"): card.append(("الجنس", GENDERS["male" if (params.get("gender") == "male" or params.get("genders") == ["1"]) else "female"]))
     if PLAIN_POST_RE.search(post): card.append(("⚠️ تنبيه", PLAIN_POST_NOTE))
     if place: card.append(("أماكن العرض", META_PLACE_AR[place]))
     if ig_unverified: card.append(("⚠️ إنستغرام غير مؤكد", "ما كشفنا حساب إنستغرام مربوط بهذي الصفحة. إذا ما كان مربوط، ميتا ترفض الحملة وتظهر لك السبب؛ ما ينصرف شي."))
@@ -436,7 +440,7 @@ def validate_meta_params(params, usd, acct_currency):
     key = params.get("objective_key")
     if key is None:
         if not re.fullmatch(r"07[3-9][0-9]{8}", str(params.get("whatsapp") or "")): return "whatsapp"
-        if set(params) & {"link_url", "age_min", "age_max", "genders"}: return "مفاتيح غير متوافقة مع الرسائل"
+        if set(params) & {"link_url", "genders"}: return "مفاتيح غير متوافقة مع الرسائل"      # v135: gender/age_min/age_max مسموحة للرسائل
     else:
         if key not in ("traffic", "awareness", "engagement"): return "objective_key"
         if key == "traffic" and not URL_RE.fullmatch(str(params.get("link_url") or "")): return "link_url"
@@ -444,6 +448,8 @@ def validate_meta_params(params, usd, acct_currency):
     for k in ("age_min", "age_max"):
         if k in params and (not isinstance(params[k], int) or isinstance(params[k], bool) or not 18 <= params[k] <= 65): return k
     if "genders" in params and params["genders"] not in (["1"], ["2"]): return "genders"
+    if "gender" in params and (key is not None or params["gender"] not in ("male", "female")): return "gender"
+    if "age_min" in params and "age_max" in params and params["age_min"] > params["age_max"]: return "age_min"
     return None
 
 
@@ -620,7 +626,7 @@ def form_from_params(kind, params, acur):
     p = params if isinstance(params, dict) else {}; s = lambda k: ("" if p.get(k) is None else str(p.get(k)))
     if kind == "meta_launch":
         form = {"objective": p.get("objective_key") or "whatsapp", "post": s("post_url"), "budget": s("budget_usd"), "currency": "USD", "days": s("days"), "name": s("name"), "whatsapp": s("whatsapp"), "url": s("link_url"),
-                "age_min": s("age_min"), "age_max": s("age_max"), "gender": _INV_GENDER_META.get(tuple(p.get("genders") or []), "all"), "page_id": s("page_id"), "provinces": list(p.get("provinces") or []),
+                "age_min": s("age_min"), "age_max": s("age_max"), "gender": (p.get("gender") if p.get("gender") in GENDER_META else _INV_GENDER_META.get(tuple(p.get("genders") or []), "all")), "page_id": s("page_id"), "provinces": list(p.get("provinces") or []),
                 "placement": _INV_PLACE.get(frozenset(p.get("placements") or []), ""), "interest_pick": [str(x) for x in (p.get("interests") or [])]}
         ig = any(str(x).startswith("instagram_") for x in (p.get("placements") or []))
         return form, {"pages": [{"id": s("page_id"), "name": s("page_id"), "ig": ig}] if p.get("page_id") else None, "meta_picked": [{"id": str(x), "name": str(x)} for x in (p.get("interests") or [])]}

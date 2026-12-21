@@ -366,9 +366,28 @@ class TV53(unittest.TestCase):
         p, e = self.build(self.F(interest_pick=["6009999999999"]), meta_picked=self.PK); self.assertIsNone(p); self.assertIn("انتهت صلاحيتها", e)      # id ما رجع من بحثه
         p, e = self.build(self.F(interest_pick=ids)); self.assertIsNone(p)                                                                        # بدون نتائج بحث ← رفض
         p, e = self.build(self.F(interest_pick=["12"]), meta_picked=self.PK); self.assertIsNone(p)
-        many = [{"id": str(6000000000000 + i), "name": "n%d" % i} for i in range(51)]
-        p, e = self.build(self.F(interest_pick=[x["id"] for x in many]), meta_picked=many); self.assertIsNone(p); self.assertIn("50", e)
-        p, e = self.build(self.F(interest_pick=[x["id"] for x in many[:50]]), meta_picked=many); self.assertIsNone(e); self.assertEqual(len(p["params"]["interests"]), 50)
+        many = [{"id": str(6000000000000 + i), "name": "n%d" % i} for i in range(151)]      # v135: الحد 150 لفيسبوك (كان 50)
+        p, e = self.build(self.F(interest_pick=[x["id"] for x in many]), meta_picked=many); self.assertIsNone(p); self.assertIn("150", e)
+        p, e = self.build(self.F(interest_pick=[x["id"] for x in many[:150]]), meta_picked=many); self.assertIsNone(e); self.assertEqual(len(p["params"]["interests"]), 150); self.assertIsNone(L.validate_meta_params(p["params"], p["usd"], "USD"))
+        q = dict(p["params"]); q["interests"] = [x["id"] for x in many]; self.assertEqual(L.validate_meta_params(q, p["usd"], "USD"), "interests")      # 151 مرفوض بالمدقق
+
+    def test_05_whatsapp_gender_and_age_v135(self):
+        p, e = self.build(self.F(objective="whatsapp", gender="female", age_min="25", age_max="45")); self.assertIsNone(e)
+        pr = p["params"]; self.assertEqual((pr["gender"], pr["age_min"], pr["age_max"]), ("female", 25, 45)); self.assertNotIn("genders", pr); self.assertNotIn("objective_key", pr)      # مفاتيح البروكر الأصلية لعملية الرسائل
+        self.assertIsNone(L.validate_meta_params(pr, p["usd"], "USD")); c = dict(p["card"]); self.assertEqual(c["الجنس"], "إناث"); self.assertIn("من 25 إلى 45", c["العمر"])
+        p, e = self.build(self.F(objective="whatsapp", gender="male")); self.assertIsNone(e); self.assertEqual(p["params"]["gender"], "male"); self.assertNotIn("age_min", p["params"])
+        p, e = self.build(self.F(objective="whatsapp", gender="all")); self.assertIsNone(e); self.assertNotIn("gender", p["params"])          # الكل = بلا مفتاح (السلوك القديم)
+        for bad in (dict(age_min="17"), dict(age_max="66"), dict(age_min="40", age_max="30"), dict(age_min="abc")):
+            p, e = self.build(self.F(objective="whatsapp", **bad)); self.assertIsNone(p, bad); self.assertTrue(e, bad)
+        p, _ = self.build(self.F(objective="whatsapp", gender="female", age_min="25", age_max="45")); pr = p["params"]
+        for k, v in (("gender", "other"), ("gender", ["2"]), ("age_min", 50), ("age_max", 17), ("age_min", True)):
+            q = dict(pr); q[k] = v; self.assertTrue(L.validate_meta_params(q, p["usd"], "USD"), (k, v))
+        q = dict(pr); q["genders"] = ["2"]; self.assertTrue(L.validate_meta_params(q, p["usd"], "USD"))                                      # genders للرسائل مرفوض
+        q = dict(pr); q["link_url"] = "https://a.com"; self.assertTrue(L.validate_meta_params(q, p["usd"], "USD"))
+        t, _ = self.build(self.F(objective="traffic", url="https://a.com", gender="female", age_min="25")); q = dict(t["params"]); q["gender"] = "female"; self.assertTrue(L.validate_meta_params(q, t["usd"], "USD"))   # gender بغير الرسائل مرفوض (genders هناك)
+        self.assertEqual(t["params"]["genders"], ["2"])
+        form, extra = L.form_from_params("meta_launch", pr, "USD"); self.assertEqual((form["gender"], form["age_min"], form["age_max"]), ("female", "25", "45"))      # إعادة بناء الخطة تحافظ على الجنس
+        p2, e2 = self.build(form); self.assertIsNone(e2); self.assertEqual(p2["params"]["gender"], "female")
 
     def test_05_interests_validation_tamper_and_all_objectives(self):
         for obj, extra in (("whatsapp", {}), ("traffic", {"url": "https://a.com"}), ("awareness", {}), ("engagement", {})):
