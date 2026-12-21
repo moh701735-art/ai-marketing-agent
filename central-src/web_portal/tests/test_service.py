@@ -106,6 +106,8 @@ class FakeStore:
     def review_submit(self, uid, stars, body):
         if getattr(self, "rev_err", None): raise RuntimeError(self.rev_err)
         self.rev_sent = (uid, stars, body)
+    def push_key(self): return getattr(self, "pkey", "BPubKey")
+    def push_subscribe(self, uid, ep, p, a, ua): self.psubs = getattr(self, "psubs", []) + [(uid, ep)]; return True
     def chat_seen(self, uid):
         if getattr(self, "seen_err", False): raise RuntimeError("seen down")
         self.seen_calls = getattr(self, "seen_calls", 0) + 1; self.chat["unread"] = 0
@@ -724,6 +726,20 @@ class T(unittest.TestCase):
         for err in ("chat_busy", "rate_limited"): self.st.chat_err = err; self.assertEqual(self.cl.req("POST", "/assistant/send", {"csrf": tok, "text": "x"})[0], 302)
         self.st.chat_err = None; self.st.chat_down = True; s, b, _ = self.cl.req("GET", "/"); self.assertEqual(s, 200); self.assertNotIn('class="fab"', b)               # فشل المحادثة ما يكسر الصفحة
         self.assertEqual(self.cl.req("GET", "/account/tiktok/7593807340588253185")[0], 200)
+
+    def test_11g_web_push_endpoints(self):
+        import json as _j
+        self.assertEqual(self.cl.req("GET", "/push/key")[0], 401)
+        s, js, h = self.cl.req("GET", "/static/push.js"); self.assertEqual(s, 200); self.assertIn("javascript", h["content-type"]); self.assertNotIn("eval(", js); self.assertNotIn("innerHTML", js)
+        s, sw, _ = self.cl.req("GET", "/sw.js"); self.assertIn("addEventListener('push'", sw); self.assertIn("notificationclick", sw)
+        self.st.extra_accts = [self.ACCT]; self.login(); self.st.launch_on = True; tok = self.cl.csrf("/")
+        s, b, _ = self.cl.req("GET", "/push/key"); self.assertEqual((s, _j.loads(b)), (200, {"key": "BPubKey"}))
+        K, A, EP = "A" * 87, "B" * 22, "https://fcm.googleapis.com/fcm/send/abc"
+        self.assertEqual(self.cl.req("POST", "/push/sub", {"csrf": "bad", "endpoint": EP, "p256dh": K, "auth": A}, {"X-Chat": "1"})[0], 403)
+        for ep, k, a in (("https://evil.example.com/x", K, A), ("http://fcm.googleapis.com/x", K, A), (EP, "short", A), (EP, K, "x")):
+            self.assertEqual(self.cl.req("POST", "/push/sub", {"csrf": tok, "endpoint": ep, "p256dh": k, "auth": a}, {"X-Chat": "1"})[0], 400, ep)
+        self.assertFalse(getattr(self.st, "psubs", []))
+        s, b, _ = self.cl.req("POST", "/push/sub", {"csrf": tok, "endpoint": EP, "p256dh": K, "auth": A}, {"X-Chat": "1"}); self.assertEqual((s, _j.loads(b)), (200, {"ok": True})); self.assertEqual(self.st.psubs[0][1], EP)
 
     def test_11h_instant_chat_script_poll_and_json_send(self):
         import json as _j

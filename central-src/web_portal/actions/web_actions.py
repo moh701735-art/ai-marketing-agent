@@ -2159,6 +2159,63 @@ def process_proactive(deps, out=print, now=time.time):
     return False
 
 
+# ---- v139: إشعارات الهاتف (Web Push): كل رسالة تنبيه/إيقاف جديدة من الموظف الذكي (payload.kind alert|stop) تنرسل لأجهزة المستخدم المشتركة إذا لسه ما قراها. مفتاح VAPID ينولد أول مرة ويُخزَّن بـweb.push_cfg (الخاص ما يوصل للبوابة) ----
+PUSH_CFG_SQL = "SELECT coalesce(jsonb_object_agg(k, v), '{}'::jsonb)::text FROM web.push_cfg;"
+PUSH_CFG_SET_SQL = "INSERT INTO web.push_cfg (k, v) VALUES ('vapid_priv', :'priv'), ('vapid_pub', :'pub') ON CONFLICT (k) DO NOTHING;"
+PUSH_NEXT_SQL = ("SELECT jsonb_build_object('user_id', u.user_id, 'msg_id', m.msg_id, 'body', left(m.body, 400), 'sub', coalesce(m.payload->>'sub', ''), 'kind', m.payload->>'kind', "
+                 "'subs', (SELECT jsonb_agg(jsonb_build_object('id', s.sub_id, 'endpoint', s.endpoint, 'p256dh', s.p256dh, 'auth', s.auth)) FROM web.push_subs s WHERE s.user_id = u.user_id))::text "
+                 "FROM web.users u JOIN LATERAL (SELECT x.msg_id, x.body, x.payload FROM web.chat_messages x WHERE x.user_id = u.user_id AND x.role = 'assistant' AND x.msg_id > greatest(u.push_sent, u.chat_seen) "
+                 "AND x.payload->>'kind' IN ('alert', 'stop') ORDER BY x.msg_id LIMIT 1) m ON true "
+                 "WHERE u.status = 'active' AND EXISTS (SELECT 1 FROM web.push_subs s WHERE s.user_id = u.user_id) ORDER BY u.user_id LIMIT 1;")
+PUSH_MARK_SQL = "UPDATE web.users SET push_sent = greatest(push_sent, :'m'::bigint) WHERE user_id = :'u'::uuid;"
+PUSH_DEL_SQL = "DELETE FROM web.push_subs WHERE sub_id = :'s'::bigint;"
+PUSH_TITLES = {"checkin": "الموظف الذكي يسلّم عليك 👋", "lowbal": "⚠️ تنبيه رصيد"}
+_PUSH = {"cfg": None}
+
+
+def push_vapid(deps, wp):
+    """مفتاح VAPID (priv, pub): من الكاش/القاعدة، وإذا ما موجود ننشئه مرة وحدة (INSERT ... DO NOTHING ثم إعادة قراءة = أول كاتب يفوز)."""
+    if _PUSH["cfg"]: return _PUSH["cfg"]
+    c = json.loads(deps.psql(PUSH_CFG_SQL) or "{}")
+    if not (c.get("vapid_priv") and c.get("vapid_pub")):
+        pr, pu = wp.new_vapid(); deps.psql(PUSH_CFG_SET_SQL, {"priv": pr, "pub": pu}); c = json.loads(deps.psql(PUSH_CFG_SQL) or "{}")
+    if c.get("vapid_priv") and c.get("vapid_pub"): _PUSH["cfg"] = (c["vapid_priv"], c["vapid_pub"])
+    return _PUSH["cfg"]
+
+
+def process_push(deps, out=print, now=time.time):
+    """رسالة واحدة لكل استدعاء. يرجع True لو عالج شي. أي فشل شبكة ما يوقف العامل، والرسالة تُعلَّم مرسلة (بدون عاصفة إعادة)."""
+    try: from actions import webpush as wp
+    except Exception as e:
+        if not _PUSH.get("warned"): _PUSH["warned"] = True; out("push disabled: %s" % type(e).__name__)
+        return False
+    try:
+        keys = push_vapid(deps, wp)
+        if not keys: return False
+        row = deps.psql(PUSH_NEXT_SQL)
+    except Exception as e: out("push next failed: %s" % scrub(e, 100)); return False
+    if not row: return False
+    try: j = json.loads(row.splitlines()[0])
+    except Exception: return False
+    uid = str(j.get("user_id") or ""); mid = str(j.get("msg_id") or "")
+    if not (UUID_RE.fullmatch(uid) and mid.isdigit()): return False
+    body = " ".join(str(j.get("body") or "").split())[:160]
+    title = PUSH_TITLES.get(j.get("sub")) or ("🛑 الموظف الذكي" if j.get("kind") == "stop" else "الموظف الذكي")
+    sent = gone = 0
+    for sub in (j.get("subs") or [])[:5]:
+        try: st, dead = wp.send(sub, {"title": title, "body": body, "url": "/#assistant", "tag": j.get("sub") or j.get("kind") or "msg"}, keys[0], keys[1])
+        except Exception as e: out("push send error %s" % type(e).__name__); continue
+        if 200 <= st < 300: sent += 1
+        elif dead and str(sub.get("id") or "").isdigit():
+            gone += 1
+            try: deps.psql(PUSH_DEL_SQL, {"s": str(sub["id"])})
+            except Exception as e: out("push del failed: %s" % scrub(e, 80))
+        else: out("push http %s" % st)
+    try: deps.psql(PUSH_MARK_SQL, {"u": uid, "m": mid})
+    except Exception as e: out("push mark failed: %s" % scrub(e, 100))
+    out("push %s msg %s sent=%d gone=%d" % (uid[:8], mid, sent, gone)); return True
+
+
 def _post(deps, uid, tid, body, kind="alert"):
     deps.psql(CHAT_REPLY_SQL, {"u": uid, "t": tid, "mid": "0", "st": "done", "body": body[:2900], "payload": json.dumps({"kind": kind}) if kind else "", "state": ""})
 
@@ -2390,6 +2447,7 @@ def main():
     threading.Thread(target=loop, args=(process_chat, "chat", 2.5, 0.25, "chat"), daemon=True).start()      # المحادثة بخيطها: ما تنتظر رفعة طويلة
     threading.Thread(target=loop, args=(process_signup, "signup", 15, 0.3, "signup"), daemon=True).start()
     threading.Thread(target=loop, args=(process_notify, "notify", 120, 5), daemon=True).start()
+    threading.Thread(target=loop, args=(process_push, "push", 20, 3), daemon=True).start()      # إشعارات الهاتف Web Push (v139)
     threading.Thread(target=loop, args=(process_proactive, "proact", 60, 10), daemon=True).start()      # مبادرات الموظف: تنبيه رصيد + تفقّد العميل الخامل (v138)
     threading.Thread(target=loop, args=(process_review, "review", 60, 10), daemon=True).start()      # تقرير الحملات الساعي والاقتراحات (v51)
     threading.Thread(target=loop, args=(pages_pub.process, "pages", 20, 5), daemon=True).start()      # نشر صفحات الهبوط للسيرفر الثاني + إشعار الطلبات (v55)

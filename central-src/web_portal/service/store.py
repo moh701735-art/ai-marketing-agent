@@ -173,6 +173,8 @@ class Store:
 
     # ---- الموظف الذكي (هجرة 85)
     def chat_send(self, uid, body): return self._js(self._one("SELECT web.chat_send(%s::uuid, %s)", (uid, body)))
+    def push_key(self): return self._one("SELECT web.push_key()")      # v139: مفتاح VAPID العام (الخاص ما يظهر للبوابة)
+    def push_subscribe(self, uid, ep, p256dh, auth, ua): return bool(self._one("SELECT web.push_subscribe(%s::uuid, %s, %s, %s, %s)", (uid, ep, p256dh, auth, ua)))
     def chat_seen(self, uid): self._one("SELECT web.chat_seen(%s::uuid)", (uid,))      # هجرة 88: كل رسائل المحادثة صارت مقروءة
     def chat_list(self, uid, n=30): return self._js(self._one("SELECT web.chat_list(%s::uuid, %s)", (uid, n))) or {"pending": False, "messages": []}
 

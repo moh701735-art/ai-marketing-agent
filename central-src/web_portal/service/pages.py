@@ -358,7 +358,7 @@ def page(title, body, nav="", public=False):
     return ("<!doctype html><html lang=\"ar\" dir=\"rtl\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\">"
             "<meta name=\"theme-color\" content=\"#111B45\"><link rel=\"manifest\" href=\"/manifest.webmanifest\"><link rel=\"apple-touch-icon\" href=\"/icons/apple-touch-icon.png\"><meta name=\"apple-mobile-web-app-capable\" content=\"yes\"><meta name=\"mobile-web-app-capable\" content=\"yes\">"
             "<meta name=\"apple-mobile-web-app-title\" content=\"الإعلانات\"><meta name=\"apple-mobile-web-app-status-bar-style\" content=\"black-translucent\">"
-            "%s<title>%s</title><style>%s</style></head><body><div class=\"bg\"><span></span><span></span><span></span></div>%s<div class=\"w\">%s%s%s</div>%s<script src=\"/static/pwa.js\" defer></script></body></html>"
+            "%s<title>%s</title><style>%s</style></head><body><div class=\"bg\"><span></span><span></span><span></span></div>%s<div class=\"w\">%s%s%s</div>%s<script src=\"/static/pwa.js\" defer></script><script src=\"/static/push.js\" defer></script></body></html>"
             % (meta, esc(title), CSS + ui.UI_CSS + dash_ui.DASH_CSS, SUPPORT, nav, body, company_footer() if public else "", menu_html()))
 
 

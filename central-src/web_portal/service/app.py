@@ -60,6 +60,9 @@ try: PWA_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "sta
 except OSError: PWA_JS = ""
 try: SW_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "sw.js"), encoding="utf-8").read()
 except OSError: SW_JS = ""
+try: PUSH_JS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "push.js"), encoding="utf-8").read()      # v139
+except OSError: PUSH_JS = ""
+PUSH_EP_RE = re.compile(r"https://([a-z0-9-]+\.)*(googleapis\.com|push\.apple\.com|push\.services\.mozilla\.com|notify\.windows\.com)/[\x21-\x7e]{1,500}")      # نفس قيد قاعدة البيانات والعامل
 import base64 as _b64
 try: from .pwa_assets import ICONS_B64
 except Exception: ICONS_B64 = {}
@@ -341,6 +344,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/manifest.webmanifest": return self.send(200, MANIFEST, "application/manifest+json; charset=utf-8")      # v71: PWA (عامة بلا دخول)
             if path == "/sw.js": return self.send(200 if SW_JS else 404, SW_JS, "application/javascript; charset=utf-8", extra={"Service-Worker-Allowed": "/"})
             if path == "/offline": return self.send(200, OFFLINE_HTML)
+            if path == "/static/push.js": return self.send(200 if PUSH_JS else 404, PUSH_JS, "application/javascript; charset=utf-8", extra=JSC)
+            if path == "/push/key": return self.push_key()
             if path == "/static/pwa.js": return self.send(200 if PWA_JS else 404, PWA_JS, "application/javascript; charset=utf-8", extra=JSC)
             if path.startswith("/icons/") and path[7:] in ICONS_B64: return self.send(200, _b64.b64decode(ICONS_B64[path[7:]]), "image/png")
             if path == "/static/fb-guide.mp4": return self.send_guide_video()
@@ -452,6 +457,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path in ("/forgot", "/forgot/verify", "/forgot/reset"): return pwd_routes.post(self, store, path, f)
             if path == "/signup": return self.signup(f)
             if path == "/assistant/send": return self.assistant_send(f)
+            if path == "/push/sub": return self.push_sub(f)
             if path == "/link/facebook-share": return self.share_post(f)
             if path == "/link/facebook-share/cancel": return self.share_cancel_post()
             if path == "/link/facebook-share/recheck": return self.share_recheck_post()
@@ -667,6 +673,23 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 return self.act_error(e)
             if js: return self.send(200, json.dumps({"id": int((sent or {}).get("msg_id") or 0)}), "application/json; charset=utf-8")
             return self.send(302, "", location="/#assistant")
+
+        def push_key(self):
+            who = self.session(); j = lambda c, o: self.send(c, json.dumps(o), "application/json; charset=utf-8")
+            if not who: return j(401, {})
+            try: k = store.push_key()
+            except Exception as e: log("push_key_error %s" % type(e).__name__); return j(503, {})
+            return j(200, {"key": k}) if k else j(404, {})
+
+        def push_sub(self, f):
+            """v139: يسجّل اشتراك Web Push لجهاز المستخدم الحالي فقط. التحقق: endpoint على نطاقات خدمات الدفع، ومفاتيح بالطول الصحيح (تتكرر بقاعدة البيانات)."""
+            who = self.session(); j = lambda c, o: self.send(c, json.dumps(o, ensure_ascii=False), "application/json; charset=utf-8")
+            if not who: return j(401, {})
+            ep, k, a = str(f.get("endpoint", ""))[:600], str(f.get("p256dh", ""))[:120], str(f.get("auth", ""))[:40]
+            if not (PUSH_EP_RE.fullmatch(ep) and re.fullmatch(r"[A-Za-z0-9_-]{80,100}", k) and re.fullmatch(r"[A-Za-z0-9_-]{20,30}", a)): return j(400, {"error": "bad_subscription"})
+            try: store.push_subscribe(who["user_id"], ep, k, a, str(self.headers.get("User-Agent") or "")[:200])
+            except Exception as e: log("push_sub_error %s" % type(e).__name__); return j(503, {"error": "temp"})
+            return j(200, {"ok": True})
 
         def assistant_poll(self):
             who = self.session()
