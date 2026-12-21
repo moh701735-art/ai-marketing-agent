@@ -977,6 +977,26 @@ class T(unittest.TestCase):
         srv = ThreadingHTTPServer(("127.0.0.1", 0), app.make_handler(self.st, cookie_secure=True, cfg=cfg or self.SHCFG)); srv.daemon_threads = True; threading.Thread(target=srv.serve_forever, daemon=True).start()
         c = Client(srv.server_address[1]); self.login(c); return srv, c
 
+    def test_13b2_guide_video_public_range_csp_and_share_page_embeds_it(self):
+        """v133: فيديو شرح ربط فيسبوك: عام بلا دخول، يدعم Range (206/416)، والـCSP فيه media-src 'self' فقط إضافة، والصفحة تضمّنه بلا سكربت inline."""
+        size = os.path.getsize(app.GUIDE_VIDEO); self.assertGreater(size, 10000)
+        def raw(rng=None, method="GET"):
+            c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10); c.request(method, "/static/fb-guide.mp4", headers={"Range": rng} if rng else {}); r = c.getresponse(); return r.status, r.read(), dict((k.lower(), v) for k, v in r.getheaders())
+        s, b, h = raw(); self.assertEqual((s, h["content-type"], h["accept-ranges"], len(b)), (200, "video/mp4", "bytes", size)); self.assertIn("max-age", h["cache-control"])
+        self.assertIn("media-src 'self'", h["content-security-policy"]); self.assertNotIn("media-src 'self' http", h["content-security-policy"])
+        s, b, h = raw("bytes=0-99"); self.assertEqual((s, len(b), h["content-range"]), (206, 100, "bytes 0-99/%d" % size))
+        s, b, h = raw("bytes=%d-" % (size - 10)); self.assertEqual((s, len(b), h["content-range"]), (206, 10, "bytes %d-%d/%d" % (size - 10, size - 1, size)))
+        s, b, h = raw("bytes=-5"); self.assertEqual((s, len(b)), (206, 5))
+        s, b, h = raw("bytes=%d-%d" % (size - 3, size + 500)); self.assertEqual((s, len(b), h["content-range"]), (206, 3, "bytes %d-%d/%d" % (size - 3, size - 1, size)))   # النهاية تُقصّ
+        s, b, h = raw("bytes=%d-" % size); self.assertEqual((s, h["content-range"]), (416, "bytes */%d" % size))
+        self.assertEqual(raw("bytes=5-2")[0], 416); self.assertEqual(raw("garbage")[0], 200); self.assertEqual(raw("bytes=0-1,5-6")[0], 200)                   # غير مفهوم = الملف كامل
+        self.assertEqual(app.parse_range("bytes=-0", 100), "bad"); self.assertEqual(app.parse_range(None, 100), None)
+        srv, c = self.with_share()
+        try:
+            s, b, h = c.req("GET", "/link/facebook-share"); self.assertEqual(s, 200)
+            self.assertIn("<video controls", b); self.assertIn('src="/static/fb-guide.mp4"', b); self.assertIn("فيديو شرح الربط", b); self.assertNotRegex(b.lower(), r"<script(?![^>]*src=)")
+        finally: srv.shutdown()
+
     def test_13c_facebook_share_page_form_status_cancel_and_errors(self):
         c0 = Client(self.port); self.assertEqual(c0.req("GET", "/link/facebook-share")[0], 302)                                                           # بلا دخول
         self.login(); self.assertEqual(self.cl.req("GET", "/link/facebook-share")[0], 503)                                                                 # غير مفعّل بالإعدادات

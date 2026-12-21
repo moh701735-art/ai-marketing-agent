@@ -1512,6 +1512,10 @@ FB_NUM_HINT = ("<svg viewBox=\"0 0 330 112\" role=\"img\" aria-label=\"مكان 
                "<text x=\"165\" y=\"98\" text-anchor=\"middle\" fill=\"#fff\" font-size=\"13\">هذا رقم حسابك، انسخه</text></svg>")
 
 
+GUIDE_VIDEO_HTML = ("<div style=\"margin:.7rem 0\"><p class=\"m\" style=\"margin:0 0 .35rem\">🎬 فيديو شرح الربط (دقيقة ونص، بالصوت)</p>"
+                    "<video controls preload=\"metadata\" playsinline style=\"width:100%;max-width:640px;border-radius:12px;background:#000\"><source src=\"/static/fb-guide.mp4\" type=\"video/mp4\"></video></div>")      # v133: الفيديو يُخدم من /static/fb-guide.mp4 (CSP: media-src 'self')
+
+
 def fb_share_page(csrf, last, label, profile, note="", email="", video="", business_id="", step=0, mode="", prefill_page="", partners_url=""):
     """«ربط فيسبوك» بمسار الشريك على شاشة وحدة (v96): 1) انسخ رقم الشريك 2) افتح الشركاء وأضفه 3) اختر الحساب والصفحة بتحكم كامل 4) اكتب رقم حسابك واضغط تحقق. بعد الإرسال تنعرض بطاقة تقدّم الربط. step/mode محفوظان بالتوقيع للتوافق فقط (مسارات ?s= القديمة تعرض نفس الشاشة). بدون كلمة سر ولا صداقة ولا موافقة إدارة."""
     bid = str(business_id or "").strip(); bid = bid if re.fullmatch(r"[0-9]{5,25}", bid) else ""
@@ -1559,7 +1563,7 @@ def fb_share_page(csrf, last, label, profile, note="", email="", video="", busin
     mgr = ("<p class=\"m\">الحساب أو الصفحة يديرهم شخص ثاني (مو أنت)؟ دز له الخطوات وهو يسويها:</p>" + wabtn) if wabtn else ""
     stepscard = "" if active else "<div class=\"c stp\"><h2>%s</h2>%s%s%s%s%s</div>" % ("اربط حساب فيسبوك ثاني (4 خطوات)" if last else "اربط حسابك الإعلاني (4 خطوات)", first3, stp(4 if bid else 1, "اكتب رقم حسابك الإعلاني وتحقق", form), nobiz, help_, mgr)
     refresh = "<meta http-equiv=\"refresh\" content=\"%d\">" % (30 if stt == "awaiting" else 3) if active else ""
-    head = ("<div class=\"c\">%s<h1>اربط فيسبوك بـ4 خطوات</h1><p class=\"m\">بدون كلمة سر ولا صداقة ولا موافقة من أحد: تشاركنا حسابك كـ«شريك»، والنظام يربطه لحاله.</p>%s</div>" % (msg("e", note) if note else "", ("<p>%s</p>" % opn(vid, "▶ شاهد شرح الربط (دقيقة)")) if vid else ""))
+    head = ("<div class=\"c\">%s<h1>اربط فيسبوك بـ4 خطوات</h1><p class=\"m\">بدون كلمة سر ولا صداقة ولا موافقة من أحد: تشاركنا حسابك كـ«شريك»، والنظام يربطه لحاله.</p>%s%s</div>" % (msg("e", note) if note else "", ("<p>%s</p>" % opn(vid, "▶ شاهد شرح الربط (دقيقة)")) if vid else "", GUIDE_VIDEO_HTML))
     return page("ربط فيسبوك بالمشاركة", head + progcard + ("" if active else nob) + stepscard + "<p><a href=\"/\">رجوع للوحة</a></p><script src=\"/static/fb.js\" defer></script>").replace("<title>", refresh + "<title>", 1)
 
 

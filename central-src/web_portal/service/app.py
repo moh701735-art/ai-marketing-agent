@@ -74,8 +74,24 @@ OFFLINE_HTML = ("<!doctype html><html lang=\"ar\" dir=\"rtl\"><head><meta charse
                 "h1{font-size:1.4rem}p{opacity:.8}a{display:inline-block;margin-top:14px;padding:12px 24px;border-radius:12px;background:linear-gradient(90deg,#E83EAA,#7438C8);color:#fff;text-decoration:none}</style></head>"
                 "<body><div><h1>📡 لا يوجد اتصال بالإنترنت</h1><p>تأكد من الشبكة وحاول من جديد.</p><a href=\"/\">إعادة المحاولة</a></div></body></html>")
 JSC = {"Cache-Control": "public, max-age=300"}      # p361: ستاتيك JS يتخزّن 5 دقايق (قبل: no-store وكل تنقل يعيد تحميله)
+GUIDE_VIDEO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "fb-guide.mp4")      # v133: فيديو شرح ربط فيسبوك (عام بلا دخول؛ لا أسرار فيه)
+
+
+def parse_range(header, size):
+    """Range: bytes=a-b / a- / -n (مدى واحد). يرجع (start, end) شاملة، أو None إذا الترويسة غائبة/غير مفهومة (نخدم الملف كامل)، أو "bad" إذا خارج الحجم (416)."""
+    m = re.fullmatch(r"bytes=(\d*)-(\d*)", str(header or "").strip())
+    if not m or (m.group(1) == "" and m.group(2) == ""): return None
+    a, b = m.group(1), m.group(2)
+    if a == "":
+        n = int(b)
+        return "bad" if n == 0 or size == 0 else (max(0, size - n), size - 1)
+    st = int(a); en = int(b) if b else size - 1
+    if st >= size or en < st: return "bad"
+    return (st, min(en, size - 1))
+
+
 HEADERS = {
-    "Content-Security-Policy": "default-src 'none'; script-src 'self'; img-src 'self' blob:; connect-src 'self'; frame-src https://www.youtube-nocookie.com; manifest-src 'self'; worker-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; img-src 'self' blob:; media-src 'self'; connect-src 'self'; frame-src https://www.youtube-nocookie.com; manifest-src 'self'; worker-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
     "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store", "X-Frame-Options": "DENY",
     "Strict-Transport-Security": "max-age=31536000",
 }
@@ -129,6 +145,17 @@ def make_handler(store, cookie_secure=True, cfg=None):
             for k, v in ex.items(): self.send_header(k, v)
             for ck in cookies: self.send_header("Set-Cookie", ck)
             self.end_headers(); self.wfile.write(data)
+
+        def send_guide_video(self):
+            """v133: mp4 الشرح مع دعم Range (آيفون/سفاري ما يشغّل بدونه). يقرأ الملف عند الطلب."""
+            try:
+                with open(GUIDE_VIDEO, "rb") as f: data = f.read()
+            except OSError: return self.send(404, "", "text/plain")
+            size = len(data); rg = parse_range(self.headers.get("Range"), size)
+            base = {"Accept-Ranges": "bytes", "Cache-Control": "public, max-age=86400"}
+            if rg == "bad": return self.send(416, "", "text/plain", extra=dict(base, **{"Content-Range": "bytes */%d" % size}))
+            if rg: return self.send(206, data[rg[0]:rg[1] + 1], "video/mp4", extra=dict(base, **{"Content-Range": "bytes %d-%d/%d" % (rg[0], rg[1], size)}))
+            return self.send(200, data, "video/mp4", extra=base)
 
         def csrf_cookie(self):
             """رمز CSRF: نفس القيمة بالكوكي وبالحقل المخفي. يُنشأ إن غاب."""
@@ -318,6 +345,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/offline": return self.send(200, OFFLINE_HTML)
             if path == "/static/pwa.js": return self.send(200 if PWA_JS else 404, PWA_JS, "application/javascript; charset=utf-8", extra=JSC)
             if path.startswith("/icons/") and path[7:] in ICONS_B64: return self.send(200, _b64.b64decode(ICONS_B64[path[7:]]), "image/png")
+            if path == "/static/fb-guide.mp4": return self.send_guide_video()
             if path == "/static/emp.webp": return self.send(200, emp_img.EMP_WEBP, "image/webp", extra={"Cache-Control": "public, max-age=86400"})      # v119
             if path == "/static/emp-full.webp": return self.send(200, emp_img.EMP_FULL_WEBP, "image/webp", extra={"Cache-Control": "public, max-age=86400"})      # v119
             if path == "/static/emp-hero.webp": return self.send(200, emp_img.EMP_HERO_WEBP, "image/webp", extra={"Cache-Control": "public, max-age=86400"})      # v126
