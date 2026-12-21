@@ -425,11 +425,12 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 accts, camps, status = (dash.get("accounts") or [], dash.get("campaigns") or [], dash.get("status")) if dash else ([], [], None)
                 who = {**who, "status": status}; pages.CTX.who = who; pages.CTX.csrf = csrf
                 pages.CTX.bal = self.menu_bal(who["user_id"])
+                fbs = (pages.CTX.bal or {}).get("fb") if any(isinstance(a, dict) and a.get("platform") == "meta" and a.get("enabled") for a in accts) else None      # بطاقة فيسبوك فقط لمن عنده حساب ميتا مفعّل
                 try: report = store.latest_report(who["user_id"])
                 except Exception as e: log("latest_report_error %s" % type(e).__name__); report = None
                 try: perf = dash_ui.perf_summary(store.my_campaigns(who["user_id"]))      # v127: صرف/نتائج حقيقية من سجل الحارس (DB فقط)، أي فشل = ما نعرض البطاقة
                 except Exception as e: log("perf_error %s" % type(e).__name__); perf = None
-                return self.send(200, pages.dashboard_page(csrf, who, accts, camps, note, self.chat_of(who["user_id"]), self.link_buttons(), self.rev_of(who["user_id"]), report, growth=growth_routes.dash_card(self, store, cfg, who["user_id"]), perf=perf), cookies=ck)
+                return self.send(200, pages.dashboard_page(csrf, who, accts, camps, note, self.chat_of(who["user_id"]), self.link_buttons(), self.rev_of(who["user_id"]), report, growth=growth_routes.dash_card(self, store, cfg, who["user_id"]), perf=perf, fbs=fbs), cookies=ck)
             return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
 
         # ---- POST ----
@@ -523,11 +524,28 @@ def make_handler(store, cookie_secure=True, cfg=None):
             """أرصدة قائمة الموقع (فيسبوك/تيك توك/سناب شات) بقراءة وحدة بالطابور (تنعاد 5 دقايق). أي فشل = «غير متاح» والموقع يشتغل."""
             try:
                 r = store.read_request(uid, "menubal", "all", 300); rid = str((r or {}).get("read_id") or ""); g = store.read_get(uid, rid) if re.fullmatch(r"[0-9a-f-]{36}", rid) else None
-                if isinstance(g, dict) and g.get("status") == "done": return {"read_id": "", "res": self.menu_res(g.get("result"))}
-                if isinstance(g, dict) and g.get("status") == "failed": return {"read_id": "", "res": {}}
-                return {"read_id": rid, "res": None}
+                if isinstance(g, dict) and g.get("status") == "done": return {"read_id": "", "res": self.menu_res(g.get("result")), "fb": self.fb_res(g.get("result"))}
+                if isinstance(g, dict) and g.get("status") == "failed": return {"read_id": "", "res": {}, "fb": {"unavailable": True}}
+                return {"read_id": rid, "res": None, "fb": {"pending": True}}
             except Exception as e:
-                log("menu_bal_error %s" % ("rate" if "rate_limited" in str(e) else type(e).__name__)); return {"read_id": "", "res": {}}
+                log("menu_bal_error %s" % ("rate" if "rate_limited" in str(e) else type(e).__name__)); return {"read_id": "", "res": {}, "fb": {"unavailable": True}}
+
+        @staticmethod
+        def fb_res(res):
+            """أرقام فيسبوك الحية للوحة من نتيجة قراءة menubal (حقل fbstats من العامل): أرقام مفحوصة فقط. غير صالح = «غير متاح» (ما نخترع صفر)."""
+            f = res.get("fbstats") if isinstance(res, dict) else None
+            if not isinstance(f, dict): return {"unavailable": True}
+            out = {"n": 0}
+            for k in ("today", "d7"):
+                v = f.get(k); out[k] = None
+                if isinstance(v, dict):
+                    try:
+                        sp, ms = round(float(v["spend"]), 2), int(v["msgs"])
+                        co = round(float(v["cost"]), 2) if v.get("cost") is not None else None
+                        if sp >= 0 and ms >= 0: out[k] = {"spend": sp, "msgs": ms, "cost": co}
+                    except (KeyError, TypeError, ValueError): out[k] = None
+            if out["today"] is None and out["d7"] is None: return {"unavailable": True}
+            return out
 
         @staticmethod
         def menu_res(res):

@@ -941,6 +941,9 @@ def read_menu_balances(deps, ctx, tid):
         ok = [r for r in res if isinstance(r, dict)]; due = [r["due"] for r in ok if r.get("due") is not None]; bad = len([r for r in ok if str(r.get("status") or "").startswith("غير مسدّد")])
         parts = (["مستحق " + _fmt_money(sum(due), "USD")] if due else []) + (["%d غير مسدّد" % bad] if bad else [])
         out["meta"] = {"n": len(fb), "text": (" · ".join(parts) if parts else ("الرصيد من Ads Manager" if ok else "غير متاح")) + (" (من أول 6)" if len(fb) > 6 else ""), "src": "accounts"}
+        cur_of = {r[1]: r[2] for r in rows if r[0] == "meta"}
+        out["fbstats"] = safe(read_fb_stats, deps, ctx, [(a, cur_of.get(a, "")) for a in fb[:6]])      # صرف/رسائل/سعر الرسالة لبطاقة اللوحة؛ أي فشل = استثناء (البوابة تعرضه «غير متاح»)
+        if isinstance(out["fbstats"], Exception): out["fbstats"] = None
     out["snap"] = {"n": len(sn), "text": ("%d حساب · الرصيد غير متاح بعد" % len(sn)) if sn else "غير مربوط"}
     return out
 
@@ -957,6 +960,33 @@ def read_balance_meta(deps, ctx, acct):
         v = _num(v)
         return round(v / 100.0, 2) if v is not None and cur == "USD" else None
     return {"kind": "meta", "due": major(info.get("balance")), "spent": major(info.get("amount_spent")), "currency": cur, "status": META_ACCT_STATUS.get(int(st)) if st is not None and int(st) in META_ACCT_STATUS else (("حالة %d" % int(st)) if st is not None else "")}
+
+
+FB_STATS_PERIODS = (("today", "today"), ("d7", "last_7d"))
+
+
+def read_fb_stats(deps, ctx, accts):
+    """أرقام فيسبوك (قراءة فقط عبر meta.read_insights) لكل حسابات العميل: الصرف بالدولار + عدد الرسائل (محادثات واتساب/ماسنجر المبدوءة) + سعر الرسالة، لـ«اليوم» و«آخر 7 أيام». accts = [(act_id, currency)]؛ عملة غير USD/IQD تُتجاهل (ما نخمّن التحويل). فترة ما انقرأت أي حساب منها = None (غير متاح)، ما نعرض صفر مخترع. ما فيها أي كتابة."""
+    from concurrent.futures import ThreadPoolExecutor
+    jobs = [(a, cur, key, preset) for a, cur in accts if cur in ("USD", "IQD") for key, preset in FB_STATS_PERIODS]
+    def one(j):
+        a, cur, key, preset = j
+        try:
+            body = _call(deps, ctx, "meta.read_insights", a, {"fields": "spend,actions", "date_preset": preset, "level": "account", "limit": 50})
+            sp = ms = 0.0
+            for row in _guard_rows(body):
+                sp += float(row.get("spend") or 0)
+                ms += float(next((x.get("value") for x in (row.get("actions") or []) if isinstance(x, dict) and x.get("action_type") == GUARD_MSG_ACTION), 0) or 0)
+            return key, guard_usd(sp, cur), ms, ""
+        except Exception as e: return key, None, 0.0, scrub(e, 80)
+    with ThreadPoolExecutor(max_workers=4) as ex: res = list(ex.map(one, jobs))
+    out = {"n": len(accts), "errors": sorted({r[3] for r in res if r[3]})[:3]}
+    for key, _ in FB_STATS_PERIODS:
+        ok = [r for r in res if r[0] == key and r[1] is not None]
+        if not ok: out[key] = None; continue
+        sp = round(sum(r[1] for r in ok), 2); ms = int(sum(r[2] for r in ok))
+        out[key] = {"spend": sp, "msgs": ms, "cost": (round(sp / ms, 2) if ms > 0 else None), "accounts": len(ok)}
+    return out
 
 
 def read_pages(deps, ctx, acct):

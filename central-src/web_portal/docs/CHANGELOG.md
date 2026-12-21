@@ -1,3 +1,9 @@
+## v134 — بطاقة «فيسبوك» باللوحة: صرف + رسائل + سعر الرسالة (2026-12-21) — مبنية ومختبرة محلياً (375 اختبار OK)، **غير منشورة** بانتظار موافقة المالك
+- السبب: بطاقة الصرف القديمة تجمع فقط حملات الموقع اللي عليها الحارس (حملة وحدة عند المالك)، وما تقرأ باقي حملات الحساب الإعلاني بفيسبوك.
+- الحل بلا هجرة DB: العامل (`web_actions.read_fb_stats`) يقرأ `meta.read_insights` (level=account، `today` و`last_7d`) لكل حساب ميتا مفعّل (أول 6، USD/IQD فقط) ضمن قراءة `menubal` الموجودة (حقل `fbstats`، كاش 5 دقايق)؛ البوابة (`app.fb_res` + `dash_ui.fb_card`) تعرض الصرف بالدولار وعدد الرسائل وسعر الرسالة. فترة فشلت = «غير متاح» (ما نعرض صفر مخترع). قراءة فقط.
+- ملفات: actions/web_actions.py، service/app.py، pages.py، dash_ui.py، tests/test_actions.py، test_dash_ui.py. تراجع: نسخ `.pre134`.
+- تنبيه: قيم `date_preset` المسموحة بالـBroker (enum) غير مؤكدة لـ`today`/`last_7d` (المؤكد `last_30d`)؛ الفشل ينعرض «غير متاح» ويظهر بسجل العامل، ونتحقق بعد النشر.
+
 ## v129 — **منشورة 2026-12-20** (هجرة 135 + pages/app/store/errdiag؛ ACTIVE=0، healthz/login=200، `web.platform_flags(علي)` = {meta:false,tiktok:true,snapchat:false}). تراجع: `.pre129` + صورة `prev129` (الدالة غير ضارة وتُترك).
 - فيديو شرح جديد بـ«🎓 فيديوهات الشرح» (بيانات فقط، `web.tutorial_videos` id=3، sort=9 = الأول): العنوان (71 حرف، بلا وصف): «تسجيل الدخول بحسابات إعلانية تيك توك حتى ترفع أول حملاتك من داخل موقعنا» (youtube zyPPr2QBHeo). إخفاؤه: `UPDATE web.tutorial_videos SET status='hidden' WHERE id=3`.
 

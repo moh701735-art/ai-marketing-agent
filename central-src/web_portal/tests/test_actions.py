@@ -732,6 +732,30 @@ class TR(unittest.TestCase):
         busy, sq, _ = self.run_loop(claim, broker=broker(), psql_extra={wa.MENU_ACCTS_SQL: "", wa.BC_SQL: "|"}); r = json.loads([v for q, v in sq if q == wa.READ_FINISH_SQL][0]["res"])
         self.assertEqual((r["tiktok"]["text"], r["meta"]["text"], r["snap"]["text"]), ("غير مربوط",) * 3)
 
+    def test_menu_balances_fb_stats_spend_messages_cost_per_period(self):
+        claim = json.dumps({"read_id": self.RID, "user_id": self.TID, "tenant_id": self.TID, "kind": "menubal", "key": "all"}); calls = []
+        FB1, FB2 = "act_1419858500253406", "act_1143673748321865"
+        accts = "\n".join(["meta|%s|USD" % FB1, "meta|%s|IQD" % FB2, "meta|act_5555555|EUR"])
+        MSG = "onsite_conversion.messaging_conversation_started_7d"
+        def broker(fail_preset=None):
+            def b(job):
+                calls.append((job["op"], job["acct"], job["params"].get("date_preset"), job["params"].get("level")))
+                if job["op"] == "meta.read_account": return {"ok": True, "data": {"currency": "USD", "account_status": 1, "balance": "0", "amount_spent": "0"}}
+                if job["op"] == "meta.read_insights":
+                    if job["params"]["date_preset"] == fail_preset: return {"ok": False, "error": {"message": "(#100) bad preset"}}
+                    t = job["params"]["date_preset"] == "today"
+                    if job["acct"] == FB1: return {"ok": True, "data": {"data": [{"spend": "1.50" if t else "10.00", "actions": [{"action_type": "link_click", "value": "9"}, {"action_type": MSG, "value": "3" if t else "20"}]}]}}
+                    return {"ok": True, "data": {"data": [{"spend": "1555" if t else "3110", "actions": [{"action_type": MSG, "value": "1" if t else "2"}]}]}}
+            return b
+        def run(**k):
+            busy, sq, _ = self.run_loop(claim, broker=broker(**k), psql_extra={wa.MENU_ACCTS_SQL: accts, wa.BC_SQL: "|"}); return json.loads([v for q, v in sq if q == wa.READ_FINISH_SQL][0]["res"])
+        r = run()["fbstats"]
+        self.assertEqual(r["today"], {"spend": 2.5, "msgs": 4, "cost": 0.62, "accounts": 2}); self.assertEqual(r["d7"], {"spend": 12.0, "msgs": 22, "cost": 0.55, "accounts": 2})   # دينار ÷1555، عملة EUR تُتجاهل
+        ins = [c for c in calls if c[0] == "meta.read_insights"]; self.assertEqual(sorted({c[1] for c in ins}), sorted([FB1, FB2])); self.assertEqual({c[2] for c in ins}, {"today", "last_7d"}); self.assertEqual({c[3] for c in ins}, {"account"})
+        for op, *_ in calls: self.assertIn(op, wa.ALLOWED_OPS)
+        calls.clear(); r = run(fail_preset="today")["fbstats"]; self.assertIsNone(r["today"]); self.assertEqual(r["d7"]["spend"], 12.0)          # فترة فشلت = غير متاح (مو صفر)
+        self.assertTrue(r["errors"])
+
     def test_only_read_ops_for_reads(self):
         self.assertEqual(wa.ALLOWED_OPS["tiktok.read_campaigns"], "tiktok"); self.assertEqual(wa.ALLOWED_OPS["tiktok.read_report"], "tiktok")
         for q in (wa.READ_CLAIM_SQL, wa.READ_FINISH_SQL, wa.READ_SWEEP_SQL): self.assertNotRegex(q, r"(?i)core\.campaigns|api\.|set_campaign_status")

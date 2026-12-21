@@ -108,11 +108,28 @@ def perf_card(perf):
         cell("إجمالي الصرف", "$%.2f" % perf["spend"], "pink"), cell("النتائج", "%d" % perf["results"], "green"), cell("تكلفة النتيجة", cost, "blue"), esc(note)))
 
 
-def stats(on, off, manage=False, perf=None):
+def fb_card(f):
+    """بطاقة «فيسبوك»: صرف + رسائل + سعر الرسالة (اليوم وآخر 7 أيام) من قراءة ميتا الحية لكل حسابك الإعلاني (مو بس حملات الموقع). f = None (ما في حساب فيسبوك) | {'pending':True} | {'unavailable':True} | {'n','today','d7'} (فترة None = غير متاحة). ما نعرض أصفار مخترعة."""
+    if not f: return ""
+    head = "<h3>%s فيسبوك</h3>" % ui.icon("chart")
+    if f.get("pending"): body = "<p class=\"fbm\">جاري قراءة أرقام فيسبوك من ميتا… حدّث الصفحة بعد ثواني.</p>"
+    elif f.get("unavailable"): body = "<p class=\"fbm\">أرقام فيسبوك غير متاحة حالياً. نعيد المحاولة تلقائياً.</p>"
+    else:
+        cell = lambda lab, val, k: "<div class=\"pf k-%s\"><b>%s</b><small>%s</small></div>" % (k, val, esc(lab))
+        rows = []
+        for lab, key in (("اليوم", "today"), ("آخر 7 أيام", "d7")):
+            v = f.get(key)
+            if not v: rows.append("<div class=\"fbr\"><span>%s</span><p class=\"fbm\">غير متاح</p></div>" % esc(lab)); continue
+            rows.append("<div class=\"fbr\"><span>%s</span><div class=\"pfs\">%s%s%s</div></div>" % (esc(lab), cell("الصرف", "$%.2f" % v["spend"], "pink"), cell("الرسائل", "%d" % v["msgs"], "green"), cell("سعر الرسالة", ("$%.2f" % v["cost"]) if v.get("cost") is not None else "-", "blue")))
+        body = "".join(rows) + "<p class=\"fbm\">كل حملات حسابك الإعلاني بفيسبوك (من الموقع ومن Ads Manager). «رسالة» = محادثة جديدة بدأت من الإعلان. القراءة من ميتا مباشرة وتتحدّث كل 5 دقايق تقريباً.</p>"
+    return "<section class=\"dperf dfb\" aria-label=\"أرقام فيسبوك\">%s%s</section>" % (head, body)
+
+
+def stats(on, off, manage=False, perf=None, fb=None):
     """نظرة سريعة من بيانات اللوحة نفسها: حملات نشطة وغير نشطة + (إن وُجد سجل حارس حقيقي) الصرف والنتائج وتكلفة النتيجة + رابط «حملاتي»."""
     card = lambda n, lab, ic, k: "<div class=\"ds k-%s\"><span class=\"si\">%s</span><b>%s</b><small>%s</small></div>" % (k, ui.icon(ic), n, esc(lab))
     mg = ("<a class=\"dall\" href=\"/campaigns\">%s حملاتي: متابعة وإيقاف وتشغيل <span aria-hidden=\"true\">‹</span></a>" % ui.icon("chart")) if manage else ""
-    return "<section class=\"dstats\" aria-label=\"نظرة سريعة\">%s%s%s%s</section>" % (card(on, "حملات نشطة", "rocket", "green"), card(off, "حملات غير نشطة", "clock", "blue"), perf_card(perf), mg)
+    return "<section class=\"dstats\" aria-label=\"نظرة سريعة\">%s%s%s%s</section>" % (card(on, "حملات نشطة", "rocket", "green"), card(off, "حملات غير نشطة", "clock", "blue"), perf_card(perf) + fb_card(fb), mg)
 
 
 def recent(camps, active_states, plat_logo):
@@ -166,6 +183,7 @@ DASH_CSS = """
 .dperf .pf b{display:block;font-size:1.05rem;line-height:1.3;color:#fff;direction:ltr}.dperf .pf small{display:block;font-size:.7rem;opacity:.8;margin-top:2px}
 .dperf .pf.k-pink{--k:#E83EAA}.dperf .pf.k-green{--k:#16A879}.dperf .pf.k-blue{--k:#2585E8}
 .dperf p{margin:10px 2px 0;font-size:.72rem;line-height:1.5;opacity:.7}
+.dperf.dfb{display:grid;gap:10px}.dperf h3{margin:0;font-size:.95rem;display:flex;align-items:center;gap:6px}.dperf .fbr>span{display:block;font-size:.78rem;opacity:.85;margin:0 2px 6px}.dperf p.fbm{margin:0}
 .dstats{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin:0 0 var(--g)}
 .dall{grid-column:1/-1;display:flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:0 14px;border-radius:16px;background:rgba(37,133,232,.9);color:#fff;font-weight:700;font-size:.9rem;text-decoration:none;box-shadow:0 12px 26px -16px #2585E8}.dall .ic{width:20px;height:20px}.dall:active{transform:scale(.98)}
 .ds{background:rgba(255,255,255,.94);color:#111B45;border-radius:18px;padding:12px 8px 10px;text-align:center;box-shadow:0 12px 26px -18px #000c;min-width:0}

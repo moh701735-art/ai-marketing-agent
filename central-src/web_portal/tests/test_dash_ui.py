@@ -124,6 +124,28 @@ class PerfCard(unittest.TestCase):
         self.assertIn("dperf", h); self.assertIn("$3.50", h); self.assertIn("$0.50", h); self.assertIn("حملاتي", h)
 
 
+class FbCard(unittest.TestCase):
+    """بطاقة أرقام فيسبوك باللوحة: صرف/رسائل/سعر الرسالة لليوم وآخر 7 أيام؛ حالات الانتظار والغياب صادقة."""
+    OK = {"n": 2, "today": {"spend": 2.5, "msgs": 4, "cost": 0.62}, "d7": {"spend": 12.0, "msgs": 22, "cost": 0.55}}
+
+    def test_shows_both_periods_with_numbers(self):
+        h = D.fb_card(self.OK)
+        for k in ("dfb", "فيسبوك", "اليوم", "آخر 7 أيام", "$2.50", "$12.00", "$0.62", "$0.55", ">4<", ">22<", "سعر الرسالة"): self.assertIn(k, h, k)
+
+    def test_no_cost_when_zero_messages_and_missing_period(self):
+        h = D.fb_card({"n": 1, "today": {"spend": 1.0, "msgs": 0, "cost": None}, "d7": None})
+        self.assertIn("$1.00", h); self.assertIn(">-<", h); self.assertIn("غير متاح", h)
+
+    def test_hidden_pending_unavailable(self):
+        self.assertEqual(D.fb_card(None), ""); self.assertIn("جاري قراءة", D.fb_card({"pending": True})); self.assertIn("غير متاحة حالياً", D.fb_card({"unavailable": True}))
+        self.assertNotIn("dfb", D.stats(1, 2, True)); self.assertIn("dfb", D.stats(1, 2, True, None, self.OK))
+
+    def test_dashboard_page_passes_card(self):
+        P.CTX.__dict__.clear(); P.CTX.who = WHO; P.CTX.csrf = TOK; P.CTX.path = "/"
+        self.assertIn("aria-label=\"أرقام فيسبوك\"", P.dashboard_page(TOK, WHO, ACC, CAMP, links={}, fbs=self.OK)); P.CTX.__dict__.clear(); P.CTX.who = WHO; P.CTX.csrf = TOK; P.CTX.path = "/"
+        self.assertNotIn("أرقام فيسبوك\"", P.dashboard_page(TOK, WHO, ACC, CAMP, links={}))
+
+
 class LoginLayout(unittest.TestCase):
     """v128: «إنشاء حساب مجاني» داخل بطاقة الدخول (بعد النموذج وفاصل «أو»)، بلا بانر كبير فوق."""
     def test_signup_button_inside_card_after_form(self):
