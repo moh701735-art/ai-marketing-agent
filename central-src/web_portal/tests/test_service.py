@@ -221,7 +221,7 @@ class FakeStore:
     def dg_session_get(self, h):
         self._chk()
         for d in getattr(self, "dgs", {}).values():
-            if h in d["sessions"] and not d["revoked"] and not d["expired"]: return {"delegate_id": d["delegate_id"], "owner_user_id": d["owner"], "tenant_id": "t1", "ad_account": d["ad_account"], "label": d["label"], "role": d["role"], "allowance": d["allowance"], "spent": d["spent"], "stat": d.get("stat"), "spend_out": d.get("spend_out", False), "daily_limit": 3, "today_used": 1, "has_pwd": bool(d["pwd"])}
+            if h in d["sessions"] and not d["revoked"] and not d["expired"]: return {"delegate_id": d["delegate_id"], "owner_user_id": d["owner"], "tenant_id": "t1", "ad_account": d["ad_account"], "label": d["label"], "role": d["role"], "allowance": d["allowance"], "spent": d["spent"], "stat": d.get("stat"), "reviews": d.get("reviews"), "spend_out": d.get("spend_out", False), "daily_limit": 3, "today_used": 1, "has_pwd": bool(d["pwd"])}
         return None
     def dg_session_delete(self, h):
         for d in getattr(self, "dgs", {}).values(): d["sessions"].discard(h)
@@ -521,6 +521,19 @@ class T(unittest.TestCase):
         self.assertNotIn("رصيدك خلص", b)
         d["spend_out"] = True
         self.assertIn("رصيدك خلص", c.req("GET", "/d")[1]); self.assertIn("وصل سقف الصرف", self.cl.req("GET", "/agents")[1])
+
+    def test_v145_review_card_for_advertiser_and_owner(self):
+        tok, c = self.dg_enter("admin", "100"); d = list(self.st.dgs.values())[0]; self.login()
+        self.assertIn("حالة حملاتي", c.req("GET", "/d")[1])                                   # فاضية: شرح للمعلن
+        d["reviews"] = {"185001": {"state": "review", "label": "قيد المراجعة", "name": "حملة الشامبو", "usd": 40, "since": "2026-12-22T10:00:00Z"},
+                        "185002": {"state": "active", "label": "نشطة وتعمل", "name": "حملة العبايات", "usd": 20, "since": "2026-12-22T09:00:00Z"},
+                        "185003": {"state": "rejected", "label": "مرفوضة", "name": "حملة مرفوضة", "usd": 10, "since": "2026-12-22T08:00:00Z", "reason": "سياسة <b>الادعاءات</b>"}}
+        s, b, _ = c.req("GET", "/d"); self.assertEqual(s, 200)
+        for x in ("حملة الشامبو", "قيد المراجعة", "حملة العبايات", "نشطة", "حملة مرفوضة", "سبب الرفض", "سياسة &lt;b&gt;الادعاءات&lt;/b&gt;", "③ مرفوضة", "تيك توك يراجع الإعلان"): self.assertIn(x, b)
+        self.assertNotIn("<b>الادعاءات</b>", b)                                               # الهروب من HTML
+        d["reviews"]["185003"].pop("reason"); self.assertIn("ما رجّع السبب", c.req("GET", "/d")[1])        # بلا سبب ← صدق، ما نخترع
+        s, b, _ = self.cl.req("GET", "/agents"); self.assertEqual(s, 200)
+        for x in ("حالة حملاته", "حملة الشامبو", "حملة مرفوضة"): self.assertIn(x, b)
 
     def test_v142_daily_limit_delete_renew_topup_and_rename(self):
         url, tok, c = self.dg_link("admin", "20"); self.assertEqual(self.st.dg_dailies[0], 3)                    # الافتراضي 3 حملات باليوم

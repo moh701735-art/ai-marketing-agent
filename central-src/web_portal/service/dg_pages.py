@@ -111,6 +111,46 @@ def stat_html(d):
     return "<dl class=\"kv\">%s</dl><p class=\"cap\">آخر تحديث: %s</p>" % ("".join("<dt>%s</dt><dd>%s</dd>" % (esc(k), esc(v)) for k, v in rows), esc(str(stt.get("at") or "")[:16].replace("T", " ")))
 
 
+_RV_CSS = ("<style>.rv{border:1px solid rgba(255,255,255,.14);border-radius:14px;padding:12px;margin:10px 0;background:rgba(255,255,255,.04)}.rv.r{border-color:#ff3d8b77;background:#ff3d8b14}.rv.a{border-color:#22c55e66;background:#22c55e12}"
+           ".rv .t{display:flex;justify-content:space-between;gap:8px;align-items:center}.stp{display:flex;gap:6px;margin:10px 0 4px}.stp i{flex:1;font-style:normal;text-align:center;font-size:.74rem;padding:6px 2px;border-radius:9px;background:rgba(255,255,255,.07);color:#9aa3c7}"
+           ".stp i.d{background:#22c55e26;color:#bbf7d0}.stp i.n{background:#f59e0b2e;color:#fde68a;animation:rvp 1.6s ease-in-out infinite}.stp i.x{background:#ff3d8b2e;color:#ffc2dc}@keyframes rvp{50%{opacity:.55}}</style>")
+_RV_SUM = {"active": ("a", "✅", "نشطة"), "scheduled": ("a", "✅", "مقبولة"), "approved": ("a", "✅", "مقبولة"), "paused": ("", "⏸", "متوقفة"), "ended": ("", "🏁", "انتهت"), "rejected": ("r", "🚫", "مرفوضة"),
+           "review": ("", "⏳", "قيد المراجعة"), "submitted": ("", "📨", "انرفعت"), "unknown": ("", "❔", "غير معروفة"), "gone": ("", "🗑", "محذوفة")}
+
+
+def _ago(sec):
+    try: n = int(sec)
+    except Exception: return ""
+    return "قبل %d دقيقة" % max(1, n // 60) if n < 3600 else "قبل %d ساعة" % (n // 3600) if n < 86400 else "قبل %d يوم" % (n // 86400)
+
+
+def review_card(d, owner=False):
+    """v145: حالة كل حملة رفعها المعلن: انرفعت ← قيد المراجعة ← نشطة/مرفوضة. تتحدّث بالعامل كل دقيقتين من حالة مجموعة الإعلان بتيك توك. owner=True: نسخة مختصرة لبطاقة المالك."""
+    if d.get("role") != "admin": return ""
+    rv = d.get("reviews") if isinstance(d.get("reviews"), dict) else {}
+    items = sorted([v for v in rv.values() if isinstance(v, dict)], key=lambda v: str(v.get("since") or ""), reverse=True)[:8 if owner else 10]
+    if not items: return "" if owner else "<div class=\"c\"><h2>📋 حالة حملاتي</h2><p class=\"m\">لما ترفع حملة، تظهر هنا حالتها: قيد المراجعة ← نشطة أو مرفوضة.</p></div>"
+    out = []
+    for v in items:
+        stt = str(v.get("state") or "unknown"); cls, ic, short = _RV_SUM.get(stt, _RV_SUM["unknown"])
+        s1, s2, s3 = ("d", "d", "d") if stt in ("active", "scheduled", "approved", "paused", "ended") else ("d", "d", "x") if stt == "rejected" else ("d", "n", "") if stt == "review" else ("d", "", "") if stt == "submitted" else ("d", "d", "")
+        res = {"active": "③ نشطة", "scheduled": "③ مقبولة", "approved": "③ مقبولة", "paused": "③ مقبولة", "ended": "③ انتهت", "rejected": "③ مرفوضة"}.get(stt, "③ النتيجة")
+        steps = "<div class=\"stp\"><i class=\"%s\">① انرفعت</i><i class=\"%s\">② المراجعة</i><i class=\"%s\">%s</i></div>" % (s1, s2, s3, res)
+        extra = ""
+        if stt == "rejected":
+            why = v.get("reason")
+            extra = ("<p class=\"e\"><b>سبب الرفض:</b> %s</p>" % esc(why)) if why else "<p class=\"e\"><b>تيك توك رفض الإعلان.</b> ما رجّع السبب بالـAPI؛ افتح تيك توك ← إدارة الإعلانات ← الحملة ← الإعلان لتشوف السبب.</p>"
+            if not owner: extra += "<p class=\"cap\">أسباب شائعة: كلام مبالغ/وعود مضمونة، منتج مقيّد، صورة أو فيديو مخالف، رابط أو رقم غير صالح. عدّل وارفع حملة جديدة.</p>"
+        elif stt == "review" and not owner: extra = "<p class=\"cap\">تيك توك يراجع الإعلان؛ عادة من دقايق لساعات. تتحدّث هذي الصفحة تلقائياً.</p>"
+        elif stt in ("active",) and not owner: extra = "<p class=\"o\">الإعلان معتمد وشغّال عند تيك توك.</p>"
+        elif stt == "approved" and v.get("label"): extra = "<p class=\"m\">%s</p>" % esc(v.get("label"))
+        elif stt == "unknown": extra = "<p class=\"cap\">حالة تيك توك: %s</p>" % esc(v.get("raw") or v.get("label"))
+        out.append("<div class=\"rv %s\"><div class=\"t\"><b>%s</b><span class=\"chip %s\">%s %s</span></div>%s%s<small class=\"m\">%s$ · %s</small></div>" % (
+            cls, esc(v.get("name") or "حملة"), "ok" if cls == "a" else "off" if cls == "r" else "", ic, esc(short), steps, extra, esc(_g(v.get("usd"))), esc(str(v.get("since") or "")[:16].replace("T", " "))))
+    if owner: return "<details><summary>📋 حالة حملاته</summary>%s%s</details>" % (_RV_CSS, "".join(out))
+    return "<div class=\"c\"><h2>📋 حالة حملاتي</h2>%s%s</div>" % (_RV_CSS, "".join(out))
+
+
 def stat_card(d):
     if d.get("role") != "admin": return ""
     out = "<div class=\"warn\">🛑 رصيدك خلص: صرفت %s$ من %s$. حملاتك انوقفت وما تقدر ترفع حملة أو تشغّل حملة. كلّم صاحب الحساب يزيد رصيدك.</div>" % (esc(_g((d.get("stat") or {}).get("spend_total"))), esc(_g(d.get("allowance")))) if d.get("spend_out") else ""
@@ -128,7 +168,7 @@ def home_page(csrf, d, st, acts, note="", ok="", f="all"):
     else:
         pw = ("<details class=\"c\"><summary>🔐 احمِ رابطك بكلمة سر (اختياري)</summary><form method=\"post\" action=\"/d/pwd\" autocomplete=\"off\">%s<p class=\"m\">بعدها أي واحد يفتح الرابط لازم يكتبها. حروف وأرقام إنكليزية فقط، 6 خانات فأكثر.</p>"
               "<label>كلمة السر</label><input type=\"password\" name=\"pwd\" maxlength=\"64\" required autocomplete=\"new-password\"><label>أعدها</label><input type=\"password\" name=\"pwd2\" maxlength=\"64\" required autocomplete=\"new-password\"><button>احفظ</button></form></details>" % _hid(csrf))
-    body = head + _m("e", note) + _m("o", ok) + stat_card(d) + launch + camps + _report(summ) + _acts(acts) + pw
+    body = head + _m("e", note) + _m("o", ok) + stat_card(d) + launch + review_card(d) + camps + _report(summ) + _acts(acts) + pw
     out = page("لوحة %s" % (d.get("label") or "الوكيل"), body)
     return out.replace("<title>", "<meta http-equiv=\"refresh\" content=\"3\"><title>", 1) if pending else out
 
@@ -140,6 +180,8 @@ def action_page(a):
     kind = {"done": "o", "failed": "e"}.get(st, "m")
     stline = "<p class=\"%s\"><b>%s</b>%s</p>" % (kind, esc(ACT_STAT.get(st, st)), (" — " + esc(a.get("message"))) if a.get("message") else "")
     ver = "<dl><dt>رقم الحملة</dt><dd dir=\"ltr\">%s</dd></dl>" % esc(res.get("campaign_id")) if res.get("campaign_id") else ""
+    if st == "done" and res.get("campaign_id") and a.get("kind") != "campaign_status":
+        ver += "<div class=\"c\"><p>📨 انرفعت. الحين تيك توك يراجعها: <b>قيد المراجعة ← نشطة أو مرفوضة</b>. تابع حالتها ببطاقة «📋 حالة حملاتي» بلوحتك (تتحدّث كل دقيقتين).</p></div>"
     t = "إيقاف/تشغيل حملة" if a.get("kind") == "campaign_status" else "رفع الحملة"
     return page(t, "<div class=\"c card\"><h1>%s</h1>%s%s<dl>%s</dl><p><a href=\"/d\">‹ رجوع للوحة</a></p></div>" % (t, stline, ver, rows)).replace("<title>", refresh + "<title>", 1)
 
@@ -200,6 +242,7 @@ def agents_page(csrf, items, accounts, note="", ok="", fresh=None, wallet=None):
         if not x.get("revoked") and not x.get("fee_exempt"): act += "<form method=\"post\" action=\"/agents/renew\">%s<button class=\"g\">🔁 تجديد شهر (من رصيدك)</button></form>" % _hid(csrf, id=did)
         act += ("<details><summary>🗑 مسح المعلن</summary><form method=\"post\" action=\"/agents/delete\" onsubmit=\"return confirm('تمسح هذا المعلن نهائياً؟ ما ينرجع.')\">%s<button class=\"no\">🗑 امسح نهائياً</button></form></details>" % _hid(csrf, id=did))
         if x.get("role") == "admin": act += "<details open><summary>📊 صرف المعلن</summary>%s%s</details>" % ("<div class=\"warn\">🛑 وصل سقف الصرف وانوقفت حملاته. ارفع رصيده من «إدارة» ليرجع يشتغل.</div>" if x.get("spend_out") else "", stat_html(x))
+        act += review_card(x, owner=True)
         rows.append("<div class=\"c\"><h2>%s <span class=\"chip %s\">%s</span></h2><p class=\"m\">%s</p>%s%s</div>" % (esc(x.get("label")), "ok" if state == "فعّال" else "off", esc(state), esc(info), ("<details><summary>آخر الأحداث</summary><ul>%s</ul></details>" % log) if log else "", act))
     head = ("<div class=\"c\"><h1>🤝 معلن على الحسابات الإعلانية</h1><p class=\"m\">أعطِ المعلن رابطاً يفتح بدون إيميل ولا رمز، ويشوف <b>حساب إعلاني واحد فقط</b> من حساباتك: حملاته، الناجحة والضعيفة، تقرير الموظف الذكي، ويوقف ويشغّل. "
             "«أدمن» يرفع حملات أيضاً بحدود رصيد الرفع اللي تحدده. الرابط مثل كلمة السر: لا تنشره، وتقدر تبطله أو تغيّره بأي وقت. <a href=\"/\">‹ رجوع</a></p></div>")

@@ -904,6 +904,91 @@ process_dg_spend.last = 0.0
 process_dg_spend.warned = {}
 
 
+DG_REV_SQL = "SELECT web.dg_review_targets()::text;"
+DG_REV_SAVE_SQL = "SELECT web.dg_review_save(:'id'::uuid, :'rv'::jsonb);"
+REV_FINAL = ("active", "scheduled", "paused", "ended", "approved", "gone")
+REV_KEY_RE = re.compile(r"reject|deny|(audit|review).*(reason|info|msg|message|detail)|(reason|info|msg|message|detail).*(audit|review)", re.I)
+
+
+def adg_state(sec):
+    """(حالة، نص عربي) من secondary_status لمجموعة الإعلان بتيك توك. بدون تخمين: أي شي غريب = unknown + النص الأصلي."""
+    u = str(sec or "").upper()
+    if "DELETE" in u: return "gone", "محذوفة"
+    if re.search(r"DENY|REJECT", u): return "rejected", "مرفوضة"
+    if "AUDIT" in u: return "review", "قيد المراجعة"
+    if "TIME_DONE" in u: return "ended", "انتهت مدتها"
+    if "NOT_START" in u: return "scheduled", "مقبولة وتبدأ بموعدها"
+    if re.search(r"BALANCE|NOT_ENOUGH|EXCEED", u): return "approved", "مقبولة لكن الرصيد/الميزانية ما تكفي"
+    if "DELIVERY_OK" in u: return "active", "نشطة وتعمل"
+    if re.search(r"DISABLE|PAUSE", u): return "paused", "مقبولة لكنها متوقفة"
+    return "unknown", scrub(sec or "غير معروفة", 30)
+
+
+def adg_reason(g):
+    """سبب الرفض لو تيك توك رجّعه ضمن حقول مجموعة الإعلان؛ غير هيك None (ما نخترع سبب)."""
+    if not isinstance(g, dict): return None
+    for k, v in g.items():
+        if REV_KEY_RE.search(str(k)):
+            t = ", ".join(str(x) for x in v if isinstance(x, (str, int))) if isinstance(v, list) else v if isinstance(v, str) else None
+            t = scrub(t, 200) if t else None
+            if t and not re.fullmatch(r"[A-Z_0-9 ]+_(DENY|REJECT|AUDIT)[A-Z_0-9]*", t.upper()): return t
+    return None
+
+
+def _rev_need(r, age):
+    st = (r or {}).get("state")
+    return st is None or st in ("submitted", "review", "unknown") or (st == "rejected" and age < 86400)
+
+
+def process_dg_review(deps, out=print, now=time.time, every=120):
+    """v145: بطاقة «حالة حملاتي» للمعلن: كل دقيقتين نقرأ حالة مجموعة الإعلان (مراجعة/نشطة/مرفوضة) للحملات اللي ما استقرت حالتها، نحفظها، ونبلّغ المالك عند الانتقال لنتيجة (نشطة/مرفوضة). فشل القراءة = ما نغيّر شي."""
+    import datetime
+    if now() - process_dg_review.last < every: return False
+    process_dg_review.last = now()
+    try: tg = json.loads(deps.psql(DG_REV_SQL).strip() or "[]")
+    except Exception as e: out("dg review targets failed: %s" % scrub(e, 120)); return False
+    acted = False; stamp = datetime.datetime.fromtimestamp(now(), datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for t in tg if isinstance(tg, list) else []:
+        try:
+            did = str(t.get("delegate_id") or ""); tid = str(t.get("tenant_id") or ""); acct = str(t.get("ad_account") or ""); owner = str(t.get("owner_user_id") or "")
+            if not (UUID_RE.fullmatch(did) and UUID_RE.fullmatch(tid) and UUID_RE.fullmatch(owner) and re.fullmatch(r"[0-9]{5,25}", acct)): continue
+            rv = t.get("reviews") if isinstance(t.get("reviews"), dict) else {}
+            ls = [l for l in (t.get("launches") or []) if isinstance(l, dict) and re.fullmatch(r"[0-9]{5,25}", str(l.get("cid") or ""))]
+            pend = [l for l in ls if _rev_need(rv.get(str(l["cid"])), int(l.get("age_s") or 0))]
+            if not pend: continue
+            groups = {}
+            try:
+                body = _call(deps, read_ctx(deps, tid), "tiktok.read_adgroups", acct, {"campaign_ids": [str(l["cid"]) for l in pend[:15]], "page_size": 100})
+                for g in body.get("list") or []:
+                    if isinstance(g, dict) and re.fullmatch(r"[0-9]{5,25}", str(g.get("campaign_id") or "")): groups.setdefault(str(g["campaign_id"]), []).append(g)
+            except Exception as e: out("dg review read failed %s: %s" % (did[:8], scrub(e, 100))); continue
+            new = {str(l["cid"]): rv[str(l["cid"])] for l in ls if isinstance(rv.get(str(l["cid"])), dict)}; changed = False; lab = scrub(t.get("label"), 60)
+            for l in pend:
+                cid = str(l["cid"]); age = int(l.get("age_s") or 0); prev = new.get(cid); gs = groups.get(cid) or []
+                if not gs:
+                    if prev is None: new[cid] = {"state": "submitted", "label": "انرفعت وبانتظار تيك توك", "name": scrub(l.get("name"), 80), "usd": l.get("usd"), "since": stamp}; changed = True
+                    continue
+                sts = [(adg_state(g.get("secondary_status")), g) for g in gs]
+                pick = next((x for x in sts if x[0][0] == "rejected"), None) or next((x for x in sts if x[0][0] == "review"), None) or sts[0]
+                (state, label), g = pick; reason = adg_reason(g) if state == "rejected" else None
+                if prev and prev.get("state") == state and prev.get("reason") == reason: continue
+                new[cid] = {"state": state, "label": label, "name": scrub(l.get("name"), 80), "usd": l.get("usd"), "since": stamp, "reason": reason, "raw": scrub(g.get("secondary_status"), 40)}; changed = True
+                moved = (prev and prev.get("state") in ("submitted", "review") or (prev is None and age < 21600)) and state in ("active", "scheduled", "rejected")
+                if moved:
+                    nm = scrub(l.get("name"), 60) or cid[-6:]
+                    body_m = ("✅ حملة «%s» للمعلن «%s» انقبلت من تيك توك: %s." % (nm, lab, label)) if state != "rejected" else ("🚫 حملة «%s» للمعلن «%s» انرفضت من تيك توك.%s" % (nm, lab, (" السبب: %s" % reason) if reason else " تيك توك ما رجّع السبب بالـAPI؛ شوفه من إدارة الإعلانات."))
+                    try: deps.psql(DG_BILL_MSG_SQL, {"u": owner, "body": body_m, "payload": json.dumps({"kind": "alert"}, ensure_ascii=False)})
+                    except Exception as x: out("dg review msg failed: %s" % scrub(x, 100))
+            keep = {str(l["cid"]) for l in ls}; new = {k: v for k, v in new.items() if k in keep}
+            if changed:
+                deps.psql(DG_REV_SAVE_SQL, {"id": did, "rv": json.dumps(new, ensure_ascii=False)}); acted = True
+        except Exception as e: out("dg review item failed: %s" % scrub(e, 120))
+    return acted
+
+
+process_dg_review.last = 0.0
+
+
 def process_guard(deps, out=print, now=time.time, every=300):
     """دورة حارس فيسبوك (كل 5 دقايق): يزرع حملات الموقع، يقرأ insights لكل حساب، يقرر، يوقف، يبلّغ. يرجع True لو سوّى شي."""
     if now() - process_guard.last < every: return False
@@ -2658,7 +2743,8 @@ def main():
     threading.Thread(target=loop, args=(process_wa, "wa", 20, 5), daemon=True).start()      # رموز تحقق واتساب + التقرير اليومي (v54)
     threading.Thread(target=loop, args=(process_mail_reports, "mailrep", 30, 5), daemon=True).start()      # تقارير + تنبيهات على إيميل الحساب (v121)
     threading.Thread(target=loop, args=(process_dg_billing, "dgbill", 120, 60), daemon=True).start()
-    threading.Thread(target=loop, args=(process_dg_spend, "dgspend", 60, 30), daemon=True).start()      # حارس صرف المعلنين الحقيقي (v144)      # رسوم المعلنين من المحفظة (v142؛ مطفأة افتراضياً بـweb.billing_cfg)
+    threading.Thread(target=loop, args=(process_dg_spend, "dgspend", 60, 30), daemon=True).start()
+    threading.Thread(target=loop, args=(process_dg_review, "dgreview", 30, 30), daemon=True).start()      # بطاقة حالة الحملة (مراجعة/نشطة/مرفوضة) للمعلن (v145)      # حارس صرف المعلنين الحقيقي (v144)      # رسوم المعلنين من المحفظة (v142؛ مطفأة افتراضياً بـweb.billing_cfg)
     threading.Thread(target=loop, args=(process_guard, "guard", 60, 15), daemon=True).start()      # حارس الصرف لحملات فيسبوك من الموقع
     threading.Thread(target=loop, args=(process_backfill, "backfill", 120, 20), daemon=True).start()
     threading.Thread(target=loop, args=(process_tt_guardian, "ttguard", 300, 30), daemon=True).start()      # حارس تيك توك (v112): فحص ساعي لكل اتصال + تنبيه + منع الإطفاء الصامت + عزل فيسبوك      # تعبئة اسم/عملة الحسابات الناقصة
