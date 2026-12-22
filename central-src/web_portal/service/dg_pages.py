@@ -120,16 +120,36 @@ def action_page(a):
     return page(t, "<div class=\"c card\"><h1>%s</h1>%s%s<dl>%s</dl><p><a href=\"/d\">‹ رجوع للوحة</a></p></div>" % (t, stline, ver, rows)).replace("<title>", refresh + "<title>", 1)
 
 
-def agents_page(csrf, items, accounts, note="", ok="", fresh=None):
+def _wallet_block(csrf, w):
+    """محفظة صاحب الحساب: رصيد، رسم المعلن، طلب شحن (الموافقة يدوية من المدير)."""
+    if not isinstance(w, dict) or not w: return ""
+    bal = "%g" % round(float(w.get("balance") or 0), 2)
+    fee = ("<p class=\"m\">رسم كل معلن: <b>%s$</b> كل %s يوم، ينخصم من رصيدك. لو الرصيد ما يكفي بوقت التجديد المعلن ينوقف.</p>" % ("%g" % float(w.get("fee") or 0), int(w.get("period_days") or 30))) if w.get("fee_on") else "<p class=\"m\">حالياً بدون رسم للمعلنين.</p>"
+    pend = "".join("<li>طلب شحن %s$ بالانتظار</li>" % esc("%g" % float(p.get("amount") or 0)) for p in (w.get("pending") or []))
+    tx = "".join("<li>%s · %s$ · %s</li>" % (esc(str(t.get("at") or "")[:16]), esc("%g" % float(t.get("amount") or 0)), esc(t.get("note") or "")) for t in (w.get("tx") or []))
+    return ("<div class=\"c\"><h2>💳 محفظتي: %s$</h2>%s<form method=\"post\" action=\"/agents/topup\" autocomplete=\"off\">%s<div class=\"two\"><div><label>المبلغ $</label><input name=\"amount\" inputmode=\"decimal\" dir=\"ltr\" value=\"5\"></div>"
+            "<div><label>ملاحظة (رقم الحوالة/طريقة الدفع)</label><input name=\"note\" maxlength=\"200\"></div></div><button>اطلب شحن الرصيد</button></form>"
+            "<p class=\"cap\">حوّل المبلغ للدعم (واتساب 07738222489) ثم اضغط الزر؛ ينضاف الرصيد بعد التأكيد.</p>%s%s</div>") % (bal, fee, _hid(csrf), ("<ul>%s</ul>" % pend) if pend else "", ("<details><summary>آخر الحركات</summary><ul>%s</ul></details>" % tx) if tx else "")
+
+
+def admin_topups_block(csrf, items):
+    """المدير: طلبات شحن المحفظة بالانتظار (موافقة/رفض)."""
+    rows = "".join("<li>#%s · %s (%s) · <b>%s$</b> · %s <form method=\"post\" action=\"/admin/topup\" style=\"display:inline\">%s<input type=\"hidden\" name=\"req\" value=\"%s\"><button name=\"action\" value=\"approve\">✅ وافق</button> <button class=\"no\" name=\"action\" value=\"reject\">❌ ارفض</button></form></li>"
+                   % (esc(r.get("req_id")), esc(r.get("email")), esc(r.get("name")), esc("%g" % float(r.get("amount") or 0)), esc(r.get("note") or ""), _hid(csrf), esc(r.get("req_id"))) for r in (items or []) if isinstance(r, dict))
+    return "<div class=\"c\" id=\"topups\"><h2>💳 طلبات شحن المحفظة</h2>%s</div>" % (("<ul>%s</ul>" % rows) if rows else "<p class=\"m\">ما في طلبات بالانتظار.</p>")
+
+
+def agents_page(csrf, items, accounts, note="", ok="", fresh=None, wallet=None):
     """لوحة المالك: إضافة/تعديل/إلغاء الوكلاء. fresh = {'label','url'} الرابط الجديد (يظهر مرة وحدة فقط؛ ما يُخزَّن خام)."""
     new = ("<div class=\"c\"><h2>✅ تم. هذا رابط «%s»</h2><p class=\"warn\">انسخه الحين وأرسله له. ما راح يظهر مرة ثانية (إذا ضاع اضغط «رابط جديد»).</p>"
            "<input readonly dir=\"ltr\" value=\"%s\"></div>" % (esc(fresh.get("label")), esc(fresh.get("url")))) if fresh else ""
     opts = "".join("<option value=\"%s\">%s · %s</option>" % (esc(a.get("external_id")), esc(a.get("name") or a.get("external_id")), esc(a.get("external_id"))) for a in accounts)
-    form = ("<div class=\"c\"><h2>➕ وكيل جديد</h2>" + ("<form method=\"post\" action=\"/agents/create\" autocomplete=\"off\">%s"
-            "<label>اسم الوكيل (مثلاً: خالد)</label><input name=\"label\" maxlength=\"60\" required>"
+    form = ("<div class=\"c\"><h2>➕ معلن جديد</h2>" + ("<form method=\"post\" action=\"/agents/create\" autocomplete=\"off\">%s"
+            "<label>اسم المعلن (مثلاً: خالد)</label><input name=\"label\" maxlength=\"60\" required>"
             "<label>الحساب الإعلاني (تيك توك)</label><select name=\"account\" required>%s</select>"
             "<label>الصلاحية</label><div class=\"seg\"><input type=\"radio\" name=\"role\" id=\"r-v\" value=\"viewer\" checked><label for=\"r-v\">مشاهد (يشوف + إيقاف/تشغيل)</label><input type=\"radio\" name=\"role\" id=\"r-a\" value=\"admin\"><label for=\"r-a\">أدمن (يرفع حملات أيضاً)</label></div>"
-            "<div class=\"two\"><div><label>رصيد الرفع بالدولار (للأدمن فقط)</label><input name=\"allow\" inputmode=\"decimal\" dir=\"ltr\" value=\"20\"></div><div><label>ينتهي بعد (أيام، 0 = بلا انتهاء)</label><input name=\"days\" inputmode=\"numeric\" dir=\"ltr\" value=\"0\"></div></div>"
+            "<div class=\"two\"><div><label>رصيد الرفع بالدولار (للأدمن فقط)</label><input name=\"allow\" inputmode=\"decimal\" dir=\"ltr\" value=\"20\"></div><div><label>كم حملة يرفع باليوم (1–50)</label><input name=\"daily\" inputmode=\"numeric\" dir=\"ltr\" value=\"3\"></div></div>"
+            "<label>ينتهي بعد (أيام، 0 = بلا انتهاء؛ لا تُستعمل مع المعلن المدفوع: ينتهي بعد 30 يوم ويتجدد من رصيدك)</label><input name=\"days\" inputmode=\"numeric\" dir=\"ltr\" value=\"0\">"
             "<p class=\"cap\">رصيد الرفع = أقصى ميزانية يقدر الأدمن يرفعها من حسابك (مجموع حملاته). لو وصل الحد ما يقدر يرفع أكثر إلا لما تزيده.</p><button>أنشئ الرابط</button></form>" % (_hid(csrf), opts) if accounts
             else "<p class=\"m\">ما عندك حسابات تيك توك مفعّلة. اربط تيك توك أول من لوحة التحكم.</p>") + "</div>")
     rows = []
@@ -138,18 +158,24 @@ def agents_page(csrf, items, accounts, note="", ok="", fresh=None):
         if not re.fullmatch(r"[0-9a-f-]{36}", did): continue
         state = "ملغى" if x.get("revoked") else "منتهي" if x.get("expired") else "فعّال"
         left = max(0.0, float(x.get("allowance") or 0) - float(x.get("spent") or 0))
-        info = "حساب %s · %s%s · آخر دخول: %s · دخل %s مرة%s" % (x.get("ad_account"), dgm.ROLE_AR.get(x.get("role"), ""),
+        dl = ""
+        if x.get("role") == "admin": dl = " · حملات اليوم %s من %s" % (int(x.get("today_used") or 0), int(x.get("daily_limit") or 0))
+        if not x.get("fee_exempt") and x.get("expires_at"): dl += " · مدفوع لحد %s" % esc(str(x.get("expires_at"))[:10])
+        info = "حساب %s · %s%s · آخر دخول: %s · دخل %s مرة%s" % (x.get("ad_account"), dgm.ROLE_AR.get(x.get("role"), "") + dl,
                 (" · رصيد الرفع المتبقي %s$ من %s$" % ("%g" % round(left, 2), "%g" % float(x.get("allowance") or 0))) if x.get("role") == "admin" else "", _ago(x.get("last_seen_at")) or "ما دخل بعد", int(x.get("uses") or 0),
                 " · 🔐 كلمة سر" if x.get("has_pwd") else "")
         log = "".join("<li>%s · %s %s</li>" % (esc(str(g.get("at") or "")[:16]), esc(g.get("event")), esc(g.get("detail") or "")) for g in (x.get("log") or []))
         act = ""
         if state == "فعّال":
             act = ("<details><summary>إدارة</summary><form method=\"post\" action=\"/agents/update\" autocomplete=\"off\">%s<div class=\"seg\"><input type=\"radio\" name=\"role\" id=\"u-v-%s\" value=\"viewer\"%s><label for=\"u-v-%s\">مشاهد</label><input type=\"radio\" name=\"role\" id=\"u-a-%s\" value=\"admin\"%s><label for=\"u-a-%s\">أدمن</label></div>"
-                   "<div class=\"two\"><div><label>رصيد الرفع الكلي $</label><input name=\"allow\" inputmode=\"decimal\" dir=\"ltr\" value=\"%s\"></div><div><label>ينتهي بعد (أيام، فاضي = بدون تغيير)</label><input name=\"days\" inputmode=\"numeric\" dir=\"ltr\" value=\"\"></div></div><button>حفظ</button></form>"
-                   "<div class=\"btns\"><form method=\"post\" action=\"/agents/rotate\">%s<button class=\"g\">🔄 رابط جديد (يبطل القديم)</button></form>%s<form method=\"post\" action=\"/agents/revoke\">%s<button class=\"no\">⛔ إلغاء الوكيل</button></form></div></details>"
-                   % (_hid(csrf, id=did), did[:8], " checked" if x.get("role") == "viewer" else "", did[:8], did[:8], " checked" if x.get("role") == "admin" else "", did[:8], esc("%g" % float(x.get("allowance") or 0)),
+                   "<div class=\"two\"><div><label>رصيد الرفع الكلي $</label><input name=\"allow\" inputmode=\"decimal\" dir=\"ltr\" value=\"%s\"></div><div><label>كم حملة يرفع باليوم</label><input name=\"daily\" inputmode=\"numeric\" dir=\"ltr\" value=\"%s\"></div></div>"
+                   "<label>ينتهي بعد (أيام، فاضي = بدون تغيير)</label><input name=\"days\" inputmode=\"numeric\" dir=\"ltr\" value=\"\"><button>حفظ</button></form>"
+                   "<div class=\"btns\"><form method=\"post\" action=\"/agents/rotate\">%s<button class=\"g\">🔄 رابط جديد (يبطل القديم)</button></form>%s<form method=\"post\" action=\"/agents/revoke\">%s<button class=\"no\">⛔ إيقاف المعلن</button></form></div></details>"
+                   % (_hid(csrf, id=did), did[:8], " checked" if x.get("role") == "viewer" else "", did[:8], did[:8], " checked" if x.get("role") == "admin" else "", did[:8], esc("%g" % float(x.get("allowance") or 0)), int(x.get("daily_limit") or 3),
                       _hid(csrf, id=did), ("<form method=\"post\" action=\"/agents/pwdclear\">%s<button class=\"g\">🧹 امسح كلمة سره</button></form>" % _hid(csrf, id=did)) if x.get("has_pwd") else "", _hid(csrf, id=did)))
+        if not x.get("revoked") and not x.get("fee_exempt"): act += "<form method=\"post\" action=\"/agents/renew\">%s<button class=\"g\">🔁 تجديد شهر (من رصيدك)</button></form>" % _hid(csrf, id=did)
+        act += ("<details><summary>🗑 مسح المعلن</summary><form method=\"post\" action=\"/agents/delete\" onsubmit=\"return confirm('تمسح هذا المعلن نهائياً؟ ما ينرجع.')\">%s<button class=\"no\">🗑 امسح نهائياً</button></form></details>" % _hid(csrf, id=did))
         rows.append("<div class=\"c\"><h2>%s <span class=\"chip %s\">%s</span></h2><p class=\"m\">%s</p>%s%s</div>" % (esc(x.get("label")), "ok" if state == "فعّال" else "off", esc(state), esc(info), ("<details><summary>آخر الأحداث</summary><ul>%s</ul></details>" % log) if log else "", act))
-    head = ("<div class=\"c\"><h1>🤝 الوكيل</h1><p class=\"m\">أعطِ عميلك رابطاً يفتح بدون إيميل ولا رمز، ويشوف <b>حساب إعلاني واحد فقط</b> من حساباتك: حملاته، الناجحة والضعيفة، تقرير الموظف الذكي، ويوقف ويشغّل. "
+    head = ("<div class=\"c\"><h1>🤝 معلن على الحسابات الإعلانية</h1><p class=\"m\">أعطِ المعلن رابطاً يفتح بدون إيميل ولا رمز، ويشوف <b>حساب إعلاني واحد فقط</b> من حساباتك: حملاته، الناجحة والضعيفة، تقرير الموظف الذكي، ويوقف ويشغّل. "
             "«أدمن» يرفع حملات أيضاً بحدود رصيد الرفع اللي تحدده. الرابط مثل كلمة السر: لا تنشره، وتقدر تبطله أو تغيّره بأي وقت. <a href=\"/\">‹ رجوع</a></p></div>")
-    return page("الوكيل", head + _m("e", note) + _m("o", ok) + new + form + "".join(rows))
+    return page("معلن على الحسابات الإعلانية", head + _m("e", note) + _m("o", ok) + new + _wallet_block(csrf, wallet) + form + "".join(rows))

@@ -171,18 +171,31 @@ class FakeStore:
         self._chk(); self.wa_vers = getattr(self, "wa_vers", []) + [h]; return bool(getattr(self, "wa_ok", False))
     def wa_forget(self, uid): self._chk(); self.wa_forgets = getattr(self, "wa_forgets", []) + [uid]; return True
     # ---- v122: «الوكيل»
-    def dg_create(self, uid, label, acct, role, allow, days, h):
+    def dg_create(self, uid, label, acct, role, allow, days, h, daily=3):
         self._chk(); self.dgs = getattr(self, "dgs", {}); self.dg_calls = getattr(self, "dg_calls", [])
         if getattr(self, "dg_err", None): raise RuntimeError(self.dg_err)
         did = "d%07x-0000-0000-0000-%012x" % (len(self.dgs) + 1, len(self.dgs) + 1)
         self.dgs[did] = {"delegate_id": did, "owner": uid, "ad_account": acct, "label": label, "role": role, "allowance": float(allow), "spent": 0.0, "hash": h, "pwd": None, "revoked": False, "expired": False, "sessions": set(), "failed": 0, "locked": False, "days": days, "uses": 0, "last_seen_at": None, "log": []}
-        self.dg_calls.append(("create", uid, label, acct, role, float(allow), days)); return {"delegate_id": did}
+        self.dg_calls.append(("create", uid, label, acct, role, float(allow), days)); self.dg_dailies = getattr(self, "dg_dailies", []) + [daily]; return {"delegate_id": did}
     def dg_list(self, uid): self._chk(); return [{**{k: v for k, v in d.items() if k not in ("hash", "pwd", "sessions", "owner")}, "has_pwd": bool(d["pwd"])} for d in getattr(self, "dgs", {}).values() if d["owner"] == uid]
     def _dgo(self, uid, did): d = getattr(self, "dgs", {}).get(did); return d if d and d["owner"] == uid and not d["revoked"] else None
-    def dg_update(self, uid, did, role, allow, days):
+    def dg_update(self, uid, did, role, allow, days, daily=None):
         d = self._dgo(uid, did)
         if not d: return False
         d.update(role=role, allowance=0.0 if role == "viewer" else float(allow)); self.dg_calls.append(("update", did, role, float(allow), days)); return True
+    def dg_delete(self, uid, did):
+        d = getattr(self, "dgs", {}).get(did)
+        if not d or d["owner"] != uid: return False
+        del self.dgs[did]; self.dg_calls.append(("delete", did)); return True
+    def dg_renew(self, uid, did):
+        d = self._dgo(uid, did)
+        if not d: return None
+        if getattr(self, "wallet_low", False): raise RuntimeError("wallet_low")
+        self.dg_calls.append(("renew", did)); return {"renewed": True}
+    def wallet_info(self, uid): self._chk(); return getattr(self, "wallet", {"balance": 0, "fee_on": True, "fee": 1, "period_days": 30, "tx": [], "pending": []})
+    def topup_request(self, uid, amount, note): self.topups = getattr(self, "topups", []) + [(uid, amount, note)]; return {"req_id": len(self.topups)}
+    def topup_pending(self, admin): return getattr(self, "pending_topups", [])
+    def topup_decide(self, admin, req, approve): self.decided = getattr(self, "decided", []) + [(req, approve)]; return True
     def dg_revoke(self, uid, did):
         d = self._dgo(uid, did)
         if not d: return False
@@ -497,6 +510,23 @@ class T(unittest.TestCase):
         if pwd: d = list(self.st.dgs.values())[0]; d["pwd"] = sec.hash_password(pwd)
         return m.group(1), m.group(2), Client(self.port)
 
+    def test_v142_daily_limit_delete_renew_topup_and_rename(self):
+        url, tok, c = self.dg_link("admin", "20"); self.assertEqual(self.st.dg_dailies[0], 3)                    # الافتراضي 3 حملات باليوم
+        did = list(self.st.dgs)[0]; t = self.cl.csrf("/agents")
+        s, b, _ = self.cl.req("POST", "/agents/create", {"csrf": t, "label": "علي", "account": self.ACCT["external_id"], "role": "admin", "allow": "10", "days": "0", "daily": "4"}); self.assertEqual(s, 200); self.assertEqual(self.st.dg_dailies[-1], 4)
+        n = len(self.st.dg_calls)
+        for bad in ("0", "51", "x"): self.assertEqual(self.cl.req("POST", "/agents/create", {"csrf": t, "label": "س", "account": self.ACCT["external_id"], "role": "admin", "allow": "10", "days": "0", "daily": bad})[0], 400)
+        self.assertEqual(len(self.st.dg_calls), n)
+        s, b, h = self.cl.req("GET", "/agents"); self.assertEqual(s, 200); self.assertIn("معلن على الحسابات الإعلانية", b); self.assertIn("مسح المعلن", b); self.assertIn("محفظتي", b); self.assertIn("/agents/topup", b)
+        self.assertEqual(self.cl.req("POST", "/agents/update", {"csrf": t, "id": did, "role": "admin", "allow": "5", "days": "", "daily": "2"})[0], 302)
+        self.assertEqual(self.cl.req("POST", "/agents/topup", {"csrf": t, "amount": "5", "note": "zain"})[0], 302); self.assertEqual(self.st.topups[-1][1:], (5.0, "zain"))
+        self.assertEqual(self.cl.req("POST", "/agents/topup", {"csrf": t, "amount": "0"})[0], 400)
+        self.assertEqual(self.cl.req("POST", "/agents/renew", {"csrf": t, "id": did})[0], 302); self.assertEqual(self.st.dg_calls[-1], ("renew", did))
+        self.st.wallet_low = True; self.assertEqual(self.cl.req("POST", "/agents/renew", {"csrf": t, "id": did})[0], 400); self.st.wallet_low = False     # الرصيد ما يكفي ← رسالة، مو 500
+        self.assertEqual(self.cl.req("POST", "/agents/delete", {"csrf": t, "id": did})[0], 302); self.assertNotIn(did, self.st.dgs)                    # المسح نهائي
+        self.assertIn(c.req("GET", "/d/" + tok)[0], (200, 404)); self.assertNotIn("خالد", c.req("GET", "/d/" + tok)[1])                       # رابط ممسوح ← ما يدخل
+        self.assertEqual(self.cl.req("POST", "/agents/delete", {"id": did})[0], 403)                                                                # CSRF
+
     def dg_enter(self, role="viewer", allow="0"):
         url, tok, c = self.dg_link(role, allow); s, _, h = c.req("GET", "/d/" + tok); self.assertEqual((s, h["location"]), (302, "/d")); self.assertIn("dg", c.jar)
         self.st.dg_read_res = {"status": "done", "message": None, "result": self.DG_ITEMS}; return tok, c
@@ -506,7 +536,7 @@ class T(unittest.TestCase):
         url, tok, c = self.dg_link("admin", "20"); d = list(self.st.dgs.values())[0]
         self.assertEqual((d["role"], d["allowance"], d["ad_account"]), ("admin", 20.0, self.ACCT["external_id"])); self.assertNotIn(tok, str(self.st.dgs))   # الرمز ما يتخزّن خام (هاش فقط)
         self.assertEqual(self.st.dg_calls[0][:5], ("create", self.st.dg_calls[0][1], "خالد", self.ACCT["external_id"], "admin")); self.assertEqual(self.st.dg_calls[0][-1], 30)
-        s, b, _ = self.cl.req("GET", "/agents"); self.assertEqual(s, 200); self.assertNotIn(tok, b); self.assertIn("خالد", b); self.assertIn("الوكيل", b)   # الرابط يظهر مرة وحدة فقط
+        s, b, _ = self.cl.req("GET", "/agents"); self.assertEqual(s, 200); self.assertNotIn(tok, b); self.assertIn("خالد", b); self.assertIn("معلن", b)   # الرابط يظهر مرة وحدة فقط
         s, b, _ = self.cl.req("GET", "/"); self.assertIn('href="/agents"', b)                           # زر القائمة
         t = self.cl.csrf("/agents")
         for bad in ({"label": "", "account": self.ACCT["external_id"], "role": "admin", "allow": "5", "days": "1"}, {"label": "x", "account": "abc", "role": "admin", "allow": "5", "days": "1"},

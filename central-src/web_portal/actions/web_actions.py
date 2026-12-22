@@ -820,6 +820,29 @@ def _guard_rows(body):
     return [x for x in (d if isinstance(d, list) else []) if isinstance(x, dict)]
 
 
+DG_BILL_SQL = "SELECT web.dg_autorenew()::text;"
+DG_BILL_MSG_SQL = ("INSERT INTO web.chat_messages (user_id, tenant_id, role, body, payload) SELECT u.user_id, u.tenant_id, 'assistant', :'body', :'payload'::jsonb FROM web.users u WHERE u.user_id = :'u'::uuid AND u.status = 'active' AND web.chat_enabled(u.user_id);")
+
+
+def process_dg_billing(deps, out=print, now=time.time, every=3600):
+    """v142: تجديد رسوم «المعلنين» تلقائياً من محفظة صاحب الحساب (كل ساعة). الرسالة للمالك: تم التجديد، أو الرصيد ما يكفي (مرة وحدة لكل دورة). يرجع True لو سوّى شي."""
+    if now() - process_dg_billing.last < every: return False
+    process_dg_billing.last = now()
+    try: evs = json.loads(deps.psql(DG_BILL_SQL).strip() or "[]")
+    except Exception as e: out("dg billing failed: %s" % scrub(e, 120)); return False
+    did = False
+    for e in evs if isinstance(evs, list) else []:
+        if not (isinstance(e, dict) and UUID_RE.fullmatch(str(e.get("user_id") or ""))): continue
+        lab = scrub(e.get("label"), 60); fee = "%g" % float(e.get("fee") or 0)
+        body = ("🤝 تم تجديد المعلن «%s» شهر جديد وانخصم %s$ من محفظتك." % (lab, fee)) if e.get("kind") == "renewed" else ("⚠️ رصيد محفظتك ما يكفي لتجديد المعلن «%s» (%s$). اشحن الرصيد من صفحة «معلن على الحسابات الإعلانية» وإلا ينوقف." % (lab, fee))
+        try: deps.psql(DG_BILL_MSG_SQL, {"u": str(e["user_id"]), "body": body, "payload": json.dumps({"kind": "alert"}, ensure_ascii=False)}); did = True
+        except Exception as x: out("dg billing msg failed: %s" % scrub(x, 100))
+    return did
+
+
+process_dg_billing.last = 0.0
+
+
 def process_guard(deps, out=print, now=time.time, every=300):
     """دورة حارس فيسبوك (كل 5 دقايق): يزرع حملات الموقع، يقرأ insights لكل حساب، يقرر، يوقف، يبلّغ. يرجع True لو سوّى شي."""
     if now() - process_guard.last < every: return False
@@ -2573,6 +2596,7 @@ def main():
     threading.Thread(target=loop, args=(process_pwd, "pwd", 15, 1, "pwd"), daemon=True).start()      # إيميل رموز «نسيت كلمة السر» (v74)
     threading.Thread(target=loop, args=(process_wa, "wa", 20, 5), daemon=True).start()      # رموز تحقق واتساب + التقرير اليومي (v54)
     threading.Thread(target=loop, args=(process_mail_reports, "mailrep", 30, 5), daemon=True).start()      # تقارير + تنبيهات على إيميل الحساب (v121)
+    threading.Thread(target=loop, args=(process_dg_billing, "dgbill", 120, 60), daemon=True).start()      # رسوم المعلنين من المحفظة (v142؛ مطفأة افتراضياً بـweb.billing_cfg)
     threading.Thread(target=loop, args=(process_guard, "guard", 60, 15), daemon=True).start()      # حارس الصرف لحملات فيسبوك من الموقع
     threading.Thread(target=loop, args=(process_backfill, "backfill", 120, 20), daemon=True).start()
     threading.Thread(target=loop, args=(process_tt_guardian, "ttguard", 300, 30), daemon=True).start()      # حارس تيك توك (v112): فحص ساعي لكل اتصال + تنبيه + منع الإطفاء الصامت + عزل فيسبوك      # تعبئة اسم/عملة الحسابات الناقصة

@@ -77,9 +77,15 @@ class Store:
     def mail_state(self, uid): return self._js(self._one("SELECT web.mail_state(%s::uuid)", (uid,)))      # v121: تقارير الإيميل (إيميل مقنّع + مفعّل + ساعة)
     def mail_set(self, uid, enabled, hour): return bool(self._one("SELECT web.mail_set(%s::uuid, %s, %s)", (uid, bool(enabled), int(hour))))
     # ---- v122: «الوكيل» (هجرة 133): رابط وصول مقيّد بحساب واحد. جهة المالك ثم جهة الوكيل (الجلسة تحدد delegate_id، ما يجي من النموذج)
-    def dg_create(self, uid, label, acct, role, allow, days, h): return self._js(self._one("SELECT web.dg_create(%s::uuid, %s, %s, %s, %s::numeric, %s, %s)", (uid, label, acct, role, allow, int(days), h)))
+    def dg_create(self, uid, label, acct, role, allow, days, h, daily=3): return self._js(self._one("SELECT web.dg_create(%s::uuid, %s, %s, %s, %s::numeric, %s, %s, %s)", (uid, label, acct, role, allow, int(days), h, int(daily))))
     def dg_list(self, uid): return self._js(self._one("SELECT web.dg_list(%s::uuid)", (uid,))) or []
-    def dg_update(self, uid, did, role, allow, days): return bool(self._one("SELECT web.dg_update(%s::uuid, %s::uuid, %s, %s::numeric, %s)", (uid, did, role, allow, days)))
+    def dg_update(self, uid, did, role, allow, days, daily=None): return bool(self._one("SELECT web.dg_update(%s::uuid, %s::uuid, %s, %s::numeric, %s, %s::int)", (uid, did, role, allow, days, daily)))
+    def dg_delete(self, uid, did): return bool(self._one("SELECT web.dg_delete(%s::uuid, %s::uuid)", (uid, did)))
+    def dg_renew(self, uid, did): return self._js(self._one("SELECT web.dg_renew(%s::uuid, %s::uuid)", (uid, did)))
+    def wallet_info(self, uid): return self._js(self._one("SELECT web.wallet_info(%s::uuid)", (uid,))) or {}
+    def topup_request(self, uid, amount, note): return self._js(self._one("SELECT web.topup_request(%s::uuid, %s::numeric, %s)", (uid, amount, note)))
+    def topup_pending(self, admin): return self._js(self._one("SELECT web.topup_pending(%s::uuid)", (admin,)))
+    def topup_decide(self, admin, req, approve): return bool(self._one("SELECT web.topup_decide(%s::uuid, %s::bigint, %s::boolean)", (admin, int(req), bool(approve))))
     def dg_revoke(self, uid, did): return bool(self._one("SELECT web.dg_revoke(%s::uuid, %s::uuid)", (uid, did)))
     def dg_rotate(self, uid, did, h): return bool(self._one("SELECT web.dg_rotate(%s::uuid, %s::uuid, %s)", (uid, did, h)))
     def dg_pwd_clear(self, uid, did): return bool(self._one("SELECT web.dg_pwd_clear(%s::uuid, %s::uuid)", (uid, did)))

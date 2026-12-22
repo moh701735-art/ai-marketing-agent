@@ -299,7 +299,7 @@ def mail_page(csrf, st, note="", ok=""):
 
 
 MENU_ITEMS = (("/", "اللوحة", "dashboard", "pink"), ("/campaigns", "حملاتي", "chart", "blue"), ("/launch", "ابدأ حملة", "rocket", "pink"), ("/launch/dual", "حملة مزدوجة", "panels", "violet"), ("/email-reports", "التقارير على الإيميل", "bell", "blue"),
-              ("/agents", "الوكيل", "bot", "violet"),
+              ("/agents", "معلن على الحسابات الإعلانية", "bot", "violet"),
               ("/plans", "الباقات", "gem", "violet"), ("/pages", "صفحات الهبوط", "panels", "blue"), ("/orders", "الطلبات", "package", "violet"))
 
 

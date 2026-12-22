@@ -469,6 +469,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/campaign/status": return self.campaign_status(f)
             if path in ("/admin/note", "/admin/note/off"): return self.admin_note(path, f)
             if path == "/admin/message": return self.admin_message(f)
+            if path == "/admin/topup": return self.admin_topup(f)
             if path == "/admin/sub": return self.admin_sub(f)
             if path == "/email-reports/save": return self.mail_post(f)
             if path.startswith("/d/"): return self.dg_post(path, f)      # v122: «الوكيل» (واجهة العميل)
@@ -486,7 +487,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                    "rate_limited": (429, "وصلت حد الأمان بسرعة الرفع (60 حملة بالدقيقة). انتظر ثواني وكمّل."), "action_in_progress": (409, "حسابك المجاني يرفع حملة وحدة بنفس الوقت. انتظر تخلص الأولى وبعدين ارفع ثانية."),
                    "daily_cap": (403, "وصلت سقف الصرف اليومي للموقع (مجموع ميزانيات آخر 24 ساعة). ينفتح لك تدريجياً بعد 24 ساعة على رفعاتك، أو كلّم الدعم لرفع السقف."), "action_invalid": (400, "انتهت صلاحية المراجعة أو انستعملت. ارجع وراجع الحملة من جديد."),
                    "user_inactive": (403, "الحساب غير فعّال."), "dg_inactive": (403, "هذا الرابط ملغى أو منتهي. اطلب رابطاً جديداً من صاحب الحساب."), "dg_role": (403, "صلاحيتك مشاهدة فقط: ما تقدر ترفع حملات."),
-                   "dg_account": (403, "هذا الحساب مو ضمن صلاحيتك."), "dg_allowance": (403, "رصيد الرفع المخصص لك ما يكفي لهذي الحملة. كلّم صاحب الحساب حتى يزيد رصيدك."), "bad_message": (400, "الرسالة فاضية أو طويلة (الحد 3000 حرف).")}
+                   "dg_account": (403, "هذا الحساب مو ضمن صلاحيتك."), "dg_allowance": (403, "رصيد الرفع المخصص لك ما يكفي لهذي الحملة. كلّم صاحب الحساب حتى يزيد رصيدك."), "dg_daily_limit": (403, "وصلت الحد اليومي لعدد الحملات اللي حدده لك صاحب الحساب. جرّب باجر أو كلّمه يزيد الحد."), "bad_message": (400, "الرسالة فاضية أو طويلة (الحد 3000 حرف).")}
 
         def act_error(self, e):
             msg = str(e)
@@ -944,9 +945,11 @@ def make_handler(store, cookie_secure=True, cfg=None):
             except Exception as e: log("admin_links_error %s" % type(e).__name__); links = None
             try: wan = store.wa_admin_overview(who["user_id"])
             except Exception as e: log("admin_wa_error %s" % type(e).__name__); wan = None
+            try: tops = store.topup_pending(who["user_id"]) or []
+            except Exception as e: log("admin_topups_error %s" % type(e).__name__); tops = []
             csrf, ck = self.csrf_cookie(); qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, max_num_fields=8)
             sent = (qs.get("sent") or [""])[0]; flt = {"q": (qs.get("q") or [""])[0][:60], "plan": (qs.get("plan") or [""])[0][:5], "st": (qs.get("st") or [""])[0][:12], "lk": (qs.get("lk") or [""])[0][:9]}
-            return self.send(200, pages.admin_page(ov, usage=usage, review=rv, notes=notes, csrf=csrf, subs=subs, links=links, extra=wa_pages.wa_admin_block(wan), flt=flt, subm=(qs.get("m") or [""])[0][:6], sent=sent if sent in ("ok", "bad", "err") else "", biz_id=str(cfg.get("fb_agency_business") or ""), obj_enabled=objectives.parse_enabled(cfg.get("obj_enabled")), fb_business_set=bool(re.fullmatch(r"[0-9]{5,25}", str(cfg.get("fb_agency_business") or "")))), cookies=ck)
+            return self.send(200, pages.admin_page(ov, usage=usage, review=rv, notes=notes, csrf=csrf, subs=subs, links=links, extra=wa_pages.wa_admin_block(wan) + dg_pages.admin_topups_block(csrf, tops), flt=flt, subm=(qs.get("m") or [""])[0][:6], sent=sent if sent in ("ok", "bad", "err") else "", biz_id=str(cfg.get("fb_agency_business") or ""), obj_enabled=objectives.parse_enabled(cfg.get("obj_enabled")), fb_business_set=bool(re.fullmatch(r"[0-9]{5,25}", str(cfg.get("fb_agency_business") or "")))), cookies=ck)
 
         def admin_note(self, path, f):
             """«تعليم الموظف»: المدير يضيف/يعطّل ملاحظة (نصيحة بصياغته). الأذونات بالقاعدة (is_admin)، وللمدير فقط."""
@@ -979,6 +982,18 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 if "forbidden" in msg: return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
                 m = "nf" if "user_not_found" in msg else "adm" if "cannot_suspend_admin" in msg else "rate" if "rate_limited" in msg else "bad" if "bad_command" in msg else "err"
             return self.send(302, "", location="/admin?m=%s#subs" % m)
+
+        def admin_topup(self, f):
+            """v142: المدير يوافق/يرفض طلب شحن محفظة (التحقق من is_admin بالقاعدة)."""
+            who = self.session()
+            if not who: return self.send(302, "", location="/login")
+            rid = str(f.get("req", "")); act = str(f.get("action", ""))
+            if not re.fullmatch(r"[0-9]{1,12}", rid) or act not in ("approve", "reject"): return self.send(302, "", location="/admin?m=bad#topups")
+            try: ok = store.topup_decide(who["user_id"], rid, act == "approve")
+            except Exception as e:
+                if "forbidden" in str(e): return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
+                log("topup_decide_error %s" % type(e).__name__); return self.send(302, "", location="/admin?m=err#topups")
+            return self.send(302, "", location="/admin?m=%s#topups" % ("ok" if ok else "none"))
 
         def admin_message(self, f):
             """v53c: المالك يرسل تذكير لعميل بمحادثة الموظف الذكي (قالب جاهز أو نص خاص). الصلاحية بالقاعدة (is_admin)."""
@@ -1125,8 +1140,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
             return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
 
         # ---- لوحة المالك «الوكيل» (v122) ----
-        AG_MSG = {"revoked": "تم إلغاء الوكيل.", "updated": "تم الحفظ.", "pwdclear": "انمسحت كلمة سر الوكيل.", "none": "ما لقيت الوكيل."}
-        AG_ERR = {"bad": "تأكد من البيانات: الاسم، الحساب، الرصيد (أرقام)، والأيام (0–365).", "dg_limit": "وصلت الحد (30 وكيل فعّال). ألغِ وكيلاً قديماً أول.", "account_invalid": "هذا الحساب مو من حساباتك المفعّلة."}
+        AG_MSG = {"revoked": "تم إيقاف المعلن.", "deleted": "تم مسح المعلن نهائياً.", "updated": "تم الحفظ.", "pwdclear": "انمسحت كلمة سر المعلن.", "renewed": "تم تجديد المعلن وخصم الرسم من رصيدك.", "exempt": "هذا المعلن بدون رسم، ما يحتاج تجديد.", "topup": "وصل طلب الشحن. بعد ما نستلم المبلغ ونوافق ينضاف لرصيدك.", "none": "ما لقيت المعلن."}
+        AG_ERR = {"bad": "تأكد من البيانات: الاسم، الحساب، الرصيد (أرقام)، الأيام (0–365)، وعدد الحملات اليومي (1–50).", "dg_limit": "وصلت الحد (30 معلن فعّال). امسح معلناً قديماً أول.", "account_invalid": "هذا الحساب مو من حساباتك المفعّلة.", "wallet_low": "رصيد محفظتك ما يكفي لرسم المعلن. اشحن الرصيد أول (أسفل الصفحة).", "topup_invalid": "المبلغ لازم بين 1 و1000 دولار.", "topup_limit": "عندك 3 طلبات شحن بالانتظار. انتظر الموافقة عليها أول."}
 
         def agents_accounts(self, uid):
             try: dash = store.dashboard(uid) or {}
@@ -1144,7 +1159,9 @@ def make_handler(store, cookie_secure=True, cfg=None):
             try: items = store.dg_list(who["user_id"])
             except Exception as e: log("dg_list_error %s" % type(e).__name__); items, note = [], note or "تعذّر جلب الوكلاء حالياً."
             csrf, ck = self.csrf_cookie(); pages.CTX.who = who; pages.CTX.csrf = csrf
-            return self.send(code, dg_pages.agents_page(csrf, items, self.agents_accounts(who["user_id"]), note or self.AG_ERR.get((q.get("e") or [""])[0], ""), ok or self.AG_MSG.get((q.get("m") or [""])[0], ""), fresh), cookies=ck)
+            try: wallet = store.wallet_info(who["user_id"]) or {}
+            except Exception as e: log("wallet_info_error %s" % type(e).__name__); wallet = {}
+            return self.send(code, dg_pages.agents_page(csrf, items, self.agents_accounts(who["user_id"]), note or self.AG_ERR.get((q.get("e") or [""])[0], ""), ok or self.AG_MSG.get((q.get("m") or [""])[0], ""), fresh, wallet), cookies=ck)
 
         def agents_post(self, path, f):
             who = self.session()
@@ -1152,16 +1169,25 @@ def make_handler(store, cookie_secure=True, cfg=None):
             uid = who["user_id"]; did = str(f.get("id", ""))
             idok = bool(re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", did))
             try:
+                if path == "/agents/topup":
+                    amt = dgm.parse_money(f.get("amount") or "", 1, 1000)
+                    if amt is None: return self.agents_view(note=self.AG_ERR["topup_invalid"], code=400)
+                    store.topup_request(uid, amt, dgm.clean_label(f.get("note"), 200)); return self.send(302, "", location="/agents?m=topup")
                 if path == "/agents/create":
-                    label = dgm.clean_label(f.get("label")); acct = str(f.get("account", "")); role = str(f.get("role", "")); allow = dgm.parse_money(f.get("allow") or "0", 0, 100000); days = dgm.parse_days(f.get("days"), 0)
-                    if not label or not re.fullmatch(r"[0-9]{5,25}", acct) or role not in dgm.ROLES or allow is None or days is None: return self.agents_view(note=self.AG_ERR["bad"], code=400)
-                    tok = sec.new_token(); store.dg_create(uid, label, acct, role, allow if role == "admin" else 0, days, sec.token_hash(tok))
+                    label = dgm.clean_label(f.get("label")); acct = str(f.get("account", "")); role = str(f.get("role", "")); allow = dgm.parse_money(f.get("allow") or "0", 0, 100000); days = dgm.parse_days(f.get("days"), 0); daily = dgm.parse_daily(f.get("daily"), 3)
+                    if not label or not re.fullmatch(r"[0-9]{5,25}", acct) or role not in dgm.ROLES or allow is None or days is None or daily is None: return self.agents_view(note=self.AG_ERR["bad"], code=400)
+                    tok = sec.new_token(); store.dg_create(uid, label, acct, role, allow if role == "admin" else 0, days, sec.token_hash(tok), daily)
                     log("dg_created role=%s" % role); return self.agents_view(ok="تم إنشاء الوكيل.", fresh={"label": label, "url": self.agent_url(tok)})
                 if not idok: return self.send(302, "", location="/agents?m=none")
                 if path == "/agents/update":
                     role = str(f.get("role", "")); allow = dgm.parse_money(f.get("allow") or "0", 0, 100000); ds = str(f.get("days", "")).strip(); days = None if ds == "" else dgm.parse_days(ds, None)
-                    if role not in dgm.ROLES or allow is None or (ds != "" and days is None): return self.agents_view(note=self.AG_ERR["bad"], code=400)
-                    return self.send(302, "", location="/agents?m=" + ("updated" if store.dg_update(uid, did, role, allow, days) else "none"))
+                    dl = str(f.get("daily", "")).strip(); daily = None if dl == "" else dgm.parse_daily(dl, None)
+                    if role not in dgm.ROLES or allow is None or (ds != "" and days is None) or (dl != "" and daily is None): return self.agents_view(note=self.AG_ERR["bad"], code=400)
+                    return self.send(302, "", location="/agents?m=" + ("updated" if store.dg_update(uid, did, role, allow, days, daily) else "none"))
+                if path == "/agents/delete": return self.send(302, "", location="/agents?m=" + ("deleted" if store.dg_delete(uid, did) else "none"))
+                if path == "/agents/renew":
+                    r = store.dg_renew(uid, did)
+                    return self.send(302, "", location="/agents?m=" + ("none" if not r else "exempt" if r.get("exempt") else "renewed"))
                 if path == "/agents/revoke": return self.send(302, "", location="/agents?m=" + ("revoked" if store.dg_revoke(uid, did) else "none"))
                 if path == "/agents/pwdclear": return self.send(302, "", location="/agents?m=" + ("pwdclear" if store.dg_pwd_clear(uid, did) else "none"))
                 if path == "/agents/rotate":
@@ -1171,7 +1197,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                     return self.agents_view(ok="تم إصدار رابط جديد (القديم بطل).", fresh={"label": lab, "url": self.agent_url(tok)})
             except Exception as e:
                 m = str(e); log("agents_error %s" % type(e).__name__)
-                for k in ("dg_limit", "account_invalid"):
+                for k in ("dg_limit", "account_invalid", "wallet_low", "topup_invalid", "topup_limit"):
                     if k in m: return self.agents_view(note=self.AG_ERR[k], code=400)
                 return self.agents_view(note="خطأ مؤقت، حاول بعد قليل.", code=503)
             return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))

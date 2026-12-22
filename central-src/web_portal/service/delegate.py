@@ -37,6 +37,13 @@ def parse_days(t, default=0):
     return int(s) if re.fullmatch(r"[0-9]{1,3}", s) and 0 <= int(s) <= 365 else None
 
 
+def parse_daily(t, default=3):
+    """حد الحملات اليومي للمعلن: 1–50. فاضي = default. غير صالح = None."""
+    s = str(t or "").strip().translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
+    if s == "": return default
+    return int(s) if re.fullmatch(r"[0-9]{1,2}", s) and 1 <= int(s) <= 50 else None
+
+
 def verdict(item, cur):
     """item = عنصر قراءة الحملات (code, spend, results, results_kind) ← strong|ok|weak|learning|paused|nodata."""
     code = item.get("code")
