@@ -130,13 +130,42 @@ def bare_name(text, campaigns):
     return match(text, campaigns, 0.9)
 
 
+_OV = (r"كم\s+(?:ال)?(?:حمل|اعلان)|عدد\s+(?:ال)?(?:حمل|اعلان)|(?:ال)?حمل[ةه]?\w*\s+(?:ال)?يوم|(?:ال)?حملات[يى]?\s+(?:ب|علي|عل|في|مال)?\s*(?:ال)?حساب|(?:وضع|اوضاع|ملخص|تقرير|كل|شنو|شكد)\s+(?:ال)?حسابات?\w*|حساباتي|(?:شكد|كم)\s+(?:عندي|عندنا|عندك)\s+(?:ال)?حمل|اكو\s+(?:ال)?حمل")
+_OV_STATE = (("active", r"نشط|شغال|ماشي|تشتغل|فعال|جاري"), ("paused", r"موقوف|متوقف|واقف|طافي|مطفي|مطفا"), ("ended", r"منتهي|خلص|انتهت|منتهيه"))
+
+
+def overview(text):
+    """v140: أسئلة العدّ/الملخص على مستوى الحساب كله («كم حمله نشط»، «حملات اليوم»، «حملاتي بحساب بنين»، «وضع حساباتي») ← {state: active|paused|ended|today|all} أو None."""
+    n = norm(text)
+    if not n or not re.search(_OV, n): return None
+    for st, rx in _OV_STATE:
+        if re.search(rx, n): return {"state": st}
+    return {"state": "today" if re.search(r"اليوم|الليله|هسه|الحين", n) else "all"}
+
+
+_INFO = (r"[؟?]|\b(?:كم|عدد|اكو|شكو|شكد|وريني|ورني|اعرض|عرض|دزلي|اعطيني|ملخص|تقرير|احصا\w*|ليش|شنو|منو|وين|متى|هل|شلون|نتاي?ج|نتيج[ةه]|صرف\w*|رصيد\w*|اداء|حسابات\w*|حملات\w*)\b")
+
+
+def is_info_q(text):
+    """v140: رسالة معلومات/استفسار (مو تعديل نموذج): كم/عدد/اكو/وريني/ملخص/ليش/شنو… أو مصطلح ترويج. تُستعمل فقط لما الرسالة ما استخرجت أي حقل من نموذج الرفع."""
+    n = norm(text)
+    if not n: return False
+    if re.search(_INFO, n): return True
+    try:
+        from . import promo_lexicon
+        return promo_lexicon.is_term(text)
+    except Exception: return False
+
+
 def parse(text):
-    """-> {intent, hours?} أو None. intent ∈ status | list | extend | pause | resume. ما يرجع شي لرسائل رفع حملة جديدة (تمر للمنطق القديم)."""
+    """-> {intent, hours?} أو None. intent ∈ status | list | extend | pause | resume | overview. ما يرجع شي لرسائل رفع حملة جديدة (تمر للمنطق القديم)."""
     n = norm(text)
     if not n or re.search(_LAUNCH, n) or re.search(r"(?:spark|#|https?://)", n) and not re.search(_STATUS + "|" + _EXTEND, n): return None
     if re.search(_EXTEND, n) and (re.search(r"حمل[ةه]|ساع|يوم|ايام", n) or toks(n)): return {"intent": "extend", "hours": parse_hours(text)}
     if re.search(_RESUME, n) and re.search(r"حمل[ةه]|\bموقوف", n): return {"intent": "resume"}
     if re.search(_PAUSE, n) and re.search(r"حمل[ةه]", n) is None and toks(n): return {"intent": "pause"}      # «وقف جوان» (بدون كلمة حملة؛ «طفّي حملة X» يتولاها المسار القديم)
+    ov = overview(text)
+    if ov: return {"intent": "overview", **ov}
     if re.search(_LIST, n) and re.search(r"شنو|اعرض|وريني|ورني|كل|الشغال|النشط|دز|عندي|كم|قائم|قايم|شلون|وضع|اوضاع|أوضاع|اسماء|أسماء|منتهي|موقوف", n): return {"intent": "list"}
     if re.search(_STATUS, n) and (re.search(r"حمل[ةه]", n) or toks(n) or re.search(r"صرف|رس[اأ]ي?ل|نتاي?ج|نتيج|تقرير|ملخص|اداء|وضع|حال", n)): return {"intent": "status"}      # بلا اسم/كلمة حملة ← سؤال عام (شكد صرفت اليوم؟) يُجاب بقائمة الحملات
     return None

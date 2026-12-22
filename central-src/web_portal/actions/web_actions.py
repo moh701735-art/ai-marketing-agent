@@ -11,7 +11,7 @@ ROOT = os.environ.get("WEB_ACTIONS_ROOT", "/opt/central")
 sys.path.insert(0, os.path.join(ROOT, "web_portal"))
 ALLOWED_OPS = {"tiktok.read_pixels": "tiktok", "meta.list_page_videos": "meta", "meta.list_page_posts": "meta", "meta.page_media": "meta", "tiktok.read_bc_balance": "tiktok", "meta.read_account": "meta", "tiktok.read_advertiser": "tiktok", "tiktok.launch_spark": "tiktok", "tiktok.pause_by_name": "tiktok", "meta.launch_whatsapp": "meta", "llm.assist": "llm", "llm.agent": "llm", "tiktok.read_campaigns": "tiktok", "tiktok.read_report": "tiktok", "tiktok.read_instant_pages": "tiktok", "tiktok.recommend_interests": "tiktok", "meta.read_insights": "meta", "meta.suggest_interests": "meta", "meta.read_campaigns": "meta", "meta.get_object": "meta", "meta.set_status": "meta", "snapchat.launch_draft": "snapchat", "snapchat.t_regions": "snapchat", "snapchat.t_interests": "snapchat", "snapchat.media_list": "snapchat", "snapchat.set_status": "snapchat", "snapchat.stats": "snapchat", "tiktok.set_campaign_status": "tiktok", "tiktok.read_message_event_set": "tiktok", "tiktok.read_adgroups": "tiktok", "tiktok.extend_adgroup": "tiktok"}   # العملية → المنصة (قائمة بيضاء بالكود فقط)
 from service import errdiag, launch, objectives, prevalidate   # noqa: E402  (وحدات نقية بدون شبكة)
-from actions import agent, assistant, campaign_nlu, mailer, pages_pub, proactive, review, tt_guardian, wa_gateway, wa_numbers   # noqa: E402
+from actions import agent, assistant, campaign_nlu, mailer, pages_pub, proactive, promo_lexicon, review, tt_guardian, wa_gateway, wa_numbers   # noqa: E402
 
 PG = os.environ.get("PG_CONTAINER", "central-stg-pg")
 NET = os.environ.get("BROKER_NETWORK", "central-stg_backend")
@@ -654,6 +654,79 @@ def read_campaigns(deps, ctx, acct, currency, now=None, today=False):
     cnt = lambda k: len([x for x in out if x["code"] == k])
     return {"updated": (now or datetime.datetime.now(datetime.timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ"), "currency": str(currency or "")[:3], "total": len(out), "on": cnt("on"), "off": cnt("off") + cnt("done"),
             "other": len(out) - cnt("on") - cnt("off") - cnt("done"), "metrics": metrics_ok, "truncated": len(out) > 100, "items": out[:100], "gone": gone_ids}
+
+
+_OV_CACHE, OV_TTL, OV_MAX_ACCTS = {}, 90.0, 12
+
+
+def read_account_overview(deps, rctx, tid, a, now=time.time):
+    """v140: ملخص حساب تيك توك كامل (كل الحملات مو بس اللي من الموقع) من القراءة الحية. كاش 90 ثانية. الفشل = {'err'} (ما نخترع أرقام)."""
+    key = (str(tid), str(a.get("id"))); hit = _OV_CACHE.get(key)
+    if hit and now() - hit[0] < OV_TTL: return hit[1]
+    row = {"id": str(a.get("id")), "name": scrub(a.get("name") or a.get("id"), 40), "cur": str(a.get("currency") or "")[:3]}
+    try:
+        r = read_campaigns(deps, rctx, a["id"], a.get("currency"), now=None, today=True)
+    except Exception as e:
+        row["err"] = scrub(e, 80); return row      # الفشل ما ينخزّن بالكاش
+    live = [x for x in r.get("items", []) if x.get("code") != "gone"]
+    sel = {"active": [], "paused": [], "ended": [], "today": [], "other": []}
+    for x in live:
+        c = x.get("code")
+        (sel["active"] if c == "on" else sel["paused"] if c == "off" else sel["ended"] if c == "done" else sel["other"]).append(x)
+        if c == "on" or (x.get("spend_today") or 0) > 0: sel["today"].append(x)
+    ts = sum(float(x.get("spend_today") or 0) for x in live)
+    row.update({"total": len(live), "truncated": bool(r.get("truncated")), "metrics": bool(r.get("metrics")), "today_spend": ts if r.get("metrics") else None,
+                "n": {k: len(v) for k, v in sel.items()}, "names": {k: [(x["name"], x.get("spend_today")) for x in v] for k, v in sel.items()}})
+    _OV_CACHE[key] = (now(), row)
+    if len(_OV_CACHE) > 400:
+        for k in sorted(_OV_CACHE, key=lambda k_: _OV_CACHE[k_][0])[:100]: _OV_CACHE.pop(k, None)
+    return row
+
+
+def account_overview(deps, ctx, tid, text="", now=time.time):
+    """حسابات تيك توك المفعّلة (ويحصرها باللي ذكرها العميل بالاسم لو ذكر) ← (rows, notes)."""
+    from concurrent.futures import ThreadPoolExecutor
+    accts = [a for a in (ctx.get("accounts") or []) if isinstance(a, dict) and a.get("platform", "tiktok") not in ("meta", "snapchat") and re.fullmatch(r"[0-9]{5,25}", str(a.get("id") or ""))]
+    nt = campaign_nlu.norm(text); named = [a for a in accts if len(campaign_nlu.norm(a.get("name"))) >= 3 and campaign_nlu.norm(a.get("name")) in nt]
+    notes = []
+    if named: accts = named
+    if len(accts) > OV_MAX_ACCTS: notes.append("قريت أول %d حساب من %d." % (OV_MAX_ACCTS, len(accts))); accts = accts[:OV_MAX_ACCTS]
+    if any(a.get("platform") in ("meta", "snapchat") for a in (ctx.get("accounts") or [])) and not named: notes.append("فيسبوك/سناب: أقرأ فقط الحملات المرفوعة من الموقع (اكتب «كل حملاتي»).")
+    if not accts: return [], notes
+    rctx = read_ctx(deps, tid)
+    with ThreadPoolExecutor(max_workers=4) as ex: rows = list(ex.map(lambda a_: read_account_overview(deps, rctx, tid, a_, now=now), accts))
+    return rows, notes
+
+
+def format_overview(rows, notes, state="all"):
+    """نص حتمي (كله من الكود) لملخص الحسابات. state ∈ all|active|paused|ended|today."""
+    if not rows: return "ما لقيت حساب تيك توك مفعّل بحسابك. اربطه من اللوحة وارجع." + ((" " + " ".join(notes)) if notes else "")
+    ttl = {"all": "📊 حملاتك بكل حساب (مباشرة من تيك توك)", "active": "🟢 الحملات النشطة", "paused": "⏸ الحملات الموقوفة", "ended": "🏁 الحملات المنتهية", "today": "📅 حملات اليوم (شغّالة أو صرفت اليوم)"}.get(state, "📊 حملاتك")
+    out, tot, bad = [ttl + ":"], 0, []
+    for r in rows:
+        if r.get("err"): bad.append(r["name"]); continue
+        n = r["n"]
+        if state == "all":
+            parts = ["🟢 %d شغّالة" % n["active"], "⏸ %d موقوفة" % n["paused"], "🏁 %d منتهية" % n["ended"]] + (["⚠️ %d تحتاج انتباه/قيد المراجعة" % n["other"]] if n["other"] else [])
+            out.append("• %s: %d حملة — %s" % (r["name"], r["total"], " · ".join(parts)) + ((" — صرف اليوم " + _fmt_money(r["today_spend"], r["cur"])) if r.get("today_spend") else ""))
+            tot += r["total"]; continue
+        lst = r["names"][state]
+        tot += len(lst)
+        if not lst: continue
+        shown = ["«%s»%s" % (nm, (" (%s)" % _fmt_money(sp, r["cur"])) if state == "today" and sp else "") for nm, sp in lst[:12]]
+        out.append("• %s: %d — %s%s" % (r["name"], len(lst), "، ".join(shown), (" … و%d أخرى" % (len(lst) - 12)) if len(lst) > 12 else ""))
+    if len(out) == 1: out.append("ما لقيت حملات بهالحالة بحساباتك.")
+    elif len(rows) > 1 and not bad: out.append("المجموع: %d حملة." % tot)
+    if bad: out.append("⚠️ ما كدرت أقرأ: " + "، ".join(bad) + " (جرّب بعد شوي).")
+    return "\n".join(out + notes)[:2900]
+
+
+def overview_context_line(tid, now=time.time):
+    """سطر قصير لسياق الوكيل من الكاش الحي فقط (بدون قراءة جديدة)."""
+    parts = []
+    for (t, _a), (ts, r) in list(_OV_CACHE.items()):
+        if t == str(tid) and now() - ts < 600 and r.get("n"): parts.append("%s: %d حملة (%d شغّالة، %d موقوفة)" % (r["name"], r["total"], r["n"]["active"], r["n"]["paused"]))
+    return ("ملخص حسابات تيك توك الحي: " + " | ".join(parts[:8])) if parts else ""
 
 
 def _find_adv(d, depth=0):
@@ -1644,6 +1717,12 @@ def campaign_headline(it, compact=False):
 def campaign_chat(deps, ctx, uid, tid, text, cur_state, can_launch, reply, spawn, out=print, now=time.time, sleep=time.sleep, pick=None):
     """v116 «الموظف برو ماكس»: أسئلة الحملات بالاسم (حالة/قائمة/إيقاف/تمديد/تشغيل). يرجّع True إذا عالج الرسالة، False = يكمل للمنطق العادي. الأرقام من الكود فقط."""
     intent = campaign_nlu.parse(text)
+    if intent and intent["intent"] == "overview":      # v140: «كم حمله نشط»، «حملات اليوم»، «حملاتي بحساب X» ← قراءة حية لكل حسابات تيك توك (بخيط مستقل لأن القراءة تاخذ ثواني)
+        def do_ov():
+            try: rows, notes = account_overview(deps, ctx, tid, text); txt = format_overview(rows, notes, intent.get("state") or "all")
+            except Exception as e: out("overview failed: %s" % scrub(e, 100)); txt = "ما كدرت أقرأ حملات حساباتك الحين (%s). جرّب بعد شوي." % scrub(e, 80)
+            reply(txt, None, cur_state)
+        spawn(do_ov); return True
     try: acts = [json.loads(x) for x in deps.psql(REVIEW_ACTIONS_SQL, {"u": uid}).splitlines() if x.strip()]
     except Exception as e:
         out("campaign_chat actions failed: %s" % scrub(e, 100)); return False
@@ -1785,6 +1864,7 @@ def agent_chat(deps, ctx, uid, tid, mid, text, cur_state, can_launch, reply, spa
     form = ("حملة قيد التجهيز عند العميل: " + assistant.form_status(cur_state, ctx.get("accounts") or [])) if cur_state and cur_state.get("form") else ""
     ac_ = lambda c_: (" · حساب: %s" % c_["acct"]) if c_.get("acct") else ""
     clines = [campaign_headline(by_src[c["src"]], compact=True) + ac_(c) for c in live] + ["📋 «%s»%s (رُفعت، لكن حالتها الحية غير مقروءة)" % (c["name"], ac_(c)) for c in camps if c["src"] not in by_src]
+    base = "\n".join(x for x in (base, overview_context_line(tid, now)) if x)      # v140: ملخص حسابات تيك توك من الكاش الحي (بدون قراءة جديدة)
     cx = agent.build_context(base, "الآن (بغداد): " + when, clines, ["%s %s" % (f["when"], f["line"]) for f in fails], ("حالة ربط تيك توك: " + AGENT_CONN_AR[cst]) if cst else "", form)
     params = {"text": redact_text(text)[:1500] or ".", "context": cx}
     if h: params["history"] = h
@@ -1828,6 +1908,9 @@ def agent_chat(deps, ctx, uid, tid, mid, text, cur_state, can_launch, reply, spa
             b = "📊 ملخص حملاتك (من الكود): %d حملة، منها %d نشطة. إجمالي الصرف آخر 14 يوم %s$%s." % (len(items), len(ac), review._num(round(tot, 2)), (" وصرف اليوم %s$" % review._num(round(sum(td), 2))) if td else "")
             if a.get("range") in ("yesterday", "week"): b += " (تفصيل «أمس/الأسبوع» غير مفصول بالنظام؛ هذا إجمالي آخر 14 يوم)"
             blocks.append(b); facts.append("report")
+        elif t == "accounts_overview":      # v140: كل حملات حسابات تيك توك (مو بس المرفوعة من الموقع)، تنسيق حتمي من الكود
+            try: rows_, notes_ = account_overview(deps, ctx, tid, text); blocks.append(format_overview(rows_, notes_, a.get("state") if a.get("state") in ("all", "active", "paused", "ended", "today") else "all")); facts.append("accounts_overview: %d حساب" % len(rows_))
+            except Exception as e: blocks.append("ما كدرت أقرأ حملات حساباتك الحين (%s)." % scrub(e, 80))
         elif t == "why_failed":
             if not fails: blocks.append("ما في رفعة فاشلة بآخر 3 أيام ✅")
             else: blocks.append("آخر رفعات فشلت:\n" + "\n".join("• %s — %s" % (f["when"], f["line"]) for f in fails)); facts.append("why_failed: %d" % len(fails))
@@ -1932,6 +2015,8 @@ def process_chat(deps, out=print, spawn=_spawn):
             except Exception as e: out("balance chat failed: %s" % scrub(e, 100)); txt = "ما كدرت أقرأ رصيدك الحين (%s). جرّب بعد شوي أو شوف الأرصدة من لوحة الموقع." % scrub(e, 80)
             reply(txt, None, cur_state)
         spawn(do_bal); return True
+    dfn = promo_lexicon.lookup(j.get("text"))      # v140: «شنو يعني CPM؟» ← تعريف حتمي من القاموس المركزي (بدون ما نمسح حملة قيد التجهيز)
+    if dfn: reply(dfn, None, cur_state); return True
     clar = None      # v137: رد قصير على سؤال توضيح من الموظف («بحساب بنين وداليا»، «اخر وحده»، «2»، «يومين») يكمّل الأمر الأصلي
     try: clar = agent.clarify(json.loads(deps.psql(CHAT_HIST_SQL.format(u=uid, mid=int(mid))) or "[]"), j.get("text"))
     except Exception: clar = None

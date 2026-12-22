@@ -4,6 +4,7 @@
 الرفع يمر ببطاقة مراجعة وزر تأكيد (service/launch.py + web.actions)، والإيقاف ينفّذ مباشرة (يقلّل الصرف) عبر tiktok.pause_by_name الموجودة ببوتات تليجرام."""
 import re
 from service import launch as L, objectives as O
+from . import campaign_nlu      # v140: is_info_q
 
 AR = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
 DAYS_W = {"واحد": 1, "يوم": 1, "يومين": 2, "يومان": 2, "ثلاثه": 3, "ثلاث": 3, "اربعه": 4, "اربع": 4, "خمسه": 5, "خمس": 5, "سته": 6, "ست": 6, "سبعه": 7, "سبع": 7, "اسبوع": 7, "عشره": 10, "عشر": 10}
@@ -311,11 +312,11 @@ def handle(text, accounts, opts, state):
     got = extract(txt, accounts, opts)
     if not state.get("form") and not launch_words and not ({"codes", "budget", "post"} & set(got)): return {"state": {}, "reply": HELP, "unknown": True}     # ما فهمت نيّة: ما أخمّن (العامل يحوّلها للذكاء الاصطناعي لو مفعّل)
     nothing = bool(state.get("form")) and not got      # v69: حملة قيد التجهيز ورسالة ما طلع منها أي حقل
-    if nothing and QUESTION_RX.search(txt): return {"state": state, "reply": HELP, "unknown": True}      # سؤال: للذكاء الاصطناعي (والحالة محفوظة)
+    if nothing and (QUESTION_RX.search(txt) or campaign_nlu.is_info_q(txt)): return {"state": state, "reply": HELP, "unknown": True}      # v140: سؤال/استفسار (كم/عدد/ملخص/مصطلح…) ما ينبلع بالنموذج/البطاقة المفتوحة      # سؤال: للذكاء الاصطناعي (والحالة محفوظة)
     drafted = bool(state.get("drafted"))
     fresh = drafted and ("codes" in got or bool(re.search(r"(?:حمل[ةه]|اعلان)\s+(?:جديد|ثاني|اخر|اخرى)", n)))      # بعد البطاقة: كود جديد أو «حملة جديدة» = حملة ثانية (ما نخلط بالقديمة)
     if fresh: state = {}
-    elif drafted and nothing and not got: return {"state": state, "reply": "ما لقيت بالرسالة شي أعدّله بالحملة. اكتب التعديل (مثل: «ميزانية 30 دولار»، «الدول السعودية والكويت»، «العمر من 20 إلى 40»)، أو اكتب «إلغاء»."}
+    elif drafted and nothing and not got: return {"state": state, "soft_unknown": True, "reply": "ما لقيت بالرسالة شي أعدّله بالحملة. اكتب التعديل (مثل: «ميزانية 30 دولار»، «الدول السعودية والكويت»، «العمر من 20 إلى 40»)، أو اكتب «إلغاء»."}
     form = _merge(state, got)
     if "interest_names" in got: form.pop("_ipick", None)
     tt = [a for a in accounts if a.get("platform", "tiktok") != "meta"]; fb = [a for a in accounts if a.get("platform") == "meta"]

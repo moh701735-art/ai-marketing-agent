@@ -6,7 +6,7 @@ import re
 from . import campaign_nlu
 
 CTX_MAX, RES_MAX = 7000, 4000
-READ_TOOLS = ("list_campaigns", "campaign_status", "report", "why_failed", "connection_status", "howto")
+READ_TOOLS = ("list_campaigns", "campaign_status", "report", "why_failed", "connection_status", "howto", "accounts_overview")
 MUTATING = ("pause_campaign", "resume_campaign", "extend_campaign", "launch_campaign")
 LIST_STATES = {"active", "paused", "ended", "waiting", "all"}
 
