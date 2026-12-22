@@ -610,7 +610,7 @@ def iso_time(v):
     except Exception: return None
 
 
-def read_campaigns(deps, ctx, acct, currency, now=None, today=False):
+def read_campaigns(deps, ctx, acct, currency, now=None, today=False, review=False):
     """يقرأ كل حملات الحساب من تيك توك (حالة + ميزانية) ثم الصرف والنتائج من بداية الحملة. الأرقام اللي ما رجعت = None (ما نخترع)."""
     import datetime
     items, page = [], 1
@@ -649,6 +649,18 @@ def read_campaigns(deps, ctx, acct, currency, now=None, today=False):
         if str(c.get("objective_type") or "") == "LEAD_GENERATION" and m.get("conversion") is not None and not rs: rs, kind = m.get("conversion"), "messages"      # محادثات واتساب: result=0 عند تيك توك والرسائل بـconversion
         out.append({"id": cid, "name": scrub(c.get("campaign_name") or "بدون اسم", 80), "code": code, "label": label, "objective": scrub(c.get("objective_type") or "", 30),
                     "spend": sp, "results": rs, "results_kind": kind, "modified": iso_time(c.get("modify_time")), "impressions": m.get("impressions"), "clicks": m.get("clicks"), "cpr": (round(sp / rs, 2) if sp is not None and rs and rs > 0 else None), "spend_today": tdy.get(cid)})
+    if review and out:                                                                                         # v146: حالة الموافقة الحقيقية (مراجعة/نشطة/مرفوضة) من مجموعة الإعلان؛ فشلها ما يكسر القراءة
+        try:
+            gb = {}
+            for g in _call(deps, ctx, "tiktok.read_adgroups", acct, {"campaign_ids": [x["id"] for x in out[:100]], "page_size": 1000}).get("list") or []:
+                if isinstance(g, dict) and re.fullmatch(r"[0-9]{4,25}", str(g.get("campaign_id") or "")): gb.setdefault(str(g["campaign_id"]), []).append(g)
+            for x in out:
+                st = [(adg_state(g.get("secondary_status")), g) for g in gb.get(x["id"], [])]
+                if st:
+                    (state, lab), g = next((y for y in st if y[0][0] == "rejected"), None) or next((y for y in st if y[0][0] == "review"), None) or st[0]
+                    x["review"] = state; x["review_label"] = lab
+                    if state == "rejected": x["review_reason"] = adg_reason(g)
+        except Exception: pass
     rank = {"on": 0, "warn": 1, "wait": 2, "off": 3, "done": 4}
     out.sort(key=lambda x: (rank.get(x["code"], 5), -(x["spend"] or 0)))
     cnt = lambda k: len([x for x in out if x["code"] == k])
@@ -1519,7 +1531,7 @@ def process_reads(deps, out=print):
     try:
         ctx = read_ctx(deps, tid)
         if kind == "campaigns" and re.fullmatch(r"[0-9]{5,25}", key):
-            res = read_campaigns(deps, ctx, key, j.get("currency"), today=True); fin("done", "", res); out("read campaigns %s n=%d" % (rid[:8], res["total"]))
+            res = read_campaigns(deps, ctx, key, j.get("currency"), today=True, review=True); fin("done", "", res); out("read campaigns %s n=%d" % (rid[:8], res["total"]))
         elif kind == "interests" and re.fullmatch(r"[0-9]{5,25}", str(j.get("acct") or "")) and 2 <= len(key) <= 40:
             res = read_interests(deps, ctx, str(j["acct"]), key); fin("done", "", res); out("read interests %s n=%d" % (rid[:8], res["total"]))
         elif kind == "meta_interests" and re.fullmatch(r"act_[0-9]{5,25}", str(j.get("acct") or "")) and 2 <= len(key) <= 40:

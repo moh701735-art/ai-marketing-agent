@@ -55,4 +55,25 @@ class TRev(unittest.TestCase):
     def test_06_bad_targets_skipped(self):
         self.groups([]); d = D([{"delegate_id": "bad"}, tgt([{"cid": "x", "age_s": 1}])]); self.assertFalse(wa.process_dg_review(d, lambda m: None)); self.assertEqual(self.calls, [])
 
+class TRC(unittest.TestCase):
+    """v146: read_campaigns(review=True) يضيف حالة الموافقة الحقيقية لكل حملة."""
+    def test_01_review_attached_and_failure_is_silent(self):
+        rec = []
+        def call(deps, ctx, op, acct, p):
+            rec.append(op)
+            if op == "tiktok.read_adgroups": return {"list": [{"campaign_id": C1, "secondary_status": "ADGROUP_STATUS_AUDIT"}, {"campaign_id": C2, "secondary_status": "ADGROUP_STATUS_AUDIT_DENY", "reject_reason": "منتج مقيّد"}]}
+            if op == "tiktok.read_campaigns": return {"list": [{"campaign_id": C1, "campaign_name": "a", "operation_status": "ENABLE", "secondary_status": "CAMPAIGN_STATUS_DELIVERY_OK"}, {"campaign_id": C2, "campaign_name": "b", "operation_status": "ENABLE"}, {"campaign_id": "1850000000000003", "campaign_name": "c", "operation_status": "ENABLE"}], "page_info": {"total_page": 1}}
+            return {"list": []}
+        o = wa._call; wa._call = call
+        try:
+            r = wa.read_campaigns(None, "ctx", "7610438789115854856", "USD", review=True); by = {x["id"]: x for x in r["items"]}
+            self.assertEqual((by[C1]["review"], by[C2]["review"], by[C2]["review_reason"], "review" in by["1850000000000003"]), ("review", "rejected", "منتج مقيّد", False))
+            self.assertIn("tiktok.read_adgroups", rec); rec.clear()
+            r = wa.read_campaigns(None, "ctx", "7610438789115854856", "USD"); self.assertNotIn("tiktok.read_adgroups", rec); self.assertFalse(any("review" in x for x in r["items"]))      # الحارس 5 دقايق ما يدفع كلفة إضافية
+            def boom(deps, ctx, op, acct, p):
+                if op == "tiktok.read_adgroups": raise RuntimeError("x")
+                return call(deps, ctx, op, acct, p)
+            wa._call = boom; r = wa.read_campaigns(None, "ctx", "7610438789115854856", "USD", review=True); self.assertEqual(r["total"], 3)
+        finally: wa._call = o
+
 if __name__ == "__main__": unittest.main()

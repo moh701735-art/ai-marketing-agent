@@ -38,6 +38,17 @@ def _allow_line(d):
     return "<span class=\"chip\">رصيدك للرفع: %s$ من %s$</span>" % (esc("%g" % round(left, 2)), esc("%g" % float(d.get("allowance") or 0)))
 
 
+_APPR = {"review": ("", "⏳ قيد مراجعة تيك توك"), "rejected": ("off", "🚫 مرفوضة من تيك توك"), "active": ("ok", "✅ معتمدة وتعمل"), "scheduled": ("ok", "✅ معتمدة وتبدأ بموعدها"), "approved": ("ok", "✅ معتمدة")}
+
+
+def _appr_chip(x):
+    """v146: حالة الموافقة الحقيقية من تيك توك (من مجموعة الإعلان) جنب «شغّالة»: شغّالة ≠ معتمدة. غير معروفة/متوقفة = ما نعرض شي (ما نخمّن)."""
+    k = _APPR.get(x.get("review"))
+    if not k: return ""
+    why = (" — " + esc(x.get("review_reason"))) if x.get("review") == "rejected" and x.get("review_reason") else ""
+    return "<br><span class=\"chip %s\">%s%s</span>" % (k[0], k[1], why)
+
+
 def _verdict_chip(v): return "<span class=\"chip %s\">%s %s</span>" % ("ok" if v == "strong" else "off" if v == "weak" else "", dgm.EMOJI.get(v, ""), esc(dgm.VERDICT_AR.get(v, v)))
 
 
@@ -62,7 +73,7 @@ def _camp_rows(csrf, st, cur, f="all", acct=""):
         btn = "<form method=\"post\" action=\"/d/status\" class=\"inl\">%s<button class=\"%s\" type=\"submit\">%s</button></form>" % (_hid(csrf, cid=cid, to="pause" if on else "resume"), "no" if on else "go", "⏸ إيقاف" if on else "▶ تشغيل")
         det = "الصرف %s%s%s · %s %s%s" % (_money(x.get("spend"), cur), (" (اليوم %s)" % _money(x.get("spend_today"), cur)) if x.get("spend_today") is not None else "", (" · مشاهدات %s · نقرات %s" % (int(x.get("impressions") or 0), int(x.get("clicks") or 0))) if x.get("impressions") is not None else "", "رسائل" if x.get("results_kind") == "messages" else "النتائج", "—" if x.get("results") is None else int(x["results"]),
                                        (" · سعر %s %s" % ("الرسالة" if x.get("results_kind") == "messages" else "النتيجة", _money(x.get("cpr"), cur))) if x.get("cpr") is not None else "")
-        rows.append("<div class=\"row\" style=\"--i:%d\">%s<div class=\"nm\"><b>%s</b><small>%s</small></div>%s<span class=\"chip\">%s</span>%s</div>" % (min(i, 14), LOGO["camp"], esc(x.get("name")), esc(det), _verdict_chip(x["v"]), esc(x.get("label")), btn))
+        rows.append("<div class=\"row\" style=\"--i:%d\">%s<div class=\"nm\"><b>%s</b><small>%s</small>%s</div>%s<span class=\"chip\">%s</span>%s</div>" % (min(i, 14), LOGO["camp"], esc(x.get("name")), esc(det), _appr_chip(x), _verdict_chip(x["v"]), esc(x.get("label")), btn))
     c = summ["counts"]
     chips = " ".join("<span class=\"chip %s\">%s %d %s</span>" % ("ok" if k == "strong" else "off" if k == "weak" else "", dgm.EMOJI[k], c[k], esc(dgm.VERDICT_AR[k])) for k in ("strong", "ok", "weak", "learning", "paused") if c.get(k))
     note = "" if r.get("metrics") else "<p class=\"m\">أرقام الصرف والنتائج غير متوفرة حالياً من تيك توك.</p>"

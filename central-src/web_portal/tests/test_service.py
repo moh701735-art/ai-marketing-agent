@@ -522,6 +522,16 @@ class T(unittest.TestCase):
         d["spend_out"] = True
         self.assertIn("رصيدك خلص", c.req("GET", "/d")[1]); self.assertIn("وصل سقف الصرف", self.cl.req("GET", "/agents")[1])
 
+    def test_v146_campaign_rows_show_real_approval_chip(self):
+        tok, c = self.dg_enter("admin", "100")
+        its = [dict(x) for x in self.DG_ITEMS["items"]]; its[0]["review"] = "review"; its[1]["review"] = "rejected"; its[1]["review_reason"] = "ادعاء <i>مضلل</i>"; its[2]["review"] = "active"
+        self.st.dg_read_res = {"status": "done", "message": None, "result": {**self.DG_ITEMS, "items": its}}
+        s, b, _ = c.req("GET", "/d?f=all"); self.assertEqual(s, 200)
+        for x in ("قيد مراجعة تيك توك", "مرفوضة من تيك توك", "ادعاء &lt;i&gt;مضلل&lt;/i&gt;"): self.assertIn(x, b)
+        self.assertNotIn("<i>مضلل</i>", b)
+        self.st.dg_read_res = {"status": "done", "message": None, "result": self.DG_ITEMS}; b2 = c.req("GET", "/d")[1]
+        for x in ("قيد مراجعة تيك توك", "مرفوضة من تيك توك", "معتمدة"): self.assertNotIn(x, b2)       # بلا بيانات ← ما نعرض شي (ما نخمّن)
+
     def test_v145_review_card_for_advertiser_and_owner(self):
         tok, c = self.dg_enter("admin", "100"); d = list(self.st.dgs.values())[0]; self.login()
         self.assertIn("حالة حملاتي", c.req("GET", "/d")[1])                                   # فاضية: شرح للمعلن
