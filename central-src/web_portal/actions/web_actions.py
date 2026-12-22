@@ -843,6 +843,67 @@ def process_dg_billing(deps, out=print, now=time.time, every=3600):
 process_dg_billing.last = 0.0
 
 
+DG_STAT_SQL = "SELECT web.dg_stat_targets()::text;"
+DG_STAT_SAVE_SQL = "SELECT web.dg_stat_save(:'id'::uuid, :'stat'::jsonb, :'out'::boolean);"
+
+
+def process_dg_spend(deps, out=print, now=time.time, every=300):
+    """v144: حارس صرف «المعلنين»: كل 5 دقايق يقرأ صرف الحملات اللي رفعها كل معلن (أدمن) من تيك توك، يحفظ الأرقام للبطاقات، ولو الصرف الكلي >= رصيده
+    يوقف حملاته الشغّالة ويبلّغ المالك. أي قراءة فاشلة = ما نغيّر شي (ما نوقف ولا نفتح بالتخمين). الإيقاف يتكرر كل دورة لحد ما تنوقف فعلاً."""
+    if now() - process_dg_spend.last < every: return False
+    process_dg_spend.last = now()
+    try: tg = json.loads(deps.psql(DG_STAT_SQL).strip() or "[]")
+    except Exception as e: out("dg spend targets failed: %s" % scrub(e, 120)); return False
+    cache, acted = {}, False
+    for t in tg if isinstance(tg, list) else []:
+        try:
+            did = str(t.get("delegate_id") or ""); tid = str(t.get("tenant_id") or ""); acct = str(t.get("ad_account") or "")
+            cids = [c for c in (t.get("cids") or []) if re.fullmatch(r"[0-9]{5,25}", str(c))]
+            if not (UUID_RE.fullmatch(did) and UUID_RE.fullmatch(tid) and UUID_RE.fullmatch(str(t.get("owner_user_id") or "")) and re.fullmatch(r"[0-9]{5,25}", acct) and cids): continue
+            key = (tid, acct)
+            if key not in cache:
+                try: cache[key] = read_campaigns(deps, read_ctx(deps, tid), acct, t.get("currency"), today=True)
+                except Exception as e: cache[key] = None; out("dg spend read failed %s: %s" % (did[:8], scrub(e, 100)))
+            rc = cache[key]
+            if not rc or not rc.get("metrics"): continue
+            mine = [x for x in rc.get("items") or [] if x.get("id") in cids]
+            if not mine: continue
+            tot = round(sum(float(x.get("spend") or 0) for x in mine), 2)
+            stat = {"spend_total": tot, "spend_today": round(sum(float(x.get("spend_today") or 0) for x in mine), 2), "campaigns": len(mine), "active": len([x for x in mine if x.get("code") == "on"]),
+                    "impressions": int(sum(float(x.get("impressions") or 0) for x in mine)), "results": int(sum(float(x.get("results") or 0) for x in mine)), "currency": str(rc.get("currency") or "USD")[:3],
+                    "at": rc.get("updated")}
+            allow = float(t.get("allowance") or 0); usd_acct = stat["currency"] == "USD"; is_out = usd_acct and allow > 0 and tot >= allow      # الرصيد بالدولار: ما نقارنه بعملة ثانية (ما نخمّن سعر صرف)
+            st = (deps.psql(DG_STAT_SAVE_SQL, {"id": did, "stat": json.dumps(stat, ensure_ascii=False), "out": "true" if is_out else "false"}) or "").strip().splitlines()[-1:] or ["ok"]
+            st = st[0]; lab = scrub(t.get("label"), 60); owner = str(t["owner_user_id"]); acted = acted or st != "ok"
+            if not usd_acct and now() - process_dg_spend.warned.get("c" + did, 0) > 86400:
+                process_dg_spend.warned["c" + did] = now()
+                try: deps.psql(DG_BILL_MSG_SQL, {"u": owner, "body": "ℹ️ حساب المعلن «%s» بعملة %s، فالإيقاف التلقائي عند سقف الصرف (بالدولار) مو مفعّل له. تابع صرفه من بطاقته أو من تيك توك." % (lab, stat["currency"]), "payload": json.dumps({"kind": "alert"}, ensure_ascii=False)}); acted = True
+                except Exception as x: out("dg spend note failed: %s" % scrub(x, 100))
+            if not is_out: continue
+            bad, paused = [], 0
+            live = [x for x in mine if x.get("code") in ("on", "warn", "wait")]
+            if live:
+                raw = deps.psql(CTX_SQL.format(t=tid)); ctx, sep, _f = raw.rpartition("|")
+                for x in live:
+                    try:
+                        if not sep or not ctx.strip(): raise RuntimeError("ctx")
+                        set_platform_status(deps, ctx.strip(), "tiktok", acct, str(x["id"]), "PAUSED"); paused += 1
+                    except Exception as e: bad.append(scrub(x.get("name"), 40)); out("dg spend pause failed %s: %s" % (str(x.get("id"))[-6:], scrub(e, 100)))
+            warn_due = bool(bad) and now() - process_dg_spend.warned.get(did, 0) > 3600                      # فشل الإيقاف: تنبيه مرة بالساعة (مو كل 5 دقايق)
+            if st == "new_out" or warn_due:
+                if bad: process_dg_spend.warned[did] = now()
+                body = "🛑 المعلن «%s» وصل سقف الصرف (%s$ من %s$). %s%s" % (lab, "%g" % tot, "%g" % allow, ("انوقفت %d حملة من حملاته. " % paused) if paused else "",
+                        ("⚠️ ما كدرت أوقف: %s. أوقفها يدوياً من تيك توك." % "، ".join(bad)) if bad else "ما يقدر يرفع أو يشغّل لحد ما ترفع رصيده.")
+                try: deps.psql(DG_BILL_MSG_SQL, {"u": owner, "body": body, "payload": json.dumps({"kind": "alert"}, ensure_ascii=False)}); acted = True
+                except Exception as x: out("dg spend msg failed: %s" % scrub(x, 100))
+        except Exception as e: out("dg spend item failed: %s" % scrub(e, 120))
+    return acted
+
+
+process_dg_spend.last = 0.0
+process_dg_spend.warned = {}
+
+
 def process_guard(deps, out=print, now=time.time, every=300):
     """دورة حارس فيسبوك (كل 5 دقايق): يزرع حملات الموقع، يقرأ insights لكل حساب، يقرر، يوقف، يبلّغ. يرجع True لو سوّى شي."""
     if now() - process_guard.last < every: return False
@@ -2596,7 +2657,8 @@ def main():
     threading.Thread(target=loop, args=(process_pwd, "pwd", 15, 1, "pwd"), daemon=True).start()      # إيميل رموز «نسيت كلمة السر» (v74)
     threading.Thread(target=loop, args=(process_wa, "wa", 20, 5), daemon=True).start()      # رموز تحقق واتساب + التقرير اليومي (v54)
     threading.Thread(target=loop, args=(process_mail_reports, "mailrep", 30, 5), daemon=True).start()      # تقارير + تنبيهات على إيميل الحساب (v121)
-    threading.Thread(target=loop, args=(process_dg_billing, "dgbill", 120, 60), daemon=True).start()      # رسوم المعلنين من المحفظة (v142؛ مطفأة افتراضياً بـweb.billing_cfg)
+    threading.Thread(target=loop, args=(process_dg_billing, "dgbill", 120, 60), daemon=True).start()
+    threading.Thread(target=loop, args=(process_dg_spend, "dgspend", 60, 30), daemon=True).start()      # حارس صرف المعلنين الحقيقي (v144)      # رسوم المعلنين من المحفظة (v142؛ مطفأة افتراضياً بـweb.billing_cfg)
     threading.Thread(target=loop, args=(process_guard, "guard", 60, 15), daemon=True).start()      # حارس الصرف لحملات فيسبوك من الموقع
     threading.Thread(target=loop, args=(process_backfill, "backfill", 120, 20), daemon=True).start()
     threading.Thread(target=loop, args=(process_tt_guardian, "ttguard", 300, 30), daemon=True).start()      # حارس تيك توك (v112): فحص ساعي لكل اتصال + تنبيه + منع الإطفاء الصامت + عزل فيسبوك      # تعبئة اسم/عملة الحسابات الناقصة

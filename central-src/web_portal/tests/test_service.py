@@ -221,7 +221,7 @@ class FakeStore:
     def dg_session_get(self, h):
         self._chk()
         for d in getattr(self, "dgs", {}).values():
-            if h in d["sessions"] and not d["revoked"] and not d["expired"]: return {"delegate_id": d["delegate_id"], "owner_user_id": d["owner"], "tenant_id": "t1", "ad_account": d["ad_account"], "label": d["label"], "role": d["role"], "allowance": d["allowance"], "spent": d["spent"], "has_pwd": bool(d["pwd"])}
+            if h in d["sessions"] and not d["revoked"] and not d["expired"]: return {"delegate_id": d["delegate_id"], "owner_user_id": d["owner"], "tenant_id": "t1", "ad_account": d["ad_account"], "label": d["label"], "role": d["role"], "allowance": d["allowance"], "spent": d["spent"], "stat": d.get("stat"), "spend_out": d.get("spend_out", False), "daily_limit": 3, "today_used": 1, "has_pwd": bool(d["pwd"])}
         return None
     def dg_session_delete(self, h):
         for d in getattr(self, "dgs", {}).values(): d["sessions"].discard(h)
@@ -509,6 +509,18 @@ class T(unittest.TestCase):
         m = re.search(r'value="(https://app\.example\.test/d/([A-Za-z0-9_-]{43}))"', b); self.assertTrue(m, b[:400])
         if pwd: d = list(self.st.dgs.values())[0]; d["pwd"] = sec.hash_password(pwd)
         return m.group(1), m.group(2), Client(self.port)
+
+    def test_v144_spend_card_for_owner_and_advertiser_and_spent_out_banner(self):
+        tok, c = self.dg_enter("admin", "100"); d = list(self.st.dgs.values())[0]; self.login()
+        self.assertIn("الأرقام تظهر بعد أول حملة", self.cl.req("GET", "/agents")[1])                                                 # بلا أرقام بعد: صدق، مو أصفار
+        d["stat"] = {"spend_total": 60.5, "spend_today": 12.25, "campaigns": 3, "active": 2, "impressions": 15234, "results": 9, "currency": "USD", "at": "2026-12-22T10:00:00Z"}
+        s, b, _ = self.cl.req("GET", "/agents"); self.assertEqual(s, 200)
+        for x in ("صرف المعلن", "صرف اليوم", "12.25", "60.5 من 100", "المتبقي من الرصيد", "39.5", "3 (نشطة 2)", "15,234", "حملات اليوم"): self.assertIn(x, b)
+        s, b, _ = c.req("GET", "/d"); self.assertEqual(s, 200)
+        for x in ("رصيدي وصرفي", "12.25", "39.5", "15,234"): self.assertIn(x, b)
+        self.assertNotIn("رصيدك خلص", b)
+        d["spend_out"] = True
+        self.assertIn("رصيدك خلص", c.req("GET", "/d")[1]); self.assertIn("وصل سقف الصرف", self.cl.req("GET", "/agents")[1])
 
     def test_v142_daily_limit_delete_renew_topup_and_rename(self):
         url, tok, c = self.dg_link("admin", "20"); self.assertEqual(self.st.dg_dailies[0], 3)                    # الافتراضي 3 حملات باليوم

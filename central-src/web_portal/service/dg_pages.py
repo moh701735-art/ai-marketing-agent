@@ -93,6 +93,30 @@ def _acts(rows):
     return "<div class=\"c\"><h2>آخر العمليات</h2>%s</div>" % "".join(out)
 
 
+def _g(v): return "%g" % round(float(v or 0), 2)
+
+
+def stat_html(d):
+    """v144: بطاقة أرقام المعلن (من حارس الصرف كل 5 دقايق): صرف اليوم/الكلي، الرصيد المتبقي، الحملات، المشاهدات، النتائج. d = عنصر dg_list أو جلسة المعلن."""
+    if d.get("role") != "admin": return ""
+    stt = d.get("stat") if isinstance(d.get("stat"), dict) else None; allow = float(d.get("allowance") or 0)
+    if not stt: return "<p class=\"m\">📊 الأرقام تظهر بعد أول حملة (تتحدّث كل 5 دقايق).</p>"
+    tot = float(stt.get("spend_total") or 0); cur = esc(stt.get("currency") or "USD")
+    left = max(0.0, allow - tot)
+    dl = int(d.get("daily_limit") or 0)
+    usd = (stt.get("currency") or "USD") == "USD"
+    rows = [("صرف اليوم", "%s %s" % (_g(stt.get("spend_today")), cur)), ("الصرف الكلي", ("%s من %s %s" % (_g(tot), _g(allow), cur)) if usd else "%s %s" % (_g(tot), cur))] + ([("المتبقي من الرصيد", "%s %s" % (_g(left), cur))] if usd else []) + [
+            ("الحملات", "%d (نشطة %d)" % (int(stt.get("campaigns") or 0), int(stt.get("active") or 0))), ("المشاهدات", "{:,}".format(int(stt.get("impressions") or 0))), ("النتائج", "{:,}".format(int(stt.get("results") or 0)))]
+    if dl: rows.append(("حملات اليوم", "%d من %d" % (int(d.get("today_used") or 0), dl)))
+    return "<dl class=\"kv\">%s</dl><p class=\"cap\">آخر تحديث: %s</p>" % ("".join("<dt>%s</dt><dd>%s</dd>" % (esc(k), esc(v)) for k, v in rows), esc(str(stt.get("at") or "")[:16].replace("T", " ")))
+
+
+def stat_card(d):
+    if d.get("role") != "admin": return ""
+    out = "<div class=\"warn\">🛑 رصيدك خلص: صرفت %s$ من %s$. حملاتك انوقفت وما تقدر ترفع حملة أو تشغّل حملة. كلّم صاحب الحساب يزيد رصيدك.</div>" % (esc(_g((d.get("stat") or {}).get("spend_total"))), esc(_g(d.get("allowance")))) if d.get("spend_out") else ""
+    return "<div class=\"c\"><h2>📊 رصيدي وصرفي</h2>%s%s</div>" % (out, stat_html(d))
+
+
 def home_page(csrf, d, st, acts, note="", ok="", f="all"):
     cur = "USD"
     camps, summ = _camp_rows(csrf, st, cur, f, d.get("ad_account"))
@@ -104,7 +128,7 @@ def home_page(csrf, d, st, acts, note="", ok="", f="all"):
     else:
         pw = ("<details class=\"c\"><summary>🔐 احمِ رابطك بكلمة سر (اختياري)</summary><form method=\"post\" action=\"/d/pwd\" autocomplete=\"off\">%s<p class=\"m\">بعدها أي واحد يفتح الرابط لازم يكتبها. حروف وأرقام إنكليزية فقط، 6 خانات فأكثر.</p>"
               "<label>كلمة السر</label><input type=\"password\" name=\"pwd\" maxlength=\"64\" required autocomplete=\"new-password\"><label>أعدها</label><input type=\"password\" name=\"pwd2\" maxlength=\"64\" required autocomplete=\"new-password\"><button>احفظ</button></form></details>" % _hid(csrf))
-    body = head + _m("e", note) + _m("o", ok) + launch + camps + _report(summ) + _acts(acts) + pw
+    body = head + _m("e", note) + _m("o", ok) + stat_card(d) + launch + camps + _report(summ) + _acts(acts) + pw
     out = page("لوحة %s" % (d.get("label") or "الوكيل"), body)
     return out.replace("<title>", "<meta http-equiv=\"refresh\" content=\"3\"><title>", 1) if pending else out
 
@@ -175,6 +199,7 @@ def agents_page(csrf, items, accounts, note="", ok="", fresh=None, wallet=None):
                       _hid(csrf, id=did), ("<form method=\"post\" action=\"/agents/pwdclear\">%s<button class=\"g\">🧹 امسح كلمة سره</button></form>" % _hid(csrf, id=did)) if x.get("has_pwd") else "", _hid(csrf, id=did)))
         if not x.get("revoked") and not x.get("fee_exempt"): act += "<form method=\"post\" action=\"/agents/renew\">%s<button class=\"g\">🔁 تجديد شهر (من رصيدك)</button></form>" % _hid(csrf, id=did)
         act += ("<details><summary>🗑 مسح المعلن</summary><form method=\"post\" action=\"/agents/delete\" onsubmit=\"return confirm('تمسح هذا المعلن نهائياً؟ ما ينرجع.')\">%s<button class=\"no\">🗑 امسح نهائياً</button></form></details>" % _hid(csrf, id=did))
+        if x.get("role") == "admin": act += "<details open><summary>📊 صرف المعلن</summary>%s%s</details>" % ("<div class=\"warn\">🛑 وصل سقف الصرف وانوقفت حملاته. ارفع رصيده من «إدارة» ليرجع يشتغل.</div>" if x.get("spend_out") else "", stat_html(x))
         rows.append("<div class=\"c\"><h2>%s <span class=\"chip %s\">%s</span></h2><p class=\"m\">%s</p>%s%s</div>" % (esc(x.get("label")), "ok" if state == "فعّال" else "off", esc(state), esc(info), ("<details><summary>آخر الأحداث</summary><ul>%s</ul></details>" % log) if log else "", act))
     head = ("<div class=\"c\"><h1>🤝 معلن على الحسابات الإعلانية</h1><p class=\"m\">أعطِ المعلن رابطاً يفتح بدون إيميل ولا رمز، ويشوف <b>حساب إعلاني واحد فقط</b> من حساباتك: حملاته، الناجحة والضعيفة، تقرير الموظف الذكي، ويوقف ويشغّل. "
             "«أدمن» يرفع حملات أيضاً بحدود رصيد الرفع اللي تحدده. الرابط مثل كلمة السر: لا تنشره، وتقدر تبطله أو تغيّره بأي وقت. <a href=\"/\">‹ رجوع</a></p></div>")
