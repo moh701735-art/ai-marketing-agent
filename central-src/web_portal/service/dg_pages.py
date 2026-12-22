@@ -127,9 +127,9 @@ def _wallet_block(csrf, w):
     fee = ("<p class=\"m\">رسم كل معلن: <b>%s$</b> كل %s يوم، ينخصم من رصيدك. لو الرصيد ما يكفي بوقت التجديد المعلن ينوقف.</p>" % ("%g" % float(w.get("fee") or 0), int(w.get("period_days") or 30))) if w.get("fee_on") else "<p class=\"m\">حالياً بدون رسم للمعلنين.</p>"
     pend = "".join("<li>طلب شحن %s$ بالانتظار</li>" % esc("%g" % float(p.get("amount") or 0)) for p in (w.get("pending") or []))
     tx = "".join("<li>%s · %s$ · %s</li>" % (esc(str(t.get("at") or "")[:16]), esc("%g" % float(t.get("amount") or 0)), esc(t.get("note") or "")) for t in (w.get("tx") or []))
-    return ("<div class=\"c\"><h2>💳 محفظتي: %s$</h2>%s<form method=\"post\" action=\"/agents/topup\" autocomplete=\"off\">%s<div class=\"two\"><div><label>المبلغ $</label><input name=\"amount\" inputmode=\"decimal\" dir=\"ltr\" value=\"5\"></div>"
-            "<div><label>ملاحظة (رقم الحوالة/طريقة الدفع)</label><input name=\"note\" maxlength=\"200\"></div></div><button>اطلب شحن الرصيد</button></form>"
-            "<p class=\"cap\">حوّل المبلغ للدعم (واتساب 07738222489) ثم اضغط الزر؛ ينضاف الرصيد بعد التأكيد.</p>%s%s</div>") % (bal, fee, _hid(csrf), ("<ul>%s</ul>" % pend) if pend else "", ("<details><summary>آخر الحركات</summary><ul>%s</ul></details>" % tx) if tx else "")
+    return ("<div class=\"c\"><h2>💳 محفظتي: %s$</h2>%s<form method=\"post\" action=\"/agents/topup\" autocomplete=\"off\">%s<div class=\"two\"><div><label>كم دولار تريد تشحن؟</label><input name=\"amount\" inputmode=\"decimal\" dir=\"ltr\" value=\"5\"></div>"
+            "<div><label>رقم الحوالة (اختياري)</label><input name=\"note\" maxlength=\"200\"></div></div><button>اطلب شحن الرصيد</button></form>"
+            "<p class=\"cap\">1) حوّل المبلغ للدعم (واتساب 07738222489) ← 2) اكتب المبلغ واضغط الزر ← 3) ينضاف الرصيد بعد التأكيد.</p>%s%s</div>") % (bal, fee, _hid(csrf), ("<ul>%s</ul>" % pend) if pend else "", ("<details><summary>آخر الحركات</summary><ul>%s</ul></details>" % tx) if tx else "")
 
 
 def admin_topups_block(csrf, items):
