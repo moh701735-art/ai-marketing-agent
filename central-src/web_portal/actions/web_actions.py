@@ -2071,7 +2071,7 @@ REVIEW_DUE_SQL = ("SELECT jsonb_build_object('user_id', u.user_id, 'tenant_id', 
                   "AND (s.last_review_at IS NULL OR s.last_review_at < now() - interval '%d minutes') ORDER BY coalesce(s.last_review_at, 'epoch'::timestamptz) LIMIT 1;" % REVIEW_EVERY_MIN)
 REVIEW_MARK_SQL = "INSERT INTO web.review_state (user_id, last_review_at) VALUES (:'u'::uuid, now()) ON CONFLICT (user_id) DO UPDATE SET last_review_at = now();"
 REVIEW_ACTIONS_SQL = ("SELECT jsonb_build_object('action_id', a.action_id, 'kind', a.kind, 'ad_account', a.ad_account, 'currency', a.currency, 'params', a.params, 'cid', a.result->>'campaign_id', 'created', extract(epoch from a.created_at)::bigint, "
-                      "'g_spend', g.last_spend_usd, 'g_results', g.last_results, 'g_stopped', coalesce(g.stopped, false), 'g_why', g.stop_reason, "
+                      "'g_spend', g.last_spend_usd, 'g_results', g.last_results, 'g_fresh', coalesce(g.checked_at > now() - interval '30 minutes' AND g.read_fails = 0 AND g.last_spend_usd IS NULL, false), 'g_stopped', coalesce(g.stopped, false), 'g_why', g.stop_reason, "
                       "'last_status', (SELECT p.params->>'status' FROM web.actions p WHERE p.user_id = a.user_id AND p.kind = 'campaign_status' AND p.status = 'done' AND p.params->>'campaign_id' = a.result->>'campaign_id' ORDER BY p.created_at DESC LIMIT 1), "
                       "'seq', (SELECT x.seq FROM web.proposals x WHERE x.user_id = a.user_id AND x.campaign_id = a.result->>'campaign_id' AND x.status = 'open' LIMIT 1), "
                       "'recent', EXISTS (SELECT 1 FROM web.proposals y WHERE y.user_id = a.user_id AND y.campaign_id = a.result->>'campaign_id' AND y.status IN ('declined','accepted','done') AND y.updated_at > now() - interval '12 hours'), "
@@ -2107,9 +2107,33 @@ def _act_obj(kind, p):
     return (p.get("objective_key") or "whatsapp") if kind == "meta_launch" else (p.get("objective") or "traffic")
 
 
+META_ST_CACHE, META_ST_TTL = {}, 60
+META_CODE = {"ACTIVE": ("on", ""), "PAUSED": ("off", ""), "CAMPAIGN_PAUSED": ("off", ""), "ADSET_PAUSED": ("off", ""), "ARCHIVED": ("off", ""), "DELETED": ("off", ""),
+             "PENDING_REVIEW": ("warn", "قيد المراجعة"), "IN_PROCESS": ("warn", "قيد المراجعة"), "PENDING_BILLING_INFO": ("warn", "مشكلة دفع"), "DISAPPROVED": ("warn", "مرفوضة"), "WITH_ISSUES": ("warn", "فيها مشكلة")}
+
+
+def meta_status_map(deps, ctx, tid, acct, now=time.time):
+    """v141: حالة حملات حساب فيسبوك الحية (effective_status) بقراءة وحدة (meta.read_campaigns، قراءة فقط) مع كاش 60ث ← {campaign_id: status}. الفشل يرمي (المستدعي يعتبرها غير معروفة)."""
+    key = (tid, acct); hit = META_ST_CACHE.get(key)
+    if hit and now() - hit[0] < META_ST_TTL: return hit[1]
+    m, after = {}, None
+    for _ in range(3):
+        prm = {"fields": "id,effective_status", "limit": 200}
+        if after: prm["after"] = after
+        body = _call(deps, ctx, "meta.read_campaigns", acct, prm)
+        for x in _guard_rows(body):
+            if re.fullmatch(r"[0-9]{5,25}", str(x.get("id") or "")): m[str(x["id"])] = str(x.get("effective_status") or "")
+        pg = body.get("paging") if isinstance(body, dict) else None
+        after = (((pg or {}).get("cursors") or {}).get("after") if isinstance(pg, dict) and pg.get("next") else None)
+        if not after: break
+    if len(META_ST_CACHE) > 200: META_ST_CACHE.clear()
+    META_ST_CACHE[key] = (now(), m)
+    return m
+
+
 def collect_review_items(deps, tid, acts, now_ts, keep_paused=False):
     """حملات المستخدم (من إجراءات الرفع الناجحة) مع الصرف والنتائج: تيك توك من قراءة الحساب، فيسبوك/سناب من حالة الحارس المخزّنة (تتحدّث كل 5 دقايق). ما نخترع رقم: غير المقروء = nodata."""
-    items, tt, tt_gone, ctx = [], {}, {}, ""
+    items, tt, tt_gone, ctx, mt = [], {}, {}, "", {}
     for a in acts:
         kind = a.get("kind"); plat = {"meta_launch": "meta", "snap_launch": "snapchat"}.get(kind, "tiktok"); p = a.get("params") if isinstance(a.get("params"), dict) else {}
         cid = str(a.get("cid") or ""); obj = _act_obj(kind, p); age = max(0.0, (now_ts - float(a.get("created") or now_ts)) / 3600.0)
@@ -2136,6 +2160,15 @@ def collect_review_items(deps, tid, acts, now_ts, keep_paused=False):
             try: sp = float(a["g_spend"]) if a.get("g_spend") is not None else None; rs = float(a["g_results"]) if a.get("g_results") is not None else None
             except Exception: sp = rs = None
             if a.get("g_stopped"): stopped_by = scrub(a.get("g_why") or "أوقفها الحارس", 100)
+            if plat == "meta" and not stopped_by:          # v141: حالة حية من فيسبوك (قراءة فقط). ما انقرأت ← تبقى «غير معروفة» (ما نخمّن)
+                acct = str(a.get("ad_account") or "")
+                if acct not in mt:
+                    try: ctx = ctx or read_ctx(deps, tid); mt[acct] = meta_status_map(deps, ctx, tid, acct)
+                    except Exception: mt[acct] = None
+                code, lab = META_CODE.get((mt.get(acct) or {}).get(cid) or "", ("", ""))
+                if code:
+                    running = TT_RUNNING.get(code); base.update({"ts_code": code, "ts_label": lab})
+                    if running is True and sp is None and a.get("g_fresh"): sp, rs = 0.0, (rs if rs is not None else 0.0)      # الحارس قرأ حساب فيسبوك قبل شوية وما رجع صف صرف + الحملة فعلاً ACTIVE ← ما صرفت بعد (صفر حقيقي مو تخمين)
         ev = review.evaluate({"obj": obj, "spend_usd": sp, "results": rs, "age_h": age, "running": running, "stopped_by": stopped_by})
         base.update(ev); base.update({"spend_usd": sp, "results": rs})
         if paused_by_user: base["v"] = "paused"
