@@ -76,4 +76,13 @@ class TAdminLayout(unittest.TestCase):
         self.assertIn("WA_X", pages.admin_page(ov, extra="<p>WA_X</p>"))                                                                        # توافق مع extra نصي
 
 
+class TStoreCasts(unittest.TestCase):
+    def test_reseller_numeric_params_are_cast_explicitly(self):
+        """float (بايثون) ما يتحول ضمنياً لـnumeric بقاعدة البيانات ← «function does not exist»: لازم cast صريح بكل دوال rs_ اللي تاخذ مبلغ/عدد."""
+        import re
+        src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "service", "store.py"), encoding="utf-8").read()
+        for fn, need in (("rs_create", "%s::int, %s::numeric)"), ("rs_update", "%s::int, %s::numeric)"), ("rs_dg_create", "%s::numeric, %s, %s::int)"), ("rs_dg_update", "%s::numeric, %s::int)"), ("rs_session_create", "%s::int)")):
+            m = re.search(r"SELECT web\.%s\(([^\"]*)\"" % fn, src); self.assertIsNotNone(m, fn); self.assertIn(need, m.group(0), fn)
+
+
 if __name__ == "__main__": unittest.main()
