@@ -97,7 +97,7 @@ details.dz{margin-top:14px;border:1px dashed rgba(255,90,106,.45);border-radius:
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 """
 
-_TABS = (("home", "/ag", "المعلنون", "users"), ("wallet", "/ag/wallet", "الرصيد", "spend"), ("add", "/ag/add", "إضافة", "plus"), ("me", "/ag/me", "حسابي", "user"))
+_TABS = (("home", "/ag", "المعلنون", "users"), ("wallet", "/ag/agencies", "الوكالات", "spend"), ("add", "/ag/add", "إضافة", "plus"), ("me", "/ag/me", "حسابي", "user"))
 
 
 def shell(title, body, tab="", name="", sub="", back=""):

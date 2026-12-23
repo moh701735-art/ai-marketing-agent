@@ -278,6 +278,26 @@ class FakeStore:
         return n
     def rs_agency_map(self, uid): self._chk(); return {rid: {k: v for k, v in r.get("agency", {}).items() if v} for rid, r in getattr(self, "rss", {}).items() if r["owner"] == uid}
     def rs_wallet(self, rid): self._chk(); r = self.rss[rid]; return [{"account": a, "agency": r.get("agency", {}).get(a), "bal": r.get("bal", {}).get(a)} for a in r["accounts"]]
+    def rs_set_limits(self, uid, rid, ma, mc):
+        self._chk(); r = self._rso(uid, rid)
+        if not r: return False
+        r["ma"], r["mc"] = ma, mc; return True
+    def rs_link_state_new(self, rid, h, agency):
+        self._chk(); r = self.rss[rid]; names = {v.lower() for v in r.get("agency", {}).values() if v}
+        if agency.lower() in names: raise RuntimeError("agency_exists")
+        if len(names) >= r.get("ma", 10): raise RuntimeError("agency_limit")
+        self.rs_states = getattr(self, "rs_states", {}); self.rs_states[h] = (rid, agency)
+    def rs_link_begin(self, rid, h, code):
+        self._chk(); st = getattr(self, "rs_states", {}).pop(h, None)
+        if not st or st[0] != rid: raise RuntimeError("state_invalid")
+        self.rs_begins = getattr(self, "rs_begins", []); self.rs_begins.append((rid, st[1], code)); return {"req_id": "x"}
+    def rs_agency_info(self, rid):
+        self._chk(); r = self.rss[rid]; return {"max_agencies": r.get("ma", 10), "max_agency_accounts": r.get("mc", 30), "agencies": len({v for v in r.get("agency", {}).values() if v}), "last": r.get("last")}
+    def rs_agency_remove(self, rid, agency):
+        self._chk(); r = self.rss[rid]; accs = [a for a, v in r.get("agency", {}).items() if v == agency]
+        if any(d.get("ad_account") in accs and not d["revoked"] for d in self._rsd(rid)): raise RuntimeError("agency_busy")
+        for a in accs: r["agency"].pop(a, None)
+        return len(accs)
     def rs_dg_list(self, rid): self._chk(); return [{**{k: v for k, v in d.items() if k not in ("hash", "pwd", "sessions", "owner", "reseller")}, "has_pwd": bool(d["pwd"]), "daily_limit": 3, "today_used": 0, "stat": d.get("stat"), "reviews": d.get("reviews")} for d in self._rsd(rid)]
     def rs_dg_create(self, rid, label, acct, role, allow, h, daily):
         r = self.rss[rid]
@@ -647,15 +667,43 @@ class T(unittest.TestCase):
 
     def test_v152_agencies_owner_names_reseller_wallet_totals_and_escape(self):
         tok, c = self.rs_owner_make(); c.req("GET", "/ag/" + tok); rid = list(self.st.rss)[0]; acct = self.ACCT["external_id"]
-        s, b, _ = c.req("GET", "/ag/wallet"); self.assertEqual(s, 200); self.assertIn("بدون وكالة", b); self.assertIn("<b>غير متاح</b>", b)                       # قبل التسمية والرصيد
+        s, b, _ = c.req("GET", "/ag/agencies"); self.assertEqual(s, 200); self.assertIn("حسابات خصّصتها الإدارة", b); self.assertIn("<b>غير متاح</b>", b)                       # قبل التسمية والرصيد
         t = self.cl.csrf("/resellers")
         s, _, h = self.cl.req("POST", "/resellers/agency", {"csrf": t, "id": rid, "ag_" + acct: "نور<x>", "ag_bad": "y"}); self.assertEqual(s, 302); self.assertIn("m=agency", h["location"])
         self.assertEqual(self.st.rss[rid]["agency"], {acct: "نور x"})                                                                                        # < > تنشال
         s, b, _ = self.cl.req("GET", "/resellers"); self.assertIn('value="نور x"', b); self.assertIn("حفظ الأسماء", b)
         self.st.rss[rid]["bal"] = {acct: {"balance": 50.0, "currency": "USD"}}
-        s, b, _ = c.req("GET", "/ag/wallet"); self.assertIn("نور x", b); self.assertIn("50 USD", b); self.assertNotIn("<b>غير متاح</b>", b); self.assertIn("مجموع رصيد كل الوكالات", b)
-        self.assertEqual(Client(self.port).req("GET", "/ag/wallet")[0], 401)                                                                                 # بلا جلسة وكيل
+        s, b, _ = c.req("GET", "/ag/agencies"); self.assertIn("نور x", b); self.assertIn("50 USD", b); self.assertNotIn("<b>غير متاح</b>", b); self.assertIn("مجموع رصيد كل الوكالات", b)
+        self.assertEqual(Client(self.port).req("GET", "/ag/agencies")[0], 401);                                                                                 # بلا جلسة وكيل
         self.assertEqual(self.cl.req("POST", "/resellers/agency", {"csrf": "bad", "id": rid, "ag_" + acct: "z"})[0], 403)                                  # CSRF
+    def test_v153_reseller_links_own_agency_callback_remove_limits(self):
+        tok, c = self.rs_owner_make(); c.req("GET", "/ag/" + tok); rid = list(self.st.rss)[0]; acct = self.ACCT["external_id"]
+        s, _, h = c.req("GET", "/ag/wallet"); self.assertEqual((s, h["location"]), (302, "/ag/agencies"))
+        s, b, _ = c.req("GET", "/ag/agencies"); self.assertEqual(s, 200); self.assertIn("ربط وكالة تيك توك", b); self.assertIn("0 من 10", b)
+        self.assertEqual(Client(self.port).req("POST", "/ag/agency/start", {"csrf": "x", "agency": "نور"})[0], 403)
+        t = c.csrf("/ag/agencies")
+        s, _, h = c.req("POST", "/ag/agency/start", {"csrf": t, "agency": "  "}); self.assertIn("e=bad", h["location"])
+        s, _, h = c.req("POST", "/ag/agency/start", {"csrf": t, "agency": "نور<b>|x"}); self.assertEqual(s, 302)
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(h["location"]).query); self.assertTrue(h["location"].startswith("https://business-api.tiktok.com/portal/auth?")); self.assertEqual(q["app_id"], [APPCFG["app_id"]]); self.assertTrue(q["state"][0].startswith("w-"))
+        self.assertEqual(list(self.st.rs_states.values()), [(rid, "نور b x")])                                                                          # < > | تنشال
+        s, _, h2 = Client(self.port).req("GET", "/tiktok/callback?auth_code=AAAAAAAAAA&state=" + q["state"][0]); self.assertEqual(s, 302); self.assertEqual(h2["location"], "/login")      # بلا جلسة وكيل ولا مالك
+        s, _, h2 = c.req("GET", "/tiktok/callback?auth_code=AAAAAAAAAA&state=" + q["state"][0]); self.assertEqual((s, h2["location"]), (302, "/ag/agencies?m=linking")); self.assertEqual(self.st.rs_begins, [(rid, "نور b x", "AAAAAAAAAA")])
+        s, _, h2 = c.req("GET", "/tiktok/callback?auth_code=AAAAAAAAAA&state=" + q["state"][0]); self.assertEqual((s, h2["location"]), (302, "/ag/agencies"))           # state انستعملت
+        s, _, h2 = c.req("GET", "/tiktok/callback?error=access_denied"); self.assertIn("e=link_denied", h2["location"]); s, _, h2 = c.req("GET", "/tiktok/callback?state=zz"); self.assertIn("e=link_bad", h2["location"])
+        s, b, _ = c.req("GET", "/ag/agencies?m=linking"); self.assertIn("جاري ربط الحسابات", b)
+        self.st.rss[rid]["agency"] = {acct: "نور"}; self.st.rss[rid]["ma"] = 1; self.st.rss[rid]["last"] = {"status": "failed", "message": "ما انربط ولا حساب", "agency": "خالد"}
+        s, _, h = c.req("POST", "/ag/agency/start", {"csrf": t, "agency": "نور"}); self.assertIn("e=agency_exists", h["location"])
+        s, _, h = c.req("POST", "/ag/agency/start", {"csrf": t, "agency": "ثاني"}); self.assertIn("e=agency_limit", h["location"])
+        s, b, _ = c.req("GET", "/ag/agencies"); self.assertIn("وصلت أقصى عدد وكالات", b); self.assertIn("ما انربط ولا حساب", b); self.assertIn("إزالة الوكالة", b)
+        s, _, h = c.req("POST", "/ag/create", {"csrf": t, "label": "مت", "account": acct, "role": "viewer", "allow": "0", "daily": "3"})
+        s, _, h = c.req("POST", "/ag/agency/remove", {"csrf": t, "agency": "نور"}); self.assertIn("e=agency_busy", h["location"]); self.assertEqual(self.st.rss[rid]["agency"], {acct: "نور"})
+        for d in self.st._rsd(rid): d["revoked"] = True
+        s, _, h = c.req("POST", "/ag/agency/remove", {"csrf": t, "agency": "نور"}); self.assertIn("m=agency_removed", h["location"]); self.assertEqual(self.st.rss[rid]["agency"], {})
+        to = self.cl.csrf("/resellers"); s, _, h = self.cl.req("POST", "/resellers/limits", {"csrf": to, "id": rid, "ma": "4", "mc": "12"}); self.assertIn("m=updated", h["location"]); self.assertEqual((self.st.rss[rid]["ma"], self.st.rss[rid]["mc"]), (4, 12))
+        s, _, h = self.cl.req("POST", "/resellers/limits", {"csrf": to, "id": rid, "ma": "0", "mc": "12"}); self.assertIn("m=none", h["location"])
+        s, _, h = self.cl.req("POST", "/resellers/limits", {"csrf": to, "id": rid, "ma": "31", "mc": "12"}); self.assertIn("m=none", h["location"])
+        s, b, _ = self.cl.req("GET", "/resellers"); self.assertIn("حدود الوكالات", b); self.assertIn('name="ma"', b)
+
     def test_v147_reseller_password_lock_logout_revoke_and_owner_controls(self):
         tok, c = self.rs_owner_make(); c.req("GET", "/ag/" + tok); t = c.csrf("/ag/me")
         self.assertIn("احمِ رابطك", c.req("GET", "/ag/me")[1]); s, _, h = c.req("POST", "/ag/pwd", {"csrf": t, "pwd": "abc123x", "pwd2": "abc123x"}); self.assertIn("m=pwd_ok", h["location"]); self.assertTrue(list(self.st.rss.values())[0]["pwd"])

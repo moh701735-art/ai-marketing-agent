@@ -13,7 +13,12 @@ ENV_FILE = os.path.join(ROOT, "web_portal", "linker.env")
 SWEEP_SQL = ("UPDATE web.link_requests SET status = 'failed', message = 'انتهت مهلة المعالجة، ارجع وابدأ الربط من جديد', auth_code = NULL, updated_at = now() WHERE status = 'processing' AND updated_at < now() - interval '5 minutes';\n"
              "UPDATE web.link_requests SET status = 'expired', message = 'انتهت المحاولة قبل ما تنعالج، ارجع وابدأ من جديد', auth_code = NULL, updated_at = now() WHERE status = 'pending' AND created_at < now() - interval '15 minutes';")
 CLAIM_SQL = ("UPDATE web.link_requests r SET status = 'processing', updated_at = now() WHERE r.req_id = (SELECT q.req_id FROM web.link_requests q WHERE q.status = 'pending' ORDER BY q.created_at LIMIT 1 FOR UPDATE SKIP LOCKED) "
-             "RETURNING r.req_id::text || '|' || r.tenant_id::text || '|' || coalesce(r.auth_code, '') || '|' || (SELECT t.slug || '|' || coalesce(t.currency, '') FROM core.tenants t WHERE t.tenant_id = r.tenant_id) || '|' || r.platform;")
+             "RETURNING r.req_id::text || '|' || r.tenant_id::text || '|' || coalesce(r.auth_code, '') || '|' || (SELECT t.slug || '|' || coalesce(t.currency, '') FROM core.tenants t WHERE t.tenant_id = r.tenant_id) || '|' || r.platform || '|' || coalesce(r.reseller_id::text, '') || '|' || coalesce(r.agency, '') || '|' || r.user_id::text;")
+RS_ROOM_SQL = ("SELECT (r.max_agency_accounts - (SELECT count(*) FROM web.reseller_accounts a WHERE a.reseller_id = r.reseller_id AND a.agency = :'ag'))::text || '|' || "
+               "(SELECT count(DISTINCT agency) FROM web.reseller_accounts a WHERE a.reseller_id = r.reseller_id AND a.agency IS NOT NULL AND a.agency <> :'ag')::text || '|' || r.max_agencies::text "
+               "FROM web.resellers r WHERE r.reseller_id = :'rs'::uuid AND r.owner_user_id = :'uid'::uuid AND r.revoked_at IS NULL;")
+RS_ASSIGN_SQL = "SELECT web.rs_link_assign(:'uid'::uuid, :'rs'::uuid, :'ag', string_to_array(:'accs', ','), :'only'::boolean);"
+RS_LINKED_SQL = "SELECT ad_account FROM web.reseller_linked WHERE owner_user_id = :'uid'::uuid AND reseller_id = :'rs'::uuid;"
 FINISH_SQL = "UPDATE web.link_requests SET status = :'st', message = :'msg', result = :'res'::jsonb, auth_code = NULL, updated_at = now() WHERE req_id = :'rid'::uuid;"
 SLUG_RE = re.compile(r"[a-z0-9][a-z0-9-]{1,48}"); UUID_RE = re.compile(r"[0-9a-f-]{36}"); CODE_RE = re.compile(r"[A-Za-z0-9._~+/=-]{8,1500}")
 
@@ -488,6 +493,11 @@ REFRESH_MAP_SQL = ("SELECT a.external_id || '|' || c.connection_id::text || '|' 
                    "WHERE a.tenant_id = :'tid'::uuid AND a.platform::text = 'tiktok' AND a.unlinked_at IS NULL AND a.enabled AND c.platform::text = 'tiktok' AND c.status IN ('active', 'expired') ORDER BY a.external_id;")
 
 
+def done_quiet(done):
+    """v153: refresh_existing ينادي done() بنهايته؛ للوكيل نبي رسالة وحدة بعد إعادة التخصيص، فنبلع النداء الأول."""
+    return lambda *a, **k: None
+
+
 def refresh_existing(deps, tid, slug, token, granted, info_fn, out, done):
     """v112: العميل فوّض نفس وكالته من جديد (حساباته مربوطة أصلاً) = تجديد توكن اتصاله، مو رفض. شروط الأمان (نفس p218): كل الحسابات المفعّلة بالاتصالات المتأثرة لازم يغطيها التفويض
     الجديد وينقرأ بالتوكن الجديد، وإلا نرفض بلا أي كتابة (التوكن الجديد ما يضيّق صلاحية حسابات كانت شغّالة). بعد النجاح: نسخة توكن جديدة بنفس مرجع الخزنة + الاتصال active + تيك توك مفعّل."""
@@ -517,6 +527,7 @@ def process_one(deps, cfg, out=print, exch=exchange, info_fn=account_info, snap_
     if len(parts) < 5: out("claim: bad row shape"); return True
     rid, tid, code, slug, cur = parts[0], parts[1], parts[2], parts[3], parts[4]
     platform = parts[5] if len(parts) > 5 else "tiktok"
+    rs_id = parts[6] if len(parts) > 8 and UUID_RE.fullmatch(parts[6]) else ""; rs_agency = parts[7] if rs_id else ""; rs_owner = parts[8] if rs_id else ""      # v153: طلب وكيل (ربط وكالة)
     def done(status, msg, res=None):
         deps.psql(FINISH_SQL, {"st": status, "msg": msg, "res": json.dumps(res or {}, ensure_ascii=False), "rid": rid})
         if status == "done": kick(deps, out, tid, platform)
@@ -530,27 +541,50 @@ def process_one(deps, cfg, out=print, exch=exchange, info_fn=account_info, snap_
         already = deps.psql("SELECT count(*) FROM core.ad_accounts WHERE tenant_id = :'tid'::uuid AND platform = 'tiktok' AND unlinked_at IS NULL;", {"tid": tid}).strip()
         token, granted = exch(cfg["TIKTOK_APP_ID"], cfg["TIKTOK_APP_SECRET"], code)
         if not granted: raise Stop(NO_ACCOUNTS_MSG)
+        rs = {"id": rs_id, "ag": rs_agency, "uid": rs_owner} if rs_id and platform == "tiktok" else None
+        if rs and not UUID_RE.fullmatch(rs["uid"]): raise Stop("طلب غير صالح.")
         if already != "0":      # v102: ربط وكالة إضافية مسموح؛ إذا التفويض يشمل حسابات مربوطة عنده أصلاً = نفس الوكالة/إعادة تفويض (تبطل التوكن القديم) فنرفض بلا كتابة
             mine = set(deps.psql("SELECT a.external_id FROM core.ad_accounts a WHERE a.tenant_id = :'tid'::uuid AND a.platform = 'tiktok' AND a.unlinked_at IS NULL;", {"tid": tid}).split())
-            if mine & set(granted): return refresh_existing(deps, tid, slug, token, granted, info_fn, out, done)      # v112: نفس الوكالة = تجديد توكن الاتصال الموجود (بدل الرفض/الفسخ اللي يكسر الربط)
+            if mine & set(granted):
+                if rs:      # v153: وكيل يعيد تفويض وكالة: مسموح فقط لو الحسابات المتقاطعة أصلها هذا الوكيل (ما يجدّد اتصال المالك/غيره بتوكنه)
+                    own = set(deps.psql(RS_LINKED_SQL, {"uid": rs["uid"], "rs": rs["id"]}).split())
+                    if not (mine & set(granted)) <= own: raise Stop("هذي الوكالة (أو جزء منها) مربوطة عند الإدارة مو من طرفك، ما انربط شي. راسل الإدارة.")
+                    refresh_existing(deps, tid, slug, token, granted, info_fn, out, done_quiet(done))
+                    back = deps.psql(RS_ASSIGN_SQL, {"uid": rs["uid"], "rs": rs["id"], "ag": rs["ag"], "accs": ",".join(sorted(granted)), "only": "true"}).strip().splitlines()[:1]
+                    done("done", "تم تجديد ربط الوكالة. رجّعنا %s حساب لموقعك. جاري تجهيز الحساب تلقائياً." % (back[0] if back else "0"), {"renewed": True}); return True
+                return refresh_existing(deps, tid, slug, token, granted, info_fn, out, done)      # v112: نفس الوكالة = تجديد توكن الاتصال الموجود (بدل الرفض/الفسخ اللي يكسر الربط)
         info = info_fn(token, granted)
         readable = [a for a in granted if a in info]
         taken = set(deps.psql("SELECT external_id FROM core.ad_accounts WHERE platform = 'tiktok' AND unlinked_at IS NULL;").split())
         skipped_taken = [a for a in readable if a in taken]
         if skipped_taken: out("taken slug=%s ids=%s" % (slug, ",".join(skipped_taken[:60])))      # للمالك فقط (سجل الخدمة): أرقام الحسابات المرفوضة لأنها عند عميل ثاني؛ ما تنعرض للعميل
         cand = [a for a in readable if a not in taken]
-        cur = pick_currency(deps, tid, cur, __import__("collections").Counter(info[a][1] for a in cand))
-        chosen = [a for a in cand if info[a][1] == cur] if cur else []
-        skipped_cur = [a for a in cand if a not in chosen]
+        skipped_over = []
+        if rs:      # v153: وكيل: USD وIQD معاً (بدون فلتر عملة الزبون)، وحد الوكالة (حسابات/عدد وكالات) من القاعدة
+            cur = ""
+            chosen = sorted(a for a in cand if info[a][1] in ("USD", "IQD"))
+            room_row = deps.psql(RS_ROOM_SQL, {"uid": rs["uid"], "rs": rs["id"], "ag": rs["ag"]}).strip().splitlines()[:1]
+            try: room, n_ag, max_ag = [int(x) for x in room_row[0].split("|")]
+            except Exception: raise Stop("الوكيل غير فعّال أو الطلب غير صالح.")
+            if n_ag >= max_ag: raise Stop("وصلت أقصى عدد وكالات (%d). شيل وكالة قبل لا تضيف جديدة." % max_ag)
+            if room <= 0: raise Stop("هذي الوكالة وصلت أقصى عدد حسابات.")
+            skipped_over = chosen[room:]; chosen = chosen[:room]
+        else:
+            cur = pick_currency(deps, tid, cur, __import__("collections").Counter(info[a][1] for a in cand))
+            chosen = [a for a in cand if info[a][1] == cur] if cur else []
+        skipped_cur = [a for a in cand if a not in chosen and a not in skipped_over]
         if not chosen:
             why = []
             if len(readable) < len(granted): why.append("%d حساب ما قدرنا نقرأه (فعّل كل الصلاحيات)" % (len(granted) - len(readable)))
             if skipped_taken: why.append("%d حساب مربوط بحساب ثاني (اطلب من الدعم)" % len(skipped_taken))
-            if skipped_cur: why.append("%d حساب عملته غير %s (اربط حساباً بنفس العملة)" % (len(skipped_cur), cur or "المطلوبة"))
+            if skipped_cur: why.append("%d حساب عملته غير %s (اربط حساباً بنفس العملة)" % (len(skipped_cur), cur) if cur else "%d حساب عملته غير الدولار/الدينار" % len(skipped_cur))
             raise Stop("ما انربط ولا حساب (%s)." % "، ".join(why or ["لا حسابات صالحة"]))
         deps.do_link(slug, tid, token, chosen, info)
-        res = {"linked": [{"id": a, "name": info[a][0], "currency": info[a][1]} for a in chosen], "skipped_taken": len(skipped_taken), "skipped_currency": len(skipped_cur), "skipped_unreadable": len(granted) - len(readable)}
-        note = "انربط %d حساب." % len(chosen) + (" (تخطّيت %d لأنها مربوطة بحساب ثاني)" % len(skipped_taken) if skipped_taken else "") + (" (تخطّيت %d لاختلاف العملة)" % len(skipped_cur) if skipped_cur else "")
+        if rs:
+            try: deps.psql(RS_ASSIGN_SQL, {"uid": rs["uid"], "rs": rs["id"], "ag": rs["ag"], "accs": ",".join(chosen), "only": "false"})
+            except Exception as e: raise Stop("انربطت الحسابات لكن ما انخصّصت لموقعك (%s). راسل الإدارة وانطيهم رقم المرجع %s." % (type(e).__name__, rid[:8]))
+        res = {"linked": [{"id": a, "name": info[a][0], "currency": info[a][1]} for a in chosen], "skipped_taken": len(skipped_taken), "skipped_currency": len(skipped_cur), "skipped_unreadable": len(granted) - len(readable), "skipped_over": len(skipped_over)}
+        note = "انربط %d حساب." % len(chosen) + (" (تخطّيت %d لأنها مربوطة بحساب ثاني)" % len(skipped_taken) if skipped_taken else "") + (" (تخطّيت %d لاختلاف العملة)" % len(skipped_cur) if skipped_cur else "") + (" (تخطّيت %d فوق حد الوكالة)" % len(skipped_over) if skipped_over else "")
         done("done", note + " جاري تجهيز حسابك تلقائياً: يصير جاهزاً للرفع خلال دقائق (حدّث اللوحة).", res)
         out("linked req=%s tenant=%s accounts=%d" % (rid[:8], slug, len(chosen)))
     except Stop as e:

@@ -117,6 +117,11 @@ class Store:
     def rs_set_agency(self, uid, rid, mp): return int(self._one("SELECT web.rs_set_agency(%s::uuid, %s::uuid, %s::jsonb)", (uid, rid, json.dumps(mp, ensure_ascii=False))) or 0)     # v152: أسماء الوكالات (المالك)
     def rs_agency_map(self, uid): return self._js(self._one("SELECT web.rs_agency_map(%s::uuid)", (uid,))) or {}
     def rs_wallet(self, rid): return self._js(self._one("SELECT web.rs_wallet(%s::uuid)", (rid,))) or []
+    def rs_set_limits(self, uid, rid, ma, mc): return bool(self._one("SELECT web.rs_set_limits(%s::uuid, %s::uuid, %s::int, %s::int)", (uid, rid, ma, mc)))     # v153: حدود الوكالات (المالك)
+    def rs_link_state_new(self, rid, h, agency): self._one("SELECT web.rs_link_state_new(%s::uuid, %s, %s)", (rid, h, agency))
+    def rs_link_begin(self, rid, h, code): return self._js(self._one("SELECT web.rs_link_begin(%s::uuid, %s, %s)", (rid, h, code)))
+    def rs_agency_info(self, rid): return self._js(self._one("SELECT web.rs_agency_info(%s::uuid)", (rid,))) or {}
+    def rs_agency_remove(self, rid, agency): return int(self._one("SELECT web.rs_agency_remove(%s::uuid, %s)", (rid, agency)) or 0)
     def rs_dg_list(self, rid): return self._js(self._one("SELECT web.rs_dg_list(%s::uuid)", (rid,))) or []
     def rs_dg_create(self, rid, label, acct, role, allow, h, daily): return self._js(self._one("SELECT web.rs_dg_create(%s::uuid, %s, %s, %s, %s::numeric, %s, %s::int)", (rid, label, acct, role, allow, h, daily)))
     def rs_dg_update(self, rid, did, role, allow, daily): return bool(self._one("SELECT web.rs_dg_update(%s::uuid, %s::uuid, %s, %s::numeric, %s::int)", (rid, did, role, allow, daily)))

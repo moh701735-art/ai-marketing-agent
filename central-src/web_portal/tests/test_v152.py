@@ -45,13 +45,13 @@ class TWallet(unittest.TestCase):
     def test_01_groups_sums_per_currency_and_escapes(self):
         rows = [{"account": "1111111", "agency": "نور", "bal": {"balance": 50, "currency": "USD"}}, {"account": "2222222", "agency": "نور", "bal": {"balance": 25.5, "currency": "USD"}},
                 {"account": "3333333", "agency": "<b>خالد</b>", "bal": {"balance": 90, "currency": "USD"}}, {"account": "4444444", "agency": None, "bal": None}, {"account": "5555555", "agency": "سلمى", "bal": {"balance": 7, "currency": "IQD"}}]
-        h = rp.wallet_page({"name": "وكيل"}, rows, {"1111111": "<acc>"})
+        h = rp.wallet_page("csrf", {"name": "وكيل"}, rows, {"1111111": "<acc>"})
         self.assertIn("75.5 USD", h); self.assertIn("&lt;b&gt;خالد&lt;/b&gt;", h); self.assertNotIn("<b>خالد</b>", h); self.assertIn("&lt;acc&gt;", h)
         self.assertIn("165.5 USD", h); self.assertIn("7 IQD", h)                                                  # المجموع الكلي لكل عملة بشكل منفصل (ما نجمع عملتين)
-        self.assertIn("بدون وكالة", h); self.assertIn("<b>غير متاح</b>", h); self.assertIn("3 وكالة", h)
+        self.assertIn("حسابات خصّصتها الإدارة", h); self.assertIn("<b>غير متاح</b>", h); self.assertIn("0 وكالة", h)
         self.assertIn("مجموع رصيد كل الوكالات", h)
 
-    def test_02_empty(self): self.assertIn("ما عندك حسابات", rp.wallet_page({"name": "x"}, [], {}))
+    def test_02_empty(self): self.assertIn("ما عندك وكالات", rp.wallet_page("csrf", {"name": "x"}, [], {}))
 
 
 if __name__ == "__main__": unittest.main()

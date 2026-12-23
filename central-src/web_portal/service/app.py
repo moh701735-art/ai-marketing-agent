@@ -337,6 +337,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
         def do_GET(self):
             pages.CTX.__dict__.clear(); path = urllib.parse.urlsplit(self.path).path; pages.CTX.path = path; self._dgrw = False
             if path == "/ag" or path.startswith("/ag/"): return self.rs_get(path)      # v147: «وكيل» (بغداد/دبي…) يدير معلنيه
+            if path == "/tiktok/callback" and self.rs_callback(): return      # v153: رجوع تيك توك لوكيل يربط وكالة (جلسة ag)؛ غيره يكمل لمسار المالك
             if path == "/d" or path.startswith("/d/"): return self.dg_get(path)      # v122: «الوكيل» (جلسته غير جلسة المالك)
             if path == "/healthz":
                 try: ok = store.ping()
@@ -1212,8 +1213,9 @@ def make_handler(store, cookie_secure=True, cfg=None):
         RS_HOURS = 720
         RS_ERR = {"bad": "تأكد من البيانات: الاسم، الحساب، الصرف (أرقام)، وعدد الحملات اليومي (1–50).", "rs_limit": "وصلت أقصى عدد معلنين مسموح لك.", "rs_account": "هذا الحساب الإعلاني مو ضمن حساباتك المخصّصة.",
                   "rs_invalid": "القيم خارج المسموح (الصرف فوق السقف المحدد لك أو أرقام غير صحيحة).", "account_invalid": "الحساب الإعلاني غير صالح أو غير مفعّل.", "wallet_low": "رصيد صاحب الحساب ما يكفي لرسم المعلن الجديد. كلّمه يشحن.",
-                  "rs_inactive": "حساب الوكيل غير فعّال.", "r_limit": "وصلت الحد الأقصى للوكلاء (20)."}
-        RS_MSG = {"revoked": "تم إيقاف المعلن.", "deleted": "تم مسح المعلن نهائياً.", "updated": "تم الحفظ.", "pwdclear": "انمسحت كلمة سر المعلن.", "pwd_ok": "تم حفظ كلمة السر.", "none": "ما لقيت المعلن (يمكن انمسح)."}
+                  "rs_inactive": "حساب الوكيل غير فعّال.", "agency_exists": "عندك وكالة بنفس الاسم. اختار اسم ثاني.", "agency_limit": "وصلت أقصى عدد وكالات مسموح لك.", "request_in_progress": "عندك ربط وكالة قيد المعالجة. انتظر ينتهي.",
+                  "agency_busy": "ما تقدر تشيل الوكالة وعليها معلنين شغّالين. أوقف/امسح معلنيها أول.", "no_app": "ربط تيك توك غير مفعّل بعد. كلّم الإدارة.", "link_denied": "ما وافقت على الربط عند تيك توك (أو انلغى). حاول من جديد.", "link_bad": "ما وصل رمز تفويض صالح من تيك توك (أو الرابط انتهى). ابدأ من جديد.", "tmp": "خطأ مؤقت، حاول بعد قليل.", "r_limit": "وصلت الحد الأقصى للوكلاء (20)."}
+        RS_MSG = {"revoked": "تم إيقاف المعلن.", "deleted": "تم مسح المعلن نهائياً.", "updated": "تم الحفظ.", "pwdclear": "انمسحت كلمة سر المعلن.", "pwd_ok": "تم حفظ كلمة السر.", "none": "ما لقيت المعلن (يمكن انمسح).", "linking": "استلمنا تفويض تيك توك. جاري ربط الحسابات (دقيقة تقريباً)، حدّث الصفحة.", "agency_removed": "انشالت الوكالة من موقعك."}
 
         def rs_session(self):
             t = self.cookies().get("ag")
@@ -1239,6 +1241,35 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if info.get("has_pwd"):
                 csrf, ck = self.csrf_cookie(); return self.send(200, rs_pages.pwd_page(csrf, tok, info.get("name")), cookies=ck)
             return self.rs_start(info["reseller_id"])
+
+        def tiktok_auth_url(self, state):
+            app_id = cfg.get("app_id") or ""; base = (cfg.get("base_url") or "").rstrip("/")
+            if not (app_id and base and sec.APP_ID_RE.fullmatch(app_id)): return None
+            redirect = cfg.get("redirect_uri") or (base + "/tiktok/callback")
+            return "https://business-api.tiktok.com/portal/auth?" + urllib.parse.urlencode({"app_id": app_id, "state": state, "redirect_uri": redirect}, quote_via=urllib.parse.quote)
+
+        def rs_callback(self):
+            """v153: True لو عالجنا الطلب (جلسة وكيل + state لهذا الوكيل أو رفض/خطأ بلا جلسة مالك)، False لو يكمل مسار المالك."""
+            rs = self.rs_session()
+            if not rs: return False
+            qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, max_num_fields=12)
+            owner = bool(self.session())
+            if (qs.get("error") or [""])[0]:
+                if owner: return False
+                log("rs_link_denied"); self.send(302, "", location="/ag/agencies?e=link_denied"); return True
+            code = (qs.get("auth_code") or qs.get("code") or [""])[0]; state = (qs.get("state") or [""])[0]
+            if not sec.valid_state(state) or not sec.AUTH_CODE_RE.fullmatch(code):
+                if owner: return False
+                self.send(302, "", location="/ag/agencies?e=link_bad"); return True
+            try: store.rs_link_begin(rs["reseller_id"], sec.token_hash(state), code)
+            except Exception as e:
+                msg = str(e)
+                if "state_invalid" in msg and owner: return False
+                log("rs_link_begin_error %s" % ("state" if "state_invalid" in msg else "busy" if "request_in_progress" in msg else type(e).__name__))
+                if "request_in_progress" in msg or "state_invalid" in msg: self.send(302, "", location="/ag/agencies")      # رجوع ثاني لنفس المحاولة: نوديه لحالتها الفعلية
+                else: self.send(302, "", location="/ag/agencies?e=tmp")
+                return True
+            self.send(302, "", location="/ag/agencies?m=linking"); return True
 
         def rs_names(self, rs):
             return {str(a.get("external_id")): str(a.get("name") or "") for a in self.agents_accounts(rs["owner_user_id"])}
@@ -1267,10 +1298,11 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 if path == "/ag":
                     return self.send(200, rs_pages.home_page(csrf, rs, store.rs_dg_list(rs["reseller_id"]), note, ok, (q.get("f") or ["all"])[0][:6], (q.get("q") or [""])[0]), cookies=ck)
                 if path == "/ag/add": return self.send(200, rs_pages.add_page(csrf, rs, self.rs_names(rs), note), cookies=ck)
-                if path == "/ag/wallet":
-                    try: rows = store.rs_wallet(rs["reseller_id"])
-                    except Exception as e: log("rs_wallet_error %s" % type(e).__name__); rows, note = [], note or "تعذّر جلب الرصيد حالياً."
-                    return self.send(200, rs_pages.wallet_page(rs, rows, self.rs_names(rs), note), cookies=ck)
+                if path == "/ag/wallet": return self.send(302, "", location="/ag/agencies")
+                if path == "/ag/agencies":
+                    try: rows = store.rs_wallet(rs["reseller_id"]); info = store.rs_agency_info(rs["reseller_id"])
+                    except Exception as e: log("rs_wallet_error %s" % type(e).__name__); rows, info, note = [], {}, note or "تعذّر جلب الوكالات حالياً."
+                    return self.send(200, rs_pages.wallet_page(csrf, rs, rows, self.rs_names(rs), info, note, ok), cookies=ck)
                 if path == "/ag/me": return self.send(200, rs_pages.me_page(csrf, rs, ok, note), cookies=ck)
                 m = re.fullmatch(r"/ag/a/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", path)
                 if m:
@@ -1311,6 +1343,15 @@ def make_handler(store, cookie_secure=True, cfg=None):
                     tok = sec.new_token(); store.rs_dg_create(rid, label, acct, role, allow if role == "admin" else 0, sec.token_hash(tok), daily)
                     log("rs_dg_created role=%s" % role); csrf, ck = self.csrf_cookie(); pages.CTX.csrf = csrf
                     return self.send(200, rs_pages.home_page(csrf, rs, store.rs_dg_list(rid), ok="تم إنشاء المعلن.", fresh={"label": label, "url": self.agent_url(tok)}), cookies=ck)
+                if path == "/ag/agency/start":
+                    ag = " ".join(dgm.clean_label(f.get("agency"), 40).replace("|", " ").split())
+                    if not ag: return self.send(302, "", location="/ag/agencies?e=bad")
+                    state = sec.new_state(); url = self.tiktok_auth_url(state)
+                    if not url: return self.send(302, "", location="/ag/agencies?e=no_app")
+                    store.rs_link_state_new(rid, sec.token_hash(state), ag); return self.send(302, "", location=url)
+                if path == "/ag/agency/remove":
+                    ag = dgm.clean_label(f.get("agency"), 40); n = store.rs_agency_remove(rid, ag) if ag else 0
+                    return self.send(302, "", location="/ag/agencies?m=agency_removed" if n else "/ag/agencies?e=bad")
                 if path == "/ag/pwd":
                     err = sec.password_problem(str(f.get("pwd", "")), str(f.get("pwd2", "")))
                     if err: return self.send(302, "", location="/ag?e=bad")
@@ -1330,6 +1371,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
                     return self.send(200, rs_pages.advertiser_page(csrf, rs, x, ok="تم إصدار رابط جديد (القديم بطل).", fresh={"label": x.get("label") or "المعلن", "url": self.agent_url(tok)}), cookies=ck)
             except Exception as e:
                 m = str(e); log("rs_post_error %s" % type(e).__name__)
+                for k in ("agency_exists", "agency_limit", "request_in_progress", "agency_busy"):
+                    if k in m and path.startswith("/ag/agency/"): return self.send(302, "", location="/ag/agencies?e=" + k)
                 for k in ("rs_limit", "rs_account", "rs_invalid", "account_invalid", "wallet_low", "rs_inactive"):
                     if k in m:
                         csrf, ck = self.csrf_cookie(); pages.CTX.csrf = csrf; return self.send(400, rs_pages.add_page(csrf, rs, self.rs_names(rs), self.RS_ERR[k]), cookies=ck)
@@ -1366,6 +1409,10 @@ def make_handler(store, cookie_secure=True, cfg=None):
                     return self.send(302, "", location="/resellers?m=" + ("updated" if store.rs_update(uid, rid, name, city, accts, mx, mxa) else "none"))
                 if not idok: return self.send(302, "", location="/resellers?m=none")
                 if path == "/resellers/revoke": return self.send(302, "", location="/resellers?m=" + ("revoked" if store.rs_revoke(uid, rid) else "none"))
+                if path == "/resellers/limits":
+                    ma = self.rs_int(f.get("ma"), 1, 30, None); mc = self.rs_int(f.get("mc"), 1, 100, None)
+                    if ma is None or mc is None: return self.send(302, "", location="/resellers?m=none")
+                    return self.send(302, "", location="/resellers?m=" + ("updated" if store.rs_set_limits(uid, rid, ma, mc) else "none"))
                 if path == "/resellers/agency":
                     mp = {k[3:]: dgm.clean_label(v, 40) for k, v in f.items() if k.startswith("ag_") and re.fullmatch(r"[0-9]{5,25}", k[3:]) and isinstance(v, str)}
                     store.rs_set_agency(uid, rid, mp); return self.send(302, "", location="/resellers?m=agency")
