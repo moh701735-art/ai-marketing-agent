@@ -64,4 +64,16 @@ class TReviewLog(t145.TRev):
         self.assertIn("ما رجّع السبب", d2.ev[0][1])                                                                                               # ما نخترع سبب
 
 
+class TAdminLayout(unittest.TestCase):
+    def test_admin_page_is_folded_with_stats_and_alerts_open(self):
+        from service import pages
+        ov = {"totals": {"signups_7d": 3}, "fb_waiting": [], "users": [{"name": "علي", "email": "a@x.co", "phone": "07701234567", "status": "READY", "last_login_at": None}]}
+        h = pages.admin_page(ov, csrf="c", alerts="<div class=\"c\">ALERT_X</div>", extra=[("📲 واتساب", "<p>WA_X</p>"), ("🛡️ سجل", "")], sent="ok")
+        self.assertIn('class="ast"', h); self.assertIn("ALERT_X", h); self.assertNotIn("<details class=\"fold\"><summary><span>🛡️ سجل", h)      # قسم فاضي ما ينعرض
+        self.assertIn("<details class=\"fold\"><summary><span>👥 المستخدمون — إيميلات وأرقام", h); self.assertIn("a@x.co", h); self.assertIn("07701234567", h)
+        self.assertIn("<details class=\"fold\" open><summary><span>📨 أرسل تذكير", h)                                                             # بعد الإرسال ينفتح
+        self.assertLess(h.index("ALERT_X"), h.index("<details class=\"fold\"><summary><span>👥"))                                                    # التنبيهات فوق الأقسام
+        self.assertIn("WA_X", pages.admin_page(ov, extra="<p>WA_X</p>"))                                                                        # توافق مع extra نصي
+
+
 if __name__ == "__main__": unittest.main()

@@ -157,6 +157,8 @@ form:not(:has(#k-IQ:checked)) .f-prov{display:none!important}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 @media(max-width:560px){.two{grid-template-columns:1fr}.hero h1{font-size:1.4rem}.row{flex-wrap:wrap}.nm{flex:1 1 calc(100% - 60px)}.row .chip:first-of-type{margin-right:48px}.tile b{font-size:1.6rem}}
 
+.ast{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin:14px 0}.ast div{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.16);border-radius:14px;padding:12px 8px;text-align:center}.ast b{display:block;font-size:1.6rem}.ast span{font-size:.8rem;color:var(--mut)}
+.fold{margin:10px 0}.fold>summary{list-style:none;cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:10px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.2);border-radius:14px;padding:15px 18px;font-weight:700;font-size:1.05rem}.fold>summary::-webkit-details-marker{display:none}.fold>summary::after{content:"▾";color:var(--pink2)}.fold[open]>summary::after{content:"▴"}.fold>summary em{font-style:normal;background:var(--pink);border-radius:20px;padding:1px 11px;font-size:.85rem;margin-inline-start:auto}.fold>.fb{padding-top:4px}.fold .fold>summary{background:rgba(255,255,255,.05);font-size:.95rem}
 .ocs{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
 .ocs .oc{display:flex;flex-direction:column;align-items:flex-start;gap:3px;padding:14px;border-radius:16px;min-height:96px}
 .oc .oi{font-size:1.6rem;line-height:1}.oc b{font-size:1rem}.oc small{font-weight:400;color:var(--mut);font-size:.8rem}
@@ -1240,7 +1242,13 @@ def admin_subs_section(subs, csrf="", flt=None, m="", now=None, links=None):
 
 
 
-def admin_page(ov, now=None, fb_business_set=True, usage=None, obj_enabled=frozenset(), review=None, notes=None, csrf="", sent="", biz_id="", subs=None, flt=None, subm="", links=None, extra=""):
+def _fold(title, inner, count=None, open_=False):
+    """قسم قابل للفتح بصفحة المالك (details/summary بدون JS). فاضي = ما نعرضه."""
+    if not inner: return ""
+    return "<details class=\"fold\"%s><summary><span>%s</span>%s</summary><div class=\"fb\">%s</div></details>" % (" open" if open_ else "", esc(title), ("<em>%s</em>" % esc(count)) if count is not None else "", inner)
+
+
+def admin_page(ov, now=None, fb_business_set=True, usage=None, obj_enabled=frozenset(), review=None, notes=None, csrf="", sent="", biz_id="", subs=None, flt=None, subm="", links=None, extra="", alerts=""):
     """نظرة المالك (مدير فقط): أرقام عامة + المستخدمون بثلاث فئات حسب آخر دخول: نشطين / خاملين / غير نشطين. كل القيم مهروبة. للقراءة فقط."""
     import datetime
     now = now or datetime.datetime.now(datetime.timezone.utc)
@@ -1262,7 +1270,6 @@ def admin_page(ov, now=None, fb_business_set=True, usage=None, obj_enabled=froze
                 esc(u.get("name") or "-"), esc(u.get("email")), phl, esc(u.get("status")), esc(str(u.get("trial_ends_at") or ("مجاني (حملة وحدة)" if u.get("free") else "مشترك"))[:10]), esc(u.get("launches") or 0), esc(u.get("failed") or 0), esc(u.get("guard_stops") or 0), esc(ago)))
         body = ("<div style=\"overflow-x:auto\"><table style=\"width:100%%;border-collapse:collapse;font-size:.85rem\"><thead><tr><th>الاسم</th><th>الإيميل</th><th>الهاتف</th><th>الحالة</th><th>نهاية التجربة</th><th>رفعات (نجح/فشل)</th><th>إيقافات الحارس</th><th>آخر دخول</th></tr></thead><tbody>%s</tbody></table></div>" % "".join(rows)) if rows else "<p class=\"m\">ما في أحد بهذي الفئة.</p>"
         return "<div class=\"c seg-%s\"><h2>%s (%d)</h2><p class=\"m\">%s</p>%s</div>" % (cls, esc(title), len(us), esc(hint), body)
-    cnt = "<div class=\"two\">%s%s</div><div class=\"two\">%s%s</div>" % (box("🟢 نشطين", len(seg["act"])), box("🟡 خاملين", len(seg["dor"])), box("🔴 غير نشطين", len(seg["ina"])), box("مستخدمين", t.get("users")))
     fw = []
     for w in (ov or {}).get("fb_waiting") or []:
         if not isinstance(w, dict): continue
@@ -1271,10 +1278,19 @@ def admin_page(ov, now=None, fb_business_set=True, usage=None, obj_enabled=froze
         fw.append("<li><b>%s</b> · <span dir=\"ltr\">%s</span> · حساب <span dir=\"ltr\">%s</span> · %s</li>" % (esc(w.get("name") or w.get("email")), esc(w.get("email")), esc(w.get("account")), ("<a href=\"https://wa.me/%s?text=%s\" dir=\"ltr\" target=\"_blank\" rel=\"noopener noreferrer\">%s ✉ رسالة جاهزة</a>" % (esc(wa), urllib.parse.quote(txt), esc(ph))) if wa else esc(ph or "بدون رقم")))
     fwb = ("<div class=\"c seg-fbw\"><h2>🔗 فيسبوك: بانتظار العميل (%d) — ما عليك موافقة</h2><p class=\"m\">عملاء أرسلوا رقم حسابهم والحساب لسا ما ظهر عندنا. ميتا ما تطلب قبول منك ولا أنت توافق على شي: العميل لازم يكمل المشاركة (إعدادات الأعمال ← المستخدمون ← الشركاء ← إضافة ← رقم الشريك، بصلاحية تحكم كامل). أول ما يظهر ينربط لحاله؛ إذا طالت كلّمه بواتساب.</p><ul>%s</ul></div>" % (len(fw), "".join(fw))) if fw else ""
     nobid = "" if fb_business_set else "<div class=\"c\"><p class=\"e\"><b>⚠️ رقم الشريك لربط فيسبوك غير مضبوط:</b> العملاء لن يقدروا يكملون ربط فيسبوك. شغّل بالسيرفر: <code dir=\"ltr\">cd /opt/central &amp;&amp; python3 ops/web-portal.py fb-agency-business --id رقم_إدارة_الأعمال</code> (الرقم الحقيقي من إعدادات الأعمال ← معلومات الأعمال).</p></div>"
-    head = admin_subs_section(subs, csrf, flt, subm, now, links) + "<div class=\"c\"><a class=\"b\" href=\"/admin/pages\">📄 مراجعة صفحات الهبوط</a> <a class=\"b\" href=\"/admin/growth\">📈 مركز النمو</a></div>" + nobid + fwb + "%s<div class=\"two\">%s%s</div>%s" % (cnt, box("تسجيلات آخر 7 أيام", t.get("signups_7d")), box("رفعات ناجحة آخر 7 أيام", t.get("launches_7d")), box("رفعات فاشلة آخر 7 أيام", t.get("failed_7d")))
-    secs = (tbl(seg["act"], "🟢 نشطين", "دخلوا الموقع خلال آخر %d أيام (يستعملونه شبه يومياً)." % ACTIVE_DAYS, "act") + tbl(seg["dor"], "🟡 خاملين", "آخر دخول قبل %d إلى %d يوم (يفتحونه مرة بالأسبوع تقريباً): كلمهم قبل ما يبرد." % (ACTIVE_DAYS + 1, DORMANT_DAYS), "dor")
-            + tbl(seg["ina"], "🔴 غير نشطين", "أكثر من %d يوم بدون دخول، أو ما دخلوا أبداً." % DORMANT_DAYS, "ina"))
-    return page("لوحة المالك", "<div class=\"c\"><h1>لوحة المالك</h1><p class=\"m\">التصنيف أدناه حسب آخر تسجيل دخول (مو حسب كل فتحة صفحة). الأرقام للتواصل والمتابعة، ما تظهر لأي عميل ثاني. <a href=\"/\">‹ رجوع</a></p></div>" + head + admin_message_form(users, csrf, sent, biz_id) + secs + extra + objectives_admin(usage, obj_enabled) + employee_admin(review, notes, csrf))
+    tile = lambda lab, v: "<div><b>%s</b><span>%s</span></div>" % (esc(v if v is not None else "؟"), esc(lab))
+    stats = "<div class=\"ast\">%s</div>" % "".join((tile("🟢 نشطين", len(seg["act"])), tile("🟡 خاملين", len(seg["dor"])), tile("🔴 غير نشطين", len(seg["ina"])), tile("تسجيلات 7 أيام", t.get("signups_7d")), tile("رفعات ناجحة 7 أيام", t.get("launches_7d")), tile("رفعات فاشلة 7 أيام", t.get("failed_7d"))))
+    tools = "<div class=\"c\"><a class=\"b\" href=\"/admin/pages\">📄 مراجعة صفحات الهبوط</a> <a class=\"b\" href=\"/admin/growth\">📈 مركز النمو</a></div>"
+    ugrp = (_fold("🟢 نشطين", tbl(seg["act"], "🟢 نشطين", "دخلوا الموقع خلال آخر %d أيام (يستعملونه شبه يومياً)." % ACTIVE_DAYS, "act"), len(seg["act"]))
+            + _fold("🟡 خاملين", tbl(seg["dor"], "🟡 خاملين", "آخر دخول قبل %d إلى %d يوم (يفتحونه مرة بالأسبوع تقريباً): كلمهم قبل ما يبرد." % (ACTIVE_DAYS + 1, DORMANT_DAYS), "dor"), len(seg["dor"]))
+            + _fold("🔴 غير نشطين", tbl(seg["ina"], "🔴 غير نشطين", "أكثر من %d يوم بدون دخول، أو ما دخلوا أبداً." % DORMANT_DAYS, "ina"), len(seg["ina"])))
+    ex = [("🧩 أقسام أخرى", extra)] if isinstance(extra, str) and extra else [x for x in (extra or []) if isinstance(x, (tuple, list)) and len(x) == 2]
+    filt = bool(subm) or any((flt or {}).get(k) for k in ("q", "plan", "st", "lk"))
+    folds = (_fold("👥 المستخدمون — إيميلات وأرقام", ugrp, len(users)) + _fold("💳 المشتركين وإدارة الاشتراك", admin_subs_section(subs, csrf, flt, subm, now, links), None, filt)
+             + _fold("📨 أرسل تذكير لعميل", admin_message_form(users, csrf, sent, biz_id), None, bool(sent)) + "".join(_fold(t_, h_) for t_, h_ in ex)
+             + _fold("🎯 أهداف الحملات", objectives_admin(usage, obj_enabled)) + _fold("🤖 الموظف الذكي", employee_admin(review, notes, csrf)))
+    return page("لوحة المالك", "<div class=\"c\"><h1>لوحة المالك</h1><p class=\"m\">اضغط على أي قسم يفتح، واضغط مرة ثانية تسكّره. التصنيف حسب آخر تسجيل دخول. الأرقام للتواصل والمتابعة، ما تظهر لأي عميل ثاني. <a href=\"/\">‹ رجوع</a></p></div>"
+                + stats + tools + nobid + fwb + (alerts or "") + folds)
 
 
 def admin_templates(biz_id=""):
