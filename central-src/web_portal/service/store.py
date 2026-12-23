@@ -118,6 +118,7 @@ class Store:
     def rs_agency_map(self, uid): return self._js(self._one("SELECT web.rs_agency_map(%s::uuid)", (uid,))) or {}
     def rs_wallet(self, rid): return self._js(self._one("SELECT web.rs_wallet(%s::uuid)", (rid,))) or []
     def rs_set_limits(self, uid, rid, ma, mc): return bool(self._one("SELECT web.rs_set_limits(%s::uuid, %s::uuid, %s::int, %s::int)", (uid, rid, ma, mc)))     # v153: حدود الوكالات (المالك)
+    def rs_adopt(self, uid, rid, agency, accounts): return int(self._one("SELECT web.rs_adopt(%s::uuid, %s::uuid, %s, %s::text[])", (uid, rid, agency, list(accounts))) or 0)     # v153.2: المالك يربط وكالة موجودة بوكيل
     def rs_link_state_new(self, rid, h, agency): self._one("SELECT web.rs_link_state_new(%s::uuid, %s, %s)", (rid, h, agency))
     def rs_link_begin(self, rid, h, code): return self._js(self._one("SELECT web.rs_link_begin(%s::uuid, %s, %s)", (rid, h, code)))
     def rs_agency_info(self, rid): return self._js(self._one("SELECT web.rs_agency_info(%s::uuid)", (rid,))) or {}

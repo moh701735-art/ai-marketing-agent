@@ -251,6 +251,11 @@ def owner_page(csrf, items, accounts, note="", ok="", fresh=None, agmap=None):
             act += ("<details><summary>🏢 حدود الوكالات</summary><form method=\"post\" action=\"/resellers/limits\" autocomplete=\"off\">%s<div class=\"two\"><div><label>أقصى عدد وكالات</label><input name=\"ma\" inputmode=\"numeric\" dir=\"ltr\" value=\"%d\"></div>"
                     "<div><label>أقصى حسابات لكل وكالة</label><input name=\"mc\" inputmode=\"numeric\" dir=\"ltr\" value=\"%d\"></div></div><button>حفظ الحدود</button></form></details>"
                     % (_hid(csrf, id=rid), int(x.get("max_agencies") or 10), int(x.get("max_agency_accounts") or 30)))
+        if not x.get("revoked"):
+            adbox = "".join("<label class=\"cb\"><input type=\"checkbox\" name=\"ad_%s\" value=\"1\"%s> %s · %s%s</label>" % (esc(a.get("external_id")), " checked" if a.get("external_id") in sel and not ((agmap or {}).get(rid) or {}).get(a.get("external_id")) else "",
+                            esc(a.get("name") or a.get("external_id")), esc(a.get("external_id")), (" · " + esc(a.get("currency"))) if a.get("currency") else "") for a in accounts)
+            act += ("<details><summary>🔗 ربط وكالة موجودة بهذا الوكيل</summary><form method=\"post\" action=\"/resellers/adopt\" autocomplete=\"off\">%s<label>اسم الوكالة</label><input name=\"agency\" maxlength=\"40\" required placeholder=\"مثلاً: نور\">"
+                    "<label>حسابات هذي الوكالة (المعلّمة تنخصّص له وتنسمّى)</label>%s<button>اربط الوكالة بالوكيل</button></form></details>" % (_hid(csrf, id=rid), adbox))
         if not x.get("revoked") and sel:
             mp = (agmap or {}).get(rid) or {}; nm = {str(a.get("external_id")): str(a.get("name") or "") for a in accounts}
             ins = "".join("<label>%s · <span dir=\"ltr\">%s</span></label><input name=\"ag_%s\" maxlength=\"40\" list=\"agl\" value=\"%s\" placeholder=\"اسم الوكالة (مثلاً: نور)\">" % (esc(nm.get(a) or "حساب"), esc(a), esc(a), esc(mp.get(a) or "")) for a in sorted(sel))

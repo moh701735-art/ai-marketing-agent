@@ -282,6 +282,15 @@ class FakeStore:
         self._chk(); r = self._rso(uid, rid)
         if not r: return False
         r["ma"], r["mc"] = ma, mc; return True
+    def rs_adopt(self, uid, rid, agency, accounts):
+        self._chk(); r = self._rso(uid, rid)
+        if not r: return 0
+        if agency.lower() not in {v.lower() for v in r.get("agency", {}).values() if v} and len({v for v in r.get("agency", {}).values() if v}) >= r.get("ma", 10): raise RuntimeError("agency_limit")
+        ag = r.setdefault("agency", {})
+        for a in accounts:
+            if a not in r["accounts"]: r["accounts"].append(a)
+            ag[a] = agency
+        return len(accounts)
     def rs_link_state_new(self, rid, h, agency):
         self._chk(); r = self.rss[rid]; names = {v.lower() for v in r.get("agency", {}).values() if v}
         if agency.lower() in names: raise RuntimeError("agency_exists")
@@ -704,6 +713,14 @@ class T(unittest.TestCase):
         s, _, h = self.cl.req("POST", "/resellers/limits", {"csrf": to, "id": rid, "ma": "0", "mc": "12"}); self.assertIn("m=none", h["location"])
         s, _, h = self.cl.req("POST", "/resellers/limits", {"csrf": to, "id": rid, "ma": "31", "mc": "12"}); self.assertIn("m=none", h["location"])
         s, b, _ = self.cl.req("GET", "/resellers"); self.assertIn("حدود الوكالات", b); self.assertIn('name="ma"', b)
+        s, b, _ = self.cl.req("GET", "/resellers"); self.assertIn("ربط وكالة موجودة", b); self.assertIn('name="ad_%s"' % acct, b)
+        self.st.rss[rid]["accounts"] = []; self.st.rss[rid]["agency"] = {}; self.st.rss[rid]["ma"] = 10
+        s, _, h = self.cl.req("POST", "/resellers/adopt", {"csrf": to, "id": rid, "agency": "نور<b>", "ad_" + acct: "1", "ad_999999999": "1"}); self.assertIn("m=adopted", h["location"]); self.assertEqual(self.st.rss[rid]["agency"], {acct: "نور b"})     # حساب مو للمالك يتجاهل
+        s, _, h = self.cl.req("POST", "/resellers/adopt", {"csrf": to, "id": rid, "agency": "", "ad_" + acct: "1"}); self.assertIn("e=adopt_bad", h["location"])
+        s, _, h = self.cl.req("POST", "/resellers/adopt", {"csrf": to, "id": rid, "agency": "x"}); self.assertIn("e=adopt_bad", h["location"])
+        s, _, h = self.cl.req("POST", "/resellers/adopt", {"csrf": "bad", "id": rid, "agency": "x", "ad_" + acct: "1"}); self.assertEqual(s, 403)
+        self.st.rss[rid]["ma"] = 1; s, _, h = self.cl.req("POST", "/resellers/adopt", {"csrf": to, "id": rid, "agency": "ثانية", "ad_" + acct: "1"}); self.assertIn("e=adopt_limit", h["location"])
+        s, b, _ = self.cl.req("GET", "/resellers?e=adopt_limit"); self.assertIn("وصل الوكيل أقصى", b)
 
     def test_v147_reseller_password_lock_logout_revoke_and_owner_controls(self):
         tok, c = self.rs_owner_make(); c.req("GET", "/ag/" + tok); t = c.csrf("/ag/me")

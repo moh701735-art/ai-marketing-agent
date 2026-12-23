@@ -1380,7 +1380,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
 
         # ---- المالك: لوحة الوكلاء ----
-        RV_MSG = {"revoked": "تم إيقاف الوكيل.", "updated": "تم الحفظ.", "pwdclear": "انمسحت كلمة سر الوكيل.", "none": "ما لقيت الوكيل.", "agency": "انحفظت أسماء الوكالات."}
+        RV_MSG = {"revoked": "تم إيقاف الوكيل.", "updated": "تم الحفظ.", "pwdclear": "انمسحت كلمة سر الوكيل.", "none": "ما لقيت الوكيل.", "agency": "انحفظت أسماء الوكالات.", "adopted": "انربطت الوكالة بالوكيل.", "adopt_none": "ما انربط شي (الحسابات مربوطة بوكيل ثاني بتفويضه أو فوق حد الوكالة)."}
 
         def resellers_view(self, note="", ok="", fresh=None, code=200):
             who = self.session()
@@ -1391,6 +1391,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             csrf, ck = self.csrf_cookie(); pages.CTX.who = who; pages.CTX.csrf = csrf
             try: agmap = store.rs_agency_map(who["user_id"])
             except Exception as e: log("rs_agency_map_error %s" % type(e).__name__); agmap = {}
+            note = note or {"adopt_bad": "اكتب اسم الوكالة وعلّم حساب واحد على الأقل.", "adopt_limit": "وصل الوكيل أقصى عدد وكالات (عدّل الحد من «حدود الوكالات»)."}.get((q.get("e") or [""])[0], "")
             return self.send(code, rs_pages.owner_page(csrf, items, self.agents_accounts(who["user_id"]), note, ok or self.RV_MSG.get((q.get("m") or [""])[0], ""), fresh, agmap), cookies=ck)
 
         def resellers_post(self, path, f):
@@ -1409,6 +1410,14 @@ def make_handler(store, cookie_secure=True, cfg=None):
                     return self.send(302, "", location="/resellers?m=" + ("updated" if store.rs_update(uid, rid, name, city, accts, mx, mxa) else "none"))
                 if not idok: return self.send(302, "", location="/resellers?m=none")
                 if path == "/resellers/revoke": return self.send(302, "", location="/resellers?m=" + ("revoked" if store.rs_revoke(uid, rid) else "none"))
+                if path == "/resellers/adopt":
+                    ag = " ".join(dgm.clean_label(f.get("agency"), 40).replace("|", " ").split())
+                    mine = {str(a.get("external_id")) for a in self.agents_accounts(uid)}
+                    accs = sorted(k[3:] for k, v in f.items() if k.startswith("ad_") and v and k[3:] in mine)
+                    if not ag or not accs: return self.send(302, "", location="/resellers?e=adopt_bad")
+                    try: n = store.rs_adopt(uid, rid, ag, accs)
+                    except Exception as e: return self.send(302, "", location="/resellers?e=" + ("adopt_limit" if "agency_limit" in str(e) else "adopt_bad"))
+                    return self.send(302, "", location="/resellers?m=" + ("adopted" if n else "adopt_none"))
                 if path == "/resellers/limits":
                     ma = self.rs_int(f.get("ma"), 1, 30, None); mc = self.rs_int(f.get("mc"), 1, 100, None)
                     if ma is None or mc is None: return self.send(302, "", location="/resellers?m=none")
