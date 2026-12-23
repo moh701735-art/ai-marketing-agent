@@ -92,12 +92,12 @@ input[readonly]{direction:ltr;text-align:left;font-size:.9rem}
 dl.kv{margin:0;display:grid;grid-template-columns:auto 1fr;gap:8px 14px;font-size:.92rem}dl.kv dt{color:var(--mut)}dl.kv dd{margin:0;text-align:end}
 details.dz{margin-top:14px;border:1px dashed rgba(255,90,106,.45);border-radius:16px;padding:10px 14px}details.dz summary{cursor:pointer;color:#ff9aa5;font-weight:700}
 .empty{text-align:center;color:var(--mut);padding:34px 8px}
-.hero{text-align:center;padding:60px 18px 20px}.hero .lg{width:74px;height:74px;border-radius:24px;margin:0 auto 14px;display:grid;place-items:center;background:linear-gradient(135deg,var(--ac1),var(--ac2));box-shadow:0 18px 40px -12px #8a5cff}
+.agc{display:block;background:var(--card);border:1px solid var(--bd);border-radius:22px;padding:14px;margin:12px 0}.agc .h{display:flex;align-items:center;justify-content:space-between;gap:10px}.agc .h b{font-size:1.1rem}.agc .amt{font-size:1.5rem;font-weight:800;color:#58d3ee}.agc .sub{color:var(--mut);font-size:.82rem}.agc .ac{display:flex;justify-content:space-between;gap:8px;padding:9px 0;border-top:1px solid rgba(255,255,255,.07);font-size:.9rem}.agc .ac span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis}.agc .ac b{white-space:nowrap}.grand{background:linear-gradient(135deg,rgba(108,76,246,.35),rgba(56,212,240,.18));border:1px solid rgba(170,140,255,.5);border-radius:24px;padding:18px;margin:14px 0;text-align:center}.grand .amt{font-size:2rem;font-weight:800}.hero{text-align:center;padding:60px 18px 20px}.hero .lg{width:74px;height:74px;border-radius:24px;margin:0 auto 14px;display:grid;place-items:center;background:linear-gradient(135deg,var(--ac1),var(--ac2));box-shadow:0 18px 40px -12px #8a5cff}
 @media(max-width:380px){.tiles{gap:6px}.tile b{font-size:1.1rem}.row2{grid-template-columns:1fr}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 """
 
-_TABS = (("home", "/ag", "المعلنون", "users"), ("add", "/ag/add", "إضافة", "plus"), ("me", "/ag/me", "حسابي", "user"))
+_TABS = (("home", "/ag", "المعلنون", "users"), ("wallet", "/ag/wallet", "الرصيد", "spend"), ("add", "/ag/add", "إضافة", "plus"), ("me", "/ag/me", "حسابي", "user"))
 
 
 def shell(title, body, tab="", name="", sub="", back=""):

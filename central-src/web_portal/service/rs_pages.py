@@ -158,6 +158,42 @@ def advertiser_page(csrf, rs, x, note="", ok="", fresh=None):
     return U.shell("المعلن %s" % (x.get("label") or ""), U.note("e", note) + U.note("o", ok) + new + head + mid + mng, tab="home", name=x.get("label") or "المعلن", sub=rs.get("name") or "", back="/ag")
 
 
+def _money_by_cur(d):
+    return " + ".join("%s %s" % (esc(_g(v)), esc(c)) for c, v in sorted(d.items())) or "—"
+
+
+def wallet_page(rs, rows, names, note=""):
+    """v152: «الرصيد»: مجموع رصيد كل وكالة (المالك يسمّي الوكالة لكل حساب) + المجموع الكلي. الرصيد من تيك توك (يتحدّث كل 10 دقايق)؛ الحساب اللي ما انقرأ رصيده يظهر «غير متاح» ولا يدخل بالمجموع."""
+    groups, order = {}, []
+    for r in rows or []:
+        ag = (str(r.get("agency") or "").strip() or None); k = ag or "\0"
+        if k not in groups: groups[k] = {"name": ag or "بدون وكالة", "rows": [], "sum": {}, "n": 0, "ok": 0}; order.append(k)
+        g = groups[k]; g["rows"].append(r); g["n"] += 1
+        b = r.get("bal") if isinstance(r.get("bal"), dict) else None
+        if b and b.get("balance") is not None:
+            g["ok"] += 1; c = str(b.get("currency") or "USD")[:3]; g["sum"][c] = g["sum"].get(c, 0.0) + float(b["balance"])
+    order.sort(key=lambda k: (k == "\0", groups[k]["name"]))
+    grand = {}
+    for g in groups.values():
+        for c, v in g["sum"].items(): grand[c] = grand.get(c, 0.0) + v
+    tot = sum(g["n"] for g in groups.values()); okn = sum(g["ok"] for g in groups.values())
+    top = ("<div class=\"grand\"><div class=\"m\">مجموع رصيد كل الوكالات</div><div class=\"amt\">%s</div><p class=\"cap\">%d وكالة · %d حساب إعلاني (انقرأ رصيد %d)</p></div>"
+           % (_money_by_cur(grand), len([k for k in order if k != "\0"]), tot, okn))
+    cards = []
+    for k in order:
+        g = groups[k]; lines = []
+        for r in g["rows"]:
+            a = str(r.get("account") or ""); b = r.get("bal") if isinstance(r.get("bal"), dict) else None
+            val = ("%s %s" % (esc(_g(b.get("balance"))), esc(str(b.get("currency") or "USD")[:3]))) if b and b.get("balance") is not None else "غير متاح"
+            lines.append("<div class=\"ac\"><span>%s <span dir=\"ltr\" class=\"cap\">#%s</span></span><b>%s</b></div>" % (esc(names.get(a) or "حساب تيك توك"), esc(a), val))
+        cards.append("<div class=\"agc\"><div class=\"h\"><div><b>%s</b><div class=\"sub\">%d حساب · انقرأ رصيد %d</div></div><div class=\"amt\">%s</div></div><details><summary class=\"cap\" style=\"cursor:pointer;margin-top:8px\">تفاصيل الحسابات</summary>%s</details></div>"
+                     % (esc(g["name"]), g["n"], g["ok"], _money_by_cur(g["sum"]), "".join(lines)))
+    hint = "" if all(k == "\0" for k in order) or "\0" not in groups else "<p class=\"cap\">«بدون وكالة»: حسابات ما سمّى لها صاحب الحساب وكالة بعد.</p>"
+    body = (U.note("e", note) + top + ("".join(cards) or "<div class=\"empty\">ما عندك حسابات مخصّصة بعد.</div>") + hint +
+            "<p class=\"cap\">الرصيد قراءة من تيك توك (رصيد كل حساب إعلاني) ويتحدّث كل 10 دقايق تقريباً. الحساب اللي ما قدرنا نقرأ رصيده يظهر «غير متاح» ولا يدخل بالمجموع.</p>")
+    return U.shell("الرصيد", body, tab="wallet", name="الرصيد", sub=rs.get("name") or "")
+
+
 def me_page(csrf, rs, ok="", note=""):
     t = rs.get("totals") or {}
     pw = ("<p class=\"m\">رابطك محمي بكلمة سر.</p>" if rs.get("has_pwd") else
@@ -169,7 +205,7 @@ def me_page(csrf, rs, ok="", note=""):
     return U.shell("حسابي", U.note("e", note) + U.note("o", ok) + "<div class=\"card\"><h2>%s حسابي</h2>%s</div><div class=\"card\">%s</div>%s" % (U.ic("user", 20), kv, pw, out), tab="me", name="حسابي", sub=rs.get("name") or "")
 
 
-def owner_page(csrf, items, accounts, note="", ok="", fresh=None):
+def owner_page(csrf, items, accounts, note="", ok="", fresh=None, agmap=None):
     """لوحة المالك: إنشاء الوكلاء وتخصيص حساباتهم ومجاميعهم. fresh = {'label','url'} رابط جديد (يظهر مرة وحدة)."""
     new = ("<div class=\"c\"><h2>✅ تم. هذا رابط «%s»</h2><p class=\"warn\">انسخه الحين وأرسله له. ما راح يظهر مرة ثانية (إذا ضاع اضغط «رابط جديد»).</p><input readonly dir=\"ltr\" value=\"%s\"></div>"
            % (esc(fresh.get("label")), esc(fresh.get("url")))) if fresh else ""
@@ -191,6 +227,11 @@ def owner_page(csrf, items, accounts, note="", ok="", fresh=None):
                    "<div class=\"btns\"><form method=\"post\" action=\"/resellers/rotate\">%s<button class=\"g\">🔄 رابط جديد</button></form>%s<form method=\"post\" action=\"/resellers/revoke\" onsubmit=\"return confirm('توقف الوكيل؟ معلنوه يبقون شغالين.')\">%s<button class=\"no\">⛔ إيقاف الوكيل</button></form></div></details>"
                    % (_hid(csrf, id=rid), esc(x.get("name")), esc(x.get("city")), boxes(sel), int(x.get("max_advertisers") or 50), esc(_g(x.get("max_allow_usd"))), _hid(csrf, id=rid),
                       ("<form method=\"post\" action=\"/resellers/pwdclear\">%s<button class=\"g\">🧹 امسح كلمة سره</button></form>" % _hid(csrf, id=rid)) if x.get("has_pwd") else "", _hid(csrf, id=rid)))
+        if not x.get("revoked") and sel:
+            mp = (agmap or {}).get(rid) or {}; nm = {str(a.get("external_id")): str(a.get("name") or "") for a in accounts}
+            ins = "".join("<label>%s · <span dir=\"ltr\">%s</span></label><input name=\"ag_%s\" maxlength=\"40\" list=\"agl\" value=\"%s\" placeholder=\"اسم الوكالة (مثلاً: نور)\">" % (esc(nm.get(a) or "حساب"), esc(a), esc(a), esc(mp.get(a) or "")) for a in sorted(sel))
+            act += ("<details><summary>🏷 أسماء الوكالات (لصفحة الرصيد)</summary><form method=\"post\" action=\"/resellers/agency\" autocomplete=\"off\">%s%s<datalist id=\"agl\">%s</datalist><button>حفظ الأسماء</button></form></details>"
+                    % (_hid(csrf, id=rid), ins, "".join("<option value=\"%s\">" % esc(v) for v in sorted({v for m in (agmap or {}).values() for v in m.values() if v}))))
         rows.append("<div class=\"c\"><h2>%s <span class=\"chip %s\">%s</span></h2><p class=\"m\">%s · %d حساب مخصّص</p><p class=\"m\">%s</p>%s</div>" % (esc(x.get("name")), "off" if x.get("revoked") else "ok", "موقوف" if x.get("revoked") else esc(x.get("city") or "فعّال"), esc(info), len(sel), "", act))
     head = ("<div class=\"c\"><h1>🌍 الوكلاء</h1><p class=\"m\">كل وكيل (بغداد، دبي…) عنده رابط وكلمة سر، يضيف معلنين <b>على الحسابات اللي تخصّصها له فقط</b> ويشوف معلنيه وأرقامهم. أنت تشوف كل شي. "
             "<a href=\"/agents\">‹ المعلنون المباشرون</a></p></div>")

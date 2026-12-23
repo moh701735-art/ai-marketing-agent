@@ -269,6 +269,15 @@ class FakeStore:
         for r in getattr(self, "rss", {}).values():
             if h in r["sessions"]: r["pwd"] = pwd; return True
         return False
+    def rs_set_agency(self, uid, rid, mp):
+        self._chk(); r = self._rso(uid, rid)
+        if not r: return 0
+        ag = r.setdefault("agency", {}); n = 0
+        for k, v in mp.items():
+            if k in r["accounts"]: ag[k] = v or None; n += 1
+        return n
+    def rs_agency_map(self, uid): self._chk(); return {rid: {k: v for k, v in r.get("agency", {}).items() if v} for rid, r in getattr(self, "rss", {}).items() if r["owner"] == uid}
+    def rs_wallet(self, rid): self._chk(); r = self.rss[rid]; return [{"account": a, "agency": r.get("agency", {}).get(a), "bal": r.get("bal", {}).get(a)} for a in r["accounts"]]
     def rs_dg_list(self, rid): self._chk(); return [{**{k: v for k, v in d.items() if k not in ("hash", "pwd", "sessions", "owner", "reseller")}, "has_pwd": bool(d["pwd"]), "daily_limit": 3, "today_used": 0, "stat": d.get("stat"), "reviews": d.get("reviews")} for d in self._rsd(rid)]
     def rs_dg_create(self, rid, label, acct, role, allow, h, daily):
         r = self.rss[rid]
@@ -636,6 +645,17 @@ class T(unittest.TestCase):
         s, b, _ = c.req("POST", "/ag/rotate", {"csrf": t, "id": did}); self.assertEqual(s, 200); self.assertRegex(b, r"/d/[A-Za-z0-9_-]{43}")
         s, _, h = c.req("POST", "/ag/revoke", {"csrf": t, "id": did}); self.assertIn("m=revoked", h["location"]); self.assertTrue(d["revoked"])
 
+    def test_v152_agencies_owner_names_reseller_wallet_totals_and_escape(self):
+        tok, c = self.rs_owner_make(); c.req("GET", "/ag/" + tok); rid = list(self.st.rss)[0]; acct = self.ACCT["external_id"]
+        s, b, _ = c.req("GET", "/ag/wallet"); self.assertEqual(s, 200); self.assertIn("بدون وكالة", b); self.assertIn("<b>غير متاح</b>", b)                       # قبل التسمية والرصيد
+        t = self.cl.csrf("/resellers")
+        s, _, h = self.cl.req("POST", "/resellers/agency", {"csrf": t, "id": rid, "ag_" + acct: "نور<x>", "ag_bad": "y"}); self.assertEqual(s, 302); self.assertIn("m=agency", h["location"])
+        self.assertEqual(self.st.rss[rid]["agency"], {acct: "نور x"})                                                                                        # < > تنشال
+        s, b, _ = self.cl.req("GET", "/resellers"); self.assertIn('value="نور x"', b); self.assertIn("حفظ الأسماء", b)
+        self.st.rss[rid]["bal"] = {acct: {"balance": 50.0, "currency": "USD"}}
+        s, b, _ = c.req("GET", "/ag/wallet"); self.assertIn("نور x", b); self.assertIn("50 USD", b); self.assertNotIn("<b>غير متاح</b>", b); self.assertIn("مجموع رصيد كل الوكالات", b)
+        self.assertEqual(Client(self.port).req("GET", "/ag/wallet")[0], 401)                                                                                 # بلا جلسة وكيل
+        self.assertEqual(self.cl.req("POST", "/resellers/agency", {"csrf": "bad", "id": rid, "ag_" + acct: "z"})[0], 403)                                  # CSRF
     def test_v147_reseller_password_lock_logout_revoke_and_owner_controls(self):
         tok, c = self.rs_owner_make(); c.req("GET", "/ag/" + tok); t = c.csrf("/ag/me")
         self.assertIn("احمِ رابطك", c.req("GET", "/ag/me")[1]); s, _, h = c.req("POST", "/ag/pwd", {"csrf": t, "pwd": "abc123x", "pwd2": "abc123x"}); self.assertIn("m=pwd_ok", h["location"]); self.assertTrue(list(self.st.rss.values())[0]["pwd"])

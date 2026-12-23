@@ -114,6 +114,9 @@ class Store:
     def rs_session_get(self, h): return self._js(self._one("SELECT web.rs_session_get(%s)", (h,)))
     def rs_session_delete(self, h): self._one("SELECT web.rs_session_delete(%s)", (h,))
     def rs_set_pwd(self, h, pwd): return bool(self._one("SELECT web.rs_set_pwd(%s, %s)", (h, pwd)))
+    def rs_set_agency(self, uid, rid, mp): return int(self._one("SELECT web.rs_set_agency(%s::uuid, %s::uuid, %s::jsonb)", (uid, rid, json.dumps(mp, ensure_ascii=False))) or 0)     # v152: أسماء الوكالات (المالك)
+    def rs_agency_map(self, uid): return self._js(self._one("SELECT web.rs_agency_map(%s::uuid)", (uid,))) or {}
+    def rs_wallet(self, rid): return self._js(self._one("SELECT web.rs_wallet(%s::uuid)", (rid,))) or []
     def rs_dg_list(self, rid): return self._js(self._one("SELECT web.rs_dg_list(%s::uuid)", (rid,))) or []
     def rs_dg_create(self, rid, label, acct, role, allow, h, daily): return self._js(self._one("SELECT web.rs_dg_create(%s::uuid, %s, %s, %s, %s::numeric, %s, %s::int)", (rid, label, acct, role, allow, h, daily)))
     def rs_dg_update(self, rid, did, role, allow, daily): return bool(self._one("SELECT web.rs_dg_update(%s::uuid, %s::uuid, %s, %s::numeric, %s::int)", (rid, did, role, allow, daily)))

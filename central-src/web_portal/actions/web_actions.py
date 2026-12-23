@@ -864,6 +864,41 @@ def guard_event(deps, did, ev, detail, out=print):
     except Exception as e: out("guard event failed: %s" % scrub(e, 100))
 
 
+RS_BAL_TARGETS_SQL = "SELECT web.rs_bal_targets()::text;"
+RS_BAL_SAVE_SQL = "SELECT web.rs_bal_save(:'o'::uuid, :'a', :'b'::jsonb);"
+
+
+def process_rs_bal(deps, out=print, now=time.time, every=600):
+    """v152: رصيد حسابات الوكلاء (قراءة فقط من تيك توك): كل 10 دقايق يقرأ رصيد كل حساب مخصّص لوكيل ويخزّنه لصفحة «الرصيد» (مجموع كل وكالة). الرقم اللي ما رجع ما نخزّنه (يبقى آخر رقم معروف)، وما في أي كتابة لتيك توك."""
+    if now() - process_rs_bal.last < every: return False
+    process_rs_bal.last = now()
+    try: tg = json.loads(deps.psql(RS_BAL_TARGETS_SQL).strip() or "[]")
+    except Exception as e: out("rs bal targets failed: %s" % scrub(e, 120)); return False
+    ctxs, jobs = {}, []
+    for t in tg if isinstance(tg, list) else []:
+        o, tid, acct = str(t.get("owner_user_id") or ""), str(t.get("tenant_id") or ""), str(t.get("ad_account") or "")
+        if not (UUID_RE.fullmatch(o) and UUID_RE.fullmatch(tid) and re.fullmatch(r"[0-9]{5,25}", acct)): continue
+        if tid not in ctxs:
+            try: ctxs[tid] = read_ctx(deps, tid)
+            except Exception as e: ctxs[tid] = None; out("rs bal ctx failed %s: %s" % (tid[:8], scrub(e, 100)))
+        if ctxs[tid]: jobs.append((o, ctxs[tid], acct))
+    if not jobs: return False
+    from concurrent.futures import ThreadPoolExecutor
+    def one(j):
+        try: return read_balance(deps, j[1], j[2])
+        except Exception as e: out("rs bal read failed %s: %s" % (j[2][-6:], scrub(e, 100))); return None
+    with ThreadPoolExecutor(max_workers=4) as ex: res = list(ex.map(one, jobs))
+    saved = 0; iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now()))
+    for j, r in zip(jobs, res):
+        if not isinstance(r, dict) or r.get("balance") is None: continue
+        try: deps.psql(RS_BAL_SAVE_SQL, {"o": j[0], "a": j[2], "b": json.dumps({"balance": round(float(r["balance"]), 2), "currency": str(r.get("currency") or "USD")[:3], "status": str(r.get("status") or "")[:30], "at": iso}, ensure_ascii=False)}); saved += 1
+        except Exception as e: out("rs bal save failed %s: %s" % (j[2][-6:], scrub(e, 100)))
+    return saved > 0
+
+
+process_rs_bal.last = 0.0
+
+
 DG_STAT_SQL = "SELECT web.dg_stat_targets()::text;"
 DG_STAT_SAVE_SQL = "SELECT web.dg_stat_save(:'id'::uuid, :'stat'::jsonb, :'out'::boolean);"
 
@@ -2771,6 +2806,7 @@ def main():
     threading.Thread(target=loop, args=(process_mail_reports, "mailrep", 30, 5), daemon=True).start()      # تقارير + تنبيهات على إيميل الحساب (v121)
     threading.Thread(target=loop, args=(process_dg_billing, "dgbill", 120, 60), daemon=True).start()
     threading.Thread(target=loop, args=(process_dg_spend, "dgspend", 60, 30), daemon=True).start()
+    threading.Thread(target=loop, args=(process_rs_bal, "rsbal", 120, 60), daemon=True).start()      # رصيد حسابات الوكلاء لصفحة «الرصيد» (v152، قراءة فقط)
     threading.Thread(target=loop, args=(process_dg_review, "dgreview", 30, 30), daemon=True).start()      # بطاقة حالة الحملة (مراجعة/نشطة/مرفوضة) للمعلن (v145)      # حارس صرف المعلنين الحقيقي (v144)      # رسوم المعلنين من المحفظة (v142؛ مطفأة افتراضياً بـweb.billing_cfg)
     threading.Thread(target=loop, args=(process_guard, "guard", 60, 15), daemon=True).start()      # حارس الصرف لحملات فيسبوك من الموقع
     threading.Thread(target=loop, args=(process_backfill, "backfill", 120, 20), daemon=True).start()

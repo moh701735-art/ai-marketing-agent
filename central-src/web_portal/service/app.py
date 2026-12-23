@@ -1267,6 +1267,10 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 if path == "/ag":
                     return self.send(200, rs_pages.home_page(csrf, rs, store.rs_dg_list(rs["reseller_id"]), note, ok, (q.get("f") or ["all"])[0][:6], (q.get("q") or [""])[0]), cookies=ck)
                 if path == "/ag/add": return self.send(200, rs_pages.add_page(csrf, rs, self.rs_names(rs), note), cookies=ck)
+                if path == "/ag/wallet":
+                    try: rows = store.rs_wallet(rs["reseller_id"])
+                    except Exception as e: log("rs_wallet_error %s" % type(e).__name__); rows, note = [], note or "تعذّر جلب الرصيد حالياً."
+                    return self.send(200, rs_pages.wallet_page(rs, rows, self.rs_names(rs), note), cookies=ck)
                 if path == "/ag/me": return self.send(200, rs_pages.me_page(csrf, rs, ok, note), cookies=ck)
                 m = re.fullmatch(r"/ag/a/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", path)
                 if m:
@@ -1333,7 +1337,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
 
         # ---- المالك: لوحة الوكلاء ----
-        RV_MSG = {"revoked": "تم إيقاف الوكيل.", "updated": "تم الحفظ.", "pwdclear": "انمسحت كلمة سر الوكيل.", "none": "ما لقيت الوكيل."}
+        RV_MSG = {"revoked": "تم إيقاف الوكيل.", "updated": "تم الحفظ.", "pwdclear": "انمسحت كلمة سر الوكيل.", "none": "ما لقيت الوكيل.", "agency": "انحفظت أسماء الوكالات."}
 
         def resellers_view(self, note="", ok="", fresh=None, code=200):
             who = self.session()
@@ -1342,7 +1346,9 @@ def make_handler(store, cookie_secure=True, cfg=None):
             try: items = store.rs_list(who["user_id"])
             except Exception as e: log("rs_list_error %s" % type(e).__name__); items, note = [], note or "تعذّر جلب الوكلاء حالياً."
             csrf, ck = self.csrf_cookie(); pages.CTX.who = who; pages.CTX.csrf = csrf
-            return self.send(code, rs_pages.owner_page(csrf, items, self.agents_accounts(who["user_id"]), note, ok or self.RV_MSG.get((q.get("m") or [""])[0], ""), fresh), cookies=ck)
+            try: agmap = store.rs_agency_map(who["user_id"])
+            except Exception as e: log("rs_agency_map_error %s" % type(e).__name__); agmap = {}
+            return self.send(code, rs_pages.owner_page(csrf, items, self.agents_accounts(who["user_id"]), note, ok or self.RV_MSG.get((q.get("m") or [""])[0], ""), fresh, agmap), cookies=ck)
 
         def resellers_post(self, path, f):
             who = self.session()
@@ -1360,6 +1366,9 @@ def make_handler(store, cookie_secure=True, cfg=None):
                     return self.send(302, "", location="/resellers?m=" + ("updated" if store.rs_update(uid, rid, name, city, accts, mx, mxa) else "none"))
                 if not idok: return self.send(302, "", location="/resellers?m=none")
                 if path == "/resellers/revoke": return self.send(302, "", location="/resellers?m=" + ("revoked" if store.rs_revoke(uid, rid) else "none"))
+                if path == "/resellers/agency":
+                    mp = {k[3:]: dgm.clean_label(v, 40) for k, v in f.items() if k.startswith("ag_") and re.fullmatch(r"[0-9]{5,25}", k[3:]) and isinstance(v, str)}
+                    store.rs_set_agency(uid, rid, mp); return self.send(302, "", location="/resellers?m=agency")
                 if path == "/resellers/pwdclear": return self.send(302, "", location="/resellers?m=" + ("pwdclear" if store.rs_pwd_clear(uid, rid) else "none"))
                 if path == "/resellers/rotate":
                     tok = sec.new_token()
