@@ -1,29 +1,13 @@
 # -*- coding: utf-8 -*-
-"""v147: صفحات «الوكيل» (بغداد/دبي/…): واجهة الوكيل (/ag/*) ولوحة المالك (/resellers). الوكيل يدير معلنيه فقط على حسابات خصّصها له المالك.
-كل نص متغيّر يمر عبر esc(). ما تعرض أي شي من حساب المالك (لا إيميل ولا رصيد ولا حسابات ثانية)؛ الأرقام من حارس الصرف/المراجعة المخزّنة (تتحدّث كل 2-5 دقايق)."""
+"""v150/v151: صفحات «الوكيل» (موقع منفصل بتصميم الصور الستة): واجهة الوكيل (/ag/*) عبر service/ag_ui، ولوحة المالك (/resellers) بواجهة الموقع العادية.
+الوكيل يدير معلنيه فقط على حسابات خصّصها له المالك. كل نص متغيّر يمر عبر esc(). ما تعرض أي شي من حساب المالك (لا إيميل ولا رصيد ولا حسابات ثانية)؛ الأرقام من حارس الصرف/المراجعة المخزّنة (تتحدّث كل 2-5 دقايق)."""
 import re
 from . import delegate as dgm
+from . import ag_ui as U
 from .pages import esc, page, LOGO, _ago
-from .dg_pages import _m, _hid, _g, stat_html, review_card, invalid_page
+from .dg_pages import _m, _hid, _g, invalid_page
 
-_CSS = ("<style>.rsk{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin:10px 0}.rsk div{border:1px solid rgba(255,255,255,.14);border-radius:14px;padding:10px 12px;background:rgba(255,255,255,.05)}"
-        ".rsk b{display:block;font-size:1.25rem}.rsk small{opacity:.75}.rr{border:1px solid rgba(255,255,255,.14);border-radius:14px;padding:12px;margin:10px 0;background:rgba(255,255,255,.04)}"
-        ".rr .t{display:flex;justify-content:space-between;gap:8px;align-items:center}.rr .s{display:flex;flex-wrap:wrap;gap:6px 12px;font-size:.85rem;margin-top:6px;opacity:.9}.rr a.b{margin-top:8px;display:inline-block}</style>")
-_FILT = (("all", "الكل"), ("on", "نشط"), ("off", "متوقف"), ("att", "يحتاج انتباه"))
-
-
-def menu_html(w, csrf):
-    out = "<form method=\"post\" action=\"/ag/logout\"><input type=\"hidden\" name=\"csrf\" value=\"%s\"><button class=\"g\">خروج</button></form>" % esc(csrf)
-    kv = "<dl class=\"kv\"><dt>الوكيل</dt><dd>%s</dd></dl>" % esc(w.get("label"))
-    return ("<a class=\"burger\" href=\"#menu\" aria-label=\"القائمة\"><i></i><i></i><i></i></a><div class=\"menu\" id=\"menu\"><a class=\"back\" href=\"#\" aria-label=\"إغلاق\"></a><div class=\"sheet\">"
-            "<div class=\"hd\"><b>القائمة</b><a href=\"#\" aria-label=\"إغلاق\">×</a></div><h3>تنقّل</h3><nav class=\"mnav\"><a class=\"ni k-pink\" href=\"/ag\"><span>معلنيّ</span></a>"
-            "<a class=\"ni k-blue\" href=\"/ag/add\"><span>إضافة معلن</span></a></nav><h3>حسابي</h3>%s%s</div></div>" % (kv, out))
-
-
-def pwd_page(csrf, token, name, error=""):
-    return page("كلمة السر", "<div class=\"c\"><h1>🔐 %s</h1><p class=\"m\">هذا الرابط محمي بكلمة سر. اكتبها للدخول.</p>%s<form method=\"post\" action=\"/ag/login\" autocomplete=\"off\">%s"
-                "<label>كلمة السر</label><input type=\"password\" name=\"password\" maxlength=\"64\" required autocomplete=\"current-password\"><button>دخول</button></form></div>"
-                % (esc(name), _m("e", error), _hid(csrf, t=token)))
+_FILT = (("all", "الكل"), ("on", "نشط"), ("off", "متوقف"))
 
 
 def _rv_counts(x):
@@ -38,89 +22,151 @@ def _rv_counts(x):
 
 
 def adv_state(x):
-    """(كود, فئة chip, نص): كود on|off|att. ما نخمّن: بلا أرقام = «جديد»."""
+    """(كود, فئة badge, نص): كود on|off|att. ما نخمّن: بلا أرقام = «جديد»."""
     n = _rv_counts(x); stt = x.get("stat") if isinstance(x.get("stat"), dict) else None
-    if x.get("spend_out"): return "att", "off", "🛑 رصيده خلص"
-    if x.get("expired"): return "off", "off", "⏰ منتهي"
-    if n["rejected"]: return "att", "off", "🚫 حملة مرفوضة"
-    if n["review"]: return "on", "", "⏳ قيد المراجعة"
-    if stt and int(stt.get("active") or 0) > 0: return "on", "ok", "✅ نشط"
-    return "off", "", "⏸ بلا حملات شغّالة" if stt else "🆕 جديد"
+    if x.get("spend_out"): return "att", "bad", "رصيده خلص"
+    if x.get("expired"): return "off", "idle", "منتهي"
+    if n["rejected"]: return "att", "bad", "حملة مرفوضة"
+    if n["review"]: return "on", "wt", "قيد المراجعة"
+    if stt and int(stt.get("active") or 0) > 0: return "on", "ok", "نشط"
+    return "off", "idle", "بلا حملات شغّالة" if stt else "جديد"
 
 
-def _stat_line(x):
-    stt = x.get("stat") if isinstance(x.get("stat"), dict) else None
-    if not stt: return "<span>ما في أرقام بعد</span>"
-    cur = esc(stt.get("currency") or "USD")
-    return ("<span>صرف اليوم: <b>%s %s</b></span><span>الحملات: <b>%d</b> (نشطة %d)</span><span>النتائج: <b>%s</b></span>"
-            % (esc(_g(stt.get("spend_today"))), cur, int(stt.get("campaigns") or 0), int(stt.get("active") or 0), "{:,}".format(int(stt.get("results") or 0))))
+def _n(v):
+    try: return "{:,}".format(int(float(v or 0)))
+    except Exception: return "0"
+
+
+def _tile(cls, icon, label, val):
+    return "<div class=\"tile %s\"><small>%s%s</small><b>%s</b></div>" % (cls, U.ic(icon, 16), esc(label), val)
 
 
 def _tiles(t):
     t = t or {}
-    return ("<div class=\"rsk\"><div><small>المعلنون</small><b>%d</b></div><div><small>الصرف اليوم (دولار)</small><b>%s$</b></div>"
-            "<div><small>الحملات (نشطة)</small><b>%d (%d)</b></div><div><small>النتائج / رسائل</small><b>%s</b></div></div>"
-            % (int(t.get("n") or 0), esc(_g(t.get("spend_today"))), int(float(t.get("campaigns") or 0)), int(float(t.get("live") or 0)), "{:,}".format(int(float(t.get("results") or 0)))))
+    return "<div class=\"tiles\">%s%s%s</div>" % (
+        _tile("p", "users", "معلن", _n(t.get("n"))), _tile("c", "spend", "الصرف اليوم", "%s$" % esc(_g(t.get("spend_today")))),
+        _tile("g", "wa", "رسائل واتساب", _n(t.get("results"))))
+
+
+def _card(x):
+    did = str(x.get("delegate_id") or "")
+    if not re.fullmatch(r"[0-9a-f-]{36}", did): return ""
+    _, cls, txt = adv_state(x); stt = x.get("stat") if isinstance(x.get("stat"), dict) else None
+    nm = str(x.get("label") or "؟").strip() or "؟"
+    if stt:
+        st = ("<span>%s صرف اليوم <b>%s$</b></span><span>%s حملات <b>%d</b> (نشطة %d)</span><span>%s رسائل <b>%s</b></span>"
+              % (U.ic("spend", 15), esc(_g(stt.get("spend_today"))), U.ic("mega", 15), int(stt.get("campaigns") or 0), int(stt.get("active") or 0), U.ic("wa", 15), _n(stt.get("results"))))
+    else: st = "<span>ما في أرقام بعد (تتحدّث كل 5 دقايق)</span>"
+    return ("<a class=\"adv\" href=\"/ag/a/%s\"><div class=\"h\"><div class=\"av\">%s</div><div class=\"nm\"><b>%s</b><span>#%s</span></div><span class=\"bdg %s\">%s</span></div><div class=\"st\">%s</div></a>"
+            % (esc(did), esc(nm[:1]), esc(nm), esc(x.get("ad_account")), cls, esc(txt), st))
+
+
+def menu_html(w, csrf):
+    """الموقع الجديد له شريط تنقّل خاص (ag_ui)؛ ما نحقن قائمة الموقع العادي بأي صفحة وكيل."""
+    return ""
+
+
+def pwd_page(csrf, token, name, error=""):
+    return U.shell("الدخول", U.hero(name or "الوكيل", "هذا الرابط محمي بكلمة سر. اكتبها للدخول.") + U.note("e", error) +
+                   "<form class=\"card\" method=\"post\" action=\"/ag/login\" autocomplete=\"off\">%s<label>كلمة السر</label><input type=\"password\" name=\"password\" maxlength=\"64\" required autocomplete=\"current-password\"><button class=\"btn\">دخول</button></form>" % _hid(csrf, t=token))
 
 
 def home_page(csrf, rs, items, note="", ok="", f="all", q="", fresh=None):
     f = f if f in dict(_FILT) else "all"; q = (q or "").strip()[:40]
-    rows = []; counts = {"all": len(items), "on": 0, "off": 0, "att": 0}
-    for x in items:
-        c = adv_state(x)[0]; counts[c] += 1
-    shown = [x for x in items if (f == "all" or adv_state(x)[0] == f) and (not q or q.lower() in str(x.get("label") or "").lower() or q in str(x.get("ad_account") or ""))]
-    for x in shown[:200]:
-        did = str(x.get("delegate_id") or "")
-        if not re.fullmatch(r"[0-9a-f-]{36}", did): continue
-        _, cls, txt = adv_state(x)
-        rows.append("<div class=\"rr\"><div class=\"t\"><b>%s</b><span class=\"chip %s\">%s</span></div><div class=\"m\" dir=\"ltr\">%s · %s</div><div class=\"s\">%s</div><a class=\"b g\" href=\"/ag/a/%s\">تفاصيل ←</a></div>"
-                    % (esc(x.get("label")), cls, esc(txt), esc(x.get("ad_account")), esc(dgm.ROLE_AR.get(x.get("role"), "")), _stat_line(x), esc(did)))
-    tabs = "<p class=\"btns\">%s</p>" % " ".join("<a class=\"b%s\" href=\"/ag%s\">%s (%d)</a>" % ("" if f == k else " g", "" if k == "all" else "?f=" + k, esc(t), counts[k]) for k, t in _FILT)
-    srch = "<form method=\"get\" action=\"/ag\"><input name=\"q\" value=\"%s\" placeholder=\"ابحث باسم المعلن أو رقم الحساب\" maxlength=\"40\">%s<button>بحث</button></form>" % (esc(q), ("<input type=\"hidden\" name=\"f\" value=\"%s\">" % esc(f)) if f != "all" else "")
-    new = ("<div class=\"c\"><h2>✅ تم. هذا رابط «%s»</h2><p class=\"warn\">انسخه الحين وأرسله له. ما راح يظهر مرة ثانية (إذا ضاع اضغط «رابط جديد» من تفاصيله).</p><input readonly dir=\"ltr\" value=\"%s\"></div>"
-           % (esc(fresh.get("label")), esc(fresh.get("url")))) if fresh else ""
-    head = ("<div class=\"c top\"><div class=\"who\">%s<div><b>%s</b><div class=\"m\">%s</div></div></div><div><a class=\"b\" href=\"/ag/add\">➕ إضافة معلن</a></div></div>"
-            % (LOGO["tiktok"], esc(rs.get("name")), esc(rs.get("city") or "")))
-    pw = ("<div class=\"c\"><p class=\"m\">🔐 رابطك محمي بكلمة سر.</p></div>" if rs.get("has_pwd") else
-          "<details class=\"c\"><summary>🔐 احمِ رابطك بكلمة سر (اختياري)</summary><form method=\"post\" action=\"/ag/pwd\" autocomplete=\"off\">%s<label>كلمة السر</label><input type=\"password\" name=\"pwd\" maxlength=\"64\" required autocomplete=\"new-password\">"
-          "<label>أعدها</label><input type=\"password\" name=\"pwd2\" maxlength=\"64\" required autocomplete=\"new-password\"><button>احفظ</button></form></details>" % _hid(csrf))
-    body = _CSS + head + _m("e", note) + _m("o", ok) + new + _tiles(rs.get("totals")) + "<div class=\"c\">" + srch + tabs + ("".join(rows) or "<div class=\"empty\">ما في معلنين بهذا الفلتر.</div>") + (
-        "<p class=\"m\">يُعرض أول 200 فقط؛ استعمل البحث.</p>" if len(shown) > 200 else "") + "<p class=\"cap\">الأرقام تتحدّث تلقائياً كل 2–5 دقايق من تيك توك. «النتائج» = نتائج الحملات (رسائل أو تحويلات) كما يرجعها تيك توك.</p></div>" + pw
-    return page("لوحة وكيل %s" % (rs.get("name") or ""), body)
+    counts = {"all": len(items), "on": 0, "off": 0}
+    for x in items: counts["on" if adv_state(x)[0] == "on" else "off"] += 1
+    shown = [x for x in items if (f == "all" or (adv_state(x)[0] == "on") == (f == "on")) and (not q or q.lower() in str(x.get("label") or "").lower() or q in str(x.get("ad_account") or ""))]
+    cards = "".join(_card(x) for x in shown[:200])
+    seg = "<div class=\"seg\">%s</div>" % "".join("<a class=\"%s\" href=\"/ag%s\">%s (%d)</a>" % ("on" if f == k else "", "" if k == "all" else "?f=" + k, esc(t), counts[k]) for k, t in _FILT)
+    srch = ("<form class=\"srch\" method=\"get\" action=\"/ag\">%s<input name=\"q\" value=\"%s\" placeholder=\"ابحث عن معلن أو حساب إعلاني\" maxlength=\"40\">%s<button>بحث</button></form>"
+            % (U.ic("search", 20), esc(q), ("<input type=\"hidden\" name=\"f\" value=\"%s\">" % esc(f)) if f != "all" else ""))
+    new = ("<div class=\"card\"><h2>%s تم. هذا رابط «%s»</h2><p class=\"warn m\">انسخه الحين وأرسله له. ما راح يظهر مرة ثانية (إذا ضاع اضغط «رابط جديد» من تفاصيله).</p><input readonly dir=\"ltr\" value=\"%s\"></div>"
+           % (U.ic("check", 18), esc(fresh.get("label")), esc(fresh.get("url")))) if fresh else ""
+    body = (U.note("e", note) + U.note("o", ok) + new + _tiles(rs.get("totals")) + srch + seg + (cards or "<div class=\"empty\">ما في معلنين بهذا الفلتر.</div>") +
+            ("<p class=\"cap\">يُعرض أول 200 فقط؛ استعمل البحث.</p>" if len(shown) > 200 else "") +
+            "<p class=\"cap\">الأرقام تتحدّث تلقائياً كل 2–5 دقايق من تيك توك. «رسائل واتساب» = نتائج الحملات كما يرجعها تيك توك.</p>"
+            "<a class=\"fab\" href=\"/ag/add\">%s إضافة معلن</a>" % U.ic("plus", 20))
+    return U.shell("لوحة وكيل %s" % (rs.get("name") or ""), body, tab="home", name=rs.get("name") or "الوكيل", sub=rs.get("city") or "")
 
 
 def add_page(csrf, rs, names, note=""):
     accts = [a for a in (rs.get("accounts") or []) if re.fullmatch(r"[0-9]{5,25}", str(a))]
-    opts = "".join("<option value=\"%s\">%s · %s</option>" % (esc(a), esc(names.get(a) or a), esc(a)) for a in accts)
-    if not accts: return page("إضافة معلن", "<div class=\"c\"><h1>➕ إضافة معلن</h1><p class=\"warn\">ما عندك حسابات إعلانية مخصّصة. كلّم صاحب الحساب يخصّص لك حسابات.</p><a class=\"b g\" href=\"/ag\">‹ رجوع</a></div>")
-    body = ("<div class=\"c\"><h1>➕ إضافة معلن</h1>" + _m("e", note) + "<form method=\"post\" action=\"/ag/create\" autocomplete=\"off\">%s"
-            "<label>اسم المعلن</label><input name=\"label\" maxlength=\"60\" required>"
-            "<label>الحساب الإعلاني (من حساباتك المخصّصة)</label><select name=\"account\" required>%s</select>"
-            "<label>الصلاحية</label><div class=\"seg\"><input type=\"radio\" name=\"role\" id=\"r-v\" value=\"viewer\" checked><label for=\"r-v\">مشاهد (يشوف + إيقاف/تشغيل)</label><input type=\"radio\" name=\"role\" id=\"r-a\" value=\"admin\"><label for=\"r-a\">أدمن (يرفع حملات)</label></div>"
-            "<div class=\"two\"><div><label>الصرف الكلي المسموح $ (للأدمن، لحد %s$)</label><input name=\"allow\" inputmode=\"decimal\" dir=\"ltr\" value=\"20\"></div>"
-            "<div><label>كم حملة يرفع باليوم (1–50)</label><input name=\"daily\" inputmode=\"numeric\" dir=\"ltr\" value=\"3\"></div></div>"
-            "<p class=\"cap\">لو وصل صرفه الحد المسموح، تتوقف حملاته تلقائياً ويطلع له «رصيدك خلص».</p><button>أنشئ رابط المعلن</button></form><p><a href=\"/ag\">‹ رجوع</a></p></div>"
-            % (_hid(csrf), opts, esc(_g(rs.get("max_allow_usd")))))
-    return page("إضافة معلن", body)
+    opts = "".join("<option value=\"%s\">%s · ID: %s</option>" % (esc(a), esc(names.get(a) or "حساب تيك توك إعلاني"), esc(a)) for a in accts)
+    if not accts:
+        return U.shell("إضافة معلن", U.note("e", "ما عندك حسابات إعلانية مخصّصة. كلّم صاحب الحساب يخصّص لك حسابات."), tab="add", name="إضافة معلن لحساب إعلاني", back="/ag")
+    body = (U.note("e", note) + "<form method=\"post\" action=\"/ag/create\" autocomplete=\"off\">%s"
+            "<div class=\"field\"><label>اسم المعلن</label><input name=\"label\" maxlength=\"60\" required placeholder=\"مثال: وكالة النور الإعلانية\"></div>"
+            "<div class=\"field\"><label>الحساب الإعلاني</label><select name=\"account\" required>%s</select></div>"
+            "<div class=\"field\"><label>الصلاحية</label><div class=\"pick\"><input type=\"radio\" name=\"role\" id=\"r-a\" value=\"admin\" checked><label for=\"r-a\">رفع حملات (أدمن)</label>"
+            "<input type=\"radio\" name=\"role\" id=\"r-v\" value=\"viewer\"><label for=\"r-v\">مشاهدة وإيقاف فقط</label></div></div>"
+            "<div class=\"row2\"><div class=\"field\"><label>الصرف الكلي المسموح ($)</label><input name=\"allow\" inputmode=\"decimal\" dir=\"ltr\" value=\"100\"><p class=\"cap\">لحد %s$</p></div>"
+            "<div class=\"field\"><label>حملات مسموحة باليوم</label><input name=\"daily\" inputmode=\"numeric\" dir=\"ltr\" value=\"3\"><p class=\"cap\">من 1 إلى 50</p></div></div>"
+            "<p class=\"cap\">لو وصل صرفه الحد المسموح، تتوقف حملاته تلقائياً ويطلع له «رصيدك خلص».</p>"
+            "<button class=\"btn\">%s إنشاء رابط المعلن</button></form>" % (_hid(csrf), opts, esc(_g(rs.get("max_allow_usd"))), U.ic("back", 20)))
+    return U.shell("إضافة معلن", body, tab="add", name="إضافة معلن لحساب إعلاني", sub=rs.get("name") or "", back="/ag")
+
+
+_STEP = {"active": (3, "ok"), "scheduled": (3, "ok"), "approved": (3, "ok"), "paused": (3, "ok"), "ended": (3, "ok"), "rejected": (3, "bad"), "review": (2, "wt"), "submitted": (1, "wt")}
+_LAB = {"ok": "نشطة", "bad": "مرفوضة", "wt": "قيد المراجعة"}
+
+
+def _camps(x):
+    rv = x.get("reviews") if isinstance(x.get("reviews"), dict) else {}
+    items = sorted([v for v in rv.values() if isinstance(v, dict)], key=lambda v: str(v.get("since") or ""), reverse=True)[:10]
+    if not items: return "<p class=\"m\">لما يرفع المعلن حملة، تظهر هنا حالتها: انرفعت ← قيد المراجعة ← نشطة أو مرفوضة.</p>"
+    out = []
+    for v in items:
+        st = str(v.get("state") or ""); step, cls = _STEP.get(st, (1, "idle"))
+        def dot(i, lab):
+            if cls == "bad" and i == 3: k, icn = "bad", "x"
+            elif i < step or (i == step and cls == "ok") or (i == 3 and cls == "bad"): k, icn = "done", "check"
+            elif i == step: k, icn = "now", ""
+            else: k, icn = "", ""
+            return "<div class=\"s %s\"><div class=\"dot\">%s</div>%s</div>" % (k, U.ic(icn, 16) if icn else "", esc(lab))
+        l3 = "مرفوضة" if cls == "bad" else "نشطة"
+        tl = "<div class=\"tl\">%s<div class=\"ln%s\"></div>%s<div class=\"ln%s\"></div>%s</div>" % (dot(1, "انرفعت"), " done" if step >= 2 else "", dot(2, "قيد المراجعة"), " done" if step >= 3 else "", dot(3, l3))
+        why = ""
+        if cls == "bad": why = "<div class=\"why\">%s سبب الرفض: %s</div>" % (U.ic("x", 16), esc(v.get("reason") or "تيك توك ما رجّع السبب بالـAPI؛ شوفه من إدارة الإعلانات."))
+        out.append("<div class=\"camp\"><div class=\"t\"><b>%s</b><span class=\"bdg %s\">%s</span></div>%s%s<p class=\"cap\">%s$ · %s</p></div>"
+                   % (esc(v.get("name") or "حملة"), cls, _LAB.get(cls, "غير معروفة"), tl, why, esc(_g(v.get("usd"))), esc(str(v.get("since") or "")[:16].replace("T", " "))))
+    return "".join(out)
 
 
 def advertiser_page(csrf, rs, x, note="", ok="", fresh=None):
     did = str(x.get("delegate_id") or ""); _, cls, txt = adv_state(x)
-    new = ("<div class=\"c\"><h2>✅ هذا رابط «%s» الجديد</h2><p class=\"warn\">انسخه الحين وأرسله له. ما راح يظهر مرة ثانية.</p><input readonly dir=\"ltr\" value=\"%s\"></div>" % (esc(fresh.get("label")), esc(fresh.get("url")))) if fresh else ""
-    info = "حساب %s · %s · آخر دخول: %s · دخل %s مرة%s" % (x.get("ad_account"), dgm.ROLE_AR.get(x.get("role"), ""), _ago(x.get("last_seen_at")) or "ما دخل بعد", int(x.get("uses") or 0), " · 🔐 كلمة سر" if x.get("has_pwd") else "")
-    head = "<div class=\"c\"><h2>%s <span class=\"chip %s\">%s</span></h2><p class=\"m\" dir=\"rtl\">%s</p><p><a href=\"/ag\">‹ كل المعلنين</a></p></div>" % (esc(x.get("label")), cls, esc(txt), esc(info))
-    stat = ("<div class=\"c\"><h2>📊 الأرقام</h2>%s%s%s</div>" % ("<div class=\"warn\">🛑 وصل سقف الصرف وانوقفت حملاته. ارفع الصرف المسموح ليرجع يشتغل.</div>" if x.get("spend_out") else "", stat_html(x), "")) if x.get("role") == "admin" else ""
-    stat = stat or "<div class=\"c\"><h2>👁 معلن مشاهد</h2><p class=\"m\">يشوف حملات حسابه ويوقف/يشغّل فقط، بلا رفع حملات.</p></div>"
-    rv = review_card(x) or ""
-    mng = ("<div class=\"c\"><h2>⚙️ إدارة</h2><form method=\"post\" action=\"/ag/update\" autocomplete=\"off\">%s<div class=\"seg\"><input type=\"radio\" name=\"role\" id=\"u-v\" value=\"viewer\"%s><label for=\"u-v\">مشاهد</label>"
-           "<input type=\"radio\" name=\"role\" id=\"u-a\" value=\"admin\"%s><label for=\"u-a\">أدمن</label></div><div class=\"two\"><div><label>الصرف الكلي المسموح $ (لحد %s$)</label><input name=\"allow\" inputmode=\"decimal\" dir=\"ltr\" value=\"%s\"></div>"
-           "<div><label>حملات باليوم</label><input name=\"daily\" inputmode=\"numeric\" dir=\"ltr\" value=\"%s\"></div></div><button>حفظ</button></form>"
-           "<div class=\"btns\"><form method=\"post\" action=\"/ag/rotate\">%s<button class=\"g\">🔄 رابط جديد (يبطل القديم)</button></form>%s"
-           "<form method=\"post\" action=\"/ag/revoke\">%s<button class=\"no\">⛔ إيقاف المعلن</button></form></div>"
-           "<details><summary>🗑 مسح المعلن</summary><form method=\"post\" action=\"/ag/delete\" onsubmit=\"return confirm('تمسح هذا المعلن نهائياً؟ ما ينرجع.')\">%s<button class=\"no\">🗑 امسح نهائياً</button></form></details></div>"
-           % (_hid(csrf, id=did), " checked" if x.get("role") == "viewer" else "", " checked" if x.get("role") == "admin" else "", esc(_g(rs.get("max_allow_usd"))), esc("%g" % float(x.get("allowance") or 0)), int(x.get("daily_limit") or 3),
-              _hid(csrf, id=did), ("<form method=\"post\" action=\"/ag/pwdclear\">%s<button class=\"g\">🧹 امسح كلمة سره</button></form>" % _hid(csrf, id=did)) if x.get("has_pwd") else "", _hid(csrf, id=did), _hid(csrf, id=did)))
-    return page("المعلن %s" % (x.get("label") or ""), _CSS + _m("e", note) + _m("o", ok) + new + head + stat + rv + mng)
+    stt = x.get("stat") if isinstance(x.get("stat"), dict) else None; allow = float(x.get("allowance") or 0)
+    new = ("<div class=\"card\"><h2>%s هذا رابط «%s» الجديد</h2><p class=\"warn m\">انسخه الحين وأرسله له. ما راح يظهر مرة ثانية.</p><input readonly dir=\"ltr\" value=\"%s\"></div>" % (U.ic("check", 18), esc(fresh.get("label")), esc(fresh.get("url")))) if fresh else ""
+    info = "<p class=\"m\">حساب <span dir=\"ltr\">%s</span> · %s · آخر دخول: %s · دخل %d مرة%s</p>" % (esc(x.get("ad_account")), esc(dgm.ROLE_AR.get(x.get("role"), "")), esc(_ago(x.get("last_seen_at")) or "ما دخل بعد"), int(x.get("uses") or 0), " · 🔐 كلمة سر" if x.get("has_pwd") else "")
+    head = "<div class=\"card\"><h2>%s <span class=\"bdg %s\">%s</span></h2>%s</div>" % (esc(x.get("label")), cls, esc(txt), info)
+    if x.get("role") == "admin" and stt:
+        tot = float(stt.get("spend_total") or 0); pct = int(min(100, round(100 * tot / allow))) if allow > 0 else 0; left = max(0.0, allow - tot)
+        tl = ("<div class=\"tiles\">%s%s%s</div>" % (_tile("c", "spend", "الصرف اليوم", "%s$" % esc(_g(stt.get("spend_today")))), _tile("p", "eye", "المشاهدات", _n(stt.get("impressions"))), _tile("g", "wa", "رسائل واتساب", _n(stt.get("results")))))
+        bal = ("<div class=\"card\"><h2>%s رصيده وصرفه</h2><div class=\"big\">تم صرف %s$ <small>من %s$</small></div><div class=\"bar%s\"><i style=\"width:%d%%\"></i></div><p class=\"m\">المتبقي: %s$ · %d%% · حملات اليوم %d من %d · آخر تحديث %s</p>%s</div>"
+               % (U.ic("spend", 20), esc(_g(tot)), esc(_g(allow)), " low" if pct >= 90 else "", pct, esc(_g(left)), pct, int(x.get("today_used") or 0), int(x.get("daily_limit") or 0), esc(str(stt.get("at") or "")[:16].replace("T", " ")),
+                  "<div class=\"err-box\">وصل سقف الصرف وانوقفت حملاته. ارفع الصرف المسموح ليرجع يشتغل.</div>" if x.get("spend_out") else ""))
+        mid = tl + bal + "<div class=\"card\"><h2>%s حالة حملاته (%d)</h2>%s</div>" % (U.ic("mega", 20), int(stt.get("campaigns") or 0), _camps(x))
+    elif x.get("role") == "admin": mid = "<div class=\"card\"><p class=\"m\">الأرقام تظهر بعد أول حملة (تتحدّث كل 5 دقايق).</p></div>" + "<div class=\"card\"><h2>%s حالة حملاته</h2>%s</div>" % (U.ic("mega", 20), _camps(x))
+    else: mid = "<div class=\"card\"><h2>معلن مشاهد</h2><p class=\"m\">يشوف حملات حسابه ويوقف/يشغّل فقط، بلا رفع حملات.</p></div>"
+    sel = lambda r: " checked" if x.get("role") == r else ""
+    mng = ("<div class=\"card\"><h2>إدارة المعلن</h2><form method=\"post\" action=\"/ag/update\" autocomplete=\"off\">%s<label>الصلاحية</label><div class=\"pick\"><input type=\"radio\" name=\"role\" id=\"u-a\" value=\"admin\"%s><label for=\"u-a\">أدمن</label>"
+           "<input type=\"radio\" name=\"role\" id=\"u-v\" value=\"viewer\"%s><label for=\"u-v\">مشاهد</label></div><div class=\"row2\" style=\"margin-top:12px\"><div><label>الصرف الكلي المسموح $ (لحد %s$)</label><input name=\"allow\" inputmode=\"decimal\" dir=\"ltr\" value=\"%s\"></div>"
+           "<div><label>حملات باليوم</label><input name=\"daily\" inputmode=\"numeric\" dir=\"ltr\" value=\"%d\"></div></div><button class=\"btn\">حفظ</button></form>"
+           "<form method=\"post\" action=\"/ag/rotate\">%s<button class=\"btn g\">رابط جديد (يبطل القديم)</button></form>%s<form method=\"post\" action=\"/ag/revoke\">%s<button class=\"btn no\">إيقاف المعلن</button></form>"
+           "<details class=\"dz\"><summary>مسح المعلن</summary><form method=\"post\" action=\"/ag/delete\" onsubmit=\"return confirm('تمسح هذا المعلن نهائياً؟ ما ينرجع.')\">%s<button class=\"btn no\">امسح نهائياً</button></form></details></div>"
+           % (_hid(csrf, id=did), sel("admin"), sel("viewer"), esc(_g(rs.get("max_allow_usd"))), esc("%g" % allow), int(x.get("daily_limit") or 3), _hid(csrf, id=did),
+              ("<form method=\"post\" action=\"/ag/pwdclear\">%s<button class=\"btn g\">امسح كلمة سره</button></form>" % _hid(csrf, id=did)) if x.get("has_pwd") else "", _hid(csrf, id=did), _hid(csrf, id=did)))
+    return U.shell("المعلن %s" % (x.get("label") or ""), U.note("e", note) + U.note("o", ok) + new + head + mid + mng, tab="home", name=x.get("label") or "المعلن", sub=rs.get("name") or "", back="/ag")
+
+
+def me_page(csrf, rs, ok="", note=""):
+    t = rs.get("totals") or {}
+    pw = ("<p class=\"m\">رابطك محمي بكلمة سر.</p>" if rs.get("has_pwd") else
+          "<details><summary style=\"cursor:pointer;font-weight:700\">احمِ رابطك بكلمة سر (اختياري)</summary><form method=\"post\" action=\"/ag/pwd\" autocomplete=\"off\">%s<label style=\"margin-top:12px\">كلمة السر</label><input type=\"password\" name=\"pwd\" maxlength=\"64\" required autocomplete=\"new-password\">"
+          "<label style=\"margin-top:10px\">أعدها</label><input type=\"password\" name=\"pwd2\" maxlength=\"64\" required autocomplete=\"new-password\"><button class=\"btn\">احفظ</button></form></details>" % _hid(csrf))
+    kv = ("<dl class=\"kv\"><dt>الوكيل</dt><dd>%s</dd><dt>المدينة</dt><dd>%s</dd><dt>المعلنون</dt><dd>%s</dd><dt>الصرف اليوم</dt><dd>%s$</dd><dt>الحسابات المخصّصة لك</dt><dd>%d</dd></dl>"
+          % (esc(rs.get("name")), esc(rs.get("city") or "—"), _n(t.get("n")), esc(_g(t.get("spend_today"))), len(rs.get("accounts") or [])))
+    out = "<form method=\"post\" action=\"/ag/logout\">%s<button class=\"btn g\">تسجيل الخروج</button></form>" % _hid(csrf)
+    return U.shell("حسابي", U.note("e", note) + U.note("o", ok) + "<div class=\"card\"><h2>%s حسابي</h2>%s</div><div class=\"card\">%s</div>%s" % (U.ic("user", 20), kv, pw, out), tab="me", name="حسابي", sub=rs.get("name") or "")
 
 
 def owner_page(csrf, items, accounts, note="", ok="", fresh=None):

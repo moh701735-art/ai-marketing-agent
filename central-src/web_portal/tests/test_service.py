@@ -637,8 +637,8 @@ class T(unittest.TestCase):
         s, _, h = c.req("POST", "/ag/revoke", {"csrf": t, "id": did}); self.assertIn("m=revoked", h["location"]); self.assertTrue(d["revoked"])
 
     def test_v147_reseller_password_lock_logout_revoke_and_owner_controls(self):
-        tok, c = self.rs_owner_make(); c.req("GET", "/ag/" + tok); t = c.csrf("/ag")
-        self.assertIn("احمِ رابطك", c.req("GET", "/ag")[1]); s, _, h = c.req("POST", "/ag/pwd", {"csrf": t, "pwd": "abc123x", "pwd2": "abc123x"}); self.assertIn("m=pwd_ok", h["location"]); self.assertTrue(list(self.st.rss.values())[0]["pwd"])
+        tok, c = self.rs_owner_make(); c.req("GET", "/ag/" + tok); t = c.csrf("/ag/me")
+        self.assertIn("احمِ رابطك", c.req("GET", "/ag/me")[1]); s, _, h = c.req("POST", "/ag/pwd", {"csrf": t, "pwd": "abc123x", "pwd2": "abc123x"}); self.assertIn("m=pwd_ok", h["location"]); self.assertTrue(list(self.st.rss.values())[0]["pwd"])
         c3 = Client(self.port); s, b, _ = c3.req("GET", "/ag/" + tok); self.assertEqual(s, 200); self.assertIn("كلمة السر", b)                # الرابط يطلب كلمة السر
         t3 = c3.csrf("/ag/" + tok)
         s, b, _ = c3.req("POST", "/ag/login", {"csrf": t3, "t": tok, "password": "غلط"}); self.assertEqual(s, 401)

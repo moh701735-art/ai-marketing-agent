@@ -1267,6 +1267,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 if path == "/ag":
                     return self.send(200, rs_pages.home_page(csrf, rs, store.rs_dg_list(rs["reseller_id"]), note, ok, (q.get("f") or ["all"])[0][:6], (q.get("q") or [""])[0]), cookies=ck)
                 if path == "/ag/add": return self.send(200, rs_pages.add_page(csrf, rs, self.rs_names(rs), note), cookies=ck)
+                if path == "/ag/me": return self.send(200, rs_pages.me_page(csrf, rs, ok, note), cookies=ck)
                 m = re.fullmatch(r"/ag/a/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", path)
                 if m:
                     x = self.rs_item(rs, m.group(1))
