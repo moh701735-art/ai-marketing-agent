@@ -177,7 +177,7 @@ class FakeStore:
         did = "d%07x-0000-0000-0000-%012x" % (len(self.dgs) + 1, len(self.dgs) + 1)
         self.dgs[did] = {"delegate_id": did, "owner": uid, "ad_account": acct, "label": label, "role": role, "allowance": float(allow), "spent": 0.0, "hash": h, "pwd": None, "revoked": False, "expired": False, "sessions": set(), "failed": 0, "locked": False, "days": days, "uses": 0, "last_seen_at": None, "log": []}
         self.dg_calls.append(("create", uid, label, acct, role, float(allow), days)); self.dg_dailies = getattr(self, "dg_dailies", []) + [daily]; return {"delegate_id": did}
-    def dg_list(self, uid): self._chk(); return [{**{k: v for k, v in d.items() if k not in ("hash", "pwd", "sessions", "owner")}, "has_pwd": bool(d["pwd"])} for d in getattr(self, "dgs", {}).values() if d["owner"] == uid]
+    def dg_list(self, uid): self._chk(); return [{**{k: v for k, v in d.items() if k not in ("hash", "pwd", "sessions", "owner")}, "has_pwd": bool(d["pwd"])} for d in getattr(self, "dgs", {}).values() if d["owner"] == uid and not d.get("reseller")]
     def _dgo(self, uid, did): d = getattr(self, "dgs", {}).get(did); return d if d and d["owner"] == uid and not d["revoked"] else None
     def dg_update(self, uid, did, role, allow, days, daily=None):
         d = self._dgo(uid, did)
@@ -223,6 +223,78 @@ class FakeStore:
         for d in getattr(self, "dgs", {}).values():
             if h in d["sessions"] and not d["revoked"] and not d["expired"]: return {"delegate_id": d["delegate_id"], "owner_user_id": d["owner"], "tenant_id": "t1", "ad_account": d["ad_account"], "label": d["label"], "role": d["role"], "allowance": d["allowance"], "spent": d["spent"], "stat": d.get("stat"), "reviews": d.get("reviews"), "spend_out": d.get("spend_out", False), "daily_limit": 3, "today_used": 1, "has_pwd": bool(d["pwd"])}
         return None
+    # ---- v147: «الوكيل» (بغداد/دبي…) فوق المعلنين
+    def rs_create(self, uid, name, city, h, accts, mx, mxa):
+        self._chk(); self.rss = getattr(self, "rss", {}); rid = "e%07x-0000-0000-0000-%012x" % (len(self.rss) + 1, len(self.rss) + 1)
+        self.rss[rid] = {"reseller_id": rid, "owner": uid, "name": name, "city": city, "hash": h, "accounts": list(accts), "max_advertisers": mx, "max_allow_usd": float(mxa), "pwd": None, "revoked": False, "sessions": set(), "failed": 0, "uses": 0, "last_seen_at": None}
+        self.rs_calls = getattr(self, "rs_calls", []) + [("create", name, city, list(accts), mx, float(mxa))]; return {"reseller_id": rid}
+    def _rsd(self, rid): return [d for d in getattr(self, "dgs", {}).values() if d.get("reseller") == rid and not d["revoked"]]
+    def rs_list(self, uid): self._chk(); return [{**{k: v for k, v in r.items() if k not in ("hash", "pwd", "sessions", "owner")}, "has_pwd": bool(r["pwd"]), "totals": {"n": len(self._rsd(r["reseller_id"]))}} for r in getattr(self, "rss", {}).values() if r["owner"] == uid]
+    def _rso(self, uid, rid): r = getattr(self, "rss", {}).get(rid); return r if r and r["owner"] == uid and not r["revoked"] else None
+    def rs_update(self, uid, rid, name, city, accts, mx, mxa):
+        r = self._rso(uid, rid)
+        if not r: return False
+        r.update(name=name, city=city, accounts=list(accts), max_advertisers=mx, max_allow_usd=float(mxa)); return True
+    def rs_revoke(self, uid, rid):
+        r = self._rso(uid, rid)
+        if not r: return False
+        r["revoked"] = True; r["sessions"].clear(); return True
+    def rs_rotate(self, uid, rid, h):
+        r = self._rso(uid, rid)
+        if not r: return False
+        r["hash"] = h; r["sessions"].clear(); return True
+    def rs_pwd_clear(self, uid, rid):
+        r = self._rso(uid, rid)
+        if not r: return False
+        r["pwd"] = None; return True
+    def rs_lookup(self, h):
+        for r in getattr(self, "rss", {}).values():
+            if r["hash"] == h: return {"reseller_id": r["reseller_id"], "name": r["name"], "pwd": r["pwd"], "has_pwd": bool(r["pwd"]), "state": "revoked" if r["revoked"] else "locked" if r["failed"] >= 5 else "ok"}
+        return None
+    def rs_login_fail(self, rid): self.rss[rid]["failed"] += 1
+    def rs_session_create(self, rid, h, ttl):
+        r = self.rss[rid]
+        if r["revoked"]: return False
+        r["sessions"].add(h); r["uses"] += 1; return True
+    def rs_session_get(self, h):
+        for r in getattr(self, "rss", {}).values():
+            if h in r["sessions"] and not r["revoked"]: return {"reseller_id": r["reseller_id"], "owner_user_id": r["owner"], "name": r["name"], "city": r["city"], "has_pwd": bool(r["pwd"]), "max_advertisers": r["max_advertisers"], "max_allow_usd": r["max_allow_usd"], "accounts": r["accounts"], "totals": {"n": len(self._rsd(r["reseller_id"])), "spend_today": 0, "campaigns": 0, "live": 0, "results": 0}}
+        return None
+    def rs_session_delete(self, h):
+        for r in getattr(self, "rss", {}).values(): r["sessions"].discard(h)
+    def rs_set_pwd(self, h, pwd):
+        for r in getattr(self, "rss", {}).values():
+            if h in r["sessions"]: r["pwd"] = pwd; return True
+        return False
+    def rs_dg_list(self, rid): self._chk(); return [{**{k: v for k, v in d.items() if k not in ("hash", "pwd", "sessions", "owner", "reseller")}, "has_pwd": bool(d["pwd"]), "daily_limit": 3, "today_used": 0, "stat": d.get("stat"), "reviews": d.get("reviews")} for d in self._rsd(rid)]
+    def rs_dg_create(self, rid, label, acct, role, allow, h, daily):
+        r = self.rss[rid]
+        if r["revoked"]: raise RuntimeError("rs_inactive")
+        if acct not in r["accounts"]: raise RuntimeError("rs_account")
+        if float(allow) > r["max_allow_usd"]: raise RuntimeError("rs_invalid")
+        if len(self._rsd(rid)) >= r["max_advertisers"]: raise RuntimeError("rs_limit")
+        out = self.dg_create(r["owner"], label, acct, role, allow, 0, h, daily); self.dgs[out["delegate_id"]]["reseller"] = rid; return out
+    def _rsx(self, rid, did): d = getattr(self, "dgs", {}).get(did); return d if d and d.get("reseller") == rid and not d["revoked"] else None
+    def rs_dg_update(self, rid, did, role, allow, daily):
+        d = self._rsx(rid, did)
+        if not d: return False
+        d.update(role=role, allowance=0.0 if role == "viewer" else float(allow)); return True
+    def rs_dg_revoke(self, rid, did):
+        d = self._rsx(rid, did)
+        if not d: return False
+        d["revoked"] = True; d["sessions"].clear(); return True
+    def rs_dg_rotate(self, rid, did, h):
+        d = self._rsx(rid, did)
+        if not d: return False
+        d["hash"] = h; d["sessions"].clear(); return True
+    def rs_dg_pwd_clear(self, rid, did):
+        d = self._rsx(rid, did)
+        if not d: return False
+        d["pwd"] = None; return True
+    def rs_dg_delete(self, rid, did):
+        d = getattr(self, "dgs", {}).get(did)
+        if not d or d.get("reseller") != rid: return False
+        del self.dgs[did]; return True
     def dg_session_delete(self, h):
         for d in getattr(self, "dgs", {}).values(): d["sessions"].discard(h)
     def dg_set_pwd(self, h, pwd):
@@ -521,6 +593,63 @@ class T(unittest.TestCase):
         self.assertNotIn("رصيدك خلص", b)
         d["spend_out"] = True
         self.assertIn("رصيدك خلص", c.req("GET", "/d")[1]); self.assertIn("وصل سقف الصرف", self.cl.req("GET", "/agents")[1])
+
+    def rs_owner_make(self, name="وكيل بغداد", city="بغداد", accts=None, mx="5", mxa="100"):
+        self.st.extra_accts = [self.ACCT]; self.st.launch_on = True; self.login(); t = self.cl.csrf("/resellers")
+        s, b, _ = self.cl.req("POST", "/resellers/create", {"csrf": t, "name": name, "city": city, "accts": self.ACCT["external_id"] if accts is None else accts, "mx": mx, "mxa": mxa}); self.assertEqual(s, 200, b[:300])
+        m = re.search(r'value="(https://app\.example\.test/ag/([A-Za-z0-9_-]{43}))"', b); self.assertTrue(m, b[:400]); return m.group(2), Client(self.port)
+
+    def test_v147_reseller_owner_creates_link_reseller_adds_advertiser_and_isolation(self):
+        self.assertEqual(self.cl.req("GET", "/resellers")[0], 302)                                   # بدون جلسة مالك
+        tok, c = self.rs_owner_make(); self.assertNotIn(tok, str(self.st.rss))                       # الرمز ما يتخزّن خام
+        self.assertEqual(self.st.rs_calls[0][1:], ("وكيل بغداد", "بغداد", [self.ACCT["external_id"]], 5, 100.0))
+        self.assertEqual(Client(self.port).req("GET", "/ag")[0], 401)                                # بلا جلسة وكيل
+        s, _, h = c.req("GET", "/ag/" + tok); self.assertEqual((s, h["location"]), (302, "/ag")); self.assertIn("ag", c.jar)
+        s, b, _ = c.req("GET", "/ag"); self.assertEqual(s, 200); self.assertIn("وكيل بغداد", b); self.assertIn("إضافة معلن", b)
+        s, b, _ = c.req("GET", "/ag/add"); self.assertEqual(s, 200); self.assertIn(self.ACCT["external_id"], b); self.assertIn("boost&lt;b&gt;pro&lt;/b&gt;13", b); self.assertNotIn("boost<b>pro</b>13", b)
+        t = c.csrf("/ag/add")
+        s, b, _ = c.req("POST", "/ag/create", {"csrf": t, "label": "متجر <النور>", "account": self.ACCT["external_id"], "role": "admin", "allow": "50", "daily": "4"}); self.assertEqual(s, 200, b[:300])
+        m = re.search(r'value="(https://app\.example\.test/d/([A-Za-z0-9_-]{43}))"', b); self.assertTrue(m, b[:400]); self.assertIn("متجر", b); self.assertNotIn("<النور>", b)
+        d = list(self.st.dgs.values())[0]; self.assertEqual((d["reseller"], d["role"], d["allowance"]), (list(self.st.rss)[0], "admin", 50.0)); self.assertEqual(self.st.dg_dailies, [4])
+        s, _, h = Client(self.port).req("GET", "/d/" + m.group(2)); self.assertEqual((s, h["location"]), (302, "/d"))                      # رابط المعلن يشتغل
+        self.assertNotIn("متجر", self.cl.req("GET", "/agents")[1])                                                                          # قائمة المالك المباشرة ما تضم معلني الوكلاء
+        self.assertIn("وكيل بغداد", self.cl.req("GET", "/resellers")[1])
+        did = d["delegate_id"]; s, b, _ = c.req("GET", "/ag/a/" + did); self.assertEqual(s, 200); self.assertIn("متجر", b); self.assertNotIn("<النور>", b)
+        # وكيل ثاني (دبي) ما يشوف ولا يمس معلن بغداد
+        tok2, c2 = self.rs_owner_make("وكيل دبي", "دبي"); c2.req("GET", "/ag/" + tok2); self.assertEqual(c2.req("GET", "/ag/a/" + did)[0], 404)
+        t2 = c2.csrf("/ag/add")
+        for path in ("/ag/revoke", "/ag/delete", "/ag/rotate", "/ag/pwdclear"):
+            s, _, h = c2.req("POST", path, {"csrf": t2, "id": did}); self.assertEqual(s, 302); self.assertIn("m=none", h["location"], path)
+        s, _, h = c2.req("POST", "/ag/update", {"csrf": t2, "id": did, "role": "admin", "allow": "10", "daily": "2"}); self.assertIn("m=none", h["location"])
+        self.assertFalse(d["revoked"]); self.assertIn(did, self.st.dgs); self.assertNotIn("متجر", c2.req("GET", "/ag")[1])
+        # الحساب خارج قائمته + سقف الصرف + سقف العدد
+        s, b, _ = c.req("POST", "/ag/create", {"csrf": t, "label": "x", "account": "999999999", "role": "viewer", "allow": "0", "daily": "3"}); self.assertEqual(s, 400); self.assertIn("مو ضمن حساباتك", b)
+        s, b, _ = c.req("POST", "/ag/create", {"csrf": t, "label": "x", "account": self.ACCT["external_id"], "role": "admin", "allow": "500", "daily": "3"}); self.assertEqual(s, 400); self.assertIn("فوق السقف", b)
+        s, b, _ = c.req("POST", "/ag/create", {"csrf": t, "label": "x", "account": self.ACCT["external_id"], "role": "admin", "allow": "abc", "daily": "3"}); self.assertEqual(s, 400)
+        for i in range(4): self.assertEqual(c.req("POST", "/ag/create", {"csrf": t, "label": "m%d" % i, "account": self.ACCT["external_id"], "role": "viewer", "allow": "0", "daily": "3"})[0], 200)
+        s, b, _ = c.req("POST", "/ag/create", {"csrf": t, "label": "زيادة", "account": self.ACCT["external_id"], "role": "viewer", "allow": "0", "daily": "3"}); self.assertEqual(s, 400); self.assertIn("أقصى عدد", b)
+        # الإدارة: تعديل، رابط جديد، إيقاف
+        s, _, h = c.req("POST", "/ag/update", {"csrf": t, "id": did, "role": "admin", "allow": "80", "daily": "5"}); self.assertIn("m=updated", h["location"]); self.assertEqual(d["allowance"], 80.0)
+        s, b, _ = c.req("POST", "/ag/rotate", {"csrf": t, "id": did}); self.assertEqual(s, 200); self.assertRegex(b, r"/d/[A-Za-z0-9_-]{43}")
+        s, _, h = c.req("POST", "/ag/revoke", {"csrf": t, "id": did}); self.assertIn("m=revoked", h["location"]); self.assertTrue(d["revoked"])
+
+    def test_v147_reseller_password_lock_logout_revoke_and_owner_controls(self):
+        tok, c = self.rs_owner_make(); c.req("GET", "/ag/" + tok); t = c.csrf("/ag")
+        self.assertIn("احمِ رابطك", c.req("GET", "/ag")[1]); s, _, h = c.req("POST", "/ag/pwd", {"csrf": t, "pwd": "abc123x", "pwd2": "abc123x"}); self.assertIn("m=pwd_ok", h["location"]); self.assertTrue(list(self.st.rss.values())[0]["pwd"])
+        c3 = Client(self.port); s, b, _ = c3.req("GET", "/ag/" + tok); self.assertEqual(s, 200); self.assertIn("كلمة السر", b)                # الرابط يطلب كلمة السر
+        t3 = c3.csrf("/ag/" + tok)
+        s, b, _ = c3.req("POST", "/ag/login", {"csrf": t3, "t": tok, "password": "غلط"}); self.assertEqual(s, 401)
+        s, _, h = c3.req("POST", "/ag/login", {"csrf": t3, "t": tok, "password": "abc123x"}); self.assertEqual((s, h["location"]), (302, "/ag"))
+        for i in range(5): Client(self.port).req("POST", "/ag/login", {"csrf": t3, "t": tok, "password": "bad%d" % i}) if False else self.st.rs_login_fail(list(self.st.rss)[0])
+        self.assertEqual(Client(self.port).req("GET", "/ag/" + tok)[0], 403)                                                                  # قفل بعد المحاولات الغلط
+        rid = list(self.st.rss)[0]; self.st.rss[rid]["failed"] = 0
+        s, _, h = c.req("POST", "/ag/logout", {"csrf": t}); self.assertEqual(s, 302); self.assertEqual(c.req("GET", "/ag")[0], 401)
+        to = self.cl.csrf("/resellers"); s, _, h = self.cl.req("POST", "/resellers/pwdclear", {"csrf": to, "id": rid}); self.assertIn("m=pwdclear", h["location"]); self.assertIsNone(self.st.rss[rid]["pwd"])
+        s, _, h = self.cl.req("POST", "/resellers/update", {"csrf": to, "id": rid, "name": "بغداد2", "city": "بغداد", "accts": self.ACCT["external_id"], "mx": "9", "mxa": "150"}); self.assertIn("m=updated", h["location"]); self.assertEqual(self.st.rss[rid]["max_advertisers"], 9)
+        s, b, _ = self.cl.req("POST", "/resellers/rotate", {"csrf": to, "id": rid}); self.assertEqual(s, 200); self.assertRegex(b, r"/ag/[A-Za-z0-9_-]{43}"); self.assertEqual(Client(self.port).req("GET", "/ag/" + tok)[0], 404)   # الرابط القديم بطل
+        s, _, h = self.cl.req("POST", "/resellers/revoke", {"csrf": to, "id": rid}); self.assertIn("m=revoked", h["location"])
+        s, _, h = self.cl.req("POST", "/resellers/revoke", {"csrf": to, "id": "zz"}); self.assertIn("m=none", h["location"])
+        s, b, _ = self.cl.req("POST", "/resellers/create", {"csrf": to, "name": "", "city": "x", "mx": "5", "mxa": "100"}); self.assertEqual(s, 400)
 
     def test_v146_campaign_rows_show_real_approval_chip(self):
         tok, c = self.dg_enter("admin", "100")

@@ -5,7 +5,7 @@ import hashlib, hmac, html, json, os, re, secrets, sys, time, urllib.parse
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import dash_ui, delegate as dgm, dg_pages, emp_img, errdiag, growth_routes, launch, lp_pages, lp_render, objectives, pages, pwd_routes, security as sec, wa_pages
+from . import dash_ui, delegate as dgm, dg_pages, emp_img, errdiag, growth_routes, launch, lp_pages, lp_render, objectives, pages, pwd_routes, rs_pages, security as sec, wa_pages
 
 MAX_BODY = 16384
 LP_ID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"; LP_IMG_RE = re.compile("/pages/(" + LP_ID + ")/image"); LP_ID_RE = re.compile(LP_ID)
@@ -170,7 +170,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if n < 0 or n > MAX_BODY: return None
             raw = self.rfile.read(n).decode("utf-8", "replace")
             q = urllib.parse.parse_qs(raw, keep_blank_values=True, max_num_fields=450)
-            d = {k: v[0] for k, v in q.items()}; d["countries"] = q.get("countries", []); d["interest_pick"] = q.get("interest_pick", []); d["provinces"] = q.get("provinces", []); d["govs"] = q.get("govs", []); d["regions"] = q.get("regions", []); d["interests"] = q.get("interests", [])      # الدول والاهتمامات والمحافظات المختارة متعددة القيم
+            d = {k: v[0] for k, v in q.items()}; d["countries"] = q.get("countries", []); d["interest_pick"] = q.get("interest_pick", []); d["provinces"] = q.get("provinces", []); d["govs"] = q.get("govs", []); d["regions"] = q.get("regions", []); d["interests"] = q.get("interests", []); d["accts"] = q.get("accts", [])      # الدول والاهتمامات والمحافظات المختارة متعددة القيم
             return d
 
         def device(self):
@@ -336,6 +336,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
         # ---- GET ----
         def do_GET(self):
             pages.CTX.__dict__.clear(); path = urllib.parse.urlsplit(self.path).path; pages.CTX.path = path; self._dgrw = False
+            if path == "/ag" or path.startswith("/ag/"): return self.rs_get(path)      # v147: «وكيل» (بغداد/دبي…) يدير معلنيه
             if path == "/d" or path.startswith("/d/"): return self.dg_get(path)      # v122: «الوكيل» (جلسته غير جلسة المالك)
             if path == "/healthz":
                 try: ok = store.ping()
@@ -403,6 +404,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/campaigns": return self.campaigns_view()
             if path == "/email-reports": return self.mail_view()
             if path == "/agents": return self.agents_view()
+            if path == "/resellers": return self.resellers_view()      # v147: لوحة المالك للوكلاء
             if path == "/plans": return self.plans_view()
             if path in ("/pages", "/pages/new", "/orders", "/orders.csv") or path.startswith("/pages/"): return self.lp_get(path)
             if path == "/referrals": return growth_routes.ref_page_get(self, store, cfg)      # v84b: صفحة دعوة الأصدقاء (بعد الدخول)
@@ -472,6 +474,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if path == "/admin/topup": return self.admin_topup(f)
             if path == "/admin/sub": return self.admin_sub(f)
             if path == "/email-reports/save": return self.mail_post(f)
+            if path.startswith("/ag/"): return self.rs_post(path, f)      # v147
+            if path.startswith("/resellers/"): return self.resellers_post(path, f)      # v147
             if path.startswith("/d/"): return self.dg_post(path, f)      # v122: «الوكيل» (واجهة العميل)
             if path.startswith("/agents/"): return self.agents_post(path, f)      # v122: لوحة المالك
             if path in ("/pages/save", "/orders/status", "/orders/delete") or (path.startswith("/pages/") and path.count("/") in (3, 4)): return self.lp_post(path, f)
@@ -1200,6 +1204,170 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 for k in ("dg_limit", "account_invalid", "wallet_low", "topup_invalid", "topup_limit"):
                     if k in m: return self.agents_view(note=self.AG_ERR[k], code=400)
                 return self.agents_view(note="خطأ مؤقت، حاول بعد قليل.", code=503)
+            return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
+
+        # ===== v147: «وكيل» (بغداد/دبي…) يدير معلنيه؛ المالك يخصّص له الحسابات. جلسته (كوكي ag) غير جلسة المالك والمعلن =====
+        RS_HOURS = 720
+        RS_ERR = {"bad": "تأكد من البيانات: الاسم، الحساب، الصرف (أرقام)، وعدد الحملات اليومي (1–50).", "rs_limit": "وصلت أقصى عدد معلنين مسموح لك.", "rs_account": "هذا الحساب الإعلاني مو ضمن حساباتك المخصّصة.",
+                  "rs_invalid": "القيم خارج المسموح (الصرف فوق السقف المحدد لك أو أرقام غير صحيحة).", "account_invalid": "الحساب الإعلاني غير صالح أو غير مفعّل.", "wallet_low": "رصيد صاحب الحساب ما يكفي لرسم المعلن الجديد. كلّمه يشحن.",
+                  "rs_inactive": "حساب الوكيل غير فعّال.", "r_limit": "وصلت الحد الأقصى للوكلاء (20)."}
+        RS_MSG = {"revoked": "تم إيقاف المعلن.", "deleted": "تم مسح المعلن نهائياً.", "updated": "تم الحفظ.", "pwdclear": "انمسحت كلمة سر المعلن.", "pwd_ok": "تم حفظ كلمة السر.", "none": "ما لقيت المعلن (يمكن انمسح)."}
+
+        def rs_session(self):
+            t = self.cookies().get("ag")
+            if not sec.valid_token(t): return None
+            try: r = store.rs_session_get(sec.token_hash(t))
+            except Exception as e: log("rs_session_error %s" % type(e).__name__); return None
+            if not isinstance(r, dict) or not r.get("reseller_id"): return None
+            pages.CTX.who = {"rs": True, "label": r.get("name")}
+            return {**r, "_tok": t}
+
+        def rs_start(self, rid):
+            sid = sec.new_token()
+            try: ok = store.rs_session_create(rid, sec.token_hash(sid), self.RS_HOURS)
+            except Exception as e: log("rs_start_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
+            if not ok: return self.send(403, dg_pages.invalid_page("revoked"))
+            return self.send(302, "", location="/ag", cookies=["ag=%s%s; Max-Age=%d" % (sid, flags, self.RS_HOURS * 3600)])
+
+        def rs_open(self, tok):
+            try: info = store.rs_lookup(sec.token_hash(tok))
+            except Exception as e: log("rs_lookup_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
+            if not info: log("rs_miss"); time.sleep(0.4); return self.send(404, dg_pages.invalid_page())
+            if info.get("state") != "ok": return self.send(403, dg_pages.invalid_page(info.get("state")))
+            if info.get("has_pwd"):
+                csrf, ck = self.csrf_cookie(); return self.send(200, rs_pages.pwd_page(csrf, tok, info.get("name")), cookies=ck)
+            return self.rs_start(info["reseller_id"])
+
+        def rs_names(self, rs):
+            return {str(a.get("external_id")): str(a.get("name") or "") for a in self.agents_accounts(rs["owner_user_id"])}
+
+        def rs_item(self, rs, did):
+            return next((x for x in store.rs_dg_list(rs["reseller_id"]) if str(x.get("delegate_id")) == did), None)
+
+        @staticmethod
+        def rs_int(t, lo, hi, default):
+            v = str(t or "").strip().translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
+            if v == "": return default
+            return int(v) if re.fullmatch(r"[0-9]{1,3}", v) and lo <= int(v) <= hi else None
+
+        def rs_url(self, tok):
+            base = (cfg.get("base_url") or "").rstrip("/") or ("https://" + str(self.headers.get("Host") or "").split(",")[0].strip())
+            return "%s/ag/%s" % (base, tok)
+
+        def rs_get(self, path):
+            m = re.fullmatch(r"/ag/([A-Za-z0-9_-]{43})", path)
+            if m: return self.rs_open(m.group(1))
+            rs = self.rs_session()
+            if not rs: return self.send(401, dg_pages.invalid_page())
+            csrf, ck = self.csrf_cookie(); pages.CTX.csrf = csrf; q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, max_num_fields=6)
+            note = self.RS_ERR.get((q.get("e") or [""])[0], ""); ok = self.RS_MSG.get((q.get("m") or [""])[0], "")
+            try:
+                if path == "/ag":
+                    return self.send(200, rs_pages.home_page(csrf, rs, store.rs_dg_list(rs["reseller_id"]), note, ok, (q.get("f") or ["all"])[0][:6], (q.get("q") or [""])[0]), cookies=ck)
+                if path == "/ag/add": return self.send(200, rs_pages.add_page(csrf, rs, self.rs_names(rs), note), cookies=ck)
+                m = re.fullmatch(r"/ag/a/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", path)
+                if m:
+                    x = self.rs_item(rs, m.group(1))
+                    if not x: return self.send(404, pages.message_page("غير موجود", "ما لقيت هذا المعلن عندك."))
+                    return self.send(200, rs_pages.advertiser_page(csrf, rs, x, note, ok), cookies=ck)
+            except Exception as e:
+                log("rs_get_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
+            return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
+
+        def rs_post(self, path, f):
+            if path == "/ag/login":
+                tok = str(f.get("t", "")); pwd = str(f.get("password", ""))[:sec.MAX_PWD]
+                if not re.fullmatch(r"[A-Za-z0-9_-]{43}", tok): return self.send(400, dg_pages.invalid_page())
+                try: info = store.rs_lookup(sec.token_hash(tok))
+                except Exception: return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
+                if not info: time.sleep(0.4); return self.send(404, dg_pages.invalid_page())
+                if info.get("state") != "ok": return self.send(403, dg_pages.invalid_page(info.get("state")))
+                if info.get("has_pwd") and not sec.verify_password(pwd, info.get("pwd")):
+                    try: store.rs_login_fail(info["reseller_id"])
+                    except Exception: pass
+                    time.sleep(0.4); csrf, ck = self.csrf_cookie(); return self.send(401, rs_pages.pwd_page(csrf, tok, info.get("name"), "كلمة السر غلط."), cookies=ck)
+                return self.rs_start(info["reseller_id"])
+            if path == "/ag/logout":
+                t = self.cookies().get("ag")
+                if sec.valid_token(t):
+                    try: store.rs_session_delete(sec.token_hash(t))
+                    except Exception: pass
+                return self.send(302, "", location="/ag/gone", cookies=["ag=; Max-Age=0" + flags])
+            rs = self.rs_session()
+            if not rs: return self.send(401, dg_pages.invalid_page())
+            rid = rs["reseller_id"]; did = str(f.get("id", "")); idok = bool(re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", did))
+            try:
+                if path == "/ag/create":
+                    label = dgm.clean_label(f.get("label")); acct = str(f.get("account", "")); role = str(f.get("role", "")); allow = dgm.parse_money(f.get("allow") or "0", 0, 100000); daily = dgm.parse_daily(f.get("daily"), None)
+                    if not label or not re.fullmatch(r"[0-9]{5,25}", acct) or role not in dgm.ROLES or allow is None or daily is None:
+                        csrf, ck = self.csrf_cookie(); pages.CTX.csrf = csrf; return self.send(400, rs_pages.add_page(csrf, rs, self.rs_names(rs), self.RS_ERR["bad"]), cookies=ck)
+                    tok = sec.new_token(); store.rs_dg_create(rid, label, acct, role, allow if role == "admin" else 0, sec.token_hash(tok), daily)
+                    log("rs_dg_created role=%s" % role); csrf, ck = self.csrf_cookie(); pages.CTX.csrf = csrf
+                    return self.send(200, rs_pages.home_page(csrf, rs, store.rs_dg_list(rid), ok="تم إنشاء المعلن.", fresh={"label": label, "url": self.agent_url(tok)}), cookies=ck)
+                if path == "/ag/pwd":
+                    err = sec.password_problem(str(f.get("pwd", "")), str(f.get("pwd2", "")))
+                    if err: return self.send(302, "", location="/ag?e=bad")
+                    store.rs_set_pwd(sec.token_hash(rs["_tok"]), sec.hash_password(str(f.get("pwd", "")))); return self.send(302, "", location="/ag?m=pwd_ok")
+                if not idok: return self.send(302, "", location="/ag?m=none")
+                if path == "/ag/update":
+                    role = str(f.get("role", "")); allow = dgm.parse_money(f.get("allow") or "0", 0, 100000); dl = str(f.get("daily", "")).strip(); daily = None if dl == "" else dgm.parse_daily(dl, None)
+                    if role not in dgm.ROLES or allow is None or (dl != "" and daily is None): return self.send(302, "", location="/ag/a/%s?e=bad" % did)
+                    return self.send(302, "", location="/ag/a/%s?m=%s" % (did, "updated" if store.rs_dg_update(rid, did, role, allow, daily) else "none"))
+                if path == "/ag/delete": return self.send(302, "", location="/ag?m=" + ("deleted" if store.rs_dg_delete(rid, did) else "none"))
+                if path == "/ag/revoke": return self.send(302, "", location="/ag?m=" + ("revoked" if store.rs_dg_revoke(rid, did) else "none"))
+                if path == "/ag/pwdclear": return self.send(302, "", location="/ag/a/%s?m=%s" % (did, "pwdclear" if store.rs_dg_pwd_clear(rid, did) else "none"))
+                if path == "/ag/rotate":
+                    tok = sec.new_token()
+                    if not store.rs_dg_rotate(rid, did, sec.token_hash(tok)): return self.send(302, "", location="/ag?m=none")
+                    x = self.rs_item(rs, did) or {}; csrf, ck = self.csrf_cookie(); pages.CTX.csrf = csrf
+                    return self.send(200, rs_pages.advertiser_page(csrf, rs, x, ok="تم إصدار رابط جديد (القديم بطل).", fresh={"label": x.get("label") or "المعلن", "url": self.agent_url(tok)}), cookies=ck)
+            except Exception as e:
+                m = str(e); log("rs_post_error %s" % type(e).__name__)
+                for k in ("rs_limit", "rs_account", "rs_invalid", "account_invalid", "wallet_low", "rs_inactive"):
+                    if k in m:
+                        csrf, ck = self.csrf_cookie(); pages.CTX.csrf = csrf; return self.send(400, rs_pages.add_page(csrf, rs, self.rs_names(rs), self.RS_ERR[k]), cookies=ck)
+                return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
+            return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
+
+        # ---- المالك: لوحة الوكلاء ----
+        RV_MSG = {"revoked": "تم إيقاف الوكيل.", "updated": "تم الحفظ.", "pwdclear": "انمسحت كلمة سر الوكيل.", "none": "ما لقيت الوكيل."}
+
+        def resellers_view(self, note="", ok="", fresh=None, code=200):
+            who = self.session()
+            if not who: return self.send(302, "", location="/login")
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, max_num_fields=4)
+            try: items = store.rs_list(who["user_id"])
+            except Exception as e: log("rs_list_error %s" % type(e).__name__); items, note = [], note or "تعذّر جلب الوكلاء حالياً."
+            csrf, ck = self.csrf_cookie(); pages.CTX.who = who; pages.CTX.csrf = csrf
+            return self.send(code, rs_pages.owner_page(csrf, items, self.agents_accounts(who["user_id"]), note, ok or self.RV_MSG.get((q.get("m") or [""])[0], ""), fresh), cookies=ck)
+
+        def resellers_post(self, path, f):
+            who = self.session()
+            if not who: return self.send(302, "", location="/login")
+            uid = who["user_id"]; rid = str(f.get("id", "")); idok = bool(re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", rid))
+            try:
+                if path in ("/resellers/create", "/resellers/update"):
+                    name = dgm.clean_label(f.get("name")); city = dgm.clean_label(f.get("city"), 40); mx = self.rs_int(f.get("mx"), 1, 500, 50); mxa = dgm.parse_money(f.get("mxa") or "0", 0, 100000)
+                    accts = sorted({a for a in (f.get("accts") or []) if re.fullmatch(r"[0-9]{5,25}", str(a))})
+                    if not name or mx is None or mxa is None: return self.resellers_view(note=self.RS_ERR["bad"], code=400)
+                    if path == "/resellers/create":
+                        tok = sec.new_token(); store.rs_create(uid, name, city, sec.token_hash(tok), accts, mx, mxa); log("rs_created")
+                        return self.resellers_view(ok="تم إنشاء الوكيل.", fresh={"label": name, "url": self.rs_url(tok)})
+                    if not idok: return self.send(302, "", location="/resellers?m=none")
+                    return self.send(302, "", location="/resellers?m=" + ("updated" if store.rs_update(uid, rid, name, city, accts, mx, mxa) else "none"))
+                if not idok: return self.send(302, "", location="/resellers?m=none")
+                if path == "/resellers/revoke": return self.send(302, "", location="/resellers?m=" + ("revoked" if store.rs_revoke(uid, rid) else "none"))
+                if path == "/resellers/pwdclear": return self.send(302, "", location="/resellers?m=" + ("pwdclear" if store.rs_pwd_clear(uid, rid) else "none"))
+                if path == "/resellers/rotate":
+                    tok = sec.new_token()
+                    if not store.rs_rotate(uid, rid, sec.token_hash(tok)): return self.send(302, "", location="/resellers?m=none")
+                    lab = next((x.get("name") for x in store.rs_list(uid) if str(x.get("reseller_id")) == rid), "الوكيل")
+                    return self.resellers_view(ok="تم إصدار رابط جديد (القديم بطل).", fresh={"label": lab, "url": self.rs_url(tok)})
+            except Exception as e:
+                m = str(e); log("resellers_error %s" % type(e).__name__)
+                for k in ("rs_limit", "account_invalid", "rs_invalid"):
+                    if k in m: return self.resellers_view(note=self.RS_ERR.get(k, self.RS_ERR["bad"]) if k != "rs_limit" else self.RS_ERR["r_limit"], code=400)
+                return self.resellers_view(note="خطأ مؤقت، حاول بعد قليل.", code=503)
             return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
 
         def pre_obj(self, plat):

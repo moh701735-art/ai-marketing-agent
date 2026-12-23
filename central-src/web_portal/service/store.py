@@ -100,6 +100,26 @@ class Store:
     def dg_status(self, did, cid, status, name, cur, idem, chash): return self._js(self._one("SELECT web.dg_status(%s::uuid, %s, %s, %s, %s, %s, %s)", (did, cid, status, name, cur, idem, chash)))
     def dg_actions(self, did, n=10): return self._js(self._one("SELECT web.dg_actions(%s::uuid, %s)", (did, n))) or []
     def dg_action_get(self, did, aid): return self._js(self._one("SELECT web.dg_action_get(%s::uuid, %s::uuid)", (did, aid)))
+    # v147: «الوكيل» (بغداد/دبي…) فوق المعلنين. جهة المالك (uid) ثم جهة الوكيل (rid من جلسته)
+    def rs_create(self, uid, name, city, h, accts, mx, mxa): return self._js(self._one("SELECT web.rs_create(%s::uuid, %s, %s, %s, %s::text[], %s, %s)", (uid, name, city, h, list(accts), mx, mxa)))
+    def rs_list(self, uid): return self._js(self._one("SELECT web.rs_list(%s::uuid)", (uid,))) or []
+    def rs_update(self, uid, rid, name, city, accts, mx, mxa): return bool(self._one("SELECT web.rs_update(%s::uuid, %s::uuid, %s, %s, %s::text[], %s, %s)", (uid, rid, name, city, list(accts), mx, mxa)))
+    def rs_revoke(self, uid, rid): return bool(self._one("SELECT web.rs_revoke(%s::uuid, %s::uuid)", (uid, rid)))
+    def rs_rotate(self, uid, rid, h): return bool(self._one("SELECT web.rs_rotate(%s::uuid, %s::uuid, %s)", (uid, rid, h)))
+    def rs_pwd_clear(self, uid, rid): return bool(self._one("SELECT web.rs_pwd_clear(%s::uuid, %s::uuid)", (uid, rid)))
+    def rs_lookup(self, h): return self._js(self._one("SELECT web.rs_lookup(%s)", (h,)))
+    def rs_login_fail(self, rid): self._one("SELECT web.rs_login_fail(%s::uuid)", (rid,))
+    def rs_session_create(self, rid, h, ttl_h): return bool(self._one("SELECT web.rs_session_create(%s::uuid, %s, %s)", (rid, h, ttl_h)))
+    def rs_session_get(self, h): return self._js(self._one("SELECT web.rs_session_get(%s)", (h,)))
+    def rs_session_delete(self, h): self._one("SELECT web.rs_session_delete(%s)", (h,))
+    def rs_set_pwd(self, h, pwd): return bool(self._one("SELECT web.rs_set_pwd(%s, %s)", (h, pwd)))
+    def rs_dg_list(self, rid): return self._js(self._one("SELECT web.rs_dg_list(%s::uuid)", (rid,))) or []
+    def rs_dg_create(self, rid, label, acct, role, allow, h, daily): return self._js(self._one("SELECT web.rs_dg_create(%s::uuid, %s, %s, %s, %s, %s, %s)", (rid, label, acct, role, allow, h, daily)))
+    def rs_dg_update(self, rid, did, role, allow, daily): return bool(self._one("SELECT web.rs_dg_update(%s::uuid, %s::uuid, %s, %s, %s)", (rid, did, role, allow, daily)))
+    def rs_dg_revoke(self, rid, did): return bool(self._one("SELECT web.rs_dg_revoke(%s::uuid, %s::uuid)", (rid, did)))
+    def rs_dg_rotate(self, rid, did, h): return bool(self._one("SELECT web.rs_dg_rotate(%s::uuid, %s::uuid, %s)", (rid, did, h)))
+    def rs_dg_pwd_clear(self, rid, did): return bool(self._one("SELECT web.rs_dg_pwd_clear(%s::uuid, %s::uuid)", (rid, did)))
+    def rs_dg_delete(self, rid, did): return bool(self._one("SELECT web.rs_dg_delete(%s::uuid, %s::uuid)", (rid, did)))
     def dg_read_request(self, did, kind, key, ttl=120): return self._js(self._one("SELECT web.dg_read_request(%s::uuid, %s, %s, %s)", (did, kind, key, ttl)))
     def dg_read_get(self, did, rid): return self._js(self._one("SELECT web.dg_read_get(%s::uuid, %s::uuid)", (did, rid)))
     def wa_forget(self, uid): return bool(self._one("SELECT web.wa_forget(%s::uuid)", (uid,)))      # v109: حذف رقم التقرير اليومي من حساب المستخدم

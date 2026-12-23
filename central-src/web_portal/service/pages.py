@@ -318,6 +318,9 @@ def menu_html():
     w = getattr(CTX, "who", None)
     if not w: return ""
     csrf = getattr(CTX, "csrf", "") or ""; bal = getattr(CTX, "bal", None)
+    if w.get("rs"):      # v147: واجهة «الوكيل» (بغداد/دبي…) المصغّرة
+        from . import rs_pages
+        return rs_pages.menu_html(w, csrf)
     if w.get("dg"):      # v122: واجهة «الوكيل»: قائمة مصغّرة بلا أي شي من حساب المالك
         from . import dg_pages
         return dg_pages.menu_html(w, csrf)

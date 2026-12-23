@@ -1,0 +1,40 @@
+# -*- coding: utf-8 -*-
+import os, sys, unittest
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from service import rs_pages as rp
+
+
+def X(**k):
+    d = {"delegate_id": "d0000001-0000-0000-0000-000000000001", "label": "متجر", "ad_account": "7593807340588253185", "role": "admin", "allowance": 50.0, "daily_limit": 3, "today_used": 0, "stat": None, "reviews": None}
+    d.update(k); return d
+
+
+class TRsPages(unittest.TestCase):
+    def test_01_adv_state_never_guesses(self):
+        self.assertEqual(rp.adv_state(X())[::2], ("off", "🆕 جديد"))                                                                                 # بلا أرقام ← جديد (ما نخمّن نشط)
+        st = {"active": 2, "campaigns": 3, "currency": "USD", "spend_today": 1}
+        self.assertEqual(rp.adv_state(X(stat=st))[::2], ("on", "✅ نشط"))
+        self.assertEqual(rp.adv_state(X(stat=st, reviews={"1": {"state": "review"}}))[::2], ("on", "⏳ قيد المراجعة"))
+        self.assertEqual(rp.adv_state(X(stat=st, reviews={"1": {"state": "rejected"}, "2": {"state": "review"}}))[::2], ("att", "🚫 حملة مرفوضة"))
+        self.assertEqual(rp.adv_state(X(stat=st, spend_out=True))[::2], ("att", "🛑 رصيده خلص"))
+        self.assertEqual(rp.adv_state(X(stat={"active": 0}, expired=True))[::2], ("off", "⏰ منتهي"))
+
+    def test_02_home_filter_search_escape_and_empty(self):
+        st = {"active": 1, "campaigns": 1, "currency": "USD", "spend_today": 2.5, "results": 7}
+        its = [X(label="<b>نور</b>", stat=st), X(delegate_id="d0000002-0000-0000-0000-000000000002", label="عيادة", ad_account="1111111", spend_out=True, stat=st)]
+        rs = {"name": "وكيل <i>بغداد</i>", "city": "بغداد", "totals": {"n": 2, "spend_today": 2.5, "campaigns": 2, "live": 2, "results": 14}, "has_pwd": True}
+        h = rp.home_page("c", rs, its); self.assertIn("&lt;b&gt;نور&lt;/b&gt;", h); self.assertNotIn("<b>نور</b>", h); self.assertIn("&lt;i&gt;بغداد&lt;/i&gt;", h); self.assertNotIn("<i>بغداد</i>", h)
+        self.assertIn("الكل (2)", h); self.assertIn("نشط (1)", h); self.assertIn("يحتاج انتباه (1)", h)
+        h = rp.home_page("c", rs, its, f="att"); self.assertIn("عيادة", h); self.assertNotIn("نور", h)
+        h = rp.home_page("c", rs, its, q="1111111"); self.assertIn("عيادة", h); self.assertNotIn("&lt;b&gt;نور", h)
+        self.assertIn("ما في معلنين بهذا الفلتر", rp.home_page("c", rs, its, q="غير موجود"))
+        self.assertNotIn("/ag/a/zz", rp.home_page("c", rs, [X(delegate_id="zz")]))                                                                         # معرّف غير صالح ما يُعرض
+
+    def test_03_add_page_no_accounts_and_owner_page_escapes(self):
+        self.assertIn("ما عندك حسابات إعلانية مخصّصة", rp.add_page("c", {"accounts": []}, {}))
+        h = rp.add_page("c", {"accounts": ["7593807340588253185", "bad"], "max_allow_usd": 200}, {"7593807340588253185": "<x>"}); self.assertIn("&lt;x&gt;", h); self.assertNotIn('value="bad"', h)
+        items = [{"reseller_id": "e0000001-0000-0000-0000-000000000001", "name": "<s>بغداد", "city": "x", "accounts": ["7593807340588253185"], "max_advertisers": 50, "max_allow_usd": 200, "has_pwd": False, "revoked": False, "totals": {"n": 3, "active": 3, "spend_today": 10, "campaigns": 2}}]
+        h = rp.owner_page("c", items, [{"external_id": "7593807340588253185", "name": "<acc>"}]); self.assertIn("&lt;s&gt;بغداد", h); self.assertNotIn("<s>", h); self.assertIn("&lt;acc&gt;", h); self.assertIn("checked", h)
+
+
+if __name__ == "__main__": unittest.main()

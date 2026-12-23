@@ -256,5 +256,5 @@ def agents_page(csrf, items, accounts, note="", ok="", fresh=None, wallet=None):
         act += review_card(x, owner=True)
         rows.append("<div class=\"c\"><h2>%s <span class=\"chip %s\">%s</span></h2><p class=\"m\">%s</p>%s%s</div>" % (esc(x.get("label")), "ok" if state == "فعّال" else "off", esc(state), esc(info), ("<details><summary>آخر الأحداث</summary><ul>%s</ul></details>" % log) if log else "", act))
     head = ("<div class=\"c\"><h1>🤝 معلن على الحسابات الإعلانية</h1><p class=\"m\">أعطِ المعلن رابطاً يفتح بدون إيميل ولا رمز، ويشوف <b>حساب إعلاني واحد فقط</b> من حساباتك: حملاته، الناجحة والضعيفة، تقرير الموظف الذكي، ويوقف ويشغّل. "
-            "«أدمن» يرفع حملات أيضاً بحدود رصيد الرفع اللي تحدده. الرابط مثل كلمة السر: لا تنشره، وتقدر تبطله أو تغيّره بأي وقت. <a href=\"/\">‹ رجوع</a></p></div>")
+            "«أدمن» يرفع حملات أيضاً بحدود رصيد الرفع اللي تحدده. الرابط مثل كلمة السر: لا تنشره، وتقدر تبطله أو تغيّره بأي وقت. <a href=\"/\">‹ رجوع</a></p><p><a class=\"b g\" href=\"/resellers\">🌍 الوكلاء (بغداد، دبي…)</a></p></div>")
     return page("معلن على الحسابات الإعلانية", head + _m("e", note) + _m("o", ok) + new + _wallet_block(csrf, wallet) + form + "".join(rows))

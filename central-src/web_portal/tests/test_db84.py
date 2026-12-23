@@ -1431,7 +1431,7 @@ class T84(B.WebDB):
         # الجداول ما تنقرأ/تنكتب مباشرة من الموقع، ودوال الداخل ما تُمنح له
         for tb in ("web.delegates", "web.delegate_sessions", "web.delegate_log"): self.raises("SELECT count(*) FROM %s" % tb, "permission denied")
         self.raises("SELECT web.dg_spent('%s'::uuid)" % adm, "permission denied"); self.raises("SELECT web.dg_log('%s'::uuid,'x','y')" % adm, "permission denied")
-        self.file("133_web_delegates.sql"); self.file("137_web_delegate_billing.sql"); self.file("138_web_delegate_spend.sql"); self.file("139_web_delegate_reviews.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND p.proname LIKE 'dg\\_%'"), "32")      # إعادة التطبيق آمنة
+        self.file("133_web_delegates.sql"); self.file("137_web_delegate_billing.sql"); self.file("138_web_delegate_spend.sql"); self.file("139_web_delegate_reviews.sql"); self.file("140_web_resellers.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND p.proname LIKE 'dg\\_%'"), "32")      # إعادة التطبيق آمنة
         for t in ("web.delegate_log", "web.delegate_sessions", "web.delegates"): self.sql("DELETE FROM %s" % t)
         self.sql("DELETE FROM web.actions; DELETE FROM web.reads")
 
@@ -1466,7 +1466,7 @@ class T84(B.WebDB):
         # مدخلات غير صالحة
         self.raises("SELECT web.session_create_dev('%s'::uuid,'%s',72,'tablet','%s','x')" % (self.ua, H("z"), H("zz")), "bad_device"); self.raises("SELECT web.session_create_dev('%s'::uuid,'%s',72,'mobile','nothex','x')" % (self.ua, H("z")), "bad_device")
         self.raises("SELECT web.session_create_dev('%s'::uuid,'%s',0,'mobile','%s','x')" % (self.ua, H("z"), H("zz")), "bad_ttl"); self.raises("SELECT web.session_create_dev('00000000-0000-0000-0000-000000000001'::uuid,'%s',72,'mobile','%s','x')" % (H("z"), H("zz")), "user_inactive")
-        self.file("134_web_devices.sql"); self.file("137_web_delegate_billing.sql"); self.file("138_web_delegate_spend.sql"); self.file("139_web_delegate_reviews.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND p.proname IN ('session_create_dev','session_touch')"), "2")      # إعادة التطبيق آمنة
+        self.file("134_web_devices.sql"); self.file("137_web_delegate_billing.sql"); self.file("138_web_delegate_spend.sql"); self.file("139_web_delegate_reviews.sql"); self.file("140_web_resellers.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND p.proname IN ('session_create_dev','session_touch')"), "2")      # إعادة التطبيق آمنة
         self.sql("DELETE FROM web.sessions")
 
     def test_137_delegate_daily_limit_delete_wallet_and_fee(self):
@@ -1580,9 +1580,53 @@ class T84(B.WebDB):
         for q in ("SELECT web.dg_review_targets()", "SELECT web.dg_review_save('%s'::uuid,'{}'::jsonb)" % d): self.raises(q, "permission denied")
         self.sql("SELECT web.dg_revoke('%s'::uuid,'%s'::uuid)" % (self.ua, d), "web_rt"); self.assertEqual(json.loads(self.sql("SELECT web.dg_review_targets()")), [])
 
+    def test_140_reseller_isolation_accounts_limits_totals_and_owner_lists(self):
+        """v147: وكيل (بغداد/دبي): يشوف معلنيه فقط، حسابات خارج قائمته مرفوضة، حدود العدد/الرصيد، المالك الثاني ما يشوف، وdg_list للمالك يستثني معلني الوكلاء."""
+        hs = lambda t: __import__("hashlib").sha256(t.encode()).hexdigest()
+        self.file("140_web_resellers.sql"); self.enable("acme")
+        for t in ("web.delegate_log", "web.delegate_sessions", "web.delegates", "web.reseller_sessions", "web.resellers"): self.sql("DELETE FROM %s" % t)
+        self.sql("UPDATE web.billing_cfg SET fee_on = false")
+        q = lambda s, r="web_rt": self.sql(s, r)
+        A = json.loads(q("SELECT web.rs_create('%s'::uuid,'وكيل بغداد','بغداد','%s',ARRAY['1111111'],2,100)" % (self.ua, hs("rsA"))))["reseller_id"]
+        B = json.loads(q("SELECT web.rs_create('%s'::uuid,'وكيل دبي','دبي','%s',ARRAY[]::text[],5,100)" % (self.ua, hs("rsB"))))["reseller_id"]
+        self.raises("SELECT web.rs_create('%s'::uuid,'x','y','%s',ARRAY['1111111'],5,100)" % (self.ub, hs("rsC")), "account_invalid")           # مالك ثاني: حساب مو إله
+        self.raises("SELECT web.rs_create('%s'::uuid,'x','y','%s',ARRAY['9999999'],5,100)" % (self.ua, hs("rsD")), "account_invalid")           # حساب مو من حسابات المالك
+        mk = lambda rs, lab, acct="1111111", role="admin", allow=50, h="d1", daily=3: q("SELECT web.rs_dg_create('%s'::uuid,'%s','%s','%s',%s,'%s',%d)" % (rs, lab, acct, role, allow, hs(h), daily))
+        d1 = json.loads(mk(A, "متجر النور", h="d1"))["delegate_id"]
+        self.raises("SELECT web.rs_dg_create('%s'::uuid,'x','1111111','admin',150,'%s',3)" % (A, hs("d2")), "rs_invalid")                      # فوق سقف الوكيل
+        self.raises("SELECT web.rs_dg_create('%s'::uuid,'x','3333333','admin',10,'%s',3)" % (A, hs("d3")), "rs_account")                         # حساب خارج قائمته
+        self.raises("SELECT web.rs_dg_create('%s'::uuid,'x','1111111','admin',10,'%s',3)" % (B, hs("d4")), "rs_account")                         # الوكيل B ما عنده حسابات
+        d2 = json.loads(mk(A, "عيادة الأمل", role="viewer", h="d5"))["delegate_id"]
+        self.raises("SELECT web.rs_dg_create('%s'::uuid,'x','1111111','admin',10,'%s',3)" % (A, hs("d6")), "rs_limit")                           # سقف عدد معلنيه = 2
+        la = json.loads(q("SELECT web.rs_dg_list('%s')" % A)); self.assertEqual(sorted(x["label"] for x in la), ["عيادة الأمل", "متجر النور"])
+        self.assertTrue(all("token_hash" not in x and "pwd" not in x for x in la)); self.assertEqual(json.loads(q("SELECT web.rs_dg_list('%s')" % B)), [])
+        for fn in ("rs_dg_revoke(%s)", "rs_dg_delete(%s)", "rs_dg_pwd_clear(%s)"): self.assertEqual(q("SELECT web.%s" % (fn % ("'%s'::uuid,'%s'::uuid" % (B, d1)))), "f")      # وكيل ثاني ما يمس معلن غيره
+        self.assertEqual(q("SELECT web.rs_dg_rotate('%s'::uuid,'%s'::uuid,'%s')" % (B, d1, hs("zz"))), "f"); self.assertEqual(q("SELECT web.rs_dg_update('%s'::uuid,'%s'::uuid,'admin',10,3)" % (B, d1)), "f")
+        self.assertEqual(q("SELECT web.rs_dg_update('%s'::uuid,'%s'::uuid,'admin',80,4)" % (A, d1)), "t"); self.raises("SELECT web.rs_dg_update('%s'::uuid,'%s'::uuid,'admin',500,4)" % (A, d1), "rs_invalid")
+        self.assertEqual(q("SELECT allowance_usd::int || '|' || daily_limit FROM web.delegates WHERE delegate_id = '%s'" % d1, "postgres"), "80|4")
+        self.assertEqual(json.loads(q("SELECT web.dg_list('%s')" % self.ua)), [])                                                                # قائمة المالك القديمة ما تضم معلني الوكلاء
+        own = json.loads(q("SELECT web.dg_create('%s'::uuid,'مباشر','1111111','viewer',0,0,'%s',3)" % (self.ua, hs("own")))); self.assertEqual(len(json.loads(q("SELECT web.dg_list('%s')" % self.ua))), 1)
+        self.sql("UPDATE web.delegates SET stat = '{\"spend_today\": 12.5, \"spend_total\": 30, \"campaigns\": 3, \"active\": 2, \"results\": 40, \"currency\": \"USD\"}'::jsonb WHERE delegate_id = '%s'" % d1)
+        self.sql("UPDATE web.delegates SET stat = '{\"spend_today\": 900, \"spend_total\": 900, \"campaigns\": 1, \"active\": 1, \"results\": 5, \"currency\": \"IQD\"}'::jsonb WHERE delegate_id = '%s'" % d2)
+        t = json.loads(q("SELECT web.rs_totals('%s')" % A)); self.assertEqual((t["n"], float(t["spend_today"]), float(t["campaigns"]), float(t["results"])), (2, 12.5, 4.0, 45.0))      # الدينار ما يُجمع مع الدولار
+        rl = json.loads(q("SELECT web.rs_list('%s')" % self.ua)); self.assertEqual([x["city"] for x in rl], ["بغداد", "دبي"]); self.assertEqual(rl[0]["accounts"], ["1111111"])
+        self.assertEqual(json.loads(q("SELECT web.rs_list('%s')" % self.ub)), [])
+        self.raises("SELECT web.rs_update('%s'::uuid,'%s'::uuid,'وكيل بغداد2','بغداد',ARRAY['1111111'],9,100)" % (self.ub, A), "account_invalid")      # مالك ثاني ما يعدّل
+        self.assertEqual(q("SELECT web.rs_update('%s'::uuid,'%s'::uuid,'وكيل بغداد2','بغداد',ARRAY[]::text[],9,100)" % (self.ub, A)), "f")
+        self.assertEqual(q("SELECT web.rs_update('%s'::uuid,'%s'::uuid,'وكيل بغداد','بغداد',ARRAY['1111111'],9,100)" % (self.ua, A)), "t")
+        info = json.loads(q("SELECT web.rs_lookup('%s')" % hs("rsA"))); self.assertEqual((info["state"], info["has_pwd"]), ("ok", False))
+        sh = hs("sessA"); self.assertEqual(q("SELECT web.rs_session_create('%s'::uuid,'%s',24)" % (A, sh)), "t")
+        sg = json.loads(q("SELECT web.rs_session_get('%s')" % sh)); self.assertEqual((sg["reseller_id"], sg["accounts"], sg["max_advertisers"], sg["totals"]["n"]), (A, ["1111111"], 9, 2))
+        for i in range(5): q("SELECT web.rs_login_fail('%s'::uuid)" % A)
+        self.assertEqual(json.loads(q("SELECT web.rs_lookup('%s')" % hs("rsA")))["state"], "locked")
+        self.assertEqual(q("SELECT web.rs_rotate('%s'::uuid,'%s'::uuid,'%s')" % (self.ua, A, hs("rsA2"))), "t"); self.assertEqual(q("SELECT web.rs_session_get('%s')" % sh), "")      # الرابط الجديد يلغي الجلسات
+        self.assertEqual(q("SELECT web.rs_revoke('%s'::uuid,'%s'::uuid)" % (self.ua, A)), "t"); self.assertEqual(q("SELECT web.rs_dg_list('%s')" % A), "")
+        self.raises("SELECT web.rs_dg_create('%s'::uuid,'x','1111111','viewer',0,'%s',3)" % (A, hs("d9")), "rs_inactive"); self.raises("SELECT web.rs_dg_delete('%s'::uuid,'%s'::uuid)" % (A, d1), "rs_inactive")
+        self.raises("SELECT * FROM web.resellers", "permission denied"); self.raises("SELECT * FROM web.reseller_accounts", "permission denied")
+
     def test_22_idempotent_apply_changes_nothing_outside_web_and_down_cleans(self):
         self.assertEqual(self.sql(B.SNAP), self.base2); self.file("84_web_actions.sql"); self.assertEqual(self.sql(B.SNAP), self.base2)
-        self.file("139_web_delegate_reviews_down.sql"); self.file("138_web_delegate_spend_down.sql"); self.file("137_web_delegate_billing_down.sql"); self.file("134_web_devices_down.sql"); self.file("133_web_delegates_down.sql"); self.file("132_web_mail_reports_down.sql"); self.file("131_web_no_daily_cap_down.sql"); self.file("130_web_launch_throughput_down.sql"); self.file("129_web_tt_health_down.sql"); self.file("128_web_daily_cap_down.sql"); self.file("127_web_wa_forget_down.sql"); self.file("126_web_action_replay_down.sql"); self.file("108_web_admin_subs_down.sql"); self.file("107_web_plans_down.sql"); self.file("106_web_landing_down.sql"); self.file("105_web_wa_down.sql"); self.file("104_web_admin_message_down.sql"); self.file("103_web_first_launch_limit_down.sql"); self.file("102_web_review_down.sql"); self.file("101_web_objectives_down.sql"); self.file("99_web_snap_reads_down.sql"); self.file("98_web_menu_balances_down.sql"); self.file("97_web_bc_balance_down.sql"); self.file("96_web_read_balance_meta_down.sql"); self.file("95_web_read_balance_down.sql"); self.file("94_web_fb_pages_down.sql"); self.file("93_web_fb_shares_down.sql"); self.file("92_web_interests_down.sql"); self.file("91_web_reads_down.sql"); self.file("90_web_testimonials_down.sql"); self.file("89_web_reviews_down.sql"); self.file("88_web_notify_down.sql"); self.file("87_web_platform_links_down.sql"); self.file("86_web_signup_down.sql"); self.file("85_web_chat_down.sql"); self.file("84_web_actions_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND (p.proname LIKE 'action%' OR p.proname LIKE 'chat%')"), "0")
+        self.file("140_web_resellers_down.sql"); self.file("139_web_delegate_reviews_down.sql"); self.file("138_web_delegate_spend_down.sql"); self.file("137_web_delegate_billing_down.sql"); self.file("134_web_devices_down.sql"); self.file("133_web_delegates_down.sql"); self.file("132_web_mail_reports_down.sql"); self.file("131_web_no_daily_cap_down.sql"); self.file("130_web_launch_throughput_down.sql"); self.file("129_web_tt_health_down.sql"); self.file("128_web_daily_cap_down.sql"); self.file("127_web_wa_forget_down.sql"); self.file("126_web_action_replay_down.sql"); self.file("108_web_admin_subs_down.sql"); self.file("107_web_plans_down.sql"); self.file("106_web_landing_down.sql"); self.file("105_web_wa_down.sql"); self.file("104_web_admin_message_down.sql"); self.file("103_web_first_launch_limit_down.sql"); self.file("102_web_review_down.sql"); self.file("101_web_objectives_down.sql"); self.file("99_web_snap_reads_down.sql"); self.file("98_web_menu_balances_down.sql"); self.file("97_web_bc_balance_down.sql"); self.file("96_web_read_balance_meta_down.sql"); self.file("95_web_read_balance_down.sql"); self.file("94_web_fb_pages_down.sql"); self.file("93_web_fb_shares_down.sql"); self.file("92_web_interests_down.sql"); self.file("91_web_reads_down.sql"); self.file("90_web_testimonials_down.sql"); self.file("89_web_reviews_down.sql"); self.file("88_web_notify_down.sql"); self.file("87_web_platform_links_down.sql"); self.file("86_web_signup_down.sql"); self.file("85_web_chat_down.sql"); self.file("84_web_actions_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND (p.proname LIKE 'action%' OR p.proname LIKE 'chat%')"), "0")
         self.assertEqual(self.sql(B.SNAP), self.base2); self.file("81_web_portal.sql"); self.file("83_web_links.sql"); self.file("84_web_actions.sql"); self.file("85_web_chat.sql"); self.file("86_web_signup.sql"); self.file("124_web_fb_login.sql"); self.file("87_web_platform_links.sql"); self.file("88_web_notify.sql"); self.file("89_web_reviews.sql"); self.file("90_web_testimonials.sql"); self.file("91_web_reads.sql"); self.file("92_web_interests.sql"); self.file("93_web_fb_shares.sql"); self.file("94_web_fb_pages.sql"); self.file("95_web_read_balance.sql"); self.file("96_web_read_balance_meta.sql"); self.file("97_web_bc_balance.sql"); self.file("98_web_menu_balances.sql"); self.file("99_web_snap_reads.sql"); self.file("103_web_first_launch_limit.sql"); self.file("104_web_admin_message.sql"); self.file("105_web_wa.sql"); self.file("106_web_landing.sql"); self.file("107_web_plans.sql"); self.file("108_web_admin_subs.sql")
 
     def test_101_objective_tag_isolation_draft_only_and_usage_admin_only(self):
