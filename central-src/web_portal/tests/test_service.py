@@ -742,13 +742,17 @@ class T(unittest.TestCase):
 
     def test_v146_campaign_rows_show_real_approval_chip(self):
         tok, c = self.dg_enter("admin", "100")
-        its = [dict(x) for x in self.DG_ITEMS["items"]]; its[0]["review"] = "review"; its[1]["review"] = "rejected"; its[1]["review_reason"] = "ادعاء <i>مضلل</i>"; its[2]["review"] = "active"
+        its = [dict(x) for x in self.DG_ITEMS["items"]]; its[0]["review"] = "active"; its[1]["review"] = "rejected"; its[1]["review_reason"] = "ادعاء <i>مضلل</i>"; its[2]["review"] = "review"; its[2]["code"] = "on"
         self.st.dg_read_res = {"status": "done", "message": None, "result": {**self.DG_ITEMS, "items": its}}
         s, b, _ = c.req("GET", "/d?f=all"); self.assertEqual(s, 200)
-        for x in ("قيد مراجعة تيك توك", "مرفوضة من تيك توك", "ادعاء &lt;i&gt;مضلل&lt;/i&gt;"): self.assertIn(x, b)
+        for x in ("قيد المراجعة", "تم رفض الحملة", "ادعاء &lt;i&gt;مضلل&lt;/i&gt;", "تم التنشيط — نشطة حالياً"): self.assertIn(x, b)
+        self.assertNotIn("تتعلّم", b)
         self.assertNotIn("<i>مضلل</i>", b)
         self.st.dg_read_res = {"status": "done", "message": None, "result": self.DG_ITEMS}; b2 = c.req("GET", "/d")[1]
-        for x in ("قيد مراجعة تيك توك", "مرفوضة من تيك توك", "معتمدة"): self.assertNotIn(x, b2)       # بلا بيانات ← ما نعرض شي (ما نخمّن)
+        for x in ("⏳ قيد المراجعة", "🚫 تم رفض الحملة", "✅ تم التنشيط"): self.assertNotIn(x, b2)       # بلا بيانات ← ما نخمّن موافقة
+        self.assertIn("تم الرفع — حالة المراجعة غير متاحة", b2); self.assertNotIn("تتعلّم", b2)
+        d = list(self.st.dgs.values())[0]; cid = str(self.DG_ITEMS["items"][0]["id"]); d["reviews"] = {cid: {"state": "review", "label": "قيد المراجعة", "name": "x", "usd": 1, "since": "2026-12-22T10:00:00Z"}}
+        b3 = c.req("GET", "/d")[1]; self.assertIn("⏳ قيد المراجعة", b3)                             # بديل: حالة العامل المحفوظة لما القراءة الحية ما فيها حالة
 
     def test_v145_review_card_for_advertiser_and_owner(self):
         tok, c = self.dg_enter("admin", "100"); d = list(self.st.dgs.values())[0]; self.login()
@@ -757,7 +761,7 @@ class T(unittest.TestCase):
                         "185002": {"state": "active", "label": "نشطة وتعمل", "name": "حملة العبايات", "usd": 20, "since": "2026-12-22T09:00:00Z"},
                         "185003": {"state": "rejected", "label": "مرفوضة", "name": "حملة مرفوضة", "usd": 10, "since": "2026-12-22T08:00:00Z", "reason": "سياسة <b>الادعاءات</b>"}}
         s, b, _ = c.req("GET", "/d"); self.assertEqual(s, 200)
-        for x in ("حملة الشامبو", "قيد المراجعة", "حملة العبايات", "نشطة", "حملة مرفوضة", "سبب الرفض", "سياسة &lt;b&gt;الادعاءات&lt;/b&gt;", "③ مرفوضة", "تيك توك يراجع الإعلان"): self.assertIn(x, b)
+        for x in ("حملة الشامبو", "① تم الرفع", "② قيد المراجعة", "الحملة قيد المراجعة", "حملة العبايات", "نشطة حالياً", "تم تنشيط الحملة", "حملة مرفوضة", "تم رفض الحملة", "السبب:", "سياسة &lt;b&gt;الادعاءات&lt;/b&gt;", "③ تم الرفض", "③ تم التنشيط"): self.assertIn(x, b)
         self.assertNotIn("<b>الادعاءات</b>", b)                                               # الهروب من HTML
         d["reviews"]["185003"].pop("reason"); self.assertIn("ما رجّع السبب", c.req("GET", "/d")[1])        # بلا سبب ← صدق، ما نخترع
         s, b, _ = self.cl.req("GET", "/agents"); self.assertEqual(s, 200)

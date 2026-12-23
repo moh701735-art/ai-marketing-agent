@@ -71,6 +71,6 @@ def build(now, prev, day_index=0):
     if weak: parts.append("عندك %d حملة تحتاج مراجعة: %s." % (len(weak), "، ".join("«%s»" % d["name"] for d in weak[:3])))
     if cost_up: parts.append("ارتفعت تكلفة «%s» من $%s إلى $%s." % (cost_up[0]["name"], round(cost_up[0]["was"], 2), round(cost_up[0]["now"], 2)))
     if stalled: parts.append("«%s» صرفت $%s بدون نتائج جديدة." % (stalled[0]["name"], stalled[0]["spend"]))
-    if not (best or weak or cost_up or stalled): parts.append("ما في شي يحتاج تدخل الحين، وبعض الحملات لسا تتعلّم.")
+    if not (best or weak or cost_up or stalled): parts.append("ما في شي يحتاج تدخل الحين، وبعض الحملات جديدة وبياناتها قليلة.")
     return {"text": " ".join(parts), "best": best, "review": [{"name": d["name"]} for d in weak], "cost_up": cost_up, "stalled": stalled, "spend_total": spend_total, "spend_delta": delta,
             "results_total": round(sum(rs)) if rs else None, "campaigns": len(act), "compared": bool(pm), "tips": tips[:3], "test_idea": TESTS[int(day_index) % len(TESTS)], "age_min": int(float(now["age_s"]) // 60)}

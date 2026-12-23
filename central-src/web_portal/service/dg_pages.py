@@ -38,21 +38,32 @@ def _allow_line(d):
     return "<span class=\"chip\">رصيدك للرفع: %s$ من %s$</span>" % (esc("%g" % round(left, 2)), esc("%g" % float(d.get("allowance") or 0)))
 
 
-_APPR = {"review": ("", "⏳ قيد مراجعة تيك توك"), "rejected": ("off", "🚫 مرفوضة من تيك توك"), "active": ("ok", "✅ معتمدة وتعمل"), "scheduled": ("ok", "✅ معتمدة وتبدأ بموعدها"), "approved": ("ok", "✅ معتمدة")}
+_APPR = {"submitted": ("", "📨 تم الرفع"), "review": ("", "⏳ قيد المراجعة"), "rejected": ("off", "🚫 تم رفض الحملة"), "active": ("ok", "✅ تم التنشيط — نشطة حالياً"), "scheduled": ("ok", "✅ تم التنشيط — تبدأ بموعدها"), "approved": ("ok", "✅ تم التنشيط")}
 
 
-def _appr_chip(x):
-    """v146: حالة الموافقة الحقيقية من تيك توك (من مجموعة الإعلان) جنب «شغّالة»: شغّالة ≠ معتمدة. غير معروفة/متوقفة = ما نعرض شي (ما نخمّن)."""
-    k = _APPR.get(x.get("review"))
-    if not k: return ""
-    why = (" — " + esc(x.get("review_reason"))) if x.get("review") == "rejected" and x.get("review_reason") else ""
+def _state_of(x, rv):
+    """v153.3: حالة الحملة الحقيقية (تم الرفع / قيد المراجعة / نشطة / مرفوضة) = قراءة الحملات الحية أولاً، وإلا ما حفظه العامل بـreviews. None = غير معروفة (ما نخمّن)."""
+    s = x.get("review")
+    if s in _APPR: return s, x.get("review_reason")
+    v = (rv or {}).get(str(x.get("id") or "")) if isinstance(rv, dict) else None
+    if isinstance(v, dict) and v.get("state") in _APPR: return v["state"], v.get("reason")
+    return None, None
+
+
+def _appr_chip(x, rv=None):
+    """v146/v153.3: حالة الموافقة الحقيقية من تيك توك. شغّالة ≠ معتمدة: الحملة النشطة بتشغيلها بس بدون حالة مراجعة معروفة تظهر «تم الرفع — حالة المراجعة غير متاحة» (بلا تخمين). المتوقفة/المنتهية = ما نعرض شي."""
+    if x.get("code") not in ("on", "warn", "wait"): return ""
+    state, reason = _state_of(x, rv)
+    k = _APPR.get(state)
+    if not k: return "<br><span class=\"chip\">📨 تم الرفع — حالة المراجعة غير متاحة الآن</span>"
+    why = (" — " + esc(reason)) if state == "rejected" and reason else ""
     return "<br><span class=\"chip %s\">%s%s</span>" % (k[0], k[1], why)
 
 
 def _verdict_chip(v): return "<span class=\"chip %s\">%s %s</span>" % ("ok" if v == "strong" else "off" if v == "weak" else "", dgm.EMOJI.get(v, ""), esc(dgm.VERDICT_AR.get(v, v)))
 
 
-def _camp_rows(csrf, st, cur, f="all", acct=""):
+def _camp_rows(csrf, st, cur, f="all", acct="", rv=None):
     if not isinstance(st, dict): return "<div class=\"c\"><h2>حملات الحساب</h2><p class=\"m\">قراءة الحملات غير متاحة حالياً. حاول بعد شوي.</p></div>", None
     s = st.get("status")
     if s in ("pending", "processing"):
@@ -73,7 +84,7 @@ def _camp_rows(csrf, st, cur, f="all", acct=""):
         btn = "<form method=\"post\" action=\"/d/status\" class=\"inl\">%s<button class=\"%s\" type=\"submit\">%s</button></form>" % (_hid(csrf, cid=cid, to="pause" if on else "resume"), "no" if on else "go", "⏸ إيقاف" if on else "▶ تشغيل")
         det = "الصرف %s%s%s · %s %s%s" % (_money(x.get("spend"), cur), (" (اليوم %s)" % _money(x.get("spend_today"), cur)) if x.get("spend_today") is not None else "", (" · مشاهدات %s · نقرات %s" % (int(x.get("impressions") or 0), int(x.get("clicks") or 0))) if x.get("impressions") is not None else "", "رسائل" if x.get("results_kind") == "messages" else "النتائج", "—" if x.get("results") is None else int(x["results"]),
                                        (" · سعر %s %s" % ("الرسالة" if x.get("results_kind") == "messages" else "النتيجة", _money(x.get("cpr"), cur))) if x.get("cpr") is not None else "")
-        rows.append("<div class=\"row\" style=\"--i:%d\">%s<div class=\"nm\"><b>%s</b><small>%s</small>%s</div>%s<span class=\"chip\">%s</span>%s</div>" % (min(i, 14), LOGO["camp"], esc(x.get("name")), esc(det), _appr_chip(x), _verdict_chip(x["v"]), esc(x.get("label")), btn))
+        rows.append("<div class=\"row\" style=\"--i:%d\">%s<div class=\"nm\"><b>%s</b><small>%s</small>%s</div>%s%s%s</div>" % (min(i, 14), LOGO["camp"], esc(x.get("name")), esc(det), _appr_chip(x, rv), "" if x.get("v") in ("learning", "nodata") else _verdict_chip(x["v"]), ("" if x.get("code") in ("on", "warn", "wait") else "<span class=\"chip\">%s</span>" % esc(x.get("label"))), btn))
     c = summ["counts"]
     chips = " ".join("<span class=\"chip %s\">%s %d %s</span>" % ("ok" if k == "strong" else "off" if k == "weak" else "", dgm.EMOJI[k], c[k], esc(dgm.VERDICT_AR[k])) for k in ("strong", "ok", "weak", "learning", "paused") if c.get(k))
     note = "" if r.get("metrics") else "<p class=\"m\">أرقام الصرف والنتائج غير متوفرة حالياً من تيك توك.</p>"
@@ -89,8 +100,8 @@ def _report(summ):
     c = summ["counts"]; L = []
     if summ.get("best"): L.append("✅ أفضل حملة: «%s» (%s نتيجة)" % (summ["best"].get("name"), int(summ["best"].get("results") or 0)))
     if summ.get("worst"): L.append("⚠️ تحتاج انتباه: «%s» صرفت بلا نتائج" % summ["worst"].get("name"))
-    if not L: L.append("ما في حملات ناجحة أو ضعيفة واضحة لحد الآن (أغلبها تتعلّم أو متوقفة).")
-    tail = "الحكم بنفس قواعد الموظف الذكي: ضعيفة = صرف 0.50$ أو أكثر بلا أي نتيجة. الحملة الجديدة تحتاج وقت حتى تتعلّم."
+    if not L: L.append("ما في حملات ناجحة أو ضعيفة واضحة لحد الآن (أغلبها جديدة وبياناتها قليلة أو متوقفة).")
+    tail = "الحكم بنفس قواعد الموظف الذكي: ضعيفة = صرف 0.50$ أو أكثر بلا أي نتيجة. الحملة الجديدة تحتاج وقت حتى تتجمّع بياناتها."
     return "<div class=\"c\"><h2>🤖 تقرير الموظف الذكي</h2>%s<p class=\"m\">%s</p></div>" % ("".join("<p>%s</p>" % esc(x) for x in L), esc(tail))
 
 
@@ -125,8 +136,8 @@ def stat_html(d):
 _RV_CSS = ("<style>.rv{border:1px solid rgba(255,255,255,.14);border-radius:14px;padding:12px;margin:10px 0;background:rgba(255,255,255,.04)}.rv.r{border-color:#ff3d8b77;background:#ff3d8b14}.rv.a{border-color:#22c55e66;background:#22c55e12}"
            ".rv .t{display:flex;justify-content:space-between;gap:8px;align-items:center}.stp{display:flex;gap:6px;margin:10px 0 4px}.stp i{flex:1;font-style:normal;text-align:center;font-size:.74rem;padding:6px 2px;border-radius:9px;background:rgba(255,255,255,.07);color:#9aa3c7}"
            ".stp i.d{background:#22c55e26;color:#bbf7d0}.stp i.n{background:#f59e0b2e;color:#fde68a;animation:rvp 1.6s ease-in-out infinite}.stp i.x{background:#ff3d8b2e;color:#ffc2dc}@keyframes rvp{50%{opacity:.55}}</style>")
-_RV_SUM = {"active": ("a", "✅", "نشطة"), "scheduled": ("a", "✅", "مقبولة"), "approved": ("a", "✅", "مقبولة"), "paused": ("", "⏸", "متوقفة"), "ended": ("", "🏁", "انتهت"), "rejected": ("r", "🚫", "مرفوضة"),
-           "review": ("", "⏳", "قيد المراجعة"), "submitted": ("", "📨", "انرفعت"), "unknown": ("", "❔", "غير معروفة"), "gone": ("", "🗑", "محذوفة")}
+_RV_SUM = {"active": ("a", "✅", "نشطة حالياً"), "scheduled": ("a", "✅", "تم التنشيط"), "approved": ("a", "✅", "تم التنشيط"), "paused": ("", "⏸", "متوقفة"), "ended": ("", "🏁", "انتهت"), "rejected": ("r", "🚫", "تم رفض الحملة"),
+           "review": ("", "⏳", "قيد المراجعة"), "submitted": ("", "📨", "تم الرفع"), "unknown": ("", "❔", "غير معروفة"), "gone": ("", "🗑", "محذوفة")}
 
 
 def _ago(sec):
@@ -140,20 +151,21 @@ def review_card(d, owner=False):
     if d.get("role") != "admin": return ""
     rv = d.get("reviews") if isinstance(d.get("reviews"), dict) else {}
     items = sorted([v for v in rv.values() if isinstance(v, dict)], key=lambda v: str(v.get("since") or ""), reverse=True)[:8 if owner else 10]
-    if not items: return "" if owner else "<div class=\"c\"><h2>📋 حالة حملاتي</h2><p class=\"m\">لما ترفع حملة، تظهر هنا حالتها: قيد المراجعة ← نشطة أو مرفوضة.</p></div>"
+    if not items: return "" if owner else "<div class=\"c\"><h2>📋 حالة حملاتي</h2><p class=\"m\">لما ترفع حملة، تظهر هنا حالتها: تم الرفع ← قيد المراجعة ← تم التنشيط أو تم الرفض. إذا رفعت حملة قبل لحظات، حدّث الصفحة بعد نصف دقيقة.</p></div>"
     out = []
     for v in items:
         stt = str(v.get("state") or "unknown"); cls, ic, short = _RV_SUM.get(stt, _RV_SUM["unknown"])
         s1, s2, s3 = ("d", "d", "d") if stt in ("active", "scheduled", "approved", "paused", "ended") else ("d", "d", "x") if stt == "rejected" else ("d", "n", "") if stt == "review" else ("d", "", "") if stt == "submitted" else ("d", "d", "")
-        res = {"active": "③ نشطة", "scheduled": "③ مقبولة", "approved": "③ مقبولة", "paused": "③ مقبولة", "ended": "③ انتهت", "rejected": "③ مرفوضة"}.get(stt, "③ النتيجة")
-        steps = "<div class=\"stp\"><i class=\"%s\">① انرفعت</i><i class=\"%s\">② المراجعة</i><i class=\"%s\">%s</i></div>" % (s1, s2, s3, res)
-        extra = ""
+        res = {"active": "③ تم التنشيط", "scheduled": "③ تم التنشيط", "approved": "③ تم التنشيط", "paused": "③ تم التنشيط", "ended": "③ انتهت", "rejected": "③ تم الرفض"}.get(stt, "③ التنشيط أو الرفض")
+        steps = "<div class=\"stp\"><i class=\"%s\">① تم الرفع</i><i class=\"%s\">② قيد المراجعة</i><i class=\"%s\">%s</i></div>" % (s1, s2, s3, res)
+        extra = {"submitted": "<p class=\"m\"><b>تم رفع الحملة.</b> بانتظار أن تبدأ المراجعة عند تيك توك.</p>", "review": "<p class=\"m\"><b>الحملة قيد المراجعة</b> عند تيك توك.</p>",
+                 "active": "<p class=\"o\"><b>تم تنشيط الحملة — نشطة حالياً.</b></p>", "scheduled": "<p class=\"o\"><b>تم تنشيط الحملة</b> وتبدأ بموعدها.</p>", "approved": "<p class=\"o\"><b>تم تنشيط الحملة.</b></p>"}.get(stt, "")
+        if owner: extra = ""
         if stt == "rejected":
             why = v.get("reason")
-            extra = ("<p class=\"e\"><b>سبب الرفض:</b> %s</p>" % esc(why)) if why else "<p class=\"e\"><b>تيك توك رفض الإعلان.</b> ما رجّع السبب بالـAPI؛ افتح تيك توك ← إدارة الإعلانات ← الحملة ← الإعلان لتشوف السبب.</p>"
+            extra = ("<p class=\"e\"><b>تم رفض الحملة.</b> السبب: %s</p>" % esc(why)) if why else "<p class=\"e\"><b>تم رفض الحملة.</b> تيك توك رفض الإعلان. ما رجّع السبب بالـAPI؛ افتح تيك توك ← إدارة الإعلانات ← الحملة ← الإعلان لتشوف السبب.</p>"
             if not owner: extra += "<p class=\"cap\">أسباب شائعة: كلام مبالغ/وعود مضمونة، منتج مقيّد، صورة أو فيديو مخالف، رابط أو رقم غير صالح. عدّل وارفع حملة جديدة.</p>"
-        elif stt == "review" and not owner: extra = "<p class=\"cap\">تيك توك يراجع الإعلان؛ عادة من دقايق لساعات. تتحدّث هذي الصفحة تلقائياً.</p>"
-        elif stt in ("active",) and not owner: extra = "<p class=\"o\">الإعلان معتمد وشغّال عند تيك توك.</p>"
+        elif stt == "review" and not owner: extra += "<p class=\"cap\">المراجعة عادة من دقايق لساعات. حدّث الصفحة حتى تشوف النتيجة.</p>"
         elif stt == "approved" and v.get("label"): extra = "<p class=\"m\">%s</p>" % esc(v.get("label"))
         elif stt == "unknown": extra = "<p class=\"cap\">حالة تيك توك: %s</p>" % esc(v.get("raw") or v.get("label"))
         out.append("<div class=\"rv %s\"><div class=\"t\"><b>%s</b><span class=\"chip %s\">%s %s</span></div>%s%s<small class=\"m\">%s$ · %s</small></div>" % (
@@ -170,7 +182,7 @@ def stat_card(d):
 
 def home_page(csrf, d, st, acts, note="", ok="", f="all"):
     cur = "USD"
-    camps, summ = _camp_rows(csrf, st, cur, f, d.get("ad_account"))
+    camps, summ = _camp_rows(csrf, st, cur, f, d.get("ad_account"), d.get("reviews"))
     pending = isinstance(st, dict) and st.get("status") in ("pending", "processing")
     head = ("<div class=\"c top\"><div class=\"who\">%s<div><b>%s</b><div class=\"m\" dir=\"ltr\">%s</div></div></div><div><span class=\"chip\">%s</span> %s</div></div>"
             % (LOGO["tiktok"], esc(d.get("label")), esc(d.get("ad_account")), esc(dgm.ROLE_AR.get(d.get("role"), "")), _allow_line(d)))

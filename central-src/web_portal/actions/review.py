@@ -11,13 +11,13 @@ import re
 
 FX = 1555.0
 GOOD_COST, OK_COST = 0.40, 0.60           # $ لكل رسالة (نفس حدود تقرير تيليجرام/الحارس)
-LEARN_HOURS, MIN_SPEND = 6.0, 1.0         # قبلها نعتبرها «تتعلّم»
+LEARN_HOURS, MIN_SPEND = 6.0, 1.0         # قبلها نعتبرها «جديدة»
 ZERO_SPEND, ZERO_HOURS = 0.50, 3.0        # صرف ≥0.50$ بعد ≥3 ساعات بلا أي نتيجة = ضعيفة
 MAX_MSG = 2900
 PLAT_AR = {"tiktok": "تيك توك", "meta": "فيسبوك/إنستغرام", "snapchat": "سناب شات"}
 RES_LABEL = {"whatsapp": "رسالة", "traffic": "نقرة", "leads": "عميل محتمل", "sales": "نتيجة", "views": "مشاهدة", "awareness": "وصول", "engagement": "تفاعل", "trf": "سحبة", "vid": "مشاهدة فيديو"}
 EMOJI = {"strong": "✅", "ok": "🟡", "weak": "⚠️", "learning": "⏳", "paused": "⏸", "stopped": "⛔", "nodata": "❔"}
-VERDICT_AR = {"strong": "قوية", "ok": "عادية", "weak": "ضعيفة", "learning": "تتعلّم", "paused": "متوقفة", "stopped": "أوقفها الحارس", "nodata": "ما قدرت أقرأها"}
+VERDICT_AR = {"strong": "قوية", "ok": "عادية", "weak": "ضعيفة", "learning": "جديدة", "paused": "متوقفة", "stopped": "أوقفها الحارس", "nodata": "ما قدرت أقرأها"}
 
 
 def usd(spend, cur):
@@ -142,7 +142,7 @@ def card(c):
     seq = c.get("seq")
     hint = {"weak": ("اكتب «تبديل %d» أو «طفّي %d»" % (seq, seq)) if seq else "حملة ضعيفة: راجعها أو طفّها من «حملاتي».",
             "strong": ("ناجحة! اكتب «كرر %d» لو تريد نكررها" % seq) if seq else "ناجحة ✅",
-            "learning": "لسا تتعلّم: لا تحكم عليها بالساعات الأولى.",
+            "learning": "حملة جديدة وبياناتها قليلة: لا تحكم عليها بالساعات الأولى.",
             "ok": "أداء عادي: خليها وتابع.",
             "nodata": c.get("why_nodata") or "ما رجع رد من المنصة.", "stopped": c.get("why") or "أوقفها الحارس.", "paused": "متوقفة."}.get(v, "")
     if v == "weak" and seq and c.get("variants"):

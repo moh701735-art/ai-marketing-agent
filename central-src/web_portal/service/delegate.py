@@ -9,7 +9,7 @@ GOOD_COST, OK_COST = 0.40, 0.60      # $ لكل رسالة (= review.GOOD_COST/O
 MIN_SPEND, ZERO_SPEND = 1.0, 0.50    # (= review.MIN_SPEND/ZERO_SPEND)
 ROLES = ("viewer", "admin")
 ROLE_AR = {"viewer": "مشاهد", "admin": "أدمن"}
-VERDICT_AR = {"strong": "ناجحة", "ok": "تجيب نتائج", "weak": "ضعيفة (صرف بلا نتائج)", "learning": "تتعلّم", "paused": "متوقفة", "nodata": "بلا بيانات"}
+VERDICT_AR = {"strong": "ناجحة", "ok": "تجيب نتائج", "weak": "ضعيفة (صرف بلا نتائج)", "learning": "جديدة (بيانات قليلة)", "paused": "متوقفة", "nodata": "بلا بيانات"}
 EMOJI = {"strong": "✅", "ok": "🟡", "weak": "⚠️", "learning": "⏳", "paused": "⏸", "nodata": "❔"}
 
 

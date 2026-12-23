@@ -1000,7 +1000,7 @@ def _rev_need(r, age):
     return st is None or st in ("submitted", "review", "unknown") or (st == "rejected" and age < 86400)
 
 
-def process_dg_review(deps, out=print, now=time.time, every=120):
+def process_dg_review(deps, out=print, now=time.time, every=45):
     """v145: بطاقة «حالة حملاتي» للمعلن: كل دقيقتين نقرأ حالة مجموعة الإعلان (مراجعة/نشطة/مرفوضة) للحملات اللي ما استقرت حالتها، نحفظها، ونبلّغ المالك عند الانتقال لنتيجة (نشطة/مرفوضة). فشل القراءة = ما نغيّر شي."""
     import datetime
     if now() - process_dg_review.last < every: return False

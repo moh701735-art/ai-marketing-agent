@@ -49,7 +49,7 @@ class T(unittest.TestCase):
         allowed = set(re.findall(r"\d+(?:\.\d+)?", json.dumps(cards, ensure_ascii=False))) | {"1", "2", "3", "24"}
         for n in re.findall(r"\d+(?:\.\d+)?", d["text"]): self.assertIn(n, allowed, n)                                                                                                              # ما في رقم مخترع بنص الملخص
         self.assertEqual({gd.build(NOW(cards), None, i)["test_idea"] for i in range(4)}, set(gd.TESTS)); self.assertEqual(gd.build(NOW(cards), None, 5)["test_idea"], gd.build(NOW(cards), None, 1)["test_idea"])
-        calm = gd.build(NOW([C("جديدة", "learning", 0.5, 0, None)]), None); self.assertIn("لسا تتعلّم", calm["text"]); self.assertEqual(len(calm["tips"]), 1)                                              # لا اقتراحات مصطنعة
+        calm = gd.build(NOW([C("جديدة", "learning", 0.5, 0, None)]), None); self.assertIn("جديدة وبياناتها قليلة", calm["text"]); self.assertEqual(len(calm["tips"]), 1)                                              # لا اقتراحات مصطنعة
 
 
 if __name__ == "__main__": unittest.main()
