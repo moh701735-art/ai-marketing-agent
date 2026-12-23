@@ -1020,7 +1020,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
 
         # ---- «الوكيل» (v122): رابط وصول مقيّد بحساب إعلاني واحد. الجلسة كوكي `dg` (غير `sid` تبع المالك)؛ الحساب والسقف يُفرضان بالقاعدة ----
         DG_HOURS = 720
-        DG_MSG = {"pwd_ok": "تم حفظ كلمة السر. من الحين الرابط يطلبها."}
+        DG_MSG = {"pwd_ok": "تم حفظ كلمة السر. من الحين الرابط يطلبها.", "act_hidden": "تم المسح من قائمة العمليات."}
         DG_ERR = {"bad_cid": "الحملة ما انلقت بحساب هذا الرابط. حدّث الصفحة وحاول من جديد.", "bad_req": "طلب غير صالح."}
 
         def dg_session(self):
@@ -1135,6 +1135,12 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 try: r = store.dg_status(did, cid, "PAUSED" if to == "pause" else "ACTIVE", str(it.get("name") or ""), str((st.get("result") or {}).get("currency") or "USD"), idem, sec.token_hash(token))
                 except Exception as e: return self.act_error(e)
                 log("dg_status_%s %s" % (to, str(r.get("action_id"))[:8])); return self.send(302, "", location="/d/action/" + str(r["action_id"]))
+            if path == "/d/actions/hide":      # v153.4: مسح (إخفاء) عمليات منتهية من واجهة المعلن فقط؛ السجل الأصلي يبقى
+                aid, all_ = str(f.get("aid", "")), str(f.get("all", "")) == "1"
+                if not all_ and not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", aid): return self.send(302, "", location="/d?e=bad_req")
+                try: store.dg_action_hide(did, aid if not all_ else "00000000-0000-0000-0000-000000000000", all_)
+                except Exception as e: return self.act_error(e)
+                log("dg_actions_hide %s" % ("all" if all_ else aid[:8])); return self.send(302, "", location="/d?m=act_hidden")
             if path == "/d/launch/preview":
                 if d.get("role") != "admin": return self.send(403, pages.message_page("غير مسموح", "صلاحيتك مشاهدة فقط: ما تقدر ترفع حملات."))
                 self._dgrw = True; return self.launch_preview(f, dg=d)

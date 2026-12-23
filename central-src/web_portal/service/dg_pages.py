@@ -105,14 +105,22 @@ def _report(summ):
     return "<div class=\"c\"><h2>🤖 تقرير الموظف الذكي</h2>%s<p class=\"m\">%s</p></div>" % ("".join("<p>%s</p>" % esc(x) for x in L), esc(tail))
 
 
-def _acts(rows):
+_ACT_DONE = ("done", "failed", "expired")
+
+
+def _acts(rows, csrf=""):
+    """آخر العمليات. v153.4: العملية المنتهية (تمت/فشلت/انتهت) تنمسح من واجهة المعلن بـ«✕» (إخفاء فقط، السجل الأصلي يبقى)، و«مسح الكل» بخطوتين (بدون JS)."""
     if not rows: return ""
     out = []
     for r in rows:
         lab = "إيقاف/تشغيل" if r.get("kind") == "campaign_status" else "رفع حملة"
-        out.append("<a class=\"row lk\" href=\"/d/action/%s\">%s<div class=\"nm\"><b>%s</b><small>%s</small></div><span class=\"chip %s\">%s</span></a>" % (
-            esc(r.get("action_id")), LOGO["camp"], esc(r.get("name") or lab), esc(str(r.get("created_at") or "")[:16]), "ok" if r.get("status") == "done" else "off" if r.get("status") == "failed" else "", esc(ACT_STAT.get(r.get("status"), r.get("status")))))
-    return "<div class=\"c\"><h2>آخر العمليات</h2>%s</div>" % "".join(out)
+        row = "<a class=\"row lk\" style=\"flex:1;margin:0\" href=\"/d/action/%s\">%s<div class=\"nm\"><b>%s</b><small>%s</small></div><span class=\"chip %s\">%s</span></a>" % (
+            esc(r.get("action_id")), LOGO["camp"], esc(r.get("name") or lab), esc(str(r.get("created_at") or "")[:16]), "ok" if r.get("status") == "done" else "off" if r.get("status") == "failed" else "", esc(ACT_STAT.get(r.get("status"), r.get("status"))))
+        x = ("<form method=\"post\" action=\"/d/actions/hide\" class=\"inl\">%s<button class=\"g\" type=\"submit\" title=\"مسح من القائمة\" aria-label=\"مسح\">✕</button></form>" % _hid(csrf, aid=r.get("action_id"))) if r.get("status") in _ACT_DONE else ""
+        out.append("<div style=\"display:flex;align-items:center;gap:8px;margin:9px 0\">%s%s</div>" % (row, x))
+    n = sum(1 for r in rows if r.get("status") in _ACT_DONE)
+    allb = ("<details style=\"margin-bottom:6px\"><summary class=\"m\">🗑 مسح كل العمليات المنتهية (%d)</summary><form method=\"post\" action=\"/d/actions/hide\">%s<p class=\"m\">يمسحها من هذي القائمة فقط؛ ما يلغي أي حملة ولا يرجّع فلوس.</p><button class=\"no\" type=\"submit\">تأكيد المسح</button></form></details>" % (n, _hid(csrf, all="1"))) if n > 1 else ""
+    return "<div class=\"c\"><h2>آخر العمليات</h2>%s%s</div>" % (allb, "".join(out))
 
 
 def _g(v): return "%g" % round(float(v or 0), 2)
@@ -191,7 +199,7 @@ def home_page(csrf, d, st, acts, note="", ok="", f="all"):
     else:
         pw = ("<details class=\"c\"><summary>🔐 احمِ رابطك بكلمة سر (اختياري)</summary><form method=\"post\" action=\"/d/pwd\" autocomplete=\"off\">%s<p class=\"m\">بعدها أي واحد يفتح الرابط لازم يكتبها. حروف وأرقام إنكليزية فقط، 6 خانات فأكثر.</p>"
               "<label>كلمة السر</label><input type=\"password\" name=\"pwd\" maxlength=\"64\" required autocomplete=\"new-password\"><label>أعدها</label><input type=\"password\" name=\"pwd2\" maxlength=\"64\" required autocomplete=\"new-password\"><button>احفظ</button></form></details>" % _hid(csrf))
-    body = head + _m("e", note) + _m("o", ok) + stat_card(d) + launch + review_card(d) + camps + _report(summ) + _acts(acts) + pw
+    body = head + _m("e", note) + _m("o", ok) + stat_card(d) + launch + review_card(d) + camps + _report(summ) + _acts(acts, csrf) + pw
     out = page("لوحة %s" % (d.get("label") or "الوكيل"), body)
     return out.replace("<title>", "<meta http-equiv=\"refresh\" content=\"3\"><title>", 1) if pending else out
 

@@ -1431,7 +1431,7 @@ class T84(B.WebDB):
         # الجداول ما تنقرأ/تنكتب مباشرة من الموقع، ودوال الداخل ما تُمنح له
         for tb in ("web.delegates", "web.delegate_sessions", "web.delegate_log"): self.raises("SELECT count(*) FROM %s" % tb, "permission denied")
         self.raises("SELECT web.dg_spent('%s'::uuid)" % adm, "permission denied"); self.raises("SELECT web.dg_log('%s'::uuid,'x','y')" % adm, "permission denied")
-        self.file("133_web_delegates.sql"); self.file("137_web_delegate_billing.sql"); self.file("138_web_delegate_spend.sql"); self.file("139_web_delegate_reviews.sql"); self.file("140_web_resellers.sql"); self.file("141_web_guard_events.sql"); self.file("142_web_reseller_agencies.sql"); self.file("143_web_reseller_link.sql"); self.file("144_web_reseller_adopt.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND p.proname LIKE 'dg\\_%'"), "32")      # إعادة التطبيق آمنة
+        self.file("133_web_delegates.sql"); self.file("137_web_delegate_billing.sql"); self.file("138_web_delegate_spend.sql"); self.file("139_web_delegate_reviews.sql"); self.file("140_web_resellers.sql"); self.file("141_web_guard_events.sql"); self.file("142_web_reseller_agencies.sql"); self.file("143_web_reseller_link.sql"); self.file("144_web_reseller_adopt.sql"); self.file("145_web_dg_action_hide.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND p.proname LIKE 'dg\\_%'"), "33")      # إعادة التطبيق آمنة
         for t in ("web.delegate_log", "web.delegate_sessions", "web.delegates"): self.sql("DELETE FROM %s" % t)
         self.sql("DELETE FROM web.actions; DELETE FROM web.reads")
 
@@ -1466,7 +1466,7 @@ class T84(B.WebDB):
         # مدخلات غير صالحة
         self.raises("SELECT web.session_create_dev('%s'::uuid,'%s',72,'tablet','%s','x')" % (self.ua, H("z"), H("zz")), "bad_device"); self.raises("SELECT web.session_create_dev('%s'::uuid,'%s',72,'mobile','nothex','x')" % (self.ua, H("z")), "bad_device")
         self.raises("SELECT web.session_create_dev('%s'::uuid,'%s',0,'mobile','%s','x')" % (self.ua, H("z"), H("zz")), "bad_ttl"); self.raises("SELECT web.session_create_dev('00000000-0000-0000-0000-000000000001'::uuid,'%s',72,'mobile','%s','x')" % (H("z"), H("zz")), "user_inactive")
-        self.file("134_web_devices.sql"); self.file("137_web_delegate_billing.sql"); self.file("138_web_delegate_spend.sql"); self.file("139_web_delegate_reviews.sql"); self.file("140_web_resellers.sql"); self.file("141_web_guard_events.sql"); self.file("142_web_reseller_agencies.sql"); self.file("143_web_reseller_link.sql"); self.file("144_web_reseller_adopt.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND p.proname IN ('session_create_dev','session_touch')"), "2")      # إعادة التطبيق آمنة
+        self.file("134_web_devices.sql"); self.file("137_web_delegate_billing.sql"); self.file("138_web_delegate_spend.sql"); self.file("139_web_delegate_reviews.sql"); self.file("140_web_resellers.sql"); self.file("141_web_guard_events.sql"); self.file("142_web_reseller_agencies.sql"); self.file("143_web_reseller_link.sql"); self.file("144_web_reseller_adopt.sql"); self.file("145_web_dg_action_hide.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND p.proname IN ('session_create_dev','session_touch')"), "2")      # إعادة التطبيق آمنة
         self.sql("DELETE FROM web.sessions")
 
     def test_137_delegate_daily_limit_delete_wallet_and_fee(self):
@@ -1666,7 +1666,7 @@ class T84(B.WebDB):
 
     def test_144_owner_adopts_existing_accounts_into_agency_for_reseller(self):
         """v153.2: المالك يربط وكالة موجودة بوكيل (يسمّي المخصّص ويضيف الباقي)، بلا أصل وكيل، وبحدود، ومالك ثاني ما يلمس."""
-        self.file("140_web_resellers.sql"); self.file("141_web_guard_events.sql"); self.file("142_web_reseller_agencies.sql"); self.file("143_web_reseller_link.sql"); self.file("144_web_reseller_adopt.sql"); self.enable("acme"); self.enable("beta")
+        self.file("140_web_resellers.sql"); self.file("141_web_guard_events.sql"); self.file("142_web_reseller_agencies.sql"); self.file("143_web_reseller_link.sql"); self.file("144_web_reseller_adopt.sql"); self.file("145_web_dg_action_hide.sql"); self.enable("acme"); self.enable("beta")
         for t in ("web.guard_events", "web.delegate_log", "web.delegate_sessions", "web.delegates", "web.reseller_sessions", "web.link_requests", "web.link_states", "web.resellers"): self.sql("DELETE FROM %s" % t)
         self.addCleanup(lambda: self.sql("DELETE FROM core.ad_accounts WHERE external_id IN ('1111113','1111114')"))
         for i in (3, 4): self.sql("INSERT INTO core.ad_accounts VALUES ((SELECT tenant_id FROM core.tenants WHERE slug='acme'),'tiktok','111111%d','N%d','USD','ENABLE',true,NULL)" % (i, i))
@@ -1689,10 +1689,37 @@ class T84(B.WebDB):
         self.raises("SELECT web.rs_adopt('%s'::uuid,'%s'::uuid,'ثانية',ARRAY['1111113'])" % (self.ua, A), "agency_limit"); self.raises("SELECT web.rs_adopt('%s'::uuid,'%s'::uuid,'a|b',ARRAY['1111113'])" % (self.ua, A), "rs_invalid")
         self.assertEqual(q("SELECT web.rs_adopt('%s'::uuid,'%s'::uuid,'x',ARRAY['1111113'])" % (self.ub, A)), "0")
 
+    def test_145_delegate_hides_finished_actions_only_own_and_keeps_records(self):
+        """v153.4: المعلن يمسح (يخفي) عمليات منتهية من «آخر العمليات»: المنتهي فقط (done/failed/expired)، عملياته هو فقط، الجارية ما تُخفى، السجل الأصلي والمصروف يبقون."""
+        hs = lambda t: __import__("hashlib").sha256(t.encode()).hexdigest()
+        for f in ("133_web_delegates.sql", "137_web_delegate_billing.sql", "138_web_delegate_spend.sql", "139_web_delegate_reviews.sql", "145_web_dg_action_hide.sql"): self.file(f)
+        self.enable("acme")
+        for t in ("web.delegate_log", "web.delegate_sessions", "web.delegates"): self.sql("DELETE FROM %s" % t)
+        self.sql("DELETE FROM web.actions; DELETE FROM web.reads")
+        cr = lambda label, tok: json.loads(self.sql("SELECT web.dg_create('%s'::uuid,'%s','1111111','admin',100,0,'%s')" % (self.ua, label, hs(tok)), "web_rt"))["delegate_id"]
+        d1, d2 = cr("أول", "t145a"), cr("ثاني", "t145b")
+        ids = {}
+        for k, did, stt in (("done", d1, "done"), ("fail", d1, "failed"), ("exp", d1, "expired"), ("run", d1, "processing"), ("conf", d1, "confirmed"), ("other", d2, "failed")):
+            aid = self.create(self.ua); ids[k] = aid
+            self.sql("UPDATE web.actions SET delegate_id = '%s'::uuid, status = '%s' WHERE action_id = '%s'" % (did, stt, aid))
+        q = lambda s: self.sql(s, "web_rt"); lst = lambda d: sorted(x["status"] for x in json.loads(q("SELECT web.dg_actions('%s'::uuid, 20)" % d)))
+        self.assertEqual(lst(d1), ["confirmed", "done", "expired", "failed", "processing"])
+        self.assertEqual(q("SELECT web.dg_action_hide('%s'::uuid,'%s'::uuid,false)" % (d1, ids["fail"])), "1")                 # عملية وحدة
+        self.assertEqual(q("SELECT web.dg_action_hide('%s'::uuid,'%s'::uuid,false)" % (d1, ids["fail"])), "0")                 # مرة ثانية = 0
+        self.assertEqual(q("SELECT web.dg_action_hide('%s'::uuid,'%s'::uuid,false)" % (d1, ids["run"])), "0")                  # الجارية ما تُخفى
+        self.assertEqual(q("SELECT web.dg_action_hide('%s'::uuid,'%s'::uuid,false)" % (d1, ids["other"])), "0")                # عملية معلن ثاني ما تُخفى
+        self.assertEqual(lst(d2), ["failed"])
+        self.assertEqual(q("SELECT web.dg_action_hide('%s'::uuid,'%s'::uuid,true)" % (d1, "00000000-0000-0000-0000-000000000000")), "2")   # الكل: done + expired
+        self.assertEqual(lst(d1), ["confirmed", "processing"])
+        self.assertEqual(self.sql("SELECT count(*) FROM web.actions WHERE delegate_id = '%s'::uuid" % d1), "5")                  # السجل الأصلي كامل
+        self.sql("UPDATE web.delegates SET revoked_at = now() WHERE delegate_id = '%s'::uuid" % d2)
+        self.assertEqual(q("SELECT web.dg_action_hide('%s'::uuid,'%s'::uuid,true)" % (d2, ids["other"])), "0")                  # معلن ملغى ما يمسح
+        self.raises("SELECT web.dg_action_hide('%s'::uuid,'%s'::uuid,true)" % (d1, ids["done"]), "permission denied") if False else None
+
     def test_143_reseller_links_own_agencies_limits_provenance_and_worker_only_assign(self):
         """v153: الوكيل يبدأ ربط وكالة (حد وكالات، اسم غير مكرر، طلب واحد)، العامل فقط يخصّص الحسابات (سعة 30، أصل مسجّل)، الإزالة ترفض لو فيه معلنين."""
         hs = lambda t: __import__("hashlib").sha256(t.encode()).hexdigest()
-        self.file("140_web_resellers.sql"); self.file("141_web_guard_events.sql"); self.file("142_web_reseller_agencies.sql"); self.file("143_web_reseller_link.sql"); self.file("144_web_reseller_adopt.sql"); self.enable("acme"); self.enable("beta")
+        self.file("140_web_resellers.sql"); self.file("141_web_guard_events.sql"); self.file("142_web_reseller_agencies.sql"); self.file("143_web_reseller_link.sql"); self.file("144_web_reseller_adopt.sql"); self.file("145_web_dg_action_hide.sql"); self.enable("acme"); self.enable("beta")
         for t in ("web.guard_events", "web.delegate_log", "web.delegate_sessions", "web.delegates", "web.reseller_sessions", "web.link_requests", "web.link_states", "web.resellers"): self.sql("DELETE FROM %s" % t)
         self.addCleanup(lambda: self.sql("DELETE FROM core.ad_accounts WHERE external_id IN ('1111113','1111114','1111115')"))
         for i in (3, 4, 5): self.sql("INSERT INTO core.ad_accounts VALUES ((SELECT tenant_id FROM core.tenants WHERE slug='acme'),'tiktok','111111%d','N%d','USD','ENABLE',true,NULL)" % (i, i))

@@ -360,7 +360,12 @@ class FakeStore:
         self.actions = getattr(self, "actions", {}); aid = "%08x-0000-0000-0000-%012x" % (len(self.actions) + 1, len(self.actions) + 1)
         self.actions[aid] = {"kind": "campaign_status", "user": d["owner"], "dg": did, "acct": d["ad_account"], "params": {"campaign_id": cid, "status": status, "name": name}, "card": [], "usd": 0, "cur": cur, "idem": idem, "hash": chash, "status": "confirmed", "message": None, "result": None}
         self.dg_calls.append(("status", did, cid, status, name, cur)); return {"action_id": aid, "name": name}
-    def dg_actions(self, did, n=10): return [{"action_id": k, "kind": a["kind"], "status": a["status"], "usd_total": a["usd"], "created_at": "2026-12-15T10:00:00Z", "name": a["params"].get("name")} for k, a in getattr(self, "actions", {}).items() if a.get("dg") == did]
+    def dg_actions(self, did, n=10): return [{"action_id": k, "kind": a["kind"], "status": a["status"], "usd_total": a["usd"], "created_at": "2026-12-15T10:00:00Z", "name": a["params"].get("name")} for k, a in getattr(self, "actions", {}).items() if a.get("dg") == did and not a.get("hidden")]
+    def dg_action_hide(self, did, aid, all_=False):
+        n = 0
+        for k, a in getattr(self, "actions", {}).items():
+            if a.get("dg") == did and a["status"] in ("done", "failed", "expired") and not a.get("hidden") and (all_ or k == aid): a["hidden"] = True; n += 1
+        self.dg_calls.append(("hide", did, aid, all_)); return n
     def dg_action_get(self, did, aid):
         a = getattr(self, "actions", {}).get(aid)
         return {"action_id": aid, "kind": a["kind"], "status": a["status"], "message": a["message"], "result": a["result"], "card": a["card"], "usd_total": a["usd"]} if a and a.get("dg") == did else None
@@ -852,6 +857,13 @@ class T(unittest.TestCase):
         for bad in ({"cid": "1850000000009999", "to": "pause"}, {"cid": "abc", "to": "pause"}, {"cid": "1850000000000001", "to": "delete"}):
             s, _, h = c.req("POST", "/d/status", {"csrf": t, **bad}); self.assertEqual(s, 302); self.assertIn("/d?e=", h["location"])
         self.assertEqual(len(self.st.dg_calls), n); self.assertEqual(c.req("POST", "/d/status", {"cid": "1850000000000001", "to": "pause"})[0], 403)   # CSRF
+        # v153.4: مسح العمليات المنتهية من واجهة المعلن (إخفاء فقط)
+        fl = [k for k, a in self.st.actions.items()][0]; self.st.actions[fl]["status"] = "failed"; s, b, _ = c.req("GET", "/d"); self.assertIn('action="/d/actions/hide"', b)
+        t = c.csrf("/d"); s, _, h = c.req("POST", "/d/actions/hide", {"csrf": t, "aid": "zzz"}); self.assertEqual((s, h["location"]), (302, "/d?e=bad_req"))
+        s, _, h = c.req("POST", "/d/actions/hide", {"csrf": "bad", "aid": fl}); self.assertNotEqual(s, 302)
+        s, _, h = c.req("POST", "/d/actions/hide", {"csrf": t, "aid": fl}); self.assertEqual((s, h["location"]), (302, "/d?m=act_hidden")); self.assertEqual(self.st.dg_calls[-1][0], "hide")
+        s, b, _ = c.req("GET", "/d?m=act_hidden"); self.assertIn("تم المسح من قائمة العمليات", b); self.assertNotIn("/d/action/" + fl, b)
+        s, _, h = c.req("POST", "/d/actions/hide", {"csrf": t, "all": "1"}); self.assertEqual(h["location"], "/d?m=act_hidden"); self.assertEqual(self.st.dg_calls[-1][3], True)
         aid = [k for k, a in self.st.actions.items()][0]; s, b, _ = c.req("GET", "/d/action/" + aid); self.assertEqual(s, 200); self.assertEqual(c.req("GET", "/d/action/" + "0" * 8 + "-0000-0000-0000-" + "0" * 12)[0], 404)
         self.assertEqual(c.req("GET", "/d/launch")[0], 403); self.assertEqual(c.req("POST", "/d/launch/preview", {"csrf": t, **self.FORM})[0], 403)   # مشاهد ما يرفع
         for path in ("/campaigns", "/launch", "/chat", "/agents"): self.assertIn(c.req("GET", path)[0], (302, 404))                         # صفحات المالك مقفلة على الوكيل

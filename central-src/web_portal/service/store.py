@@ -100,6 +100,7 @@ class Store:
     def dg_action_confirm(self, did, aid, chash): return self._js(self._one("SELECT web.dg_action_confirm(%s::uuid, %s::uuid, %s)", (did, aid, chash)))
     def dg_status(self, did, cid, status, name, cur, idem, chash): return self._js(self._one("SELECT web.dg_status(%s::uuid, %s, %s, %s, %s, %s, %s)", (did, cid, status, name, cur, idem, chash)))
     def dg_actions(self, did, n=10): return self._js(self._one("SELECT web.dg_actions(%s::uuid, %s)", (did, n))) or []
+    def dg_action_hide(self, did, aid, all_=False): return int(self._one("SELECT web.dg_action_hide(%s::uuid, %s::uuid, %s)", (did, aid, bool(all_))) or 0)
     def dg_action_get(self, did, aid): return self._js(self._one("SELECT web.dg_action_get(%s::uuid, %s::uuid)", (did, aid)))
     # v147: «الوكيل» (بغداد/دبي…) فوق المعلنين. جهة المالك (uid) ثم جهة الوكيل (rid من جلسته)
     def rs_create(self, uid, name, city, h, accts, mx, mxa): return self._js(self._one("SELECT web.rs_create(%s::uuid, %s, %s, %s, %s::text[], %s::int, %s::numeric)", (uid, name, city, h, list(accts), mx, mxa)))
