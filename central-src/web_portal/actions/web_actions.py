@@ -855,6 +855,15 @@ def process_dg_billing(deps, out=print, now=time.time, every=3600):
 process_dg_billing.last = 0.0
 
 
+DG_GEV_SQL = "SELECT web.guard_event(:'id'::uuid, :'ev', :'d');"
+
+
+def guard_event(deps, did, ev, detail, out=print):
+    """v148: سجل الحارس للمدير فقط (web.guard_events). تسجيل فقط: فشله ما يغيّر قرار الحارس ولا يوقف الدورة."""
+    try: deps.psql(DG_GEV_SQL, {"id": did, "ev": ev, "d": scrub(detail, 280)})
+    except Exception as e: out("guard event failed: %s" % scrub(e, 100))
+
+
 DG_STAT_SQL = "SELECT web.dg_stat_targets()::text;"
 DG_STAT_SAVE_SQL = "SELECT web.dg_stat_save(:'id'::uuid, :'stat'::jsonb, :'out'::boolean);"
 
@@ -891,18 +900,22 @@ def process_dg_spend(deps, out=print, now=time.time, every=300):
                 process_dg_spend.warned["c" + did] = now()
                 try: deps.psql(DG_BILL_MSG_SQL, {"u": owner, "body": "ℹ️ حساب المعلن «%s» بعملة %s، فالإيقاف التلقائي عند سقف الصرف (بالدولار) مو مفعّل له. تابع صرفه من بطاقته أو من تيك توك." % (lab, stat["currency"]), "payload": json.dumps({"kind": "alert"}, ensure_ascii=False)}); acted = True
                 except Exception as x: out("dg spend note failed: %s" % scrub(x, 100))
+            if st == "cleared": guard_event(deps, did, "spend_cleared", "رجع الصرف تحت السقف (%s$ من %s$)." % ("%g" % tot, "%g" % allow), out)
             if not is_out: continue
-            bad, paused = [], 0
+            bad, paused, pnames = [], 0, []
             live = [x for x in mine if x.get("code") in ("on", "warn", "wait")]
             if live:
                 raw = deps.psql(CTX_SQL.format(t=tid)); ctx, sep, _f = raw.rpartition("|")
                 for x in live:
                     try:
                         if not sep or not ctx.strip(): raise RuntimeError("ctx")
-                        set_platform_status(deps, ctx.strip(), "tiktok", acct, str(x["id"]), "PAUSED"); paused += 1
+                        set_platform_status(deps, ctx.strip(), "tiktok", acct, str(x["id"]), "PAUSED"); paused += 1; pnames.append(scrub(x.get("name"), 30) or str(x["id"])[-6:])
                     except Exception as e: bad.append(scrub(x.get("name"), 40)); out("dg spend pause failed %s: %s" % (str(x.get("id"))[-6:], scrub(e, 100)))
+            if st == "new_out":
+                guard_event(deps, did, "guard_paused", "وصل سقف الصرف (%s$ من %s$). %s" % ("%g" % tot, "%g" % allow, ("انوقفت %d حملة: %s" % (paused, "، ".join(pnames[:3]))) if paused else "ما كان عنده حملات شغّالة تنوقف."), out)
             warn_due = bool(bad) and now() - process_dg_spend.warned.get(did, 0) > 3600                      # فشل الإيقاف: تنبيه مرة بالساعة (مو كل 5 دقايق)
             if st == "new_out" or warn_due:
+                if warn_due: guard_event(deps, did, "guard_pause_failed", "ما كدرت أوقف: %s (الصرف %s$ من %s$)" % ("، ".join(bad[:3]), "%g" % tot, "%g" % allow), out)
                 if bad: process_dg_spend.warned[did] = now()
                 body = "🛑 المعلن «%s» وصل سقف الصرف (%s$ من %s$). %s%s" % (lab, "%g" % tot, "%g" % allow, ("انوقفت %d حملة من حملاته. " % paused) if paused else "",
                         ("⚠️ ما كدرت أوقف: %s. أوقفها يدوياً من تيك توك." % "، ".join(bad)) if bad else "ما يقدر يرفع أو يشغّل لحد ما ترفع رصيده.")
@@ -985,6 +998,8 @@ def process_dg_review(deps, out=print, now=time.time, every=120):
                 (state, label), g = pick; reason = adg_reason(g) if state == "rejected" else None
                 if prev and prev.get("state") == state and prev.get("reason") == reason: continue
                 new[cid] = {"state": state, "label": label, "name": scrub(l.get("name"), 80), "usd": l.get("usd"), "since": stamp, "reason": reason, "raw": scrub(g.get("secondary_status"), 40)}; changed = True
+                guard_event(deps, did, {"review": "camp_review", "rejected": "camp_rejected", "active": "camp_ok", "scheduled": "camp_ok", "approved": "camp_ok"}.get(state, "camp_state"),
+                            "«%s»: %s%s" % (scrub(l.get("name"), 60) or cid[-6:], label, (" — السبب: %s" % reason) if state == "rejected" and reason else (" — تيك توك ما رجّع السبب." if state == "rejected" else "")), out)
                 moved = (prev and prev.get("state") in ("submitted", "review") or (prev is None and age < 21600)) and state in ("active", "scheduled", "rejected")
                 if moved:
                     nm = scrub(l.get("name"), 60) or cid[-6:]

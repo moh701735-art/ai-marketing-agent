@@ -85,6 +85,7 @@ class Store:
     def wallet_info(self, uid): return self._js(self._one("SELECT web.wallet_info(%s::uuid)", (uid,))) or {}
     def topup_request(self, uid, amount, note): return self._js(self._one("SELECT web.topup_request(%s::uuid, %s::numeric, %s)", (uid, amount, note)))
     def topup_pending(self, admin): return self._js(self._one("SELECT web.topup_pending(%s::uuid)", (admin,)))
+    def guard_events_admin(self, admin, lim=40): return self._js(self._one("SELECT web.guard_events_admin(%s::uuid, %s)", (admin, int(lim))))      # v148: سجل الحارس — للمدير فقط
     def topup_decide(self, admin, req, approve): return bool(self._one("SELECT web.topup_decide(%s::uuid, %s::bigint, %s::boolean)", (admin, int(req), bool(approve))))
     def dg_revoke(self, uid, did): return bool(self._one("SELECT web.dg_revoke(%s::uuid, %s::uuid)", (uid, did)))
     def dg_rotate(self, uid, did, h): return bool(self._one("SELECT web.dg_rotate(%s::uuid, %s::uuid, %s)", (uid, did, h)))

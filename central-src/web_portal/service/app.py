@@ -5,7 +5,7 @@ import hashlib, hmac, html, json, os, re, secrets, sys, time, urllib.parse
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import dash_ui, delegate as dgm, dg_pages, emp_img, errdiag, growth_routes, launch, lp_pages, lp_render, objectives, pages, pwd_routes, rs_pages, security as sec, wa_pages
+from . import dash_ui, delegate as dgm, dg_pages, emp_img, errdiag, growth_routes, launch, lp_pages, lp_render, objectives, guard_ui, pages, pwd_routes, rs_pages, security as sec, wa_pages
 
 MAX_BODY = 16384
 LP_ID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"; LP_IMG_RE = re.compile("/pages/(" + LP_ID + ")/image"); LP_ID_RE = re.compile(LP_ID)
@@ -949,11 +949,13 @@ def make_handler(store, cookie_secure=True, cfg=None):
             except Exception as e: log("admin_links_error %s" % type(e).__name__); links = None
             try: wan = store.wa_admin_overview(who["user_id"])
             except Exception as e: log("admin_wa_error %s" % type(e).__name__); wan = None
+            try: gev = store.guard_events_admin(who["user_id"], 40)
+            except Exception as e: log("admin_guard_events_error %s" % type(e).__name__); gev = None
             try: tops = store.topup_pending(who["user_id"]) or []
             except Exception as e: log("admin_topups_error %s" % type(e).__name__); tops = []
             csrf, ck = self.csrf_cookie(); qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, max_num_fields=8)
             sent = (qs.get("sent") or [""])[0]; flt = {"q": (qs.get("q") or [""])[0][:60], "plan": (qs.get("plan") or [""])[0][:5], "st": (qs.get("st") or [""])[0][:12], "lk": (qs.get("lk") or [""])[0][:9]}
-            return self.send(200, pages.admin_page(ov, usage=usage, review=rv, notes=notes, csrf=csrf, subs=subs, links=links, extra=wa_pages.wa_admin_block(wan) + dg_pages.admin_topups_block(csrf, tops), flt=flt, subm=(qs.get("m") or [""])[0][:6], sent=sent if sent in ("ok", "bad", "err") else "", biz_id=str(cfg.get("fb_agency_business") or ""), obj_enabled=objectives.parse_enabled(cfg.get("obj_enabled")), fb_business_set=bool(re.fullmatch(r"[0-9]{5,25}", str(cfg.get("fb_agency_business") or "")))), cookies=ck)
+            return self.send(200, pages.admin_page(ov, usage=usage, review=rv, notes=notes, csrf=csrf, subs=subs, links=links, extra=wa_pages.wa_admin_block(wan) + dg_pages.admin_topups_block(csrf, tops) + guard_ui.admin_block(gev), flt=flt, subm=(qs.get("m") or [""])[0][:6], sent=sent if sent in ("ok", "bad", "err") else "", biz_id=str(cfg.get("fb_agency_business") or ""), obj_enabled=objectives.parse_enabled(cfg.get("obj_enabled")), fb_business_set=bool(re.fullmatch(r"[0-9]{5,25}", str(cfg.get("fb_agency_business") or "")))), cookies=ck)
 
         def admin_note(self, path, f):
             """«تعليم الموظف»: المدير يضيف/يعطّل ملاحظة (نصيحة بصياغته). الأذونات بالقاعدة (is_admin)، وللمدير فقط."""

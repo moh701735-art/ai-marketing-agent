@@ -195,6 +195,9 @@ class FakeStore:
     def wallet_info(self, uid): self._chk(); return getattr(self, "wallet", {"balance": 0, "fee_on": True, "fee": 1, "period_days": 30, "tx": [], "pending": []})
     def topup_request(self, uid, amount, note): self.topups = getattr(self, "topups", []) + [(uid, amount, note)]; return {"req_id": len(self.topups)}
     def topup_pending(self, admin): return getattr(self, "pending_topups", [])
+    def guard_events_admin(self, admin, lim=40):
+        if getattr(self, "gev_err", False): raise RuntimeError("db")
+        return getattr(self, "gev", None)
     def topup_decide(self, admin, req, approve): self.decided = getattr(self, "decided", []) + [(req, approve)]; return True
     def dg_revoke(self, uid, did):
         d = self._dgo(uid, did)
@@ -1663,6 +1666,18 @@ class T(unittest.TestCase):
         self.assertEqual(self.cl.req("GET", "/admin?lk=evil")[0], 200)                                      # قيمة مجهولة = بدون فلتر
         self.st.links = None; s, b, _ = self.cl.req("GET", "/admin"); self.assertEqual(s, 200); self.assertIn("ألف", b)    # ما في بيانات ربط: الصفحة تشتغل وبدون شارات
         self.st.links_fail = True; s, b, _ = self.cl.req("GET", "/admin"); self.assertEqual(s, 200); self.assertIn("المشتركين وإدارة الاشتراك", b)   # فشل القراءة ما يكسر الصفحة
+
+    def test_v148_guard_log_only_on_admin_page_never_for_subscribers_resellers_or_advertisers(self):
+        EV = [{"id": 2, "at": "2026-12-23T10:00:00Z", "event": "guard_paused", "detail": "وصل سقف الصرف (100$ من 100$). انوقفت 2 حملة: <b>أ</b>", "label": "متجر <النور>", "ad_account": "7593807340588253185", "owner": "شركة س", "reseller": "وكيل بغداد"},
+              {"id": 1, "at": "2026-12-23T09:00:00Z", "event": "camp_rejected", "detail": "«ح»: مرفوضة — السبب: ادعاءات", "label": "عيادة", "ad_account": "111111111", "owner": "شركة س", "reseller": ""}]
+        tok, rc = self.rs_owner_make(); rc.req("GET", "/ag/" + tok); self.st.gev = EV
+        self.login(); self.st.admin = {"fb_waiting": [], "totals": {"users": 1}, "users": []}
+        s, b, _ = self.cl.req("GET", "/admin"); self.assertEqual(s, 200)
+        for need in ("سجل الحارس الذكي", "وقف الحارس الحملات", "مرفوضة", "السبب: ادعاءات", "وكيل: وكيل بغداد", "متجر &lt;النور&gt;", "&lt;b&gt;أ&lt;/b&gt;"): self.assertIn(need, b)
+        self.assertNotIn("متجر <النور>", b); self.assertNotIn("<b>أ</b>", b)
+        for path in ("/agents", "/resellers", "/"): self.assertNotIn("سجل الحارس الذكي", self.cl.req("GET", path)[1], path)                      # المشترك (صاحب الحساب)
+        self.assertNotIn("سجل الحارس الذكي", rc.req("GET", "/ag")[1])                                                                           # الوكيل
+        self.st.gev_err = True; s, b, _ = self.cl.req("GET", "/admin"); self.assertEqual(s, 200); self.assertNotIn("سجل الحارس الذكي", b)           # فشل القراءة ما يكسر الصفحة
 
     def test_11x_admin_subscriptions_section_stats_filters_actions_and_csrf(self):
         import datetime
