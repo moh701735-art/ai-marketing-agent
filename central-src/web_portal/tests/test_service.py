@@ -1,4 +1,4 @@
-import json, http.client, os, re, sys, threading, time, unittest, urllib.parse
+import html, json, http.client, os, re, sys, threading, time, unittest, urllib.parse
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 from http.server import ThreadingHTTPServer
 from web_portal.service import app, pages, security as sec
@@ -683,8 +683,9 @@ class T(unittest.TestCase):
         self.assertEqual(Client(self.port).req("POST", "/ag/agency/start", {"csrf": "x", "agency": "نور"})[0], 403)
         t = c.csrf("/ag/agencies")
         s, _, h = c.req("POST", "/ag/agency/start", {"csrf": t, "agency": "  "}); self.assertIn("e=bad", h["location"])
-        s, _, h = c.req("POST", "/ag/agency/start", {"csrf": t, "agency": "نور<b>|x"}); self.assertEqual(s, 302)
-        q = urllib.parse.parse_qs(urllib.parse.urlsplit(h["location"]).query); self.assertTrue(h["location"].startswith("https://business-api.tiktok.com/portal/auth?")); self.assertEqual(q["app_id"], [APPCFG["app_id"]]); self.assertTrue(q["state"][0].startswith("w-"))
+        s, b, h = c.req("POST", "/ag/agency/start", {"csrf": t, "agency": "نور<b>|x"}); self.assertEqual(s, 200); self.assertNotIn("location", h)      # CSP form-action 'self': ما نحوّل POST لدومين ثاني
+        loc = html.unescape(re.search(r'http-equiv="refresh" content="0;url=([^"]+)"', b).group(1)); self.assertIn("إذا ما تحوّلت", b)
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(loc).query); self.assertTrue(loc.startswith("https://business-api.tiktok.com/portal/auth?")); self.assertEqual(q["app_id"], [APPCFG["app_id"]]); self.assertTrue(q["state"][0].startswith("w-"))
         self.assertEqual(list(self.st.rs_states.values()), [(rid, "نور b x")])                                                                          # < > | تنشال
         s, _, h2 = Client(self.port).req("GET", "/tiktok/callback?auth_code=AAAAAAAAAA&state=" + q["state"][0]); self.assertEqual(s, 302); self.assertEqual(h2["location"], "/login")      # بلا جلسة وكيل ولا مالك
         s, _, h2 = c.req("GET", "/tiktok/callback?auth_code=AAAAAAAAAA&state=" + q["state"][0]); self.assertEqual((s, h2["location"]), (302, "/ag/agencies?m=linking")); self.assertEqual(self.st.rs_begins, [(rid, "نور b x", "AAAAAAAAAA")])

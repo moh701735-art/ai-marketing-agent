@@ -162,6 +162,12 @@ def _money_by_cur(d):
     return " + ".join("%s %s" % (esc(_g(v)), esc(c)) for c, v in sorted(d.items())) or "—"
 
 
+def go_page(url, agency=""):
+    """v153: تحويل لتفويض تيك توك. الموقع يمنع form-action لغير نفسه (CSP) فتحويل POST لدومين تيك توك ينحظر بالمتصفح؛
+    نرجّع صفحة 200 فيها meta refresh + رابط عادي (تنقّل عادي ما يخضع لـform-action)."""
+    return page("تحويل لتيك توك", "<meta http-equiv=\"refresh\" content=\"0;url=%s\"><div class=\"c\"><h1>جاري التحويل لتيك توك…</h1><p>وكالة «%s»: سجّل بحساب الوكالة وعلّم على حساباتها ووافق.</p><p><a class=\"btn\" href=\"%s\" rel=\"noopener\">إذا ما تحوّلت، اضغط هنا</a></p></div>" % (esc(url), esc(agency), esc(url)))
+
+
 def wallet_page(csrf, rs, rows, names, info=None, note="", ok=""):
     """v153: «الوكالات»: الوكيل يربط وكالات تيك توك بنفسه (حتى max_agencies، كل وحدة حتى max_agency_accounts حساب) ويشوف رصيد كل وكالة والمجموع الكلي لكل عملة.
     الرصيد قراءة من تيك توك (يتحدّث كل 10 دقايق)؛ الحساب اللي ما انقرأ رصيده يظهر «غير متاح» ولا يدخل بالمجموع."""

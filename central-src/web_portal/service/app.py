@@ -1348,7 +1348,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                     if not ag: return self.send(302, "", location="/ag/agencies?e=bad")
                     state = sec.new_state(); url = self.tiktok_auth_url(state)
                     if not url: return self.send(302, "", location="/ag/agencies?e=no_app")
-                    store.rs_link_state_new(rid, sec.token_hash(state), ag); return self.send(302, "", location=url)
+                    store.rs_link_state_new(rid, sec.token_hash(state), ag); return self.send(200, rs_pages.go_page(url, ag))
                 if path == "/ag/agency/remove":
                     ag = dgm.clean_label(f.get("agency"), 40); n = store.rs_agency_remove(rid, ag) if ag else 0
                     return self.send(302, "", location="/ag/agencies?m=agency_removed" if n else "/ag/agencies?e=bad")
