@@ -115,6 +115,7 @@ def add_page(csrf, rs, names, note=""):
         return U.shell("إضافة معلن", U.note("e", "ما عندك حسابات إعلانية مخصّصة. كلّم صاحب الحساب يخصّص لك حسابات."), tab="add", name="إضافة معلن لحساب إعلاني", back="/ag")
     body = (U.note("e", note) + "<form method=\"post\" action=\"/ag/create\" autocomplete=\"off\">%s"
             "<div class=\"field\"><label>اسم المعلن</label><input name=\"label\" maxlength=\"60\" required placeholder=\"مثال: وكالة النور الإعلانية\"></div>"
+            "<div class=\"field\"><label>رقم هاتف المعلن (اختياري)</label><input name=\"phone\" inputmode=\"tel\" dir=\"ltr\" maxlength=\"20\" placeholder=\"07701234567\"><p class=\"cap\">للاتصال به أو مراسلته واتساب من صفحتك.</p></div>"
             "<div class=\"field\"><label>الحساب الإعلاني</label><select name=\"account\" required>%s</select></div>"
             "<div class=\"field\"><label>الصلاحية</label><div class=\"pick\"><input type=\"radio\" name=\"role\" id=\"r-a\" value=\"admin\" checked><label for=\"r-a\">رفع حملات (أدمن)</label>"
             "<input type=\"radio\" name=\"role\" id=\"r-v\" value=\"viewer\"><label for=\"r-v\">مشاهدة وإيقاف فقط</label></div></div>"
@@ -151,12 +152,37 @@ def _camps(x):
     return "".join(out)
 
 
+def _phone_row(csrf, x, back=""):
+    """v154: رقم المعلن: أزرار اتصال/واتساب + فورم حفظ/مسح. الرقم يتخزّن دولي أرقام فقط."""
+    did = str(x.get("delegate_id") or ""); ph = str(x.get("phone") or "")
+    if not re.fullmatch(r"[0-9]{7,15}", ph): ph = ""
+    btns = ("<div class=\"row2\" style=\"margin:8px 0\"><a class=\"btn\" href=\"tel:+%s\">%s اتصال</a><a class=\"btn g\" href=\"https://wa.me/%s\" rel=\"noopener\">%s واتساب</a></div>"
+            % (ph, U.ic("phone", 18), ph, U.ic("wa", 18))) if ph else ""
+    num = "<div dir=\"ltr\" style=\"font-size:1.05rem;font-weight:700;text-align:right\">+%s</div>" % esc(ph) if ph else "<p class=\"cap\">ما مسجّل رقم لهذا المعلن.</p>"
+    frm = ("<form method=\"post\" action=\"/ag/phone\" autocomplete=\"off\">%s%s<input name=\"phone\" inputmode=\"tel\" dir=\"ltr\" maxlength=\"20\" value=\"%s\" placeholder=\"07701234567 أو +9647701234567\">"
+           "<button class=\"btn g\" style=\"margin-top:6px\">%s</button></form>" % (_hid(csrf, id=did), ("<input type=\"hidden\" name=\"back\" value=\"%s\">" % esc(back)) if back else "", esc(ph), "حفظ الرقم" if ph else "إضافة رقم"))
+    return num + btns + frm
+
+
+def contacts_page(csrf, rs, items, note="", ok=""):
+    """v154: «جهات اتصال المعلنين» (من أيقونة الثلاث خطوط): اسم كل معلن + رقمه + اتصال/واتساب."""
+    rows = []
+    for x in sorted(items or [], key=lambda v: str(v.get("label") or "")):
+        did = str(x.get("delegate_id") or "")
+        if not re.fullmatch(r"[0-9a-f-]{36}", did): continue
+        rows.append("<div class=\"card\"><h2><a href=\"/ag/a/%s\" style=\"color:inherit\">%s</a></h2><p class=\"cap\">حساب <span dir=\"ltr\">%s</span></p>%s</div>"
+                    % (esc(did), esc(x.get("label") or "معلن"), esc(x.get("ad_account")), _phone_row(csrf, x, "c")))
+    body = (U.note("e", note) + U.note("o", ok) + "".join(rows)) if rows else (U.note("e", note) + U.note("o", ok) + "<div class=\"empty\">ما عندك معلنين بعد.</div>")
+    return U.shell("جهات الاتصال", body, tab="", name="جهات اتصال المعلنين", sub=rs.get("name") or "", back="/ag")
+
+
 def advertiser_page(csrf, rs, x, note="", ok="", fresh=None):
     did = str(x.get("delegate_id") or ""); _, cls, txt = adv_state(x)
     stt = x.get("stat") if isinstance(x.get("stat"), dict) else None; allow = float(x.get("allowance") or 0)
     new = ("<div class=\"card\"><h2>%s هذا رابط «%s» الجديد</h2><p class=\"warn m\">انسخه الحين وأرسله له. ما راح يظهر مرة ثانية.</p><input readonly dir=\"ltr\" value=\"%s\"></div>" % (U.ic("check", 18), esc(fresh.get("label")), esc(fresh.get("url")))) if fresh else ""
     info = "<p class=\"m\">حساب <span dir=\"ltr\">%s</span> · %s · آخر دخول: %s · دخل %d مرة%s</p>" % (esc(x.get("ad_account")), esc(dgm.ROLE_AR.get(x.get("role"), "")), esc(_ago(x.get("last_seen_at")) or "ما دخل بعد"), int(x.get("uses") or 0), " · 🔐 كلمة سر" if x.get("has_pwd") else "")
     head = "<div class=\"card\"><h2>%s <span class=\"bdg %s\">%s</span></h2>%s</div>" % (esc(x.get("label")), cls, esc(txt), info)
+    head += "<div class=\"card\"><h2>%s هاتف المعلن</h2>%s</div>" % (U.ic("phone", 20), _phone_row(csrf, x))
     if x.get("role") == "admin" and stt:
         tot = float(stt.get("spend_total") or 0); pct = int(min(100, round(100 * tot / allow))) if allow > 0 else 0; left = max(0.0, allow - tot)
         tl = ("<div class=\"tiles\">%s%s%s</div>" % (_tile("c", "spend", "الصرف اليوم", "%s$" % esc(_g(stt.get("spend_today")))), _tile("p", "eye", "المشاهدات", _n(stt.get("impressions"))), _tile("g", "wa", "رسائل واتساب", _n(stt.get("results")))))

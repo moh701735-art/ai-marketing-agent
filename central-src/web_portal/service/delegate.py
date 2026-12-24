@@ -24,6 +24,18 @@ def clean_label(t, limit=60):
     return re.sub(r"[\x00-\x1f\x7f<>]+", " ", str(t or "")).strip()[:limit].strip()
 
 
+def clean_phone(t):
+    """رقم هاتف بصيغة دولية أرقام فقط (بلا +). '' = فاضي (مسح)، None = غير صالح. أرقام عراقية محلية (07xxxxxxxxx أو 7xxxxxxxxx) تتحوّل لـ964."""
+    v = str(t or "").translate(str.maketrans("٠١٢٣٤٥٦٧٨٩٫", "0123456789."))
+    v = re.sub(r"[\s\-().]", "", v)
+    if v == "": return ""
+    if v.startswith("+"): v = v[1:]
+    elif v.startswith("00"): v = v[2:]
+    elif re.fullmatch(r"07[0-9]{9}", v): v = "964" + v[1:]
+    elif re.fullmatch(r"7[0-9]{9}", v): v = "964" + v
+    return v if re.fullmatch(r"[0-9]{7,15}", v) else None
+
+
 def parse_money(t, lo=0.0, hi=100000.0):
     """مبلغ دولار (أرقام عربية/إنكليزية، فاصلة أو نقطة). None لو غير صالح أو خارج الحد."""
     s = str(t or "").strip().translate(str.maketrans("٠١٢٣٤٥٦٧٨٩٫", "0123456789.")).replace(",", "").replace("٬", "").replace("$", "")

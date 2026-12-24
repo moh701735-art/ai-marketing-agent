@@ -126,6 +126,7 @@ class Store:
     def rs_agency_remove(self, rid, agency): return int(self._one("SELECT web.rs_agency_remove(%s::uuid, %s)", (rid, agency)) or 0)
     def rs_dg_list(self, rid): return self._js(self._one("SELECT web.rs_dg_list(%s::uuid)", (rid,))) or []
     def rs_dg_create(self, rid, label, acct, role, allow, h, daily): return self._js(self._one("SELECT web.rs_dg_create(%s::uuid, %s, %s, %s, %s::numeric, %s, %s::int)", (rid, label, acct, role, allow, h, daily)))
+    def rs_dg_phone(self, rid, did, phone): return bool(self._one("SELECT web.rs_dg_phone(%s::uuid, %s::uuid, %s)", (rid, did, phone or "")))
     def rs_dg_update(self, rid, did, role, allow, daily): return bool(self._one("SELECT web.rs_dg_update(%s::uuid, %s::uuid, %s, %s::numeric, %s::int)", (rid, did, role, allow, daily)))
     def rs_dg_revoke(self, rid, did): return bool(self._one("SELECT web.rs_dg_revoke(%s::uuid, %s::uuid)", (rid, did)))
     def rs_dg_rotate(self, rid, did, h): return bool(self._one("SELECT web.rs_dg_rotate(%s::uuid, %s::uuid, %s)", (rid, did, h)))

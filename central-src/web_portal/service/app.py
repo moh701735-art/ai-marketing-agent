@@ -1218,11 +1218,11 @@ def make_handler(store, cookie_secure=True, cfg=None):
 
         # ===== v147: «وكيل» (بغداد/دبي…) يدير معلنيه؛ المالك يخصّص له الحسابات. جلسته (كوكي ag) غير جلسة المالك والمعلن =====
         RS_HOURS = 720
-        RS_ERR = {"bad": "تأكد من البيانات: الاسم، الحساب، الصرف (أرقام)، وعدد الحملات اليومي (1–50).", "rs_limit": "وصلت أقصى عدد معلنين مسموح لك.", "rs_account": "هذا الحساب الإعلاني مو ضمن حساباتك المخصّصة.",
+        RS_ERR = {"phone": "رقم الهاتف غير صحيح (7–15 رقم، مثال 07701234567 أو +9647701234567).", "bad": "تأكد من البيانات: الاسم، الحساب، الصرف (أرقام)، وعدد الحملات اليومي (1–50).", "rs_limit": "وصلت أقصى عدد معلنين مسموح لك.", "rs_account": "هذا الحساب الإعلاني مو ضمن حساباتك المخصّصة.",
                   "rs_invalid": "القيم خارج المسموح (الصرف فوق السقف المحدد لك أو أرقام غير صحيحة).", "account_invalid": "الحساب الإعلاني غير صالح أو غير مفعّل.", "wallet_low": "رصيد صاحب الحساب ما يكفي لرسم المعلن الجديد. كلّمه يشحن.",
                   "rs_inactive": "حساب الوكيل غير فعّال.", "agency_exists": "عندك وكالة بنفس الاسم. اختار اسم ثاني.", "agency_limit": "وصلت أقصى عدد وكالات مسموح لك.", "request_in_progress": "عندك ربط وكالة قيد المعالجة. انتظر ينتهي.",
                   "agency_busy": "ما تقدر تشيل الوكالة وعليها معلنين شغّالين. أوقف/امسح معلنيها أول.", "no_app": "ربط تيك توك غير مفعّل بعد. كلّم الإدارة.", "link_denied": "ما وافقت على الربط عند تيك توك (أو انلغى). حاول من جديد.", "link_bad": "ما وصل رمز تفويض صالح من تيك توك (أو الرابط انتهى). ابدأ من جديد.", "tmp": "خطأ مؤقت، حاول بعد قليل.", "r_limit": "وصلت الحد الأقصى للوكلاء (20)."}
-        RS_MSG = {"revoked": "تم إيقاف المعلن.", "deleted": "تم مسح المعلن نهائياً.", "updated": "تم الحفظ.", "pwdclear": "انمسحت كلمة سر المعلن.", "pwd_ok": "تم حفظ كلمة السر.", "none": "ما لقيت المعلن (يمكن انمسح).", "linking": "استلمنا تفويض تيك توك. جاري ربط الحسابات (دقيقة تقريباً)، حدّث الصفحة.", "agency_removed": "انشالت الوكالة من موقعك."}
+        RS_MSG = {"phone": "تم حفظ الرقم.", "revoked": "تم إيقاف المعلن.", "deleted": "تم مسح المعلن نهائياً.", "updated": "تم الحفظ.", "pwdclear": "انمسحت كلمة سر المعلن.", "pwd_ok": "تم حفظ كلمة السر.", "none": "ما لقيت المعلن (يمكن انمسح).", "linking": "استلمنا تفويض تيك توك. جاري ربط الحسابات (دقيقة تقريباً)، حدّث الصفحة.", "agency_removed": "انشالت الوكالة من موقعك."}
 
         def rs_session(self):
             t = self.cookies().get("ag")
@@ -1304,6 +1304,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             try:
                 if path == "/ag":
                     return self.send(200, rs_pages.home_page(csrf, rs, store.rs_dg_list(rs["reseller_id"]), note, ok, (q.get("f") or ["all"])[0][:6], (q.get("q") or [""])[0]), cookies=ck)
+                if path == "/ag/contacts": return self.send(200, rs_pages.contacts_page(csrf, rs, store.rs_dg_list(rs["reseller_id"]) or [], note, ok), cookies=ck)
                 if path == "/ag/add": return self.send(200, rs_pages.add_page(csrf, rs, self.rs_names(rs), note), cookies=ck)
                 if path == "/ag/wallet": return self.send(302, "", location="/ag/agencies")
                 if path == "/ag/agencies":
@@ -1351,7 +1352,13 @@ def make_handler(store, cookie_secure=True, cfg=None):
                     label = dgm.clean_label(f.get("label")); acct = str(f.get("account", "")); role = str(f.get("role", "")); allow = dgm.parse_money(f.get("allow") or "0", 0, 100000); daily = dgm.parse_daily(f.get("daily"), None)
                     if not label or not re.fullmatch(r"[0-9]{5,25}", acct) or role not in dgm.ROLES or allow is None or daily is None:
                         csrf, ck = self.csrf_cookie(); pages.CTX.csrf = csrf; return self.send(400, rs_pages.add_page(csrf, rs, self.rs_names(rs), self.RS_ERR["bad"]), cookies=ck)
-                    tok = sec.new_token(); store.rs_dg_create(rid, label, acct, role, allow if role == "admin" else 0, sec.token_hash(tok), daily)
+                    phone = dgm.clean_phone(f.get("phone"))
+                    if phone is None:
+                        csrf, ck = self.csrf_cookie(); pages.CTX.csrf = csrf; return self.send(400, rs_pages.add_page(csrf, rs, self.rs_names(rs), self.RS_ERR["phone"]), cookies=ck)
+                    tok = sec.new_token(); made = store.rs_dg_create(rid, label, acct, role, allow if role == "admin" else 0, sec.token_hash(tok), daily)
+                    if phone:
+                        try: store.rs_dg_phone(rid, str((made or {}).get("delegate_id") or ""), phone)
+                        except Exception as e: log("rs_dg_phone_error %s" % type(e).__name__)
                     log("rs_dg_created role=%s" % role); csrf, ck = self.csrf_cookie(); pages.CTX.csrf = csrf
                     return self.send(200, rs_pages.home_page(csrf, rs, store.rs_dg_list(rid), ok="تم إنشاء المعلن.", fresh={"label": label, "url": self.agent_url(tok)}), cookies=ck)
                 if path == "/ag/agency/start":
@@ -1372,6 +1379,10 @@ def make_handler(store, cookie_secure=True, cfg=None):
                     role = str(f.get("role", "")); allow = dgm.parse_money(f.get("allow") or "0", 0, 100000); dl = str(f.get("daily", "")).strip(); daily = None if dl == "" else dgm.parse_daily(dl, None)
                     if role not in dgm.ROLES or allow is None or (dl != "" and daily is None): return self.send(302, "", location="/ag/a/%s?e=bad" % did)
                     return self.send(302, "", location="/ag/a/%s?m=%s" % (did, "updated" if store.rs_dg_update(rid, did, role, allow, daily) else "none"))
+                if path == "/ag/phone":
+                    phone = dgm.clean_phone(f.get("phone")); back = "/ag/contacts" if str(f.get("back", "")) == "c" else "/ag/a/%s" % did
+                    if phone is None: return self.send(302, "", location=back + "?e=phone")
+                    return self.send(302, "", location=back + "?m=" + ("phone" if store.rs_dg_phone(rid, did, phone) else "none"))
                 if path == "/ag/delete": return self.send(302, "", location="/ag?m=" + ("deleted" if store.rs_dg_delete(rid, did) else "none"))
                 if path == "/ag/revoke": return self.send(302, "", location="/ag?m=" + ("revoked" if store.rs_dg_revoke(rid, did) else "none"))
                 if path == "/ag/pwdclear": return self.send(302, "", location="/ag/a/%s?m=%s" % (did, "pwdclear" if store.rs_dg_pwd_clear(rid, did) else "none"))

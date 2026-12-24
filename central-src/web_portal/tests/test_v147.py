@@ -34,6 +34,20 @@ class TRsPages(unittest.TestCase):
         self.assertEqual(rp.adv_state(x(["9"], {}), now)[::2], ("on", "نشط"))                              # حملة ما رفعها الموقع (بلا مراجعة): نثق بحالة تيك توك
         self.assertEqual(rp._rv_counts(x(["1", "2"], {"1": ok, "2": rej}), now)["active"], 1)
 
+    def test_01c_phone_contacts(self):      # v154
+        from service import delegate as dgm
+        self.assertEqual(dgm.clean_phone("07701234567"), "9647701234567")
+        self.assertEqual(dgm.clean_phone("+964 770 123 4567"), "9647701234567")
+        self.assertEqual(dgm.clean_phone("٠٧٧٠١٢٣٤٥٦٧"), "9647701234567")
+        self.assertEqual(dgm.clean_phone(""), "")
+        self.assertIsNone(dgm.clean_phone("12"))
+        self.assertIsNone(dgm.clean_phone("abc<script>"))
+        x = {"delegate_id": "0" * 8 + "-0000-0000-0000-" + "0" * 12, "label": "<b>عبد</b>", "ad_account": "77226", "phone": "9647701234567"}
+        h = rp.contacts_page("c", {"name": "م"}, [x, {**x, "delegate_id": "1" * 8 + "-0000-0000-0000-" + "0" * 12, "phone": None}])
+        self.assertIn("tel:+9647701234567", h); self.assertIn("https://wa.me/9647701234567", h); self.assertIn("إضافة رقم", h); self.assertNotIn("<b>عبد</b>", h)
+        bad = rp.contacts_page("c", {"name": "م"}, [{**x, "phone": "1;<x>"}])
+        self.assertNotIn("tel:", bad)                       # رقم تالف بالقاعدة ما يتحوّل لرابط
+
     def test_02_home_filter_search_escape_and_empty(self):
         st = {"active": 1, "campaigns": 1, "currency": "USD", "spend_today": 2.5, "results": 7}
         its = [X(label="<b>نور</b>", stat=st), X(delegate_id="d0000002-0000-0000-0000-000000000002", label="عيادة", ad_account="1111111", spend_out=True, stat=st)]

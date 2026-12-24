@@ -6,6 +6,8 @@ from .pages import esc
 _IC = {
     "home": "<path d=\"M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z\"/>",
     "users": "<circle cx=\"9\" cy=\"8\" r=\"3.2\"/><path d=\"M2.5 20c.4-3.6 3-5.5 6.5-5.5s6.1 1.9 6.5 5.5\"/><circle cx=\"17\" cy=\"9\" r=\"2.4\"/><path d=\"M17.5 14.2c2.2.3 3.7 1.8 4 4.3\"/>",
+    "menu": "<path d=\"M4 7h16M4 12h16M4 17h16\"/>",
+    "phone": "<path d=\"M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z\"/>",
     "plus": "<path d=\"M12 5v14M5 12h14\"/>",
     "user": "<circle cx=\"12\" cy=\"8\" r=\"4\"/><path d=\"M4 21c.6-4.2 3.8-6.5 8-6.5s7.4 2.3 8 6.5\"/>",
     "search": "<circle cx=\"11\" cy=\"11\" r=\"6.5\"/><path d=\"M20 20l-4.2-4.2\"/>",
@@ -104,7 +106,8 @@ def shell(title, body, tab="", name="", sub="", back=""):
     """وثيقة HTML كاملة: ترويسة (اسم الوكيل) + محتوى + شريط تنقّل سفلي. tab: home|add|me أو '' بدون شريط (دخول/خطأ)."""
     hd = ("<header class=\"top\"><div><h1>%s %s</h1>%s</div>%s</header>"
           % (ic("badge", 22) if name else "", esc(name or title), ("<div class=\"sub\">%s</div>" % esc(sub)) if sub else "",
-             ("<a href=\"%s\" aria-label=\"رجوع\" style=\"color:#b8a4ff\">%s</a>" % (esc(back), ic("back", 24))) if back else ""))
+             ("<a href=\"%s\" aria-label=\"رجوع\" style=\"color:#b8a4ff\">%s</a>" % (esc(back), ic("back", 24))) if back else
+             ("<a href=\"/ag/contacts\" aria-label=\"جهات اتصال المعلنين\" style=\"color:#b8a4ff\">%s</a>" % ic("menu", 26)) if tab in ("home", "wallet", "me") else ""))
     nav = ""
     if tab:
         items = []
