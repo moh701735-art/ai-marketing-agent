@@ -925,7 +925,7 @@ def process_dg_spend(deps, out=print, now=time.time, every=300):
             mine = [x for x in rc.get("items") or [] if x.get("id") in cids]
             if not mine: continue
             tot = round(sum(float(x.get("spend") or 0) for x in mine), 2)
-            stat = {"spend_total": tot, "spend_today": round(sum(float(x.get("spend_today") or 0) for x in mine), 2), "campaigns": len(mine), "active": len([x for x in mine if x.get("code") == "on"]),
+            stat = {"spend_total": tot, "spend_today": round(sum(float(x.get("spend_today") or 0) for x in mine), 2), "campaigns": len(mine), "active": len([x for x in mine if x.get("code") == "on"]), "act": [x["id"] for x in mine if x.get("code") == "on"][:200],
                     "impressions": int(sum(float(x.get("impressions") or 0) for x in mine)), "results": int(sum(float(x.get("results") or 0) for x in mine)), "currency": str(rc.get("currency") or "USD")[:3],
                     "at": rc.get("updated")}
             allow = float(t.get("allowance") or 0); usd_acct = stat["currency"] == "USD"; is_out = usd_acct and allow > 0 and tot >= allow      # الرصيد بالدولار: ما نقارنه بعملة ثانية (ما نخمّن سعر صرف)

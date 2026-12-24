@@ -15,21 +15,24 @@ class TRsPages(unittest.TestCase):
         st = {"active": 2, "campaigns": 3, "currency": "USD", "spend_today": 1}
         self.assertEqual(rp.adv_state(X(stat=st))[::2], ("on", "نشط"))
         self.assertEqual(rp.adv_state(X(stat=st, reviews={"1": {"state": "review"}}))[::2], ("on", "نشط"))      # v153.8: النشطة الفعلية تغلب
-        self.assertEqual(rp.adv_state(X(stat=st, reviews={"1": {"state": "rejected"}, "2": {"state": "review"}}))[::2], ("on", "نشط"))      # v153.8: فيه نشطة فعلاً ← نشط حتى لو في مرفوضة
-        self.assertEqual(rp.adv_state(X(stat={"active": 0, "campaigns": 2}, reviews={"1": {"state": "rejected"}}))[::2], ("off", "ماكو حملات نشطة"))
+        self.assertEqual(rp.adv_state(X(stat=st, reviews={"1": {"state": "rejected"}, "2": {"state": "review"}}))[::2], ("on", "نشط"))      # قراءة قديمة بلا act: العدد كما هو
+        self.assertEqual(rp.adv_state(X(stat={"active": 0, "campaigns": 2}, reviews={"1": {"state": "rejected"}}))[::2], ("att", "حملات مرفوضة"))
         self.assertEqual(rp.adv_state(X(stat={"active": 0}, reviews={"2": {"state": "review"}}))[::2], ("on", "قيد المراجعة"))
         self.assertEqual(rp.adv_state(X(stat=st, spend_out=True))[::2], ("att", "رصيده خلص"))
         self.assertEqual(rp.adv_state(X(stat={"active": 0}, expired=True))[::2], ("off", "منتهي"))
 
-    def test_01b_stale_rejection_does_not_stick(self):      # v153.7
+    def test_01b_rejected_campaigns_are_not_active(self):      # v153.9
         import datetime as D
-        U = D.timezone.utc; st = {"active": 2}
-        rv = {"a": {"state": "rejected", "since": "2026-12-23T23:32:46Z"}, "b": {"state": "active", "since": "2026-12-23T23:51:57Z"}, "c": {"state": "review", "since": "2026-12-24T11:31:00Z"}}
-        self.assertEqual(rp.adv_state(X(stat=st, reviews=rv), D.datetime(2026, 12, 24, 11, 34, tzinfo=U))[::2], ("on", "نشط"))      # فيه نشطة فعلاً
-        rv["c"] = {"state": "rejected", "since": "2026-12-24T11:37:16Z"}
-        self.assertEqual(rp.adv_state(X(stat=st, reviews=rv), D.datetime(2026, 12, 24, 11, 45, tzinfo=U))[::2], ("on", "نشط"))      # حملة مرفوضة ما تلغي النشطة
-        old = {"a": {"state": "rejected", "since": "2026-12-20T00:00:00Z"}}
-        self.assertEqual(rp.adv_state(X(stat=st, reviews=old), D.datetime(2026, 12, 24, 11, 34, tzinfo=U))[::2], ("on", "نشط"))      # رفض أقدم من 48 ساعة يتجاهل
+        U = D.timezone.utc; now = D.datetime(2026, 12, 24, 13, 40, tzinfo=U)
+        def x(act, rv, active=None): return X(stat={"active": len(act) if active is None else active, "act": act, "campaigns": 3}, reviews=rv)
+        rej = {"state": "rejected", "since": "2026-12-24T11:37:16Z"}; ok = {"state": "active", "since": "2026-12-23T23:51:57Z"}
+        # الحملة ENABLE بتيك توك لكن مجموعتها مرفوضة ← مو نشطة
+        self.assertEqual(rp.adv_state(x(["1", "2"], {"1": rej, "2": rej}), now)[::2], ("att", "حملات مرفوضة"))
+        self.assertEqual(rp.adv_state(x(["1", "2"], {"1": ok, "2": rej}), now)[::2], ("on", "نشط"))        # وحدة تشتغل فعلاً
+        self.assertEqual(rp.adv_state(x(["2"], {"1": ok, "2": {"state": "review", "since": "2026-12-24T13:30:00Z"}}), now)[::2], ("on", "قيد المراجعة"))
+        self.assertEqual(rp.adv_state(x([], {"1": {"state": "rejected", "since": "2026-12-20T00:00:00Z"}}), now)[::2], ("off", "ماكو حملات نشطة"))   # رفض أقدم من 24 ساعة
+        self.assertEqual(rp.adv_state(x(["9"], {}), now)[::2], ("on", "نشط"))                              # حملة ما رفعها الموقع (بلا مراجعة): نثق بحالة تيك توك
+        self.assertEqual(rp._rv_counts(x(["1", "2"], {"1": ok, "2": rej}), now)["active"], 1)
 
     def test_02_home_filter_search_escape_and_empty(self):
         st = {"active": 1, "campaigns": 1, "currency": "USD", "spend_today": 2.5, "results": 7}

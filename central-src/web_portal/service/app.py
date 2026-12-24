@@ -1307,9 +1307,13 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 if path == "/ag/add": return self.send(200, rs_pages.add_page(csrf, rs, self.rs_names(rs), note), cookies=ck)
                 if path == "/ag/wallet": return self.send(302, "", location="/ag/agencies")
                 if path == "/ag/agencies":
+                    advs = []
                     try: rows = store.rs_wallet(rs["reseller_id"]); info = store.rs_agency_info(rs["reseller_id"])
                     except Exception as e: log("rs_wallet_error %s" % type(e).__name__); rows, info, note = [], {}, note or "تعذّر جلب الوكالات حالياً."
-                    return self.send(200, rs_pages.wallet_page(csrf, rs, rows, self.rs_names(rs), info, note, ok), cookies=ck)
+                    else:
+                        try: advs = store.rs_dg_list(rs["reseller_id"]) or []
+                        except Exception: advs = []
+                    return self.send(200, rs_pages.wallet_page(csrf, rs, rows, self.rs_names(rs), info, note, ok, advs), cookies=ck)
                 if path == "/ag/me": return self.send(200, rs_pages.me_page(csrf, rs, ok, note), cookies=ck)
                 m = re.fullmatch(r"/ag/a/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", path)
                 if m:

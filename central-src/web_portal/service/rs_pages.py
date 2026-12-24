@@ -18,34 +18,34 @@ def _since_age(v, now=None):
     return ((now or datetime.datetime.now(datetime.timezone.utc)) - t).total_seconds() / 3600.0
 
 
-def _rv_counts(x, now=None, hrs=48):
-    """v153.7: شارة الوكيل تعتمد على حملات آخر 48 ساعة فقط وعلى آخر حملة تغيّرت حالتها (رفض قديم لحملة أوقفها المعلن ما يظل مرفوضة للأبد)."""
+def _rv_counts(x, now=None, hrs=24):
+    """v153.9: عدّاد حملات آخر 24 ساعة من حالات المراجعة (review/rejected) + عدد النشطة «الفعلية»:
+    النشطة = الحملات الشغّالة بتيك توك (stat.act) ما عدا اللي مجموعتها الإعلانية مرفوضة/قيد المراجعة (تيك توك يعرض الحملة ENABLE حتى لو انرفضت)."""
     rv = x.get("reviews") if isinstance(x.get("reviews"), dict) else {}
-    n = {"review": 0, "rejected": 0, "active": 0, "latest": ""}
-    keep = []
+    stt = x.get("stat") if isinstance(x.get("stat"), dict) else {}
+    n = {"review": 0, "rejected": 0, "active": 0}
     for v in rv.values():
         if not isinstance(v, dict): continue
         age = _since_age(v, now)
-        if age is None or age <= hrs: keep.append(v)
-    for v in keep:
+        if age is not None and age > hrs: continue
         st = str(v.get("state") or "")
         if st in ("review", "submitted"): n["review"] += 1
         elif st == "rejected": n["rejected"] += 1
-        elif st in ("active", "scheduled", "approved"): n["active"] += 1
-    if keep:
-        top = max(str(v.get("since") or "") for v in keep)
-        sts = [str(v.get("state") or "") for v in keep if str(v.get("since") or "") == top]
-        n["latest"] = "rejected" if "rejected" in sts else "review" if any(t in ("review", "submitted") for t in sts) else sts[0]
+    act = stt.get("act")
+    if isinstance(act, list):
+        n["active"] = len([c for c in act if str((rv.get(str(c)) or {}).get("state") or "") not in ("rejected", "review", "submitted")])
+    else: n["active"] = int(stt.get("active") or 0)          # قراءة قديمة بلا قائمة معرّفات: نستعمل العدد كما هو لحد التحديث القادم
     return n
 
 
 def adv_state(x, now=None):
-    """(كود, فئة badge, نص): كود on|off|att. ما نخمّن: بلا أرقام = «جديد». v153.8: نشط لو في حملات نشطة فعلاً، وإلا قيد المراجعة لو في مراجعة، وإلا «ماكو حملات نشطة»."""
+    """(كود, فئة badge, نص): كود on|off|att. ما نخمّن: بلا أرقام = «جديد». v153.9: نشط لو في حملات تشتغل فعلاً (مو مرفوضة)، وإلا قيد المراجعة، وإلا «حملات مرفوضة» لو رفع بآخر 24 ساعة وانرفض، وإلا «ماكو حملات نشطة»."""
     n = _rv_counts(x, now); stt = x.get("stat") if isinstance(x.get("stat"), dict) else None
     if x.get("spend_out"): return "att", "bad", "رصيده خلص"
     if x.get("expired"): return "off", "idle", "منتهي"
-    if stt and int(stt.get("active") or 0) > 0: return "on", "ok", "نشط"      # v153.8: الشارة تتبع الحملات النشطة الفعلية (الرفض يبقى بتفاصيل المعلن وسجل الحارس)
+    if n["active"] > 0: return "on", "ok", "نشط"
     if n["review"]: return "on", "wt", "قيد المراجعة"
+    if n["rejected"]: return "att", "bad", "حملات مرفوضة"
     return "off", "idle", "ماكو حملات نشطة" if stt else "جديد"
 
 
@@ -72,8 +72,10 @@ def _card(x):
     nm = str(x.get("label") or "؟").strip() or "؟"
     if stt:
         st = ("<span>%s صرف اليوم <b>%s$</b></span><span>%s حملات <b>%d</b> (نشطة %d)</span><span>%s رسائل <b>%s</b></span>"
-              % (U.ic("spend", 15), esc(_g(stt.get("spend_today"))), U.ic("mega", 15), int(stt.get("campaigns") or 0), int(stt.get("active") or 0), U.ic("wa", 15), _n(stt.get("results"))))
+              % (U.ic("spend", 15), esc(_g(stt.get("spend_today"))), U.ic("mega", 15), int(stt.get("campaigns") or 0), _rv_counts(x)["active"], U.ic("wa", 15), _n(stt.get("results"))))
     else: st = "<span>ما في أرقام بعد (تتحدّث كل 5 دقايق)</span>"
+    n = _rv_counts(x); bits = (["مرفوضة %d" % n["rejected"]] if n["rejected"] else []) + (["قيد المراجعة %d" % n["review"]] if n["review"] else [])
+    if stt: st += "<span class=\"cap\" style=\"flex-basis:100%%\">%s</span>" % esc(("آخر 24 ساعة: " + " · ".join(bits)) if bits else ("ما رفع حملات جديدة بآخر 24 ساعة" if not n["active"] else "ما في مرفوضة بآخر 24 ساعة"))
     return ("<a class=\"adv\" href=\"/ag/a/%s\"><div class=\"h\"><div class=\"av\">%s</div><div class=\"nm\"><b>%s</b><span>#%s</span></div><span class=\"bdg %s\">%s</span></div><div class=\"st\">%s</div></a>"
             % (esc(did), esc(nm[:1]), esc(nm), esc(x.get("ad_account")), cls, esc(txt), st))
 
@@ -185,16 +187,24 @@ def go_page(url, agency=""):
     return page("تحويل لتيك توك", "<meta http-equiv=\"refresh\" content=\"0;url=%s\"><div class=\"c\"><h1>جاري التحويل لتيك توك…</h1><p>وكالة «%s»: سجّل بحساب الوكالة وعلّم على حساباتها ووافق.</p><p><a class=\"btn\" href=\"%s\" rel=\"noopener\">إذا ما تحوّلت، اضغط هنا</a></p></div>" % (esc(url), esc(agency), esc(url)))
 
 
-def wallet_page(csrf, rs, rows, names, info=None, note="", ok=""):
+def wallet_page(csrf, rs, rows, names, info=None, note="", ok="", advs=None):
     """v153: «الوكالات»: الوكيل يربط وكالات تيك توك بنفسه (حتى max_agencies، كل وحدة حتى max_agency_accounts حساب) ويشوف رصيد كل وكالة والمجموع الكلي لكل عملة.
     الرصيد قراءة من تيك توك (يتحدّث كل 10 دقايق)؛ الحساب اللي ما انقرأ رصيده يظهر «غير متاح» ولا يدخل بالمجموع."""
     info = info if isinstance(info, dict) else {}
+    sp = {}      # v153.9: صرف معلني الوكيل لكل حساب إعلاني {حساب: {عملة: [اليوم, الكلي]}} (من أرقام تيك توك المخزّنة لحملات معلنيه فقط)
+    for x in advs or []:
+        t = x.get("stat") if isinstance(x, dict) and isinstance(x.get("stat"), dict) else None
+        if not t: continue
+        try: d = sp.setdefault(str(x.get("ad_account") or ""), {}).setdefault(str(t.get("currency") or "USD")[:3], [0.0, 0.0]); d[0] += float(t.get("spend_today") or 0); d[1] += float(t.get("spend_total") or 0)
+        except Exception: continue
     mx = int(info.get("max_agencies") or 10); mc = int(info.get("max_agency_accounts") or 30); n_ag = int(info.get("agencies") or 0)
     groups, order = {}, []
     for r in rows or []:
         ag = (str(r.get("agency") or "").strip() or None); k = ag or "\0"
         if k not in groups: groups[k] = {"name": ag or "حسابات خصّصتها الإدارة", "rows": [], "sum": {}, "n": 0, "ok": 0}; order.append(k)
         g = groups[k]; g["rows"].append(r); g["n"] += 1
+        for c, v in sp.get(str(r.get("account") or ""), {}).items():
+            q = g.setdefault("sp", {}).setdefault(c, [0.0, 0.0]); q[0] += v[0]; q[1] += v[1]
         b = r.get("bal") if isinstance(r.get("bal"), dict) else None
         if b and b.get("balance") is not None:
             g["ok"] += 1; c = str(b.get("currency") or "USD")[:3]; g["sum"][c] = g["sum"].get(c, 0.0) + float(b["balance"])
@@ -221,13 +231,14 @@ def wallet_page(csrf, rs, rows, names, info=None, note="", ok=""):
         for r in g["rows"]:
             a = str(r.get("account") or ""); b = r.get("bal") if isinstance(r.get("bal"), dict) else None
             val = ("%s %s" % (esc(_g(b.get("balance"))), esc(str(b.get("currency") or "USD")[:3]))) if b and b.get("balance") is not None else "غير متاح"
-            lines.append("<div class=\"ac\"><span>%s <span dir=\"ltr\" class=\"cap\">#%s</span></span><b>%s</b></div>" % (esc(names.get(a) or "حساب تيك توك"), esc(a), val))
+            spl = " · ".join("%s %s (اليوم %s)" % (esc(_g(v[1])), esc(c), esc(_g(v[0]))) for c, v in sorted(sp.get(a, {}).items()))
+            lines.append("<div class=\"ac\"><span>%s <span dir=\"ltr\" class=\"cap\">#%s</span>%s</span><b>%s</b></div>" % (esc(names.get(a) or "حساب تيك توك"), esc(a), ("<div class=\"cap\">الصرف: %s</div>" % spl) if spl else "", val))
         rm = "" if k == "\0" else ("<form method=\"post\" action=\"/ag/agency/remove\" onsubmit=\"return confirm('تشيل هذي الوكالة من موقعك؟ الحسابات تبقى مربوطة والمعلنون القدامى ما يتأثرون.')\">%s<input type=\"hidden\" name=\"agency\" value=\"%s\"><button class=\"btn no\">🗑 إزالة الوكالة</button></form>" % (_hid(csrf), esc(g["name"])))
         cap = (" · %d من %d" % (g["n"], mc)) if k != "\0" else ""
-        cards.append("<div class=\"agc\"><div class=\"h\"><div><b>%s</b><div class=\"sub\">%d حساب%s · انقرأ رصيد %d</div></div><div class=\"amt\">%s</div></div><details><summary class=\"cap\" style=\"cursor:pointer;margin-top:8px\">تفاصيل الحسابات</summary>%s%s</details></div>"
-                     % (esc(g["name"]), g["n"], cap, g["ok"], _money_by_cur(g["sum"]), "".join(lines), rm))
+        cards.append("<div class=\"agc\"><div class=\"h\"><div><b>%s</b><div class=\"sub\">%d حساب%s · انقرأ رصيد %d</div><div class=\"sub\">الصرف: %s</div></div><div class=\"amt\">%s</div></div><details><summary class=\"cap\" style=\"cursor:pointer;margin-top:8px\">تفاصيل الحسابات</summary>%s%s</details></div>"
+                     % (esc(g["name"]), g["n"], cap, g["ok"], (" + ".join("%s %s (اليوم %s)" % (esc(_g(v[1])), esc(c), esc(_g(v[0]))) for c, v in sorted((g.get("sp") or {}).items())) or "ما في صرف مسجّل"), _money_by_cur(g["sum"]), "".join(lines), rm))
     body = (U.note("e", note) + U.note("o", ok) + st + top + add + ("".join(cards) or "<div class=\"empty\">ما عندك وكالات بعد. اربط أول وكالة من فوق.</div>") +
-            "<p class=\"cap\">الرصيد قراءة من تيك توك لكل حساب إعلاني ويتحدّث كل 10 دقايق تقريباً. المجاميع تنفصل حسب العملة (ما نجمع دولار مع دينار).</p>")
+            "<p class=\"cap\">الرصيد قراءة من تيك توك لكل حساب إعلاني ويتحدّث كل 10 دقايق تقريباً. «الصرف» = صرف حملات معلنيك على هذي الحسابات (اليوم / الكلي). المجاميع تنفصل حسب العملة (ما نجمع دولار مع دينار).</p>")
     return U.shell("الوكالات", body, tab="wallet", name="الوكالات", sub=rs.get("name") or "")
 
 
