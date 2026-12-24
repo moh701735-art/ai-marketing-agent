@@ -292,7 +292,7 @@ def launch_pick_page(csrf, rs, rows, names):
                         % (esc(r["account"]), esc(names.get(str(r["account"])) or r["account"]), esc(r["account"]), esc(_bal_txt(r))) for r in lst)
         cards.append("<h2 style=\"margin:14px 0 6px\">%s</h2>%s" % (esc(g), items))
     body = "".join(cards) or "<div class=\"empty\">ما عندك وكالات مخصّصة بعد.</div>"
-    return U.shell("ارفع حملة", "<p class=\"cap\">اختار الوكالة اللي تريد ترفع عليها. السقف = رصيد الوكالة بتيك توك.</p>" + body, tab="", name="ارفع حملة", sub=rs.get("name") or "", back="/ag")
+    return U.shell("ارفع حملة", "<p class=\"cap\">اختار الوكالة اللي تريد ترفع عليها. الميزانية ما تتقيّد برصيد الوكالة، والصرف الفعلي ينوقف لما يخلص رصيدها.</p>" + body, tab="", name="ارفع حملة", sub=rs.get("name") or "", back="/ag")
 
 
 def campaigns_page(csrf, rs, items, names, note="", ok=""):

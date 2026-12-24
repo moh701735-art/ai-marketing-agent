@@ -387,9 +387,6 @@ class FakeStore:
         self._chk(); r = self.rss[rid]
         if getattr(self, "act_err", None): raise RuntimeError(self.act_err)
         if acct not in r["accounts"]: raise RuntimeError("rs_account")
-        b = (r.get("bal") or {}).get(acct)
-        if not b: raise RuntimeError("rs_bal_unknown")
-        if usd > float(b["balance"]): raise RuntimeError("rs_balance")
         self.actions = getattr(self, "actions", {}); aid = "%08x-0000-0000-0000-%012x" % (len(self.actions) + 1, len(self.actions) + 1)
         self.actions[aid] = {"kind": "tiktok_launch", "user": r["owner"], "rs": rid, "acct": acct, "params": params, "card": card, "usd": usd, "cur": cur, "idem": idem, "hash": chash, "status": "draft", "message": None, "result": None}; return {"action_id": aid}
     def rs_action_confirm(self, rid, aid, chash):
@@ -934,12 +931,9 @@ class T(unittest.TestCase):
         s, b, _ = c.req("GET", "/ag/launch"); self.assertEqual(s, 200); self.assertIn('href="/ag/launch/%s"' % acct, b)
         self.assertEqual(c.req("GET", "/ag/launch/1234567890")[0], 404)                                         # وكالة مو من حساباته
         s, b, _ = c.req("GET", "/ag/launch/" + acct); self.assertEqual(s, 200)
-        self.assertIn('action="/ag/launch/preview/%s"' % acct, b); self.assertNotIn('action="/launch/preview"', b); self.assertIn("رصيدها", b)
+        self.assertIn('action="/ag/launch/preview/%s"' % acct, b); self.assertNotIn('action="/launch/preview"', b); self.assertIn("الميزانية ما تتقيّد", b)
         t = c.csrf("/ag/launch/" + acct)
-        s, b, _ = c.req("POST", "/ag/launch/preview/" + acct, {"csrf": t, **self.FORM}); self.assertEqual(s, 403); self.assertIn("رصيد هذي الوكالة غير معروف", b)      # رصيد مجهول = رفض
-        self.assertFalse(getattr(self.st, "actions", {}))
-        self.st.rss[rid]["bal"] = {acct: {"balance": 10, "currency": "IQD"}}
-        s, b, _ = c.req("POST", "/ag/launch/preview/" + acct, {"csrf": t, **self.FORM}); self.assertEqual(s, 403); self.assertIn("رصيد الوكالة ما يكفي", b)                  # 25000 > 10
+        # v157: بلا سقف رصيد (رصيد مجهول أو أصغر من الميزانية ما يمنع الرفع)
         self.st.rss[rid]["bal"] = {acct: {"balance": 90000, "currency": "IQD"}}
         s, b, _ = c.req("POST", "/ag/launch/preview/" + acct, {"csrf": t, **self.FORM, "account": "999", "platform": "meta"}); self.assertEqual(s, 200, b[:300])
         a = list(self.st.actions.values())[-1]; self.assertEqual((a["acct"], a["rs"]), (acct, rid)); self.assertIn('action="/ag/launch/confirm"', b)      # الحساب من المسار مو من النموذج

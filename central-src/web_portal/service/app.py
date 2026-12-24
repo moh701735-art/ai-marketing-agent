@@ -1310,7 +1310,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
             try: row = next((r for r in (store.rs_wallet(rs["reseller_id"]) or []) if str(r.get("account")) == aid), {})
             except Exception: row = {}
             b = row.get("bal") if isinstance(row.get("bal"), dict) else None
-            ban = "<div class=\"c\"><p>🏢 الوكالة: <b>%s</b> · رصيدها: <b>%s</b> (سقف الرفع)</p></div>" % (pages.esc(row.get("agency") or acct.get("name") or aid), pages.esc(("%g %s" % (round(float(b["balance"]), 2), str(b.get("currency") or "USD")[:3])) if b and b.get("balance") is not None else "غير متاح حالياً"))
+            bt = ("%g %s" % (round(float(b["balance"]), 2), str(b.get("currency") or "USD")[:3])) if b and b.get("balance") is not None and float(b["balance"]) > 0 else ""      # v157: 0 = رصيد الحساب نفسه (الرصيد الفعلي عند الـBC) فلا نعرضه
+            ban = "<div class=\"c\"><p>🏢 الوكالة: <b>%s</b>%s · الميزانية ما تتقيّد برصيدك؛ الصرف الفعلي من رصيد الوكالة وينوقف لما يخلص.</p></div>" % (pages.esc(row.get("agency") or acct.get("name") or aid), (" · رصيد الحساب: <b>%s</b>" % pages.esc(bt)) if bt else "")
             self._dgrw = True; self._rsrw = True; self._rsacct = aid
             return self.send(200, html.replace("<div class=\"w\">", "<div class=\"w\">" + ban, 1), cookies=ck)
 
