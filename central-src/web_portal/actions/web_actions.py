@@ -926,8 +926,8 @@ def process_rs_camps(deps, out=print, now=time.time, every=300):
             for cid in cids:
                 x = by.get(cid)
                 if not x: continue
-                rows.append({"id": cid, "aid": str(acts.get(cid) or "") if UUID_RE.fullmatch(str(acts.get(cid) or "")) else "", "name": scrub(x.get("name"), 80), "code": str(x.get("code") or "")[:10], "label": scrub(x.get("label"), 40),
-                             "review": str(x.get("review") or "")[:12], "review_label": scrub(x.get("review_label"), 40), "review_reason": scrub(x.get("review_reason"), 200),
+                rows.append({"id": cid, "aid": str(acts.get(cid) or "") if UUID_RE.fullmatch(str(acts.get(cid) or "")) else "", "name": scrub(x.get("name"), 80), "code": str(x.get("code") or "")[:10], "label": scrub(x.get("label") or "", 40),
+                             "review": str(x.get("review") or "")[:12], "review_label": scrub(x.get("review_label") or "", 40), "review_reason": scrub(x.get("review_reason") or "", 200),
                              "spend": x.get("spend"), "spend_today": x.get("spend_today"), "impressions": x.get("impressions"), "clicks": x.get("clicks"), "results": x.get("results"),
                              "results_kind": "messages" if x.get("results_kind") == "messages" else "results", "cpr": x.get("cpr"), "currency": str(rc.get("currency") or "")[:3], "at": rc.get("updated")})
             if not rows: continue
