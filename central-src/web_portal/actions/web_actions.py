@@ -760,7 +760,8 @@ def read_balance(deps, ctx, acct):
     """رصيد حساب تيك توك الإعلاني (قراءة فقط). الرقم اللي ما رجع = None (ما نخمّن)."""
     body = _call(deps, ctx, "tiktok.read_advertiser", acct, {})
     info = _find_adv(body) or {}
-    return {"balance": _num(info.get("balance")), "currency": scrub(info.get("currency") or "", 5)[:3].upper(), "status": scrub(info.get("status") or "", 30)}
+    bc = str(info.get("owner_bc_id") or ""); bc = bc if re.fullmatch(r"[0-9]{5,25}", bc) else ""
+    return {"balance": _num(info.get("balance")), "currency": scrub(info.get("currency") or "", 5)[:3].upper(), "status": scrub(info.get("status") or "", 30), "bc_id": bc}
 
 
 # ---- حارس الصرف لحملات الموقع على فيسبوك (v38، هجرة 100): نفس قواعد حارس تيك توك (p201): سعر الرسالة ≥0.30$ تنبيه، ≥0.40$ تنبيه ثاني، ≥0.50$ أو صرف ≥0.50$ بلا نتائج ← إيقاف (PAUSED فقط).
@@ -868,6 +869,17 @@ RS_BAL_TARGETS_SQL = "SELECT web.rs_bal_targets()::text;"
 RS_BAL_SAVE_SQL = "SELECT web.rs_bal_save(:'o'::uuid, :'a', :'b'::jsonb);"
 
 
+def read_bc_by_id(deps, ctx, acct, bc):
+    """v159: رصيد Business Center معيّن (bc_id مأخوذ من owner_bc_id للحساب نفسه، مو من إعدادات العميل). قراءة فقط؛ الحقل غير المرجّع = None (ما نخمّن)."""
+    if not (re.fullmatch(r"[0-9]{5,25}", str(bc)) and re.fullmatch(r"[0-9]{5,25}", str(acct))): raise RuntimeError("bc/account invalid")
+    body = _call(deps, ctx, "tiktok.read_bc_balance", acct, {"bc_id": bc})
+    info = body if isinstance(body, dict) else {}
+    if not any(k in info for k in ("valid_account_balance", "account_balance", "cash_balance", "balance")): info = _find_adv({"x": body}) or info
+    for k in ("valid_account_balance", "account_balance", "cash_balance", "balance"):
+        if k in info and _num(info[k]) is not None: return {"balance": _num(info[k]), "currency": scrub(info.get("currency") or "", 5)[:3].upper()}
+    return {"balance": None, "currency": ""}
+
+
 def process_rs_bal(deps, out=print, now=time.time, every=600):
     """v152: رصيد حسابات الوكلاء (قراءة فقط من تيك توك): كل 10 دقايق يقرأ رصيد كل حساب مخصّص لوكيل ويخزّنه لصفحة «الرصيد» (مجموع كل وكالة). الرقم اللي ما رجع ما نخزّنه (يبقى آخر رقم معروف)، وما في أي كتابة لتيك توك."""
     if now() - process_rs_bal.last < every: return False
@@ -888,10 +900,18 @@ def process_rs_bal(deps, out=print, now=time.time, every=600):
         try: return read_balance(deps, j[1], j[2])
         except Exception as e: out("rs bal read failed %s: %s" % (j[2][-6:], scrub(e, 100))); return None
     with ThreadPoolExecutor(max_workers=4) as ex: res = list(ex.map(one, jobs))
-    saved = 0; iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now()))
+    saved = 0; iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now())); bcs = {}
+    for j, r in zip(jobs, res):      # v159: رصيد الوكالة الحقيقي عند الـBusiness Center (حساب تيك توك نفسه يقرأ 0): قراءة واحدة لكل (عميل، BC)؛ فشلها = نبقى على رصيد الحساب
+        bc = str((r or {}).get("bc_id") or "") if isinstance(r, dict) else ""
+        if not bc or (j[1], bc) in bcs: continue
+        try: bcs[(j[1], bc)] = read_bc_by_id(deps, j[1], j[2], bc)
+        except Exception as e: bcs[(j[1], bc)] = None; out("rs bc read failed %s: %s" % (bc[-6:], scrub(e, 100)))
     for j, r in zip(jobs, res):
         if not isinstance(r, dict) or r.get("balance") is None: continue
-        try: deps.psql(RS_BAL_SAVE_SQL, {"o": j[0], "a": j[2], "b": json.dumps({"balance": round(float(r["balance"]), 2), "currency": str(r.get("currency") or "USD")[:3], "status": str(r.get("status") or "")[:30], "at": iso}, ensure_ascii=False)}); saved += 1
+        v = {"balance": round(float(r["balance"]), 2), "currency": str(r.get("currency") or "USD")[:3], "status": str(r.get("status") or "")[:30], "at": iso}
+        b = bcs.get((j[1], str(r.get("bc_id") or "")))
+        if b and b.get("balance") is not None: v.update({"bc_id": str(r["bc_id"]), "bc_balance": round(float(b["balance"]), 2), "bc_currency": str(b.get("currency") or v["currency"])[:3]})
+        try: deps.psql(RS_BAL_SAVE_SQL, {"o": j[0], "a": j[2], "b": json.dumps(v, ensure_ascii=False)}); saved += 1
         except Exception as e: out("rs bal save failed %s: %s" % (j[2][-6:], scrub(e, 100)))
     return saved > 0
 

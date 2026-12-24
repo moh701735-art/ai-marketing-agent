@@ -1314,8 +1314,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
             html = pages.account_page(csrf, {"dg": True, "label": rs.get("name")}, acct, enabled, [], "", self.pre_obj("tiktok"), opts, None, None, aid, self.dg_read(d, "pages", aid, False, 600) if enabled else None, dg=True)
             try: row = next((r for r in (store.rs_wallet(rs["reseller_id"]) or []) if str(r.get("account")) == aid), {})
             except Exception: row = {}
-            b = row.get("bal") if isinstance(row.get("bal"), dict) else None
-            bt = ("%g %s" % (round(float(b["balance"]), 2), str(b.get("currency") or "USD")[:3])) if b and b.get("balance") is not None and float(b["balance"]) > 0 else ""      # v157: 0 = رصيد الحساب نفسه (الرصيد الفعلي عند الـBC) فلا نعرضه
+            ev, ec, _bc = rs_pages.eff_bal(row.get("bal"))
+            bt = ("%g %s" % (round(ev, 2), ec)) if ev is not None and ev > 0 else ""      # v157: 0 = رصيد الحساب نفسه (الرصيد الفعلي عند الـBC) فلا نعرضه
             ban = "<div class=\"c\"><p>🏢 الوكالة: <b>%s</b>%s · الميزانية ما تتقيّد برصيدك؛ الصرف الفعلي من رصيد الوكالة وينوقف لما يخلص.</p></div>" % (pages.esc(row.get("agency") or acct.get("name") or aid), (" · رصيد الحساب: <b>%s</b>" % pages.esc(bt)) if bt else "")
             self._dgrw = True; self._rsrw = True; self._rsacct = aid
             return self.send(200, html.replace("<div class=\"w\">", "<div class=\"w\">" + ban, 1), cookies=ck)
@@ -1476,9 +1476,16 @@ def make_handler(store, cookie_secure=True, cfg=None):
         # ---- المالك: لوحة الوكلاء ----
         RV_MSG = {"revoked": "تم إيقاف الوكيل.", "updated": "تم الحفظ.", "pwdclear": "انمسحت كلمة سر الوكيل.", "none": "ما لقيت الوكيل.", "agency": "انحفظت أسماء الوكالات.", "adopted": "انربطت الوكالة بالوكيل.", "adopt_none": "ما انربط شي (الحسابات مربوطة بوكيل ثاني بتفويضه أو فوق حد الوكالة)."}
 
+        @staticmethod
+        def rs_admin(who):
+            """v159: المدير فقط يشوف/ينشئ/يدير الوكلاء. أي خطأ بالقراءة = رفض (آمن افتراضياً)."""
+            try: return bool(store.is_admin_user(who["user_id"]))
+            except Exception as e: log("rs_admin_error %s" % type(e).__name__); return False
+
         def resellers_view(self, note="", ok="", fresh=None, code=200):
             who = self.session()
             if not who: return self.send(302, "", location="/login")
+            if not self.rs_admin(who): return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))      # v159: إدارة الوكلاء للمدير فقط (نفس رد الصفحة غير الموجودة)
             q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, max_num_fields=4)
             try: items = store.rs_list(who["user_id"])
             except Exception as e: log("rs_list_error %s" % type(e).__name__); items, note = [], note or "تعذّر جلب الوكلاء حالياً."
@@ -1491,6 +1498,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
         def resellers_post(self, path, f):
             who = self.session()
             if not who: return self.send(302, "", location="/login")
+            if not self.rs_admin(who): return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))      # v159
             uid = who["user_id"]; rid = str(f.get("id", "")); idok = bool(re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", rid))
             try:
                 if path in ("/resellers/create", "/resellers/update"):

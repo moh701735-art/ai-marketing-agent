@@ -36,12 +36,39 @@ class TBal(unittest.TestCase):
         def boom(deps, tid): raise RuntimeError("not ready")
         wa.read_ctx = boom; d3 = D([tg()]); self.assertFalse(wa.process_rs_bal(d3, lambda m: None)); self.assertEqual(d3.saved, [])                                  # ctx غير جاهز ← ما نخزّن شي
 
+    def test_04_agency_bc_balance_read_once_per_bc_and_fail_safe(self):
+        """v159: رصيد الوكالة الحقيقي (Business Center، bc_id من owner_bc_id) يُقرأ مرة لكل BC؛ فشل القراءة = يبقى رصيد الحساب فقط."""
+        wa.read_balance = lambda deps, ctx, acct: {"balance": 0.0, "currency": "USD", "status": "STATUS_ENABLE", "bc_id": "7722624777302753286" if acct.endswith("856") or acct.endswith("999") else ""}
+        reads = []; o = wa.read_bc_by_id
+        wa.read_bc_by_id = lambda deps, ctx, acct, bc: reads.append(bc) or {"balance": 18.64, "currency": "USD"}
+        try:
+            d = D([tg(), tg("7610438789115854999")]); self.assertTrue(wa.process_rs_bal(d, lambda m: None))
+            self.assertEqual(reads, ["7722624777302753286"])      # حسابين بنفس الـBC = قراءة وحدة
+            self.assertEqual(len(d.saved), 2)
+            for _o, _a, b in d.saved: self.assertEqual((b["balance"], b["bc_id"], b["bc_balance"], b["bc_currency"]), (0.0, "7722624777302753286", 18.64, "USD"))
+            wa.process_rs_bal.last = 0.0
+            def boom(deps, ctx, acct, bc): raise RuntimeError("no access")
+            wa.read_bc_by_id = boom; d2 = D([tg()]); self.assertTrue(wa.process_rs_bal(d2, lambda m: None))
+            self.assertNotIn("bc_balance", d2.saved[0][2]); self.assertEqual(d2.saved[0][2]["balance"], 0.0)      # فشل BC ما يكسر حفظ رصيد الحساب
+            wa.process_rs_bal.last = 0.0; wa.read_bc_by_id = lambda deps, ctx, acct, bc: {"balance": None, "currency": ""}
+            d3 = D([tg()]); wa.process_rs_bal(d3, lambda m: None); self.assertNotIn("bc_balance", d3.saved[0][2])      # BC ما رجّع رقم ← ما نخمّن
+        finally: wa.read_bc_by_id = o
+
     def test_03_never_writes_to_tiktok(self):
         calls = []; wa.read_balance = lambda deps, ctx, acct: calls.append(acct) or {"balance": 1.0, "currency": "USD", "status": ""}
         d = D([tg()]); wa.process_rs_bal(d, lambda m: None); self.assertEqual(calls, ["7610438789115854856"])
 
 
 class TWallet(unittest.TestCase):
+    def test_02_agency_bc_balance_counted_once_per_bc(self):
+        """v159: حسابين بنفس الـBC = رصيد الوكالة مرة وحدة بالمجموع (مو مضاعف)؛ وحساب بلا BC يبقى برصيده."""
+        bc = {"balance": 0.0, "currency": "USD", "bc_id": "7722624777302753286", "bc_balance": 18.64, "bc_currency": "USD"}
+        rows = [{"account": "1111111", "agency": "امريكي", "bal": dict(bc)}, {"account": "2222222", "agency": "امريكي", "bal": dict(bc)}, {"account": "3333333", "agency": "سعودية", "bal": {"balance": 7.0, "currency": "USD"}}]
+        h = rp.wallet_page("csrf", {"name": "وكيل"}, rows, {})
+        self.assertIn("18.64 USD", h); self.assertNotIn("37.28", h); self.assertIn("رصيد الوكالة", h); self.assertIn("25.64 USD", h)      # 18.64 + 7
+        self.assertEqual(rp.eff_bal(bc)[0], 18.64); self.assertEqual(rp.eff_bal({"balance": 3, "currency": "usd"}), (3.0, "usd", None)); self.assertEqual(rp.eff_bal(None)[0], None)
+        self.assertIn("رصيد الوكالة", rp._bal_txt(rows[0])); self.assertEqual(rp._bal_txt({"bal": None}), "غير متاح")
+
     def test_01_groups_sums_per_currency_and_escapes(self):
         rows = [{"account": "1111111", "agency": "نور", "bal": {"balance": 50, "currency": "USD"}}, {"account": "2222222", "agency": "نور", "bal": {"balance": 25.5, "currency": "USD"}},
                 {"account": "3333333", "agency": "<b>خالد</b>", "bal": {"balance": 90, "currency": "USD"}}, {"account": "4444444", "agency": None, "bal": None}, {"account": "5555555", "agency": "سلمى", "bal": {"balance": 7, "currency": "IQD"}}]

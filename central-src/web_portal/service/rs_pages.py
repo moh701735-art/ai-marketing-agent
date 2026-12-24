@@ -219,6 +219,16 @@ def go_page(url, agency=""):
     return page("تحويل لتيك توك", "<meta http-equiv=\"refresh\" content=\"0;url=%s\"><div class=\"c\"><h1>جاري التحويل لتيك توك…</h1><p>وكالة «%s»: سجّل بحساب الوكالة وعلّم على حساباتها ووافق.</p><p><a class=\"btn\" href=\"%s\" rel=\"noopener\">إذا ما تحوّلت، اضغط هنا</a></p></div>" % (esc(url), esc(agency), esc(url)))
 
 
+def eff_bal(b):
+    """v159: الرصيد الفعّال للحساب: رصيد الـBusiness Center (الوكالة) إذا انقرأ، وإلا رصيد الحساب نفسه. (القيمة، العملة، معرّف BC أو None)؛ ما انقرأ = (None, '', None)."""
+    if not isinstance(b, dict): return None, "", None
+    try:
+        if b.get("bc_balance") is not None: return float(b["bc_balance"]), str(b.get("bc_currency") or b.get("currency") or "USD")[:3], (str(b.get("bc_id") or "") or None)
+        if b.get("balance") is not None: return float(b["balance"]), str(b.get("currency") or "USD")[:3], None
+    except Exception: pass
+    return None, "", None
+
+
 def wallet_page(csrf, rs, rows, names, info=None, note="", ok="", advs=None):
     """v153: «الوكالات»: الوكيل يربط وكالات تيك توك بنفسه (حتى max_agencies، كل وحدة حتى max_agency_accounts حساب) ويشوف رصيد كل وكالة والمجموع الكلي لكل عملة.
     الرصيد قراءة من تيك توك (يتحدّث كل 10 دقايق)؛ الحساب اللي ما انقرأ رصيده يظهر «غير متاح» ولا يدخل بالمجموع."""
@@ -237,9 +247,12 @@ def wallet_page(csrf, rs, rows, names, info=None, note="", ok="", advs=None):
         g = groups[k]; g["rows"].append(r); g["n"] += 1
         for c, v in sp.get(str(r.get("account") or ""), {}).items():
             q = g.setdefault("sp", {}).setdefault(c, [0.0, 0.0]); q[0] += v[0]; q[1] += v[1]
-        b = r.get("bal") if isinstance(r.get("bal"), dict) else None
-        if b and b.get("balance") is not None:
-            g["ok"] += 1; c = str(b.get("currency") or "USD")[:3]; g["sum"][c] = g["sum"].get(c, 0.0) + float(b["balance"])
+        v, c, bcid = eff_bal(r.get("bal"))
+        if v is not None:      # v159: حسابات نفس الـBC تشارك نفس الرصيد: نجمعه مرة وحدة للـBC (مو لكل حساب)
+            g["ok"] += 1
+            if bcid:
+                if bcid not in g.setdefault("bcs", set()): g["bcs"].add(bcid); g["sum"][c] = g["sum"].get(c, 0.0) + v
+            else: g["sum"][c] = g["sum"].get(c, 0.0) + v
     order.sort(key=lambda k: (k == "\0", groups[k]["name"]))
     grand = {}
     for g in groups.values():
@@ -261,8 +274,8 @@ def wallet_page(csrf, rs, rows, names, info=None, note="", ok="", advs=None):
     for k in order:
         g = groups[k]; lines = []
         for r in g["rows"]:
-            a = str(r.get("account") or ""); b = r.get("bal") if isinstance(r.get("bal"), dict) else None
-            val = ("%s %s" % (esc(_g(b.get("balance"))), esc(str(b.get("currency") or "USD")[:3]))) if b and b.get("balance") is not None else "غير متاح"
+            a = str(r.get("account") or ""); ev, ec, ebc = eff_bal(r.get("bal"))
+            val = (("%s %s" % (esc(_g(ev)), esc(ec))) + (" <span class=\"cap\">(رصيد الوكالة)</span>" if ebc else "")) if ev is not None else "غير متاح"
             spl = " · ".join("%s %s (اليوم %s)" % (esc(_g(v[1])), esc(c), esc(_g(v[0]))) for c, v in sorted(sp.get(a, {}).items()))
             lines.append("<div class=\"ac\"><span>%s <span dir=\"ltr\" class=\"cap\">#%s</span>%s</span><b>%s</b></div>" % (esc(names.get(a) or "حساب تيك توك"), esc(a), ("<div class=\"cap\">الصرف: %s</div>" % spl) if spl else "", val))
         rm = "" if k == "\0" else ("<form method=\"post\" action=\"/ag/agency/remove\" onsubmit=\"return confirm('تشيل هذي الوكالة من موقعك؟ الحسابات تبقى مربوطة والمعلنون القدامى ما يتأثرون.')\">%s<input type=\"hidden\" name=\"agency\" value=\"%s\"><button class=\"btn no\">🗑 إزالة الوكالة</button></form>" % (_hid(csrf), esc(g["name"])))
@@ -275,8 +288,8 @@ def wallet_page(csrf, rs, rows, names, info=None, note="", ok="", advs=None):
 
 
 def _bal_txt(r):
-    b = r.get("bal") if isinstance(r.get("bal"), dict) else None
-    return ("%s %s" % (_g(b.get("balance")), str(b.get("currency") or "USD")[:3])) if b and b.get("balance") is not None else "غير متاح"
+    v, c, bcid = eff_bal(r.get("bal"))
+    return (("%s %s" % (_g(v), c)) + (" (رصيد الوكالة)" if bcid else "")) if v is not None else "غير متاح"
 
 
 def launch_pick_page(csrf, rs, rows, names):

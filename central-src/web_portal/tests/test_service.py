@@ -227,6 +227,8 @@ class FakeStore:
             if h in d["sessions"] and not d["revoked"] and not d["expired"]: return {"delegate_id": d["delegate_id"], "owner_user_id": d["owner"], "tenant_id": "t1", "ad_account": d["ad_account"], "label": d["label"], "role": d["role"], "allowance": d["allowance"], "spent": d["spent"], "stat": d.get("stat"), "reviews": d.get("reviews"), "spend_out": d.get("spend_out", False), "daily_limit": 3, "today_used": 1, "has_pwd": bool(d["pwd"])}
         return None
     # ---- v147: «الوكيل» (بغداد/دبي…) فوق المعلنين
+    rs_admin_ok = True
+    def is_admin_user(self, uid): self._chk(); return self.rs_admin_ok      # v159
     def rs_create(self, uid, name, city, h, accts, mx, mxa):
         self._chk(); self.rss = getattr(self, "rss", {}); rid = "e%07x-0000-0000-0000-%012x" % (len(self.rss) + 1, len(self.rss) + 1)
         self.rss[rid] = {"reseller_id": rid, "owner": uid, "name": name, "city": city, "hash": h, "accounts": list(accts), "max_advertisers": mx, "max_allow_usd": float(mxa), "pwd": None, "revoked": False, "sessions": set(), "failed": 0, "uses": 0, "last_seen_at": None}
@@ -676,6 +678,11 @@ class T(unittest.TestCase):
     def test_v147_reseller_owner_creates_link_reseller_adds_advertiser_and_isolation(self):
         self.assertEqual(self.cl.req("GET", "/resellers")[0], 302)                                   # بدون جلسة مالك
         tok, c = self.rs_owner_make(); self.assertNotIn(tok, str(self.st.rss))                       # الرمز ما يتخزّن خام
+        # v159: مستخدم عادي (مو مدير) ما يشوف لوحة الوكلاء ولا ينشئ وكيل (404، وما ينكتب شي)
+        n0 = len(self.st.rss); self.st.rs_admin_ok = False
+        self.assertEqual(self.cl.req("GET", "/resellers")[0], 404)
+        t0 = self.cl.csrf("/agents"); s0, _, _ = self.cl.req("POST", "/resellers/create", {"csrf": t0, "name": "دخيل", "city": "x", "accts": self.ACCT["external_id"], "mx": "5", "mxa": "100"})
+        self.assertEqual(s0, 404); self.assertEqual(len(self.st.rss), n0); self.st.rs_admin_ok = True
         self.assertEqual(self.st.rs_calls[0][1:], ("وكيل بغداد", "بغداد", [self.ACCT["external_id"]], 5, 100.0))
         self.assertEqual(Client(self.port).req("GET", "/ag")[0], 401)                                # بلا جلسة وكيل
         s, _, h = c.req("GET", "/ag/" + tok); self.assertEqual((s, h["location"]), (302, "/ag")); self.assertIn("ag", c.jar)

@@ -1584,6 +1584,7 @@ class T84(B.WebDB):
         """v147: وكيل (بغداد/دبي): يشوف معلنيه فقط، حسابات خارج قائمته مرفوضة، حدود العدد/الرصيد، المالك الثاني ما يشوف، وdg_list للمالك يستثني معلني الوكلاء."""
         hs = lambda t: __import__("hashlib").sha256(t.encode()).hexdigest()
         self.file("140_web_resellers.sql"); self.enable("acme")
+        self.sql("UPDATE web.users SET is_admin = true WHERE user_id = '%s'" % self.ua)      # v159: الوكلاء ينشئهم المدير فقط
         for t in ("web.delegate_log", "web.delegate_sessions", "web.delegates", "web.reseller_sessions", "web.resellers"): self.sql("DELETE FROM %s" % t)
         self.sql("UPDATE web.billing_cfg SET fee_on = false")
         q = lambda s, r="web_rt": self.sql(s, r)
@@ -1648,6 +1649,7 @@ class T84(B.WebDB):
         """v152: الوكالات + رصيد الحسابات: المالك يسمّي، الوكيل يقرأ حساباته فقط، العامل (postgres) فقط يخزّن الرصيد، وغير المالك ما يسمّي."""
         hs = lambda t: __import__("hashlib").sha256(t.encode()).hexdigest()
         self.file("140_web_resellers.sql"); self.file("141_web_guard_events.sql"); self.file("142_web_reseller_agencies.sql"); self.enable("acme"); self.enable("beta")
+        self.sql("UPDATE web.users SET is_admin = true WHERE user_id = '%s'" % self.ua)      # v159: الوكلاء ينشئهم المدير فقط
         for t in ("web.guard_events", "web.delegate_log", "web.delegate_sessions", "web.delegates", "web.reseller_sessions", "web.resellers"): self.sql("DELETE FROM %s" % t)
         q = lambda s, r="web_rt": self.sql(s, r)
         A = json.loads(q("SELECT web.rs_create('%s'::uuid,'وكيل بغداد','بغداد','%s',ARRAY['1111111'],5,100)" % (self.ua, hs("agA"))))["reseller_id"]
@@ -1667,6 +1669,7 @@ class T84(B.WebDB):
     def test_144_owner_adopts_existing_accounts_into_agency_for_reseller(self):
         """v153.2: المالك يربط وكالة موجودة بوكيل (يسمّي المخصّص ويضيف الباقي)، بلا أصل وكيل، وبحدود، ومالك ثاني ما يلمس."""
         self.file("140_web_resellers.sql"); self.file("141_web_guard_events.sql"); self.file("142_web_reseller_agencies.sql"); self.file("143_web_reseller_link.sql"); self.file("144_web_reseller_adopt.sql"); self.file("145_web_dg_action_hide.sql"); self.enable("acme"); self.enable("beta")
+        self.sql("UPDATE web.users SET is_admin = true WHERE user_id = '%s'" % self.ua)      # v159: الوكلاء ينشئهم المدير فقط
         for t in ("web.guard_events", "web.delegate_log", "web.delegate_sessions", "web.delegates", "web.reseller_sessions", "web.link_requests", "web.link_states", "web.resellers"): self.sql("DELETE FROM %s" % t)
         self.addCleanup(lambda: self.sql("DELETE FROM core.ad_accounts WHERE external_id IN ('1111113','1111114')"))
         for i in (3, 4): self.sql("INSERT INTO core.ad_accounts VALUES ((SELECT tenant_id FROM core.tenants WHERE slug='acme'),'tiktok','111111%d','N%d','USD','ENABLE',true,NULL)" % (i, i))
@@ -1720,6 +1723,7 @@ class T84(B.WebDB):
         """v153: الوكيل يبدأ ربط وكالة (حد وكالات، اسم غير مكرر، طلب واحد)، العامل فقط يخصّص الحسابات (سعة 30، أصل مسجّل)، الإزالة ترفض لو فيه معلنين."""
         hs = lambda t: __import__("hashlib").sha256(t.encode()).hexdigest()
         self.file("140_web_resellers.sql"); self.file("141_web_guard_events.sql"); self.file("142_web_reseller_agencies.sql"); self.file("143_web_reseller_link.sql"); self.file("144_web_reseller_adopt.sql"); self.file("145_web_dg_action_hide.sql"); self.enable("acme"); self.enable("beta")
+        self.sql("UPDATE web.users SET is_admin = true WHERE user_id = '%s'" % self.ua)      # v159: الوكلاء ينشئهم المدير فقط
         for t in ("web.guard_events", "web.delegate_log", "web.delegate_sessions", "web.delegates", "web.reseller_sessions", "web.link_requests", "web.link_states", "web.resellers"): self.sql("DELETE FROM %s" % t)
         self.addCleanup(lambda: self.sql("DELETE FROM core.ad_accounts WHERE external_id IN ('1111113','1111114','1111115')"))
         for i in (3, 4, 5): self.sql("INSERT INTO core.ad_accounts VALUES ((SELECT tenant_id FROM core.tenants WHERE slug='acme'),'tiktok','111111%d','N%d','USD','ENABLE',true,NULL)" % (i, i))
@@ -1765,6 +1769,7 @@ class T84(B.WebDB):
         for f in ("133_web_delegates.sql", "137_web_delegate_billing.sql", "138_web_delegate_spend.sql", "139_web_delegate_reviews.sql", "140_web_resellers.sql", "141_web_guard_events.sql", "142_web_reseller_agencies.sql", "143_web_reseller_link.sql", "144_web_reseller_adopt.sql", "145_web_dg_action_hide.sql", "146_web_dg_phone.sql", "147_web_rs_launch.sql", "148_web_dg_mode.sql"): self.file(f)
         self.file("148_web_dg_mode.sql")      # إعادة التطبيق آمنة
         self.enable("acme")
+        self.sql("UPDATE web.users SET is_admin = true WHERE user_id = '%s'" % self.ua)      # v159: الوكلاء ينشئهم المدير فقط
         for t in ("web.guard_events", "web.delegate_log", "web.delegate_sessions", "web.delegates", "web.reseller_sessions", "web.link_requests", "web.link_states", "web.resellers"): self.sql("DELETE FROM %s" % t)
         q = lambda s, r="web_rt": self.sql(s, r)
         self.sql("UPDATE web.billing_cfg SET fee_on = true, fee_usd = 1"); self.sql("UPDATE web.wallets SET balance_usd = 0 WHERE user_id = '%s'" % self.ua)
@@ -1807,6 +1812,7 @@ class T84(B.WebDB):
         for f in ("133_web_delegates.sql", "137_web_delegate_billing.sql", "138_web_delegate_spend.sql", "139_web_delegate_reviews.sql", "140_web_resellers.sql", "141_web_guard_events.sql", "142_web_reseller_agencies.sql", "143_web_reseller_link.sql", "144_web_reseller_adopt.sql", "145_web_dg_action_hide.sql", "146_web_dg_phone.sql", "147_web_rs_launch.sql"): self.file(f)
         self.file("146_web_dg_phone.sql"); self.file("147_web_rs_launch.sql")      # إعادة التطبيق آمنة
         self.enable("acme")
+        self.sql("UPDATE web.users SET is_admin = true WHERE user_id = '%s'" % self.ua)      # v159: الوكلاء ينشئهم المدير فقط
         for t in ("web.guard_events", "web.delegate_log", "web.delegate_sessions", "web.delegates", "web.reseller_sessions", "web.link_requests", "web.link_states", "web.resellers"): self.sql("DELETE FROM %s" % t)
         q = lambda s, r="web_rt": self.sql(s, r)
         A = json.loads(q("SELECT web.rs_create('%s'::uuid,'وكيل','بغداد','%s',ARRAY['1111111'],5,100)" % (self.ua, hs("agA"))))["reseller_id"]
@@ -1857,6 +1863,7 @@ class T84(B.WebDB):
         for f in ("133_web_delegates.sql", "137_web_delegate_billing.sql", "138_web_delegate_spend.sql", "139_web_delegate_reviews.sql", "140_web_resellers.sql", "141_web_guard_events.sql", "142_web_reseller_agencies.sql", "143_web_reseller_link.sql", "144_web_reseller_adopt.sql", "145_web_dg_action_hide.sql", "146_web_dg_phone.sql", "147_web_rs_launch.sql", "148_web_dg_mode.sql", "149_web_rs_nocap.sql", "150_web_rs_camps.sql"): self.file(f)
         self.file("150_web_rs_camps.sql")      # إعادة التطبيق آمنة
         self.enable("acme")
+        self.sql("UPDATE web.users SET is_admin = true WHERE user_id = '%s'" % self.ua)      # v159: الوكلاء ينشئهم المدير فقط
         for t in ("web.guard_events", "web.delegate_log", "web.delegate_sessions", "web.delegates", "web.reseller_sessions", "web.link_requests", "web.link_states", "web.resellers"): self.sql("DELETE FROM %s" % t)
         q = lambda s, r="web_rt": self.sql(s, r)
         A = json.loads(q("SELECT web.rs_create('%s'::uuid,'وكيل','بغداد','%s',ARRAY['1111111'],5,100)" % (self.ua, hs("agA"))))["reseller_id"]
@@ -1879,6 +1886,27 @@ class T84(B.WebDB):
         self.sql("UPDATE web.resellers SET revoked_at = now() WHERE reseller_id = '%s'" % A); self.assertEqual(json.loads(q("SELECT web.rs_camps('%s')" % A)), [])      # وكيل موقوف = لا شي
         self.assertEqual(json.loads(q("SELECT web.rs_camp_targets()", "postgres")), [])
         self.file("150_web_rs_camps_down.sql"); self.assertEqual(self.sql("SELECT count(*)::text FROM pg_proc WHERE proname IN ('rs_camps','rs_camp_save','rs_camp_targets')"), "0"); self.file("150_web_rs_camps.sql")
+
+    def test_151_resellers_can_only_be_created_by_admin(self):
+        """v159: إنشاء الوكلاء للمدير فقط بالقاعدة (trigger)؛ is_admin_user للبوابة؛ التراجع يشيل الحارس."""
+        hs = lambda t: __import__("hashlib").sha256(t.encode()).hexdigest()
+        for f in ("133_web_delegates.sql", "137_web_delegate_billing.sql", "138_web_delegate_spend.sql", "139_web_delegate_reviews.sql", "140_web_resellers.sql", "141_web_guard_events.sql", "142_web_reseller_agencies.sql", "143_web_reseller_link.sql", "144_web_reseller_adopt.sql", "145_web_dg_action_hide.sql", "146_web_dg_phone.sql", "147_web_rs_launch.sql", "148_web_dg_mode.sql", "149_web_rs_nocap.sql", "150_web_rs_camps.sql", "151_web_rs_admin_only.sql"): self.file(f)
+        self.file("151_web_rs_admin_only.sql")      # إعادة التطبيق آمنة
+        self.enable("acme")
+        for t in ("web.guard_events", "web.delegate_log", "web.delegate_sessions", "web.delegates", "web.reseller_sessions", "web.link_requests", "web.link_states", "web.resellers"): self.sql("DELETE FROM %s" % t)
+        q = lambda s, r="web_rt": self.sql(s, r)
+        self.sql("UPDATE web.users SET is_admin = false")
+        mk = lambda tag: q("SELECT web.rs_create('%s'::uuid,'وكيل','بغداد','%s',ARRAY[]::text[],5,100)" % (self.ua, hs(tag)))
+        self.assertEqual(q("SELECT web.is_admin_user('%s')" % self.ua), "f")
+        self.raises("SELECT web.rs_create('%s'::uuid,'وكيل','بغداد','%s',ARRAY[]::text[],5,100)" % (self.ua, hs("a1")), "forbidden")      # مستخدم عادي ← مرفوض
+        self.assertEqual(self.sql("SELECT count(*)::text FROM web.resellers"), "0")
+        self.sql("UPDATE web.users SET is_admin = true WHERE user_id = '%s'" % self.ua); self.assertEqual(q("SELECT web.is_admin_user('%s')" % self.ua), "t")
+        self.assertIn("reseller_id", mk("a2")); self.assertEqual(self.sql("SELECT count(*)::text FROM web.resellers"), "1")             # المدير ينجح
+        self.sql("UPDATE web.users SET status = 'disabled' WHERE user_id = '%s'" % self.ua); self.assertEqual(q("SELECT web.is_admin_user('%s')" % self.ua), "f")      # مدير موقوف = لا
+        self.sql("UPDATE web.users SET status = 'active', is_admin = false WHERE user_id = '%s'" % self.ua)
+        self.assertEqual(q("SELECT web.is_admin_user('%s')" % self.ub), "f"); self.raises("SELECT web.rs_admin_only()", "permission denied")
+        self.file("151_web_rs_admin_only_down.sql"); self.assertEqual(self.sql("SELECT count(*)::text FROM pg_trigger WHERE tgname = 'rs_admin_only'"), "0")
+        self.assertIn("reseller_id", mk("a3")); self.file("151_web_rs_admin_only.sql")
 
     def test_22_idempotent_apply_changes_nothing_outside_web_and_down_cleans(self):
         self.assertEqual(self.sql(B.SNAP), self.base2); self.file("84_web_actions.sql"); self.assertEqual(self.sql(B.SNAP), self.base2)
