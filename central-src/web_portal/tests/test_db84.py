@@ -1759,6 +1759,46 @@ class T84(B.WebDB):
         self.assertEqual(asg(B, "نور", ["1111113"], "true"), "0")                                                                                         # وكيل ثاني ما يستلم أصل غيره
         self.sql("DELETE FROM core.ad_accounts WHERE external_id IN ('1111113','1111114','1111115')")      # ما نلوّث بقية الاختبارات
 
+    def test_147_reseller_phone_and_direct_launch_with_agency_balance_cap(self):
+        """v154/v155: رقم المعلن للوكيل صاحبه فقط (أرقام فقط)؛ الوكيل يرفع مباشرة من وكالته بسقف رصيدها (مجهول/قديم/عملة مختلفة/وكالة غيره = رفض)، ويشوف عملياته فقط."""
+        hs = lambda t: __import__("hashlib").sha256(t.encode()).hexdigest()
+        for f in ("133_web_delegates.sql", "137_web_delegate_billing.sql", "138_web_delegate_spend.sql", "139_web_delegate_reviews.sql", "140_web_resellers.sql", "141_web_guard_events.sql", "142_web_reseller_agencies.sql", "143_web_reseller_link.sql", "144_web_reseller_adopt.sql", "145_web_dg_action_hide.sql", "146_web_dg_phone.sql", "147_web_rs_launch.sql"): self.file(f)
+        self.file("146_web_dg_phone.sql"); self.file("147_web_rs_launch.sql")      # إعادة التطبيق آمنة
+        self.enable("acme")
+        for t in ("web.guard_events", "web.delegate_log", "web.delegate_sessions", "web.delegates", "web.reseller_sessions", "web.link_requests", "web.link_states", "web.resellers"): self.sql("DELETE FROM %s" % t)
+        q = lambda s, r="web_rt": self.sql(s, r)
+        A = json.loads(q("SELECT web.rs_create('%s'::uuid,'وكيل','بغداد','%s',ARRAY['1111111'],5,100)" % (self.ua, hs("agA"))))["reseller_id"]
+        B = json.loads(q("SELECT web.rs_create('%s'::uuid,'وكيل ب','دبي','%s',ARRAY[]::text[],5,100)" % (self.ua, hs("agB"))))["reseller_id"]
+        # --- هاتف المعلن
+        dg = json.loads(q("SELECT web.rs_dg_create('%s'::uuid,'متجر','1111111','viewer',10,'%s',3)" % (A, hs("dg1"))))["delegate_id"]
+        self.assertEqual(q("SELECT web.rs_dg_phone('%s'::uuid,'%s'::uuid,'9647701234567')" % (A, dg)), "t")
+        self.assertEqual(json.loads(q("SELECT web.rs_dg_list('%s')" % A))[0]["phone"], "9647701234567")
+        self.assertEqual(q("SELECT web.rs_dg_phone('%s'::uuid,'%s'::uuid,'9647701234567')" % (B, dg)), "f")      # وكيل ثاني ما يلمس
+        self.raises("SELECT web.rs_dg_phone('%s'::uuid,'%s'::uuid,'+96477')" % (A, dg), "rs_invalid"); self.raises("SELECT web.rs_dg_phone('%s'::uuid,'%s'::uuid,'12')" % (A, dg), "rs_invalid")
+        self.assertEqual(q("SELECT web.rs_dg_phone('%s'::uuid,'%s'::uuid,'')" % (A, dg)), "t"); self.assertEqual(json.loads(q("SELECT web.rs_dg_list('%s')" % A))[0]["phone"], None)
+        # --- رفع مباشر بسقف رصيد الوكالة
+        mk = lambda rs, usd, i, acct="1111111", cur="IQD": q("SELECT web.rs_action_create('%s'::uuid,'%s','%s'::jsonb,'[[\"a\",\"b\"]]'::jsonb,%s,'%s','wa-%030x','%s')" % (rs, acct, json.dumps(PARAMS), usd, cur, 0xfed000 + i, hs("t")))
+        self.raises("SELECT web.rs_action_create('%s'::uuid,'1111111','{}'::jsonb,'[]'::jsonb,10,'IQD','wa-%030x','%s')" % (A, 0xfed100, hs("t")), "rs_bal_unknown")      # رصيد مجهول
+        bal = lambda b, cur="IQD": self.sql("SELECT web.rs_bal_save('%s'::uuid,'1111111','%s'::jsonb)" % (self.ua, json.dumps({"balance": b, "currency": cur})), "postgres")
+        bal(100, "USD"); self.raises("SELECT web.rs_action_create('%s'::uuid,'1111111','{}'::jsonb,'[]'::jsonb,10,'IQD','wa-%030x','%s')" % (A, 0xfed101, hs("t")), "rs_bal_unknown")      # عملة مختلفة
+        bal(100)
+        a1 = json.loads(mk(A, 30, 1))["action_id"]
+        self.assertEqual(self.sql("SELECT reseller_id::text FROM web.actions WHERE action_id = '%s'" % a1), A)
+        self.raises("SELECT web.rs_action_create('%s'::uuid,'1111111','{}'::jsonb,'[]'::jsonb,80,'IQD','wa-%030x','%s')" % (A, 0xfed102, hs("t")), "rs_balance")      # المتاح 70
+        self.raises("SELECT web.rs_action_create('%s'::uuid,'1111111','{}'::jsonb,'[]'::jsonb,10,'IQD','wa-%030x','%s')" % (B, 0xfed103, hs("t")), "rs_account")        # وكالة وكيل ثاني
+        self.assertEqual(json.loads(q("SELECT web.rs_actions('%s',10)" % A)), [])      # المسودة ما تظهر بالقائمة
+        q("SELECT web.rs_action_confirm('%s'::uuid,'%s'::uuid,'%s')" % (A, a1, hs("t")))
+        self.assertEqual(self.sql("SELECT status FROM web.actions WHERE action_id = '%s'" % a1), "confirmed")
+        self.assertEqual(len(json.loads(q("SELECT web.rs_actions('%s',10)" % A))), 1); self.assertEqual(json.loads(q("SELECT web.rs_actions('%s',10)" % B)), [])
+        self.assertEqual(q("SELECT web.rs_action_get('%s'::uuid,'%s'::uuid)" % (B, a1)), "")      # وكيل ثاني ما يشوف
+        self.assertEqual(json.loads(q("SELECT web.rs_action_get('%s'::uuid,'%s'::uuid)" % (A, a1)))["status"], "confirmed")
+        self.raises("SELECT web.rs_action_confirm('%s'::uuid,'%s'::uuid,'%s')" % (B, a1, hs("t")), "action_invalid")
+        self.raises("SELECT web.rs_action_create('%s'::uuid,'1111111','{}'::jsonb,'[]'::jsonb,80,'IQD','wa-%030x','%s')" % (A, 0xfed104, hs("t")), "rs_balance")      # 30 محجوزة: المتاح 70
+        self.assertEqual(float(q("SELECT web.rs_avail('%s'::uuid,'1111111','IQD',NULL)" % A)), 70.0)
+        self.raises("SELECT web.rs_read_request('%s'::uuid,'campaigns','2222222',60)" % A, "rs_account"); self.raises("SELECT web.rs_read_request('%s'::uuid,'campaigns','1111111',60)" % B, "rs_account")
+        self.assertIn("read_id", q("SELECT web.rs_read_request('%s'::uuid,'campaigns','1111111',60)" % A))
+        self.sql("UPDATE web.reseller_accounts SET bal_at = now() - interval '4 hours' WHERE reseller_id = '%s'" % A); self.raises("SELECT web.rs_action_create('%s'::uuid,'1111111','{}'::jsonb,'[]'::jsonb,5,'IQD','wa-%030x','%s')" % (A, 0xfed105, hs("t")), "rs_bal_unknown")      # قراءة قديمة
+
     def test_22_idempotent_apply_changes_nothing_outside_web_and_down_cleans(self):
         self.assertEqual(self.sql(B.SNAP), self.base2); self.file("84_web_actions.sql"); self.assertEqual(self.sql(B.SNAP), self.base2)
         self.file("144_web_reseller_adopt_down.sql"); self.file("143_web_reseller_link_down.sql"); self.file("142_web_reseller_agencies_down.sql"); self.file("141_web_guard_events_down.sql"); self.file("140_web_resellers_down.sql"); self.file("139_web_delegate_reviews_down.sql"); self.file("138_web_delegate_spend_down.sql"); self.file("137_web_delegate_billing_down.sql"); self.file("134_web_devices_down.sql"); self.file("133_web_delegates_down.sql"); self.file("132_web_mail_reports_down.sql"); self.file("131_web_no_daily_cap_down.sql"); self.file("130_web_launch_throughput_down.sql"); self.file("129_web_tt_health_down.sql"); self.file("128_web_daily_cap_down.sql"); self.file("127_web_wa_forget_down.sql"); self.file("126_web_action_replay_down.sql"); self.file("108_web_admin_subs_down.sql"); self.file("107_web_plans_down.sql"); self.file("106_web_landing_down.sql"); self.file("105_web_wa_down.sql"); self.file("104_web_admin_message_down.sql"); self.file("103_web_first_launch_limit_down.sql"); self.file("102_web_review_down.sql"); self.file("101_web_objectives_down.sql"); self.file("99_web_snap_reads_down.sql"); self.file("98_web_menu_balances_down.sql"); self.file("97_web_bc_balance_down.sql"); self.file("96_web_read_balance_meta_down.sql"); self.file("95_web_read_balance_down.sql"); self.file("94_web_fb_pages_down.sql"); self.file("93_web_fb_shares_down.sql"); self.file("92_web_interests_down.sql"); self.file("91_web_reads_down.sql"); self.file("90_web_testimonials_down.sql"); self.file("89_web_reviews_down.sql"); self.file("88_web_notify_down.sql"); self.file("87_web_platform_links_down.sql"); self.file("86_web_signup_down.sql"); self.file("85_web_chat_down.sql"); self.file("84_web_actions_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND (p.proname LIKE 'action%' OR p.proname LIKE 'chat%')"), "0")

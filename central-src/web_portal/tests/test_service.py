@@ -376,6 +376,29 @@ class FakeStore:
     def dg_read_get(self, did, rid):
         kind = {"11111111-2222-3333-4444-555555555555": "campaigns", "22222222-2222-3333-4444-555555555555": "pages", "33333333-2222-3333-4444-555555555555": "interests", "66666666-2222-3333-4444-555555555555": "pixels"}.get(rid)
         return {**getattr(self, "dg_read_res", {"status": "pending", "message": None, "result": None}), "kind": kind} if kind else None
+    # v155: رفع الوكيل المباشر (سقف رصيد الوكالة)
+    def rs_action_create(self, rid, acct, params, card, usd, cur, idem, chash):
+        self._chk(); r = self.rss[rid]
+        if getattr(self, "act_err", None): raise RuntimeError(self.act_err)
+        if acct not in r["accounts"]: raise RuntimeError("rs_account")
+        b = (r.get("bal") or {}).get(acct)
+        if not b: raise RuntimeError("rs_bal_unknown")
+        if usd > float(b["balance"]): raise RuntimeError("rs_balance")
+        self.actions = getattr(self, "actions", {}); aid = "%08x-0000-0000-0000-%012x" % (len(self.actions) + 1, len(self.actions) + 1)
+        self.actions[aid] = {"kind": "tiktok_launch", "user": r["owner"], "rs": rid, "acct": acct, "params": params, "card": card, "usd": usd, "cur": cur, "idem": idem, "hash": chash, "status": "draft", "message": None, "result": None}; return {"action_id": aid}
+    def rs_action_confirm(self, rid, aid, chash):
+        a = getattr(self, "actions", {}).get(aid)
+        if not a or a.get("rs") != rid or a["status"] != "draft" or a["hash"] != chash: raise RuntimeError("action_invalid")
+        a["status"] = "confirmed"; return {"action_id": aid, "status": "confirmed"}
+    def rs_action_get(self, rid, aid):
+        a = getattr(self, "actions", {}).get(aid)
+        return {"action_id": aid, "kind": a["kind"], "status": a["status"], "message": a["message"], "result": a["result"], "card": a["card"], "usd_total": a["usd"]} if a and a.get("rs") == rid else None
+    def rs_actions(self, rid, n=50): return [{"action_id": k, "status": a["status"], "usd_total": a["usd"], "currency": a["cur"], "created_at": "2026-12-24T10:00:00Z", "ad_account": a["acct"], "name": a["params"].get("campaign_name")} for k, a in getattr(self, "actions", {}).items() if a.get("rs") == rid and a["status"] != "draft"]
+    def rs_read_request(self, rid, kind, key, ttl=120):
+        r = self.rss[rid]
+        if kind != "interests" and key not in r["accounts"]: raise RuntimeError("rs_account")
+        return {"read_id": {"campaigns": "11111111-2222-3333-4444-555555555555", "pages": "22222222-2222-3333-4444-555555555555", "interests": "33333333-2222-3333-4444-555555555555", "pixels": "66666666-2222-3333-4444-555555555555"}[kind]}
+    def rs_read_get(self, rid, read): return self.dg_read_get(None, read)
     def mail_state(self, uid): self._chk(); return getattr(self, "mail", {"email": "c***@acme.com", "enabled": False, "hour": 9, "last_sent_on": None})
     def mail_set(self, uid, enabled, hour):
         self._chk()
@@ -891,6 +914,31 @@ class T(unittest.TestCase):
         s, b, _ = c.req("POST", "/d/launch/preview", {"csrf": t, **self.FORM, "budget": "2000000"}); self.assertNotEqual(s, 500)
         self.assertEqual(c.req("POST", "/d/launch/preview", {**self.FORM})[0], 403)                                                         # CSRF
         self.assertEqual(c.req("POST", "/d/launch/confirm", {"csrf": t, "action_id": "x", "token": "y"})[0], 400)
+
+    def test_v155_reseller_direct_launch_from_agency_with_balance_cap(self):
+        tok, c = self.rs_owner_make(); c.req("GET", "/ag/" + tok); rid = list(self.st.rss)[0]; acct = self.ACCT["external_id"]
+        self.st.dg_read_res = {"status": "done", "message": None, "result": self.DG_ITEMS}
+        self.assertEqual(Client(self.port).req("GET", "/ag/launch")[0], 401)                                   # بدون جلسة وكيل
+        s, b, _ = c.req("GET", "/ag/launch"); self.assertEqual(s, 200); self.assertIn('href="/ag/launch/%s"' % acct, b)
+        self.assertEqual(c.req("GET", "/ag/launch/1234567890")[0], 404)                                         # وكالة مو من حساباته
+        s, b, _ = c.req("GET", "/ag/launch/" + acct); self.assertEqual(s, 200)
+        self.assertIn('action="/ag/launch/preview/%s"' % acct, b); self.assertNotIn('action="/launch/preview"', b); self.assertIn("رصيدها", b)
+        t = c.csrf("/ag/launch/" + acct)
+        s, b, _ = c.req("POST", "/ag/launch/preview/" + acct, {"csrf": t, **self.FORM}); self.assertEqual(s, 403); self.assertIn("رصيد هذي الوكالة غير معروف", b)      # رصيد مجهول = رفض
+        self.assertFalse(getattr(self.st, "actions", {}))
+        self.st.rss[rid]["bal"] = {acct: {"balance": 10, "currency": "IQD"}}
+        s, b, _ = c.req("POST", "/ag/launch/preview/" + acct, {"csrf": t, **self.FORM}); self.assertEqual(s, 403); self.assertIn("رصيد الوكالة ما يكفي", b)                  # 25000 > 10
+        self.st.rss[rid]["bal"] = {acct: {"balance": 90000, "currency": "IQD"}}
+        s, b, _ = c.req("POST", "/ag/launch/preview/" + acct, {"csrf": t, **self.FORM, "account": "999", "platform": "meta"}); self.assertEqual(s, 200, b[:300])
+        a = list(self.st.actions.values())[-1]; self.assertEqual((a["acct"], a["rs"]), (acct, rid)); self.assertIn('action="/ag/launch/confirm"', b)      # الحساب من المسار مو من النموذج
+        aid = list(self.st.actions)[-1]; tk = re.search(r'name="token" value="([0-9a-f]{32})"', b).group(1)
+        self.assertEqual(c.req("POST", "/ag/launch/confirm", {"csrf": t, "action_id": "x", "token": "y"})[0], 400)
+        s, _, h = c.req("POST", "/ag/launch/confirm", {"csrf": t, "action_id": aid, "token": tk}); self.assertEqual((s, h["location"]), (302, "/ag/action/" + aid))
+        self.assertEqual(self.st.actions[aid]["status"], "confirmed"); self.assertEqual(c.req("GET", "/ag/action/" + aid)[0], 200)
+        s, b, _ = c.req("GET", "/ag/campaigns"); self.assertEqual(s, 200); self.assertIn("/ag/action/" + aid, b)
+        tok2, c2 = self.rs_owner_make("وكيل دبي", "دبي"); c2.req("GET", "/ag/" + tok2)                          # وكيل ثاني ما يشوف عملياته ولا يرفع على حسابه
+        self.assertEqual(c2.req("GET", "/ag/action/" + aid)[0], 404); self.assertNotIn(aid, c2.req("GET", "/ag/campaigns")[1])
+        self.assertEqual(self.st.actions[aid]["status"], "confirmed")
 
     # ---- v123: حد الأجهزة (موبايل واحد + لابتوب واحد) ----
     UA_IPHONE = {"User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"}

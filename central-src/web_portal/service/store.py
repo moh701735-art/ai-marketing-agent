@@ -126,6 +126,13 @@ class Store:
     def rs_agency_remove(self, rid, agency): return int(self._one("SELECT web.rs_agency_remove(%s::uuid, %s)", (rid, agency)) or 0)
     def rs_dg_list(self, rid): return self._js(self._one("SELECT web.rs_dg_list(%s::uuid)", (rid,))) or []
     def rs_dg_create(self, rid, label, acct, role, allow, h, daily): return self._js(self._one("SELECT web.rs_dg_create(%s::uuid, %s, %s, %s, %s::numeric, %s, %s::int)", (rid, label, acct, role, allow, h, daily)))
+    # v155: الوكيل يرفع مباشرة من وكالاته (سقف رصيد الوكالة)
+    def rs_action_create(self, rid, acct, params, card, usd, cur, idem, chash): return self._js(self._one("SELECT web.rs_action_create(%s::uuid, %s, %s::jsonb, %s::jsonb, %s::numeric, %s, %s, %s)", (rid, acct, json.dumps(params), json.dumps(card, ensure_ascii=False), usd, cur, idem, chash)))
+    def rs_action_confirm(self, rid, aid, chash): return self._js(self._one("SELECT web.rs_action_confirm(%s::uuid, %s::uuid, %s)", (rid, aid, chash)))
+    def rs_action_get(self, rid, aid): return self._js(self._one("SELECT web.rs_action_get(%s::uuid, %s::uuid)", (rid, aid)))
+    def rs_actions(self, rid, n=50): return self._js(self._one("SELECT web.rs_actions(%s::uuid, %s)", (rid, n))) or []
+    def rs_read_request(self, rid, kind, key, ttl=120): return self._js(self._one("SELECT web.rs_read_request(%s::uuid, %s, %s, %s)", (rid, kind, key, ttl)))
+    def rs_read_get(self, rid, read): return self._js(self._one("SELECT web.rs_read_get(%s::uuid, %s::uuid)", (rid, read)))
     def rs_dg_phone(self, rid, did, phone): return bool(self._one("SELECT web.rs_dg_phone(%s::uuid, %s::uuid, %s)", (rid, did, phone or "")))
     def rs_dg_update(self, rid, did, role, allow, daily): return bool(self._one("SELECT web.rs_dg_update(%s::uuid, %s::uuid, %s, %s::numeric, %s::int)", (rid, did, role, allow, daily)))
     def rs_dg_revoke(self, rid, did): return bool(self._one("SELECT web.rs_dg_revoke(%s::uuid, %s::uuid)", (rid, did)))

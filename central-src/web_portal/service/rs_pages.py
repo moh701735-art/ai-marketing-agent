@@ -101,7 +101,8 @@ def home_page(csrf, rs, items, note="", ok="", f="all", q="", fresh=None):
             % (U.ic("search", 20), esc(q), ("<input type=\"hidden\" name=\"f\" value=\"%s\">" % esc(f)) if f != "all" else ""))
     new = ("<div class=\"card\"><h2>%s تم. هذا رابط «%s»</h2><p class=\"warn m\">انسخه الحين وأرسله له. ما راح يظهر مرة ثانية (إذا ضاع اضغط «رابط جديد» من تفاصيله).</p><input readonly dir=\"ltr\" value=\"%s\"></div>"
            % (U.ic("check", 18), esc(fresh.get("label")), esc(fresh.get("url")))) if fresh else ""
-    body = (U.note("e", note) + U.note("o", ok) + new + _tiles(rs.get("totals")) + srch + seg + (cards or "<div class=\"empty\">ما في معلنين بهذا الفلتر.</div>") +
+    quick = "<div class=\"row2\" style=\"margin:0 0 10px\"><a class=\"btn\" href=\"/ag/launch\">%s ارفع حملة</a><a class=\"btn g\" href=\"/ag/campaigns\">%s حملاتي</a></div>" % (U.ic("mega", 18), U.ic("check", 18))      # v155
+    body = (U.note("e", note) + U.note("o", ok) + new + quick + _tiles(rs.get("totals")) + srch + seg + (cards or "<div class=\"empty\">ما في معلنين بهذا الفلتر.</div>") +
             ("<p class=\"cap\">يُعرض أول 200 فقط؛ استعمل البحث.</p>" if len(shown) > 200 else "") +
             "<p class=\"cap\">الأرقام تتحدّث تلقائياً كل 2–5 دقايق من تيك توك. «رسائل واتساب» = نتائج الحملات كما يرجعها تيك توك.</p>"
             "<a class=\"fab\" href=\"/ag/add\">%s إضافة معلن</a>" % U.ic("plus", 20))
@@ -266,6 +267,41 @@ def wallet_page(csrf, rs, rows, names, info=None, note="", ok="", advs=None):
     body = (U.note("e", note) + U.note("o", ok) + st + top + add + ("".join(cards) or "<div class=\"empty\">ما عندك وكالات بعد. اربط أول وكالة من فوق.</div>") +
             "<p class=\"cap\">الرصيد قراءة من تيك توك لكل حساب إعلاني ويتحدّث كل 10 دقايق تقريباً. «الصرف» = صرف حملات معلنيك على هذي الحسابات (اليوم / الكلي). المجاميع تنفصل حسب العملة (ما نجمع دولار مع دينار).</p>")
     return U.shell("الوكالات", body, tab="wallet", name="الوكالات", sub=rs.get("name") or "")
+
+
+def _bal_txt(r):
+    b = r.get("bal") if isinstance(r.get("bal"), dict) else None
+    return ("%s %s" % (_g(b.get("balance")), str(b.get("currency") or "USD")[:3])) if b and b.get("balance") is not None else "غير متاح"
+
+
+def launch_pick_page(csrf, rs, rows, names):
+    """v155: اختيار الوكالة (حساب إعلاني) اللي يرفع عليها الوكيل حملة. السقف رصيد الوكالة المقروء من تيك توك."""
+    groups = {}
+    for r in sorted(rows or [], key=lambda v: (str(v.get("agency") or "\uffff"), str(v.get("account")))):
+        a = str(r.get("account") or "")
+        if not re.fullmatch(r"[0-9]{5,25}", a): continue
+        groups.setdefault(str(r.get("agency") or "بدون وكالة"), []).append(r)
+    cards = []
+    for g, lst in groups.items():
+        items = "".join("<a class=\"card\" href=\"/ag/launch/%s\" style=\"display:block;color:inherit;text-decoration:none\"><b>%s</b><div class=\"sub\" dir=\"ltr\" style=\"text-align:right\">%s</div><p class=\"cap\">الرصيد: %s</p></a>"
+                        % (esc(r["account"]), esc(names.get(str(r["account"])) or r["account"]), esc(r["account"]), esc(_bal_txt(r))) for r in lst)
+        cards.append("<h2 style=\"margin:14px 0 6px\">%s</h2>%s" % (esc(g), items))
+    body = "".join(cards) or "<div class=\"empty\">ما عندك وكالات مخصّصة بعد.</div>"
+    return U.shell("ارفع حملة", "<p class=\"cap\">اختار الوكالة اللي تريد ترفع عليها. السقف = رصيد الوكالة بتيك توك.</p>" + body, tab="", name="ارفع حملة", sub=rs.get("name") or "", back="/ag")
+
+
+def campaigns_page(csrf, rs, items, names, note="", ok=""):
+    """v155: «حملاتي»: الحملات اللي رفعها الوكيل مباشرة (الحالة من تيك توك بعد المراجعة، مو نجاح مزيف)."""
+    from .pages import ACT_STAT
+    rows = []
+    for r in items or []:
+        aid = str(r.get("action_id") or "")
+        if not re.fullmatch(r"[0-9a-f-]{36}", aid): continue
+        st = str(r.get("status") or ""); cls = "ok" if st == "done" else "bad" if st == "failed" else ""
+        rows.append("<a class=\"card\" href=\"/ag/action/%s\" style=\"display:block;color:inherit;text-decoration:none\"><b>%s</b> <span class=\"bdg %s\">%s</span><p class=\"cap\">%s · %s %s · %s</p></a>"
+                    % (esc(aid), esc(r.get("name") or "حملة"), cls, esc(ACT_STAT.get(st, st)), esc(r.get("agency") or names.get(str(r.get("ad_account"))) or r.get("ad_account")), esc(_g(r.get("usd_total"))), esc(r.get("currency") or "USD"), esc(str(r.get("created_at") or "")[:16])))
+    body = U.note("e", note) + U.note("o", ok) + ("".join(rows) or "<div class=\"empty\">ما رفعت حملات مباشرة بعد.</div>") + "<a class=\"fab\" href=\"/ag/launch\">%s ارفع حملة</a>" % U.ic("plus", 20)
+    return U.shell("حملاتي", body, tab="", name="حملاتي", sub=rs.get("name") or "", back="/ag")
 
 
 def me_page(csrf, rs, ok="", note=""):

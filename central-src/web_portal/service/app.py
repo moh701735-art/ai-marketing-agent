@@ -130,6 +130,11 @@ def make_handler(store, cookie_secure=True, cfg=None):
 
         def dg_rewrite(self, html):
             """v122: صفحات رفع الحملة المشتركة تُعرض للوكيل: نحوّل مساراتها لمسارات /d (نفس الصفحة، لكن كل شي يمر بجلسة الوكيل وسقفه)."""
+            if getattr(self, "_rsrw", False):      # v155: الوكيل يرفع من وكالاته: نفس الصفحات لكن مساراتها /ag (الحساب بمسار الإرسال، مو من النموذج)
+                ac = getattr(self, "_rsacct", "")
+                for a, b in (('action="/launch/preview"', 'action="/ag/launch/preview/%s"' % ac), ('action="/launch/confirm"', 'action="/ag/launch/confirm"'), ('href="/"', 'href="/ag"'), ('href="/campaigns"', 'href="/ag/campaigns"'), ('href="/launch"', 'href="/ag/launch"')):
+                    html = html.replace(a, b)
+                return re.sub(r'href="/account/tiktok/[0-9]{5,25}[^"]*"', 'href="/ag/launch"', html)
             for a, b in (('action="/launch/preview"', 'action="/d/launch/preview"'), ('action="/launch/confirm"', 'action="/d/launch/confirm"'), ('href="/"', 'href="/d"'), ('href="/campaigns"', 'href="/d"'), ('href="/launch"', 'href="/d/launch"')):
                 html = html.replace(a, b)
             return re.sub(r'href="/account/tiktok/[0-9]{5,25}[^"]*"', 'href="/d/launch"', html)
@@ -335,7 +340,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
 
         # ---- GET ----
         def do_GET(self):
-            pages.CTX.__dict__.clear(); path = urllib.parse.urlsplit(self.path).path; pages.CTX.path = path; self._dgrw = False
+            pages.CTX.__dict__.clear(); path = urllib.parse.urlsplit(self.path).path; pages.CTX.path = path; self._dgrw = False; self._rsrw = False
             if path == "/ag" or path.startswith("/ag/"): return self.rs_get(path)      # v147: «وكيل» (بغداد/دبي…) يدير معلنيه
             if path == "/tiktok/callback" and self.rs_callback(): return      # v153: رجوع تيك توك لوكيل يربط وكالة (جلسة ag)؛ غيره يكمل لمسار المالك
             if path == "/d" or path.startswith("/d/"): return self.dg_get(path)      # v122: «الوكيل» (جلسته غير جلسة المالك)
@@ -438,7 +443,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
 
         # ---- POST ----
         def do_POST(self):
-            pages.CTX.__dict__.clear(); path = urllib.parse.urlsplit(self.path).path; pages.CTX.path = path; self._dgrw = False
+            pages.CTX.__dict__.clear(); path = urllib.parse.urlsplit(self.path).path; pages.CTX.path = path; self._dgrw = False; self._rsrw = False
             if path == "/internal/order": return self.internal_order()
             mimg = LP_IMG_RE.fullmatch(path)
             if mimg: return self.lp_image_upload(mimg.group(1))
@@ -492,7 +497,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                    "rate_limited": (429, "وصلت حد الأمان بسرعة الرفع (60 حملة بالدقيقة). انتظر ثواني وكمّل."), "action_in_progress": (409, "حسابك المجاني يرفع حملة وحدة بنفس الوقت. انتظر تخلص الأولى وبعدين ارفع ثانية."),
                    "daily_cap": (403, "وصلت سقف الصرف اليومي للموقع (مجموع ميزانيات آخر 24 ساعة). ينفتح لك تدريجياً بعد 24 ساعة على رفعاتك، أو كلّم الدعم لرفع السقف."), "action_invalid": (400, "انتهت صلاحية المراجعة أو انستعملت. ارجع وراجع الحملة من جديد."),
                    "user_inactive": (403, "الحساب غير فعّال."), "dg_inactive": (403, "هذا الرابط ملغى أو منتهي. اطلب رابطاً جديداً من صاحب الحساب."), "dg_role": (403, "صلاحيتك مشاهدة فقط: ما تقدر ترفع حملات."),
-                   "dg_account": (403, "هذا الحساب مو ضمن صلاحيتك."), "dg_allowance": (403, "رصيد الرفع المخصص لك ما يكفي لهذي الحملة. كلّم صاحب الحساب حتى يزيد رصيدك."), "dg_spent_out": (403, "رصيدك خلص (وصل الصرف سقف رصيدك) وحملاتك انوقفت. كلّم صاحب الحساب يزيد رصيدك."), "dg_daily_limit": (403, "وصلت الحد اليومي لعدد الحملات اللي حدده لك صاحب الحساب. جرّب باجر أو كلّمه يزيد الحد."), "bad_message": (400, "الرسالة فاضية أو طويلة (الحد 3000 حرف).")}
+                   "dg_account": (403, "هذا الحساب مو ضمن صلاحيتك."), "rs_inactive": (403, "حساب الوكيل غير فعّال."), "rs_account": (403, "هذه الوكالة مو من وكالاتك."), "rs_bal_unknown": (403, "رصيد هذي الوكالة غير معروف حالياً (القراءة قديمة أو بعملة مختلفة). انتظر دقايق وحدّث وحاول من جديد."), "rs_balance": (403, "رصيد الوكالة ما يكفي لهذي الحملة (مجموع ميزانياتها أكبر من المتاح). قلّل الميزانية أو اشحن الوكالة."), "rs_daily": (429, "وصلت حد الرفع اليومي للوكيل (50 حملة)."), "dg_allowance": (403, "رصيد الرفع المخصص لك ما يكفي لهذي الحملة. كلّم صاحب الحساب حتى يزيد رصيدك."), "dg_spent_out": (403, "رصيدك خلص (وصل الصرف سقف رصيدك) وحملاتك انوقفت. كلّم صاحب الحساب يزيد رصيدك."), "dg_daily_limit": (403, "وصلت الحد اليومي لعدد الحملات اللي حدده لك صاحب الحساب. جرّب باجر أو كلّمه يزيد الحد."), "bad_message": (400, "الرسالة فاضية أو طويلة (الحد 3000 حرف).")}
 
         def act_error(self, e):
             msg = str(e)
@@ -925,7 +930,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 csrf, ck = self.csrf_cookie()
                 return self.send(400, pages.snap_account_page(csrf, who, acct, True, [], err, f, None, tgt, med) if snap else pages.meta_account_page(csrf, who, acct, True, [], err, f, None, opts.get("pages"), opts.get("countries")) if meta else pages.account_page(csrf, who, acct, True, [], err, f, opts, dg=bool(dg)), cookies=ck)
             token = secrets.token_hex(16); idem = "wa-" + secrets.token_hex(15)
-            try: r = store.dg_action_create(dg["delegate_id"], acct_id, plan["params"], plan["card"], plan["usd"], plan["currency"], idem, sec.token_hash(token)) if dg else store.action_create(uid, acct_id, plan["params"], plan["card"], plan["usd"], plan["currency"], idem, sec.token_hash(token), plan.get("kind", "tiktok_launch"))
+            try: r = (store.rs_action_create(dg["_rs"], acct_id, plan["params"], plan["card"], plan["usd"], plan["currency"], idem, sec.token_hash(token)) if dg.get("_rs") else store.dg_action_create(dg["delegate_id"], acct_id, plan["params"], plan["card"], plan["usd"], plan["currency"], idem, sec.token_hash(token))) if dg else store.action_create(uid, acct_id, plan["params"], plan["card"], plan["usd"], plan["currency"], idem, sec.token_hash(token), plan.get("kind", "tiktok_launch"))
             except Exception as e: return self.act_error(e)
             o = plan.get("obj")
             if o:                                                                # تسجيل الهدف الموحد على المسودة: غير حرج (فشله ما يمنع المراجعة)
@@ -1037,6 +1042,10 @@ def make_handler(store, cookie_secure=True, cfg=None):
         def dg_read(self, d, kind, key, refresh=False, ttl=120):
             """قراءة حية لحساب الوكيل فقط (الحساب يُفرض بالقاعدة). التحديث اليدوي ما يتجاوز 45 ثانية حتى ما يستهلك حد قراءات المالك. أي فشل = None."""
             try:
+                if d.get("_rs"):      # v155: قراءة حساب من حسابات الوكيل (القاعدة تفرض الانتماء)
+                    r = store.rs_read_request(d["_rs"], kind, key, 45 if refresh else ttl); rid = str((r or {}).get("read_id") or "")
+                    g = store.rs_read_get(d["_rs"], rid) if re.fullmatch(r"[0-9a-f-]{36}", rid) else None
+                    return {**g, "read_id": rid} if isinstance(g, dict) else None
                 r = store.dg_read_request(d["delegate_id"], kind, key, 45 if refresh else ttl); rid = str((r or {}).get("read_id") or "")
                 g = store.dg_read_get(d["delegate_id"], rid) if re.fullmatch(r"[0-9a-f-]{36}", rid) else None
                 return {**g, "read_id": rid} if isinstance(g, dict) else None
@@ -1278,6 +1287,30 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 return True
             self.send(302, "", location="/ag/agencies?m=linking"); return True
 
+        def rs_launch_pick(self, rs, csrf, ck):
+            try: rows = store.rs_wallet(rs["reseller_id"]) or []
+            except Exception as e: log("rs_launch_pick_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
+            return self.send(200, rs_pages.launch_pick_page(csrf, rs, rows, self.rs_names(rs)), cookies=ck)
+
+        def rs_launch_page(self, rs, aid, csrf, ck):
+            """v155: صفحة رفع حملة للوكيل على وكالة من وكالاته (نفس صفحة المعلن، بدون رصيد معلن؛ السقف رصيد الوكالة)."""
+            if aid not in [str(a) for a in (rs.get("accounts") or [])]: return self.send(404, pages.message_page("غير موجود", "هذه الوكالة مو من وكالاتك."))
+            ow = {"user_id": rs["owner_user_id"], "plan": {}}
+            d = {"_rs": rs["reseller_id"], "owner_user_id": rs["owner_user_id"], "ad_account": aid, "label": rs.get("name") or "وكيل", "role": "admin", "delegate_id": None}
+            try:
+                acct = self.tiktok_account(ow, aid)
+                if not acct: return self.send(404, pages.message_page("غير موجود", "هذا الحساب غير متاح حالياً."))
+                enabled = self.launch_on(ow["user_id"])
+            except Exception as e: log("rs_launch_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
+            opts = ({**self.opts_of(ow["user_id"]), "wa_numbers": self.wa_eligible(ow["user_id"], aid), "dg": True}) if enabled else None
+            html = pages.account_page(csrf, {"dg": True, "label": rs.get("name")}, acct, enabled, [], "", self.pre_obj("tiktok"), opts, None, None, aid, self.dg_read(d, "pages", aid, False, 600) if enabled else None, dg=True)
+            try: row = next((r for r in (store.rs_wallet(rs["reseller_id"]) or []) if str(r.get("account")) == aid), {})
+            except Exception: row = {}
+            b = row.get("bal") if isinstance(row.get("bal"), dict) else None
+            ban = "<div class=\"c\"><p>🏢 الوكالة: <b>%s</b> · رصيدها: <b>%s</b> (سقف الرفع)</p></div>" % (pages.esc(row.get("agency") or acct.get("name") or aid), pages.esc(("%g %s" % (round(float(b["balance"]), 2), str(b.get("currency") or "USD")[:3])) if b and b.get("balance") is not None else "غير متاح حالياً"))
+            self._dgrw = True; self._rsrw = True; self._rsacct = aid
+            return self.send(200, html.replace("<div class=\"w\">", "<div class=\"w\">" + ban, 1), cookies=ck)
+
         def rs_names(self, rs):
             return {str(a.get("external_id")): str(a.get("name") or "") for a in self.agents_accounts(rs["owner_user_id"])}
 
@@ -1306,6 +1339,15 @@ def make_handler(store, cookie_secure=True, cfg=None):
                     return self.send(200, rs_pages.home_page(csrf, rs, store.rs_dg_list(rs["reseller_id"]), note, ok, (q.get("f") or ["all"])[0][:6], (q.get("q") or [""])[0]), cookies=ck)
                 if path == "/ag/contacts": return self.send(200, rs_pages.contacts_page(csrf, rs, store.rs_dg_list(rs["reseller_id"]) or [], note, ok), cookies=ck)
                 if path == "/ag/add": return self.send(200, rs_pages.add_page(csrf, rs, self.rs_names(rs), note), cookies=ck)
+                if path == "/ag/launch": return self.rs_launch_pick(rs, csrf, ck)
+                m = re.fullmatch(r"/ag/launch/([0-9]{5,25})", path)
+                if m: return self.rs_launch_page(rs, m.group(1), csrf, ck)
+                if path == "/ag/campaigns": return self.send(200, rs_pages.campaigns_page(csrf, rs, store.rs_actions(rs["reseller_id"], 60) or [], self.rs_names(rs), note, ok), cookies=ck)
+                m = re.fullmatch(r"/ag/action/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", path)
+                if m:
+                    a = store.rs_action_get(rs["reseller_id"], m.group(1))
+                    if not a: return self.send(404, pages.message_page("غير موجود", "ما لقيت هذي العملية."))
+                    return self.send(200, dg_pages.action_page(a).replace('href="/d"', 'href="/ag/campaigns"'), cookies=ck)
                 if path == "/ag/wallet": return self.send(302, "", location="/ag/agencies")
                 if path == "/ag/agencies":
                     advs = []
@@ -1348,6 +1390,17 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if not rs: return self.send(401, dg_pages.invalid_page())
             rid = rs["reseller_id"]; did = str(f.get("id", "")); idok = bool(re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", did))
             try:
+                m = re.fullmatch(r"/ag/launch/preview/([0-9]{5,25})", path)
+                if m:      # v155: رفع مباشر من وكالة للوكيل؛ الحساب لازم من حساباته (يتحقق هنا وبالقاعدة)
+                    if m.group(1) not in [str(a) for a in (rs.get("accounts") or [])]: return self.send(404, pages.message_page("غير موجود", "هذه الوكالة مو من وكالاتك."))
+                    self._dgrw = True; self._rsrw = True; self._rsacct = m.group(1)
+                    return self.launch_preview(f, dg={"_rs": rid, "owner_user_id": rs["owner_user_id"], "ad_account": m.group(1), "label": rs.get("name") or "وكيل", "role": "admin", "delegate_id": None})
+                if path == "/ag/launch/confirm":
+                    aid, token = str(f.get("action_id", "")), str(f.get("token", ""))
+                    if not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", aid) or not re.fullmatch(r"[0-9a-f]{32}", token): return self.send(400, pages.message_page("ما تم", "طلب غير صالح. ارجع وراجع الحملة من جديد."))
+                    try: store.rs_action_confirm(rid, aid, sec.token_hash(token))
+                    except Exception as e: return self.act_error(e)
+                    log("rs_launch_confirmed %s" % aid[:8]); return self.send(302, "", location="/ag/action/" + aid)
                 if path == "/ag/create":
                     label = dgm.clean_label(f.get("label")); acct = str(f.get("account", "")); role = str(f.get("role", "")); allow = dgm.parse_money(f.get("allow") or "0", 0, 100000); daily = dgm.parse_daily(f.get("daily"), None)
                     if not label or not re.fullmatch(r"[0-9]{5,25}", acct) or role not in dgm.ROLES or allow is None or daily is None:

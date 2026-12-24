@@ -48,6 +48,17 @@ class TRsPages(unittest.TestCase):
         bad = rp.contacts_page("c", {"name": "م"}, [{**x, "phone": "1;<x>"}])
         self.assertNotIn("tel:", bad)                       # رقم تالف بالقاعدة ما يتحوّل لرابط
 
+    def test_01d_direct_launch_pages(self):      # v155
+        rows = [{"account": "7722600001", "agency": "نور<b>", "bal": {"balance": 120.5, "currency": "USD"}}, {"account": "7722600002", "agency": None, "bal": None}, {"account": "bad;<x>", "agency": "س"}]
+        h = rp.launch_pick_page("c", {"name": "م"}, rows, {"7722600001": "حساب <i>1</i>"})
+        self.assertIn('href="/ag/launch/7722600001"', h); self.assertIn("120.5 USD", h); self.assertIn("غير متاح", h)
+        self.assertIn("نور&lt;b&gt;", h); self.assertNotIn("نور<b>", h); self.assertNotIn("bad;", h); self.assertNotIn("<i>1</i>", h)
+        acts = [{"action_id": "0" * 8 + "-0000-0000-0000-" + "0" * 12, "status": "done", "name": "<u>حملة</u>", "agency": "نور", "usd_total": 30, "currency": "USD", "created_at": "2026-12-24T10:00:00Z"}, {"action_id": "zz", "status": "done"}]
+        c = rp.campaigns_page("c", {"name": "م"}, acts, {})
+        self.assertIn("/ag/action/00000000-0000-0000-0000-000000000000", c); self.assertNotIn("<u>", c); self.assertNotIn("/ag/action/zz", c)
+        self.assertIn("/ag/launch", rp.home_page("c", {"name": "م", "totals": {}}, []))
+        self.assertIn("ما رفعت حملات", rp.campaigns_page("c", {"name": "م"}, [], {}))
+
     def test_02_home_filter_search_escape_and_empty(self):
         st = {"active": 1, "campaigns": 1, "currency": "USD", "spend_today": 2.5, "results": 7}
         its = [X(label="<b>نور</b>", stat=st), X(delegate_id="d0000002-0000-0000-0000-000000000002", label="عيادة", ad_account="1111111", spend_out=True, stat=st)]
