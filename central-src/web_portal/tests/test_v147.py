@@ -19,6 +19,16 @@ class TRsPages(unittest.TestCase):
         self.assertEqual(rp.adv_state(X(stat=st, spend_out=True))[::2], ("att", "رصيده خلص"))
         self.assertEqual(rp.adv_state(X(stat={"active": 0}, expired=True))[::2], ("off", "منتهي"))
 
+    def test_01b_stale_rejection_does_not_stick(self):      # v153.7
+        import datetime as D
+        U = D.timezone.utc; st = {"active": 2}
+        rv = {"a": {"state": "rejected", "since": "2026-12-23T23:32:46Z"}, "b": {"state": "active", "since": "2026-12-23T23:51:57Z"}, "c": {"state": "review", "since": "2026-12-24T11:31:00Z"}}
+        self.assertEqual(rp.adv_state(X(stat=st, reviews=rv), D.datetime(2026, 12, 24, 11, 34, tzinfo=U))[::2], ("on", "قيد المراجعة"))      # رفض قديم + حملة جديدة قيد المراجعة
+        rv["c"] = {"state": "rejected", "since": "2026-12-24T11:37:16Z"}
+        self.assertEqual(rp.adv_state(X(stat=st, reviews=rv), D.datetime(2026, 12, 24, 11, 45, tzinfo=U))[::2], ("att", "حملة مرفوضة"))      # آخر حملة انرفضت فعلاً
+        old = {"a": {"state": "rejected", "since": "2026-12-20T00:00:00Z"}}
+        self.assertEqual(rp.adv_state(X(stat=st, reviews=old), D.datetime(2026, 12, 24, 11, 34, tzinfo=U))[::2], ("on", "نشط"))      # رفض أقدم من 48 ساعة يتجاهل
+
     def test_02_home_filter_search_escape_and_empty(self):
         st = {"active": 1, "campaigns": 1, "currency": "USD", "spend_today": 2.5, "results": 7}
         its = [X(label="<b>نور</b>", stat=st), X(delegate_id="d0000002-0000-0000-0000-000000000002", label="عيادة", ad_account="1111111", spend_out=True, stat=st)]

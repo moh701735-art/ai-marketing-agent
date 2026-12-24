@@ -10,23 +10,41 @@ from .dg_pages import _m, _hid, _g, invalid_page
 _FILT = (("all", "الكل"), ("on", "نشط"), ("off", "متوقف"))
 
 
-def _rv_counts(x):
+def _since_age(v, now=None):
+    """عمر آخر تغيّر حالة بالساعات؛ None = ما في وقت صالح (نعتبرها حديثة، ما نخمّن قِدمها)."""
+    import datetime
+    try: t = datetime.datetime.strptime(str((v or {}).get("since") or ""), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+    except Exception: return None
+    return ((now or datetime.datetime.now(datetime.timezone.utc)) - t).total_seconds() / 3600.0
+
+
+def _rv_counts(x, now=None, hrs=48):
+    """v153.7: شارة الوكيل تعتمد على حملات آخر 48 ساعة فقط وعلى آخر حملة تغيّرت حالتها (رفض قديم لحملة أوقفها المعلن ما يظل مرفوضة للأبد)."""
     rv = x.get("reviews") if isinstance(x.get("reviews"), dict) else {}
-    n = {"review": 0, "rejected": 0, "active": 0}
+    n = {"review": 0, "rejected": 0, "active": 0, "latest": ""}
+    keep = []
     for v in rv.values():
-        st = str((v or {}).get("state") or "")
+        if not isinstance(v, dict): continue
+        age = _since_age(v, now)
+        if age is None or age <= hrs: keep.append(v)
+    for v in keep:
+        st = str(v.get("state") or "")
         if st in ("review", "submitted"): n["review"] += 1
         elif st == "rejected": n["rejected"] += 1
         elif st in ("active", "scheduled", "approved"): n["active"] += 1
+    if keep:
+        top = max(str(v.get("since") or "") for v in keep)
+        sts = [str(v.get("state") or "") for v in keep if str(v.get("since") or "") == top]
+        n["latest"] = "rejected" if "rejected" in sts else "review" if any(t in ("review", "submitted") for t in sts) else sts[0]
     return n
 
 
-def adv_state(x):
-    """(كود, فئة badge, نص): كود on|off|att. ما نخمّن: بلا أرقام = «جديد»."""
-    n = _rv_counts(x); stt = x.get("stat") if isinstance(x.get("stat"), dict) else None
+def adv_state(x, now=None):
+    """(كود, فئة badge, نص): كود on|off|att. ما نخمّن: بلا أرقام = «جديد». v153.7: الرفض يُحسب فقط لو آخر حملة (خلال 48 ساعة) هي المرفوضة."""
+    n = _rv_counts(x, now); stt = x.get("stat") if isinstance(x.get("stat"), dict) else None
     if x.get("spend_out"): return "att", "bad", "رصيده خلص"
     if x.get("expired"): return "off", "idle", "منتهي"
-    if n["rejected"]: return "att", "bad", "حملة مرفوضة"
+    if n["latest"] == "rejected": return "att", "bad", "حملة مرفوضة"
     if n["review"]: return "on", "wt", "قيد المراجعة"
     if stt and int(stt.get("active") or 0) > 0: return "on", "ok", "نشط"
     return "off", "idle", "بلا حملات شغّالة" if stt else "جديد"
