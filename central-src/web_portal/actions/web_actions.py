@@ -928,14 +928,16 @@ def process_dg_spend(deps, out=print, now=time.time, every=300):
             stat = {"spend_total": tot, "spend_today": round(sum(float(x.get("spend_today") or 0) for x in mine), 2), "campaigns": len(mine), "active": len([x for x in mine if x.get("code") == "on"]), "act": [x["id"] for x in mine if x.get("code") == "on"][:200],
                     "impressions": int(sum(float(x.get("impressions") or 0) for x in mine)), "results": int(sum(float(x.get("results") or 0) for x in mine)), "currency": str(rc.get("currency") or "USD")[:3],
                     "at": rc.get("updated")}
-            allow = float(t.get("allowance") or 0); usd_acct = stat["currency"] == "USD"; is_out = usd_acct and allow > 0 and tot >= allow      # الرصيد بالدولار: ما نقارنه بعملة ثانية (ما نخمّن سعر صرف)
+            allow = float(t.get("allowance") or 0); usd_acct = stat["currency"] == "USD"
+            dly = bool(t.get("daily_mode")); basis = stat["spend_today"] if dly else tot      # v156: يومي = نقارن صرف اليوم الفعلي؛ مفتوح (سقف 100000) = ما نوقف
+            is_out = usd_acct and 0 < allow < 100000 and basis >= allow      # الرصيد بالدولار: ما نقارنه بعملة ثانية (ما نخمّن سعر صرف)
             st = (deps.psql(DG_STAT_SAVE_SQL, {"id": did, "stat": json.dumps(stat, ensure_ascii=False), "out": "true" if is_out else "false"}) or "").strip().splitlines()[-1:] or ["ok"]
             st = st[0]; lab = scrub(t.get("label"), 60); owner = str(t["owner_user_id"]); acted = acted or st != "ok"
             if not usd_acct and now() - process_dg_spend.warned.get("c" + did, 0) > 86400:
                 process_dg_spend.warned["c" + did] = now()
                 try: deps.psql(DG_BILL_MSG_SQL, {"u": owner, "body": "ℹ️ حساب المعلن «%s» بعملة %s، فالإيقاف التلقائي عند سقف الصرف (بالدولار) مو مفعّل له. تابع صرفه من بطاقته أو من تيك توك." % (lab, stat["currency"]), "payload": json.dumps({"kind": "alert"}, ensure_ascii=False)}); acted = True
                 except Exception as x: out("dg spend note failed: %s" % scrub(x, 100))
-            if st == "cleared": guard_event(deps, did, "spend_cleared", "رجع الصرف تحت السقف (%s$ من %s$)." % ("%g" % tot, "%g" % allow), out)
+            if st == "cleared": guard_event(deps, did, "spend_cleared", "رجع الصرف تحت السقف%s (%s$ من %s$)." % (" اليومي" if dly else "", "%g" % basis, "%g" % allow), out)
             if not is_out: continue
             bad, paused, pnames = [], 0, []
             live = [x for x in mine if x.get("code") in ("on", "warn", "wait")]
@@ -947,13 +949,13 @@ def process_dg_spend(deps, out=print, now=time.time, every=300):
                         set_platform_status(deps, ctx.strip(), "tiktok", acct, str(x["id"]), "PAUSED"); paused += 1; pnames.append(scrub(x.get("name"), 30) or str(x["id"])[-6:])
                     except Exception as e: bad.append(scrub(x.get("name"), 40)); out("dg spend pause failed %s: %s" % (str(x.get("id"))[-6:], scrub(e, 100)))
             if st == "new_out":
-                guard_event(deps, did, "guard_paused", "وصل سقف الصرف (%s$ من %s$). %s" % ("%g" % tot, "%g" % allow, ("انوقفت %d حملة: %s" % (paused, "، ".join(pnames[:3]))) if paused else "ما كان عنده حملات شغّالة تنوقف."), out)
+                guard_event(deps, did, "guard_paused", "وصل سقف الصرف%s (%s$ من %s$). %s" % (" اليومي" if dly else "", "%g" % basis, "%g" % allow, ("انوقفت %d حملة: %s" % (paused, "، ".join(pnames[:3]))) if paused else "ما كان عنده حملات شغّالة تنوقف."), out)
             warn_due = bool(bad) and now() - process_dg_spend.warned.get(did, 0) > 3600                      # فشل الإيقاف: تنبيه مرة بالساعة (مو كل 5 دقايق)
             if st == "new_out" or warn_due:
-                if warn_due: guard_event(deps, did, "guard_pause_failed", "ما كدرت أوقف: %s (الصرف %s$ من %s$)" % ("، ".join(bad[:3]), "%g" % tot, "%g" % allow), out)
+                if warn_due: guard_event(deps, did, "guard_pause_failed", "ما كدرت أوقف: %s (الصرف %s$ من %s$)" % ("، ".join(bad[:3]), "%g" % basis, "%g" % allow), out)
                 if bad: process_dg_spend.warned[did] = now()
-                body = "🛑 المعلن «%s» وصل سقف الصرف (%s$ من %s$). %s%s" % (lab, "%g" % tot, "%g" % allow, ("انوقفت %d حملة من حملاته. " % paused) if paused else "",
-                        ("⚠️ ما كدرت أوقف: %s. أوقفها يدوياً من تيك توك." % "، ".join(bad)) if bad else "ما يقدر يرفع أو يشغّل لحد ما ترفع رصيده.")
+                body = "🛑 المعلن «%s» وصل سقف الصرف%s (%s$ من %s$). %s%s" % (lab, " اليومي" if dly else "", "%g" % basis, "%g" % allow, ("انوقفت %d حملة من حملاته. " % paused) if paused else "",
+                        ("⚠️ ما كدرت أوقف: %s. أوقفها يدوياً من تيك توك." % "، ".join(bad)) if bad else ("ما يقدر يرفع أو يشغّل لحد باجر (رصيده يتجدد)." if dly else "ما يقدر يرفع أو يشغّل لحد ما ترفع رصيده."))
                 try: deps.psql(DG_BILL_MSG_SQL, {"u": owner, "body": body, "payload": json.dumps({"kind": "alert"}, ensure_ascii=False)}); acted = True
                 except Exception as x: out("dg spend msg failed: %s" % scrub(x, 100))
         except Exception as e: out("dg spend item failed: %s" % scrub(e, 120))

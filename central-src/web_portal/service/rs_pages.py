@@ -120,9 +120,12 @@ def add_page(csrf, rs, names, note=""):
             "<div class=\"field\"><label>الحساب الإعلاني</label><select name=\"account\" required>%s</select></div>"
             "<div class=\"field\"><label>الصلاحية</label><div class=\"pick\"><input type=\"radio\" name=\"role\" id=\"r-a\" value=\"admin\" checked><label for=\"r-a\">رفع حملات (أدمن)</label>"
             "<input type=\"radio\" name=\"role\" id=\"r-v\" value=\"viewer\"><label for=\"r-v\">مشاهدة وإيقاف فقط</label></div></div>"
-            "<div class=\"row2\"><div class=\"field\"><label>الصرف الكلي المسموح ($)</label><input name=\"allow\" inputmode=\"decimal\" dir=\"ltr\" value=\"100\"><p class=\"cap\">لحد %s$</p></div>"
+            "<div class=\"field\"><label>نوع الرصيد</label><div class=\"pick\"><input type=\"radio\" name=\"mode\" id=\"m-t\" value=\"total\" checked><label for=\"m-t\">كلي</label>"
+            "<input type=\"radio\" name=\"mode\" id=\"m-d\" value=\"daily\"><label for=\"m-d\">يومي (يتجدد)</label><input type=\"radio\" name=\"mode\" id=\"m-o\" value=\"open\"><label for=\"m-o\">مفتوح</label></div>"
+            "<p class=\"cap\">كلي: مبلغ واحد يخلص. يومي: المبلغ يتجدد كل يوم (لو خلص ينتظر باجر). مفتوح: بلا سقف.</p></div>"
+            "<div class=\"row2\"><div class=\"field\"><label>المبلغ ($) — الكلي أو اليومي</label><input name=\"allow\" inputmode=\"decimal\" dir=\"ltr\" value=\"100\"><p class=\"cap\">لحد %s$ (مو للمفتوح)</p></div>"
             "<div class=\"field\"><label>حملات مسموحة باليوم</label><input name=\"daily\" inputmode=\"numeric\" dir=\"ltr\" value=\"3\"><p class=\"cap\">من 1 إلى 50</p></div></div>"
-            "<p class=\"cap\">لو وصل صرفه الحد المسموح، تتوقف حملاته تلقائياً ويطلع له «رصيدك خلص».</p>"
+            "<p class=\"cap\">لو وصل صرفه الحد (الكلي أو اليومي)، تتوقف حملاته تلقائياً ويطلع له «رصيدك خلص». الإنشاء بدون رسم.</p>"
             "<button class=\"btn\">%s إنشاء رابط المعلن</button></form>" % (_hid(csrf), opts, esc(_g(rs.get("max_allow_usd"))), U.ic("back", 20)))
     return U.shell("إضافة معلن", body, tab="add", name="إضافة معلن لحساب إعلاني", sub=rs.get("name") or "", back="/ag")
 
@@ -179,27 +182,29 @@ def contacts_page(csrf, rs, items, note="", ok=""):
 
 def advertiser_page(csrf, rs, x, note="", ok="", fresh=None):
     did = str(x.get("delegate_id") or ""); _, cls, txt = adv_state(x)
-    stt = x.get("stat") if isinstance(x.get("stat"), dict) else None; allow = float(x.get("allowance") or 0)
+    stt = x.get("stat") if isinstance(x.get("stat"), dict) else None; allow = float(x.get("allowance") or 0); md = dgm.mode_of(x)
     new = ("<div class=\"card\"><h2>%s هذا رابط «%s» الجديد</h2><p class=\"warn m\">انسخه الحين وأرسله له. ما راح يظهر مرة ثانية.</p><input readonly dir=\"ltr\" value=\"%s\"></div>" % (U.ic("check", 18), esc(fresh.get("label")), esc(fresh.get("url")))) if fresh else ""
     info = "<p class=\"m\">حساب <span dir=\"ltr\">%s</span> · %s · آخر دخول: %s · دخل %d مرة%s</p>" % (esc(x.get("ad_account")), esc(dgm.ROLE_AR.get(x.get("role"), "")), esc(_ago(x.get("last_seen_at")) or "ما دخل بعد"), int(x.get("uses") or 0), " · 🔐 كلمة سر" if x.get("has_pwd") else "")
     head = "<div class=\"card\"><h2>%s <span class=\"bdg %s\">%s</span></h2>%s</div>" % (esc(x.get("label")), cls, esc(txt), info)
     head += "<div class=\"card\"><h2>%s هاتف المعلن</h2>%s</div>" % (U.ic("phone", 20), _phone_row(csrf, x))
     if x.get("role") == "admin" and stt:
-        tot = float(stt.get("spend_total") or 0); pct = int(min(100, round(100 * tot / allow))) if allow > 0 else 0; left = max(0.0, allow - tot)
+        tot = float(stt.get("spend_today" if md == "daily" else "spend_total") or 0); pct = int(min(100, round(100 * tot / allow))) if allow > 0 and md != "open" else 0; left = max(0.0, allow - tot)
         tl = ("<div class=\"tiles\">%s%s%s</div>" % (_tile("c", "spend", "الصرف اليوم", "%s$" % esc(_g(stt.get("spend_today")))), _tile("p", "eye", "المشاهدات", _n(stt.get("impressions"))), _tile("g", "wa", "رسائل واتساب", _n(stt.get("results")))))
-        bal = ("<div class=\"card\"><h2>%s رصيده وصرفه</h2><div class=\"big\">تم صرف %s$ <small>من %s$</small></div><div class=\"bar%s\"><i style=\"width:%d%%\"></i></div><p class=\"m\">المتبقي: %s$ · %d%% · حملات اليوم %d من %d · آخر تحديث %s</p>%s</div>"
-               % (U.ic("spend", 20), esc(_g(tot)), esc(_g(allow)), " low" if pct >= 90 else "", pct, esc(_g(left)), pct, int(x.get("today_used") or 0), int(x.get("daily_limit") or 0), esc(str(stt.get("at") or "")[:16].replace("T", " ")),
-                  "<div class=\"err-box\">وصل سقف الصرف وانوقفت حملاته. ارفع الصرف المسموح ليرجع يشتغل.</div>" if x.get("spend_out") else ""))
+        bal = ("<div class=\"card\"><h2>%s رصيده وصرفه</h2><div class=\"big\">%s <small>%s</small></div>%s<p class=\"m\">%s · حملات اليوم %d من %d · آخر تحديث %s</p>%s</div>"
+               % (U.ic("spend", 20), ("%s$ صرف اليوم" % esc(_g(tot))) if md == "open" else ("تم صرف %s$ %s" % (esc(_g(tot)), "اليوم" if md == "daily" else "")), ("· رصيده مفتوح بلا سقف" if md == "open" else "من %s$%s" % (esc(_g(allow)), " باليوم" if md == "daily" else "")),
+                  "" if md == "open" else "<div class=\"bar%s\"><i style=\"width:%d%%\"></i></div>" % (" low" if pct >= 90 else "", pct),
+                  "نوع الرصيد: مفتوح" if md == "open" else ("المتبقي: %s$ · %d%%%s" % (esc(_g(left)), pct, " · يتجدد باجر" if md == "daily" else "")), int(x.get("today_used") or 0), int(x.get("daily_limit") or 0), esc(str(stt.get("at") or "")[:16].replace("T", " ")),
+                  ("<div class=\"err-box\">وصل سقف الصرف اليومي وانوقفت حملاته. يرجع يشتغل باجر (تشغّلها من جديد) أو غيّر له الرصيد.</div>" if md == "daily" else "<div class=\"err-box\">وصل سقف الصرف وانوقفت حملاته. ارفع الصرف المسموح أو خلّيه مفتوح ليرجع يشتغل.</div>") if x.get("spend_out") else ""))
         mid = tl + bal + "<div class=\"card\"><h2>%s حالة حملاته (%d)</h2>%s</div>" % (U.ic("mega", 20), int(stt.get("campaigns") or 0), _camps(x))
     elif x.get("role") == "admin": mid = "<div class=\"card\"><p class=\"m\">الأرقام تظهر بعد أول حملة (تتحدّث كل 5 دقايق).</p></div>" + "<div class=\"card\"><h2>%s حالة حملاته</h2>%s</div>" % (U.ic("mega", 20), _camps(x))
     else: mid = "<div class=\"card\"><h2>معلن مشاهد</h2><p class=\"m\">يشوف حملات حسابه ويوقف/يشغّل فقط، بلا رفع حملات.</p></div>"
     sel = lambda r: " checked" if x.get("role") == r else ""
     mng = ("<div class=\"card\"><h2>إدارة المعلن</h2><form method=\"post\" action=\"/ag/update\" autocomplete=\"off\">%s<label>الصلاحية</label><div class=\"pick\"><input type=\"radio\" name=\"role\" id=\"u-a\" value=\"admin\"%s><label for=\"u-a\">أدمن</label>"
-           "<input type=\"radio\" name=\"role\" id=\"u-v\" value=\"viewer\"%s><label for=\"u-v\">مشاهد</label></div><div class=\"row2\" style=\"margin-top:12px\"><div><label>الصرف الكلي المسموح $ (لحد %s$)</label><input name=\"allow\" inputmode=\"decimal\" dir=\"ltr\" value=\"%s\"></div>"
+           "<input type=\"radio\" name=\"role\" id=\"u-v\" value=\"viewer\"%s><label for=\"u-v\">مشاهد</label></div><label style=\"margin-top:12px\">نوع الرصيد</label><div class=\"pick\"><input type=\"radio\" name=\"mode\" id=\"x-t\" value=\"total\"%s><label for=\"x-t\">كلي</label><input type=\"radio\" name=\"mode\" id=\"x-d\" value=\"daily\"%s><label for=\"x-d\">يومي</label><input type=\"radio\" name=\"mode\" id=\"x-o\" value=\"open\"%s><label for=\"x-o\">مفتوح</label></div><div class=\"row2\" style=\"margin-top:12px\"><div><label>المبلغ $ كلي/يومي (لحد %s$)</label><input name=\"allow\" inputmode=\"decimal\" dir=\"ltr\" value=\"%s\"></div>"
            "<div><label>حملات باليوم</label><input name=\"daily\" inputmode=\"numeric\" dir=\"ltr\" value=\"%d\"></div></div><button class=\"btn\">حفظ</button></form>"
            "<form method=\"post\" action=\"/ag/rotate\">%s<button class=\"btn g\">رابط جديد (يبطل القديم)</button></form>%s<form method=\"post\" action=\"/ag/revoke\">%s<button class=\"btn no\">إيقاف المعلن</button></form>"
            "<details class=\"dz\"><summary>مسح المعلن</summary><form method=\"post\" action=\"/ag/delete\" onsubmit=\"return confirm('تمسح هذا المعلن نهائياً؟ ما ينرجع.')\">%s<button class=\"btn no\">امسح نهائياً</button></form></details></div>"
-           % (_hid(csrf, id=did), sel("admin"), sel("viewer"), esc(_g(rs.get("max_allow_usd"))), esc("%g" % allow), int(x.get("daily_limit") or 3), _hid(csrf, id=did),
+           % (_hid(csrf, id=did), sel("admin"), sel("viewer"), " checked" if md == "total" else "", " checked" if md == "daily" else "", " checked" if md == "open" else "", esc(_g(rs.get("max_allow_usd"))), esc("%g" % (0 if md == "open" else allow)), int(x.get("daily_limit") or 3), _hid(csrf, id=did),
               ("<form method=\"post\" action=\"/ag/pwdclear\">%s<button class=\"btn g\">امسح كلمة سره</button></form>" % _hid(csrf, id=did)) if x.get("has_pwd") else "", _hid(csrf, id=did), _hid(csrf, id=did)))
     return U.shell("المعلن %s" % (x.get("label") or ""), U.note("e", note) + U.note("o", ok) + new + head + mid + mng, tab="home", name=x.get("label") or "المعلن", sub=rs.get("name") or "", back="/ag")
 

@@ -133,6 +133,7 @@ class Store:
     def rs_actions(self, rid, n=50): return self._js(self._one("SELECT web.rs_actions(%s::uuid, %s)", (rid, n))) or []
     def rs_read_request(self, rid, kind, key, ttl=120): return self._js(self._one("SELECT web.rs_read_request(%s::uuid, %s, %s, %s)", (rid, kind, key, ttl)))
     def rs_read_get(self, rid, read): return self._js(self._one("SELECT web.rs_read_get(%s::uuid, %s::uuid)", (rid, read)))
+    def rs_dg_mode(self, rid, did, mode): return bool(self._one("SELECT web.rs_dg_mode(%s::uuid, %s::uuid, %s)", (rid, did, mode)))
     def rs_dg_phone(self, rid, did, phone): return bool(self._one("SELECT web.rs_dg_phone(%s::uuid, %s::uuid, %s)", (rid, did, phone or "")))
     def rs_dg_update(self, rid, did, role, allow, daily): return bool(self._one("SELECT web.rs_dg_update(%s::uuid, %s::uuid, %s, %s::numeric, %s::int)", (rid, did, role, allow, daily)))
     def rs_dg_revoke(self, rid, did): return bool(self._one("SELECT web.rs_dg_revoke(%s::uuid, %s::uuid)", (rid, did)))

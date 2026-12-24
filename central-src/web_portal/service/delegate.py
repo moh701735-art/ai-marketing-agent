@@ -49,6 +49,23 @@ def parse_days(t, default=0):
     return int(s) if re.fullmatch(r"[0-9]{1,3}", s) and 0 <= int(s) <= 365 else None
 
 
+OPEN_ALLOW = 100000      # v156: «مفتوح» = بلا سقف (الحد الأعلى بالقاعدة)
+MODES = ("total", "daily", "open")
+MODE_AR = {"total": "رصيد كلي", "daily": "رصيد يومي", "open": "مفتوح بلا سقف"}
+
+
+def parse_mode(t, default="total"):
+    """نوع رصيد المعلن: total (كلي) | daily (يتجدد كل يوم) | open (بلا سقف). فاضي = default. غير صالح = None."""
+    s = str(t or "").strip().lower()
+    return default if s == "" else (s if s in MODES else None)
+
+
+def mode_of(d):
+    """نوع الرصيد من عنصر القائمة/الجلسة: open لو السقف = الحد الأعلى، daily لو daily_mode."""
+    if d.get("role") == "admin" and float(d.get("allowance") or 0) >= OPEN_ALLOW: return "open"
+    return "daily" if d.get("daily_mode") else "total"
+
+
 def parse_daily(t, default=3):
     """حد الحملات اليومي للمعلن: 1–50. فاضي = default. غير صالح = None."""
     s = str(t or "").strip().translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))

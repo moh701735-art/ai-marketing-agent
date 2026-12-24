@@ -34,8 +34,10 @@ def menu_html(w, csrf):
 
 def _allow_line(d):
     if d.get("role") != "admin": return ""
+    md = dgm.mode_of(d)
+    if md == "open": return "<span class=\"chip\">رصيد الرفع: مفتوح بلا سقف</span>"
     left = max(0.0, float(d.get("allowance") or 0) - float(d.get("spent") or 0))
-    return "<span class=\"chip\">متاح للرفع: %s$ من %s$</span>" % (esc("%g" % round(left, 2)), esc("%g" % float(d.get("allowance") or 0)))
+    return "<span class=\"chip\">متاح للرفع %s: %s$ من %s$</span>" % ("اليوم" if md == "daily" else "", esc("%g" % round(left, 2)), esc("%g" % float(d.get("allowance") or 0)))
 
 
 _APPR = {"submitted": ("", "📨 تم الرفع"), "review": ("", "⏳ قيد المراجعة"), "rejected": ("off", "🚫 تم رفض الحملة"), "active": ("ok", "✅ تم التنشيط — نشطة حالياً"), "scheduled": ("ok", "✅ تم التنشيط — تبدأ بموعدها"), "approved": ("ok", "✅ تم التنشيط")}
@@ -131,11 +133,11 @@ def stat_html(d):
     if d.get("role") != "admin": return ""
     stt = d.get("stat") if isinstance(d.get("stat"), dict) else None; allow = float(d.get("allowance") or 0)
     if not stt: return "<p class=\"m\">📊 الأرقام تظهر بعد أول حملة (تتحدّث كل 5 دقايق).</p>"
-    tot = float(stt.get("spend_total") or 0); cur = esc(stt.get("currency") or "USD")
-    left = max(0.0, allow - tot)
+    md = dgm.mode_of(d); tot = float(stt.get("spend_total") or 0); cur = esc(stt.get("currency") or "USD")
+    left = max(0.0, allow - (float(stt.get("spend_today") or 0) if md == "daily" else tot))
     dl = int(d.get("daily_limit") or 0)
     usd = (stt.get("currency") or "USD") == "USD"
-    rows = [("صرف اليوم", "%s %s" % (_g(stt.get("spend_today")), cur)), ("الصرف الكلي", ("%s من %s %s" % (_g(tot), _g(allow), cur)) if usd else "%s %s" % (_g(tot), cur))] + ([("المتبقي من الرصيد", "%s %s" % (_g(left), cur))] if usd else []) + [
+    rows = [("صرف اليوم", "%s %s" % (_g(stt.get("spend_today")), cur)), ("الصرف الكلي", ("%s من %s %s" % (_g(tot), _g(allow), cur)) if usd and md == "total" else "%s %s" % (_g(tot), cur))] + ([("المتبقي من رصيد اليوم" if md == "daily" else "المتبقي من الرصيد", "%s %s" % (_g(left), cur))] if usd and md != "open" else []) + [
             ("الحملات", "%d (نشطة %d)" % (int(stt.get("campaigns") or 0), int(stt.get("active") or 0))), ("المشاهدات", "{:,}".format(int(stt.get("impressions") or 0))), ("النتائج", "{:,}".format(int(stt.get("results") or 0)))]
     if dl: rows.append(("حملات اليوم", "%d من %d" % (int(d.get("today_used") or 0), dl)))
     return "<dl class=\"kv\">%s</dl><p class=\"cap\">آخر تحديث: %s</p>" % ("".join("<dt>%s</dt><dd>%s</dd>" % (esc(k), esc(v)) for k, v in rows), esc(str(stt.get("at") or "")[:16].replace("T", " ")))
@@ -184,22 +186,24 @@ def review_card(d, owner=False):
 
 def _bal_bar(d):
     """v153.5: خط الرصيد: الأخضر = متاح للرفع، الكهرماني = محجوز لحملات انرفعت ولسا ما انصرفت ميزانيتها كاملة، الوردي = المصروف فعلياً (من حارس الصرف). كل سنت ينصرف الخط ينقص. المسح من «آخر العمليات» ما يحرّر المحجوز (الحملة تبقى بتيك توك)."""
-    A = float(d.get("allowance") or 0)
-    if A <= 0: return ""
+    A = float(d.get("allowance") or 0); md = dgm.mode_of(d)
+    if A <= 0 or md == "open": return ""
     stt = d.get("stat") if isinstance(d.get("stat"), dict) else {}
-    S = float(stt.get("spend_total") or 0) if (stt.get("currency") or "USD") == "USD" else 0.0
+    S = float(stt.get("spend_today" if md == "daily" else "spend_total") or 0) if (stt.get("currency") or "USD") == "USD" else 0.0
     C = float(d.get("spent") or 0); S = min(S, A)
     res = max(0.0, C - S); free = max(0.0, A - max(C, S)); pct = lambda v: round(100.0 * v / A, 2)
     seg = lambda w, c: ("<i style=\"display:block;height:100%%;width:%s%%;background:%s\"></i>" % (w, c)) if w > 0 else ""
     bar = "<div dir=\"ltr\" style=\"display:flex;height:16px;border-radius:9px;overflow:hidden;background:rgba(255,255,255,.1);margin:6px 0\">%s%s%s</div>" % (seg(pct(free), "#22c55e"), seg(pct(res), "#f59e0b"), seg(pct(S), "#ff3d8b"))
-    leg = ("<p class=\"m\">💰 رصيدك <b>%s$</b> · صرفت فعلياً <b>%s$</b> · محجوز لحملات انرفعت <b>%s$</b> · متاح للرفع <b>%s$</b></p>"
-           % (esc(_g(A)), esc(_g(S)), esc(_g(res)), esc(_g(free))))
+    leg = ("<p class=\"m\">💰 رصيدك%s <b>%s$</b> · صرفت فعلياً <b>%s$</b> · محجوز لحملات انرفعت <b>%s$</b> · متاح للرفع <b>%s$</b></p>"
+           % (" اليومي" if md == "daily" else "", esc(_g(A)), esc(_g(S)), esc(_g(res)), esc(_g(free))))
     return bar + leg
 
 
 def stat_card(d):
     if d.get("role") != "admin": return ""
-    out = "<div class=\"warn\">🛑 رصيدك خلص: صرفت %s$ من %s$. حملاتك انوقفت وما تقدر ترفع حملة أو تشغّل حملة. كلّم صاحب الحساب يزيد رصيدك.</div>" % (esc(_g((d.get("stat") or {}).get("spend_total"))), esc(_g(d.get("allowance")))) if d.get("spend_out") else ""
+    dm = dgm.mode_of(d) == "daily"
+    out = ("<div class=\"warn\">🛑 رصيدك خلص: صرفت %s$ من %s$ %s. حملاتك انوقفت وما تقدر ترفع حملة أو تشغّل حملة. %s</div>" % (esc(_g((d.get("stat") or {}).get("spend_today" if dm else "spend_total"))), esc(_g(d.get("allowance"))), "اليوم" if dm else "",
+           "رصيدك يتجدد باجر وتقدر ترفع وتشغّل من جديد." if dm else "كلّم صاحب الحساب يزيد رصيدك.")) if d.get("spend_out") else ""
     return "<div class=\"c\"><h2>📊 رصيدي وصرفي</h2>%s%s%s</div>" % (_bal_bar(d), out, stat_html(d))
 
 

@@ -1759,6 +1759,48 @@ class T84(B.WebDB):
         self.assertEqual(asg(B, "نور", ["1111113"], "true"), "0")                                                                                         # وكيل ثاني ما يستلم أصل غيره
         self.sql("DELETE FROM core.ad_accounts WHERE external_id IN ('1111113','1111114','1111115')")      # ما نلوّث بقية الاختبارات
 
+    def test_148_reseller_advertiser_no_fee_and_daily_or_open_allowance(self):
+        """v156: معلن الوكيل بلا رسم محفظة حتى لو الرصيد صفر؛ نوع الرصيد: كلي / يومي (سقف رفعات اليوم فقط، يتجدد) / مفتوح (بلا سقف)."""
+        hs = lambda t: __import__("hashlib").sha256(t.encode()).hexdigest()
+        for f in ("133_web_delegates.sql", "137_web_delegate_billing.sql", "138_web_delegate_spend.sql", "139_web_delegate_reviews.sql", "140_web_resellers.sql", "141_web_guard_events.sql", "142_web_reseller_agencies.sql", "143_web_reseller_link.sql", "144_web_reseller_adopt.sql", "145_web_dg_action_hide.sql", "146_web_dg_phone.sql", "147_web_rs_launch.sql", "148_web_dg_mode.sql"): self.file(f)
+        self.file("148_web_dg_mode.sql")      # إعادة التطبيق آمنة
+        self.enable("acme")
+        for t in ("web.guard_events", "web.delegate_log", "web.delegate_sessions", "web.delegates", "web.reseller_sessions", "web.link_requests", "web.link_states", "web.resellers"): self.sql("DELETE FROM %s" % t)
+        q = lambda s, r="web_rt": self.sql(s, r)
+        self.sql("UPDATE web.billing_cfg SET fee_on = true, fee_usd = 1"); self.sql("UPDATE web.wallets SET balance_usd = 0 WHERE user_id = '%s'" % self.ua)
+        A = json.loads(q("SELECT web.rs_create('%s'::uuid,'وكيل','بغداد','%s',ARRAY['1111111'],5,100)" % (self.ua, hs("agA"))))["reseller_id"]
+        # بلا رسم: الإنشاء ينجح والرصيد صفر، ومعفى وبلا انتهاء
+        n_fee = lambda: self.sql("SELECT count(*)::text FROM web.wallet_tx WHERE user_id = '%s' AND kind = 'dg_fee'" % self.ua); n0 = n_fee()
+        d = json.loads(q("SELECT web.rs_dg_create('%s'::uuid,'متجر','1111111','admin',100,'%s',50)" % (A, hs("dgA"))))["delegate_id"]
+        self.assertEqual(self.sql("SELECT fee_exempt::text || '|' || coalesce(expires_at::text, 'none') FROM web.delegates WHERE delegate_id = '%s'" % d), "true|none")
+        self.assertEqual(n_fee(), n0)
+        mk = lambda usd, i: json.loads(q("SELECT web.dg_action_create('%s'::uuid,'1111111','tiktok_launch','%s'::jsonb,'[[\"a\",\"b\"]]'::jsonb,%s,'IQD','wa-%030x','%s')" % (d, json.dumps(PARAMS), usd, 0xfee000 + i, hs("m%d" % i))))["action_id"]
+        conf = lambda a, i: q("SELECT web.dg_action_confirm('%s'::uuid,'%s'::uuid,'%s')" % (d, a, hs("m%d" % i)))
+        lst = lambda: json.loads(q("SELECT web.rs_dg_list('%s')" % A))[0]
+        self.assertEqual((lst()["daily_mode"], float(lst()["spent"])), (False, 0.0))
+        # --- يومي: 100$ باليوم؛ رفعة 60 ثم 60 ← الثانية مرفوضة؛ لو رفعة أمس ما تُحسب اليوم
+        self.assertTrue(q("SELECT web.rs_dg_mode('%s'::uuid,'%s'::uuid,'daily')" % (A, d)) == "t" and lst()["daily_mode"] is True)
+        a1 = mk(60, 1); conf(a1, 1)
+        self.raises("SELECT web.dg_action_create('%s'::uuid,'1111111','tiktok_launch','%s'::jsonb,'[]'::jsonb,60,'IQD','wa-%030x','%s')" % (d, json.dumps(PARAMS), 0xfee0f1, hs("x")), "dg_allowance")
+        self.assertEqual(float(lst()["spent"]), 60.0)
+        self.sql("UPDATE web.actions SET created_at = created_at - interval '2 days' WHERE action_id = '%s'" % a1)      # صارت رفعة أمس ← اليوم يتجدد
+        self.assertEqual(float(lst()["spent"]), 0.0); a2 = mk(90, 2); conf(a2, 2)
+        # --- كلي: يرجع يحسب كل الرفعات (أمس 60 + اليوم 90 > 100)
+        self.assertEqual(q("SELECT web.rs_dg_mode('%s'::uuid,'%s'::uuid,'total')" % (A, d)), "t"); self.assertEqual(float(lst()["spent"]), 150.0)
+        self.raises("SELECT web.dg_action_create('%s'::uuid,'1111111','tiktok_launch','%s'::jsonb,'[]'::jsonb,5,'IQD','wa-%030x','%s')" % (d, json.dumps(PARAMS), 0xfee0f2, hs("x")), "dg_allowance")
+        # --- مفتوح: بلا سقف
+        self.assertEqual(q("SELECT web.rs_dg_mode('%s'::uuid,'%s'::uuid,'open')" % (A, d)), "t"); self.assertEqual(float(lst()["allowance"]), 100000.0)
+        a3 = mk(250, 3); conf(a3, 3)
+        # --- عزل وتحقق: وكيل ثاني/نوع غلط
+        B = json.loads(q("SELECT web.rs_create('%s'::uuid,'وكيل ب','دبي','%s',ARRAY[]::text[],5,100)" % (self.ua, hs("agB"))))["reseller_id"]
+        self.assertEqual(q("SELECT web.rs_dg_mode('%s'::uuid,'%s'::uuid,'daily')" % (B, d)), "f")
+        self.raises("SELECT web.rs_dg_mode('%s'::uuid,'%s'::uuid,'weird')" % (A, d), "rs_invalid")
+        # --- الحارس: أهداف الحارس تحمل daily_mode
+        self.assertEqual(q("SELECT web.rs_dg_mode('%s'::uuid,'%s'::uuid,'daily')" % (A, d)), "t")
+        self.sql("UPDATE web.actions SET status = 'done', result = '{\"campaign_id\":\"1850000000000009\"}'::jsonb WHERE action_id = '%s'" % a3)
+        tg = json.loads(self.sql("SELECT web.dg_stat_targets()")); self.assertTrue(tg and tg[0]["daily_mode"] is True)
+        self.sql("UPDATE web.billing_cfg SET fee_on = false")
+
     def test_147_reseller_phone_and_direct_launch_with_agency_balance_cap(self):
         """v154/v155: رقم المعلن للوكيل صاحبه فقط (أرقام فقط)؛ الوكيل يرفع مباشرة من وكالته بسقف رصيدها (مجهول/قديم/عملة مختلفة/وكالة غيره = رفض)، ويشوف عملياته فقط."""
         hs = lambda t: __import__("hashlib").sha256(t.encode()).hexdigest()

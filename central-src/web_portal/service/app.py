@@ -497,7 +497,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                    "rate_limited": (429, "وصلت حد الأمان بسرعة الرفع (60 حملة بالدقيقة). انتظر ثواني وكمّل."), "action_in_progress": (409, "حسابك المجاني يرفع حملة وحدة بنفس الوقت. انتظر تخلص الأولى وبعدين ارفع ثانية."),
                    "daily_cap": (403, "وصلت سقف الصرف اليومي للموقع (مجموع ميزانيات آخر 24 ساعة). ينفتح لك تدريجياً بعد 24 ساعة على رفعاتك، أو كلّم الدعم لرفع السقف."), "action_invalid": (400, "انتهت صلاحية المراجعة أو انستعملت. ارجع وراجع الحملة من جديد."),
                    "user_inactive": (403, "الحساب غير فعّال."), "dg_inactive": (403, "هذا الرابط ملغى أو منتهي. اطلب رابطاً جديداً من صاحب الحساب."), "dg_role": (403, "صلاحيتك مشاهدة فقط: ما تقدر ترفع حملات."),
-                   "dg_account": (403, "هذا الحساب مو ضمن صلاحيتك."), "rs_inactive": (403, "حساب الوكيل غير فعّال."), "rs_account": (403, "هذه الوكالة مو من وكالاتك."), "rs_bal_unknown": (403, "رصيد هذي الوكالة غير معروف حالياً (القراءة قديمة أو بعملة مختلفة). انتظر دقايق وحدّث وحاول من جديد."), "rs_balance": (403, "رصيد الوكالة ما يكفي لهذي الحملة (مجموع ميزانياتها أكبر من المتاح). قلّل الميزانية أو اشحن الوكالة."), "rs_daily": (429, "وصلت حد الرفع اليومي للوكيل (50 حملة)."), "dg_allowance": (403, "رصيد الرفع المخصص لك ما يكفي لهذي الحملة. كلّم صاحب الحساب حتى يزيد رصيدك."), "dg_spent_out": (403, "رصيدك خلص (وصل الصرف سقف رصيدك) وحملاتك انوقفت. كلّم صاحب الحساب يزيد رصيدك."), "dg_daily_limit": (403, "وصلت الحد اليومي لعدد الحملات اللي حدده لك صاحب الحساب. جرّب باجر أو كلّمه يزيد الحد."), "bad_message": (400, "الرسالة فاضية أو طويلة (الحد 3000 حرف).")}
+                   "dg_account": (403, "هذا الحساب مو ضمن صلاحيتك."), "rs_inactive": (403, "حساب الوكيل غير فعّال."), "rs_account": (403, "هذه الوكالة مو من وكالاتك."), "rs_bal_unknown": (403, "رصيد هذي الوكالة غير معروف حالياً (القراءة قديمة أو بعملة مختلفة). انتظر دقايق وحدّث وحاول من جديد."), "rs_balance": (403, "رصيد الوكالة ما يكفي لهذي الحملة (مجموع ميزانياتها أكبر من المتاح). قلّل الميزانية أو اشحن الوكالة."), "rs_daily": (429, "وصلت حد الرفع اليومي للوكيل (50 حملة)."), "dg_allowance": (403, "رصيد الرفع المخصص لك ما يكفي لهذي الحملة. لو رصيدك يومي انتظر لباجر (يتجدد)، وإلا كلّم صاحب الحساب حتى يزيد رصيدك."), "dg_spent_out": (403, "رصيدك خلص (وصل الصرف السقف) وحملاتك انوقفت. لو رصيدك يومي يتجدد باجر، وإلا كلّم صاحب الحساب يزيد رصيدك."), "dg_daily_limit": (403, "وصلت الحد اليومي لعدد الحملات اللي حدده لك صاحب الحساب. جرّب باجر أو كلّمه يزيد الحد."), "bad_message": (400, "الرسالة فاضية أو طويلة (الحد 3000 حرف).")}
 
         def act_error(self, e):
             msg = str(e)
@@ -1100,7 +1100,10 @@ def make_handler(store, cookie_secure=True, cfg=None):
             opts = ({**self.opts_of(ow["user_id"]), "wa_numbers": self.wa_eligible(ow["user_id"], aid)}) if enabled else None
             html = pages.account_page(csrf, {"dg": True, "label": d.get("label")}, acct, enabled, [], "", self.pre_obj("tiktok"), opts, None, None, aid, self.dg_read(d, "pages", aid, False, 600) if enabled else None, dg=True)
             left = max(0.0, float(d.get("allowance") or 0) - float(d.get("spent") or 0))
-            ban = "<div class=\"c\"><p>🚀 رصيدك للرفع: <b>%s$</b> من %s$ (مجموع ميزانيات حملاتك)</p></div>" % (pages.esc("%g" % round(left, 2)), pages.esc("%g" % float(d.get("allowance") or 0)))
+            md = dgm.mode_of(d)
+            ban = ("<div class=\"c\"><p>🚀 رصيدك للرفع: <b>مفتوح</b> (بلا سقف)</p></div>" if md == "open" else
+                   "<div class=\"c\"><p>🚀 رصيدك اليومي للرفع: <b>%s$</b> من %s$ (يتجدد كل يوم)</p></div>" % (pages.esc("%g" % round(left, 2)), pages.esc("%g" % float(d.get("allowance") or 0))) if md == "daily" else
+                   "<div class=\"c\"><p>🚀 رصيدك للرفع: <b>%s$</b> من %s$ (مجموع ميزانيات حملاتك)</p></div>" % (pages.esc("%g" % round(left, 2)), pages.esc("%g" % float(d.get("allowance") or 0))))
             self._dgrw = True
             return self.send(200, html.replace("<div class=\"w\">", "<div class=\"w\">" + ban, 1), cookies=ck)
 
@@ -1408,7 +1411,13 @@ def make_handler(store, cookie_secure=True, cfg=None):
                     phone = dgm.clean_phone(f.get("phone"))
                     if phone is None:
                         csrf, ck = self.csrf_cookie(); pages.CTX.csrf = csrf; return self.send(400, rs_pages.add_page(csrf, rs, self.rs_names(rs), self.RS_ERR["phone"]), cookies=ck)
+                    mode = dgm.parse_mode(f.get("mode"))      # v156: كلي/يومي/مفتوح
+                    if mode is None:
+                        csrf, ck = self.csrf_cookie(); pages.CTX.csrf = csrf; return self.send(400, rs_pages.add_page(csrf, rs, self.rs_names(rs), self.RS_ERR["bad"]), cookies=ck)
                     tok = sec.new_token(); made = store.rs_dg_create(rid, label, acct, role, allow if role == "admin" else 0, sec.token_hash(tok), daily)
+                    if mode != "total" and role == "admin":
+                        try: store.rs_dg_mode(rid, str((made or {}).get("delegate_id") or ""), mode)
+                        except Exception as e: log("rs_dg_mode_error %s" % type(e).__name__)
                     if phone:
                         try: store.rs_dg_phone(rid, str((made or {}).get("delegate_id") or ""), phone)
                         except Exception as e: log("rs_dg_phone_error %s" % type(e).__name__)
@@ -1431,7 +1440,11 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 if path == "/ag/update":
                     role = str(f.get("role", "")); allow = dgm.parse_money(f.get("allow") or "0", 0, 100000); dl = str(f.get("daily", "")).strip(); daily = None if dl == "" else dgm.parse_daily(dl, None)
                     if role not in dgm.ROLES or allow is None or (dl != "" and daily is None): return self.send(302, "", location="/ag/a/%s?e=bad" % did)
-                    return self.send(302, "", location="/ag/a/%s?m=%s" % (did, "updated" if store.rs_dg_update(rid, did, role, allow, daily) else "none"))
+                    mode = dgm.parse_mode(f.get("mode"), None)
+                    if f.get("mode") is not None and mode is None: return self.send(302, "", location="/ag/a/%s?e=bad" % did)
+                    ok_u = store.rs_dg_update(rid, did, role, allow, daily)
+                    if ok_u and mode and role == "admin": store.rs_dg_mode(rid, did, mode)      # v156
+                    return self.send(302, "", location="/ag/a/%s?m=%s" % (did, "updated" if ok_u else "none"))
                 if path == "/ag/phone":
                     phone = dgm.clean_phone(f.get("phone")); back = "/ag/contacts" if str(f.get("back", "")) == "c" else "/ag/a/%s" % did
                     if phone is None: return self.send(302, "", location=back + "?e=phone")

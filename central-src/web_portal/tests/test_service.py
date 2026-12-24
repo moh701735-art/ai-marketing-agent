@@ -320,6 +320,12 @@ class FakeStore:
         d = self._rsx(rid, did)
         if not d: return False
         d.update(role=role, allowance=0.0 if role == "viewer" else float(allow)); return True
+    def rs_dg_mode(self, rid, did, mode):
+        d = self._rsx(rid, did)
+        if not d: return False
+        d["daily_mode"] = mode == "daily"
+        if mode == "open" and d.get("role") == "admin": d["allowance"] = 100000.0
+        return True
     def rs_dg_revoke(self, rid, did):
         d = self._rsx(rid, did)
         if not d: return False
@@ -700,6 +706,12 @@ class T(unittest.TestCase):
         s, b, _ = c.req("POST", "/ag/create", {"csrf": t, "label": "زيادة", "account": self.ACCT["external_id"], "role": "viewer", "allow": "0", "daily": "3"}); self.assertEqual(s, 400); self.assertIn("أقصى عدد", b)
         # الإدارة: تعديل، رابط جديد، إيقاف
         s, _, h = c.req("POST", "/ag/update", {"csrf": t, "id": did, "role": "admin", "allow": "80", "daily": "5"}); self.assertIn("m=updated", h["location"]); self.assertEqual(d["allowance"], 80.0)
+        # v156: نوع الرصيد (يومي/مفتوح/كلي) من نموذج الوكيل؛ نوع غلط = رفض
+        s, _, h = c.req("POST", "/ag/update", {"csrf": t, "id": did, "role": "admin", "allow": "80", "daily": "5", "mode": "daily"}); self.assertIn("m=updated", h["location"]); self.assertTrue(d["daily_mode"])
+        s, _, h = c.req("POST", "/ag/update", {"csrf": t, "id": did, "role": "admin", "allow": "0", "daily": "5", "mode": "open"}); self.assertEqual(d["allowance"], 100000.0)
+        s, b, _ = c.req("GET", "/ag/a/" + did); self.assertIn('id="x-o" value="open" checked', b); self.assertIn("مفتوح", b)
+        s, _, h = c.req("POST", "/ag/update", {"csrf": t, "id": did, "role": "admin", "allow": "80", "daily": "5", "mode": "zzz"}); self.assertIn("e=bad", h["location"])
+        s, _, h = c.req("POST", "/ag/update", {"csrf": t, "id": did, "role": "admin", "allow": "80", "daily": "5", "mode": "total"}); self.assertFalse(d["daily_mode"]); self.assertEqual(d["allowance"], 80.0)
         s, b, _ = c.req("POST", "/ag/rotate", {"csrf": t, "id": did}); self.assertEqual(s, 200); self.assertRegex(b, r"/d/[A-Za-z0-9_-]{43}")
         s, _, h = c.req("POST", "/ag/revoke", {"csrf": t, "id": did}); self.assertIn("m=revoked", h["location"]); self.assertTrue(d["revoked"])
 
