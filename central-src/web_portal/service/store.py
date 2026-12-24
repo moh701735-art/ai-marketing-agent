@@ -118,6 +118,7 @@ class Store:
     def rs_set_agency(self, uid, rid, mp): return int(self._one("SELECT web.rs_set_agency(%s::uuid, %s::uuid, %s::jsonb)", (uid, rid, json.dumps(mp, ensure_ascii=False))) or 0)     # v152: أسماء الوكالات (المالك)
     def rs_agency_map(self, uid): return self._js(self._one("SELECT web.rs_agency_map(%s::uuid)", (uid,))) or {}
     def rs_wallet(self, rid): return self._js(self._one("SELECT web.rs_wallet(%s::uuid)", (rid,))) or []
+    def rs_camps(self, rid): return self._js(self._one("SELECT web.rs_camps(%s::uuid)", (rid,))) or []      # v158: حملات الوكيل المباشرة بأرقام تيك توك
     def rs_set_limits(self, uid, rid, ma, mc): return bool(self._one("SELECT web.rs_set_limits(%s::uuid, %s::uuid, %s::int, %s::int)", (uid, rid, ma, mc)))     # v153: حدود الوكالات (المالك)
     def rs_adopt(self, uid, rid, agency, accounts): return int(self._one("SELECT web.rs_adopt(%s::uuid, %s::uuid, %s, %s::text[])", (uid, rid, agency, list(accounts))) or 0)     # v153.2: المالك يربط وكالة موجودة بوكيل
     def rs_link_state_new(self, rid, h, agency): self._one("SELECT web.rs_link_state_new(%s::uuid, %s, %s)", (rid, h, agency))

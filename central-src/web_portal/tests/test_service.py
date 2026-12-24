@@ -277,6 +277,7 @@ class FakeStore:
             if k in r["accounts"]: ag[k] = v or None; n += 1
         return n
     def rs_agency_map(self, uid): self._chk(); return {rid: {k: v for k, v in r.get("agency", {}).items() if v} for rid, r in getattr(self, "rss", {}).items() if r["owner"] == uid}
+    def rs_camps(self, rid): self._chk(); return self.rss[rid].get("camps", [])      # v158
     def rs_wallet(self, rid): self._chk(); r = self.rss[rid]; return [{"account": a, "agency": r.get("agency", {}).get(a), "bal": r.get("bal", {}).get(a)} for a in r["accounts"]]
     def rs_set_limits(self, uid, rid, ma, mc):
         self._chk(); r = self._rso(uid, rid)
@@ -944,6 +945,15 @@ class T(unittest.TestCase):
         s, b, _ = c.req("GET", "/ag/campaigns"); self.assertEqual(s, 200); self.assertIn("/ag/action/" + aid, b)
         tok2, c2 = self.rs_owner_make("وكيل دبي", "دبي"); c2.req("GET", "/ag/" + tok2)                          # وكيل ثاني ما يشوف عملياته ولا يرفع على حسابه
         self.assertEqual(c2.req("GET", "/ag/action/" + aid)[0], 404); self.assertNotIn(aid, c2.req("GET", "/ag/campaigns")[1])
+        # v158: حملات الوكيل المباشرة بأرقام تيك توك + شارة «حملة الوكيل» (وكيل ثاني ما يشوفها)
+        self.assertIn("بعد أول قراءة", c.req("GET", "/ag/campaigns")[1]); self.assertNotIn("حملاتي المباشرة (حملة الوكيل)", c.req("GET", "/ag")[1])
+        cp = lambda **k: {"id": "1885472898567362", "name": "حملة <b>مهند</b>", "code": "on", "label": "نشطة", "review": "", "spend": 12.5, "spend_today": 3.25, "impressions": 4200, "clicks": 90, "results": 7, "results_kind": "messages", "cpr": 1.79, "currency": "USD", "at": "2026-12-24T16:30:00Z", **k}
+        self.st.rss[rid]["camps"] = [{"account": acct, "agency": "امريكي", "at": "x", "camps": [cp(), cp(id="1885472898567999", name="مرفوضة", code="off", review="rejected", review_reason="سبب X", spend=0, spend_today=0, impressions=0, results=0, cpr=None)]}]
+        s, b, _ = c.req("GET", "/ag/campaigns"); self.assertEqual(s, 200)
+        for t in ("حملة الوكيل", "12.5$", "3.25$", "4,200", "رسائل واتساب", "1.79$", "مرفوضة", "سبب X"): self.assertIn(t, b)
+        self.assertIn("حملة &lt;b&gt;مهند&lt;/b&gt;", b); self.assertNotIn("حملة <b>مهند</b>", b)
+        s, b, _ = c.req("GET", "/ag"); self.assertIn("حملاتي المباشرة (حملة الوكيل)", b); self.assertIn("2 حملة (1 نشطة)", b)
+        self.assertNotIn("حملة الوكيل", c2.req("GET", "/ag/campaigns")[1]); self.assertNotIn("حملاتي المباشرة (حملة الوكيل)", c2.req("GET", "/ag")[1])
         self.assertEqual(self.st.actions[aid]["status"], "confirmed")
 
     # ---- v123: حد الأجهزة (موبايل واحد + لابتوب واحد) ----

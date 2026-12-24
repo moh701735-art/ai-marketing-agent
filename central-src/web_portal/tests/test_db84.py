@@ -1851,6 +1851,35 @@ class T84(B.WebDB):
         self.raises("SELECT web.rs_action_create('%s'::uuid,'1111111','{}'::jsonb,'[]'::jsonb,10,'IQD','wa-%030x','%s')" % (A, 0xfed108, hs("t")), "rs_bal_unknown")      # رجعت البوابة
         self.file("149_web_rs_nocap.sql")
 
+    def test_150_reseller_direct_campaign_stats_targets_save_and_isolation(self):
+        """v158: أرقام حملات الوكيل المباشرة: الأهداف (رفع مباشر ناجح فقط)، حفظ العامل، قراءة الوكيل صاحبها فقط."""
+        hs = lambda t: __import__("hashlib").sha256(t.encode()).hexdigest()
+        for f in ("133_web_delegates.sql", "137_web_delegate_billing.sql", "138_web_delegate_spend.sql", "139_web_delegate_reviews.sql", "140_web_resellers.sql", "141_web_guard_events.sql", "142_web_reseller_agencies.sql", "143_web_reseller_link.sql", "144_web_reseller_adopt.sql", "145_web_dg_action_hide.sql", "146_web_dg_phone.sql", "147_web_rs_launch.sql", "148_web_dg_mode.sql", "149_web_rs_nocap.sql", "150_web_rs_camps.sql"): self.file(f)
+        self.file("150_web_rs_camps.sql")      # إعادة التطبيق آمنة
+        self.enable("acme")
+        for t in ("web.guard_events", "web.delegate_log", "web.delegate_sessions", "web.delegates", "web.reseller_sessions", "web.link_requests", "web.link_states", "web.resellers"): self.sql("DELETE FROM %s" % t)
+        q = lambda s, r="web_rt": self.sql(s, r)
+        A = json.loads(q("SELECT web.rs_create('%s'::uuid,'وكيل','بغداد','%s',ARRAY['1111111'],5,100)" % (self.ua, hs("agA"))))["reseller_id"]
+        B = json.loads(q("SELECT web.rs_create('%s'::uuid,'وكيل ب','دبي','%s',ARRAY[]::text[],5,100)" % (self.ua, hs("agB"))))["reseller_id"]
+        self.raises("SELECT web.rs_camp_targets()", "permission denied"); self.raises("SELECT web.rs_camp_save('%s'::uuid,'1111111','[]'::jsonb)" % A, "permission denied")      # web_rt ما يكتب ولا يقرأ الأهداف
+        self.assertEqual(json.loads(q("SELECT web.rs_camp_targets()", "postgres")), [])
+        mk = lambda i: json.loads(q("SELECT web.rs_action_create('%s'::uuid,'1111111','%s'::jsonb,'[[\"a\",\"b\"]]'::jsonb,30,'IQD','wa-%030x','%s')" % (A, json.dumps(PARAMS), 0xfee000 + i, hs("t"))))["action_id"]
+        a1, a2, a3 = mk(1), mk(2), mk(3)
+        self.sql("UPDATE web.actions SET status='done', result='{\"campaign_id\":\"1885472898567362\"}'::jsonb WHERE action_id='%s'" % a1)
+        self.sql("UPDATE web.actions SET status='failed', result='{\"campaign_id\":\"1885472898567999\"}'::jsonb WHERE action_id='%s'" % a2)      # فاشلة ما تنقرأ
+        self.assertEqual(self.sql("SELECT status FROM web.actions WHERE action_id='%s'" % a3), "draft")                                                  # مسودة ما تنقرأ
+        tg = json.loads(q("SELECT web.rs_camp_targets()", "postgres")); self.assertEqual(len(tg), 1)
+        self.assertEqual((tg[0]["reseller_id"], tg[0]["ad_account"], tg[0]["cids"], tg[0]["acts"]), (A, "1111111", ["1885472898567362"], {"1885472898567362": a1}))
+        self.assertEqual(json.loads(q("SELECT web.rs_camps('%s')" % A)), [])      # قبل أول قراءة
+        rows = [{"id": "1885472898567362", "name": "حملة", "spend": 12.5, "results": 4}]
+        self.assertEqual(q("SELECT web.rs_camp_save('%s'::uuid,'1111111','%s'::jsonb)" % (A, json.dumps(rows)), "postgres"), "1")
+        self.raises("SELECT web.rs_camp_save('%s'::uuid,'bad','[]'::jsonb)" % A, "rs_invalid", "postgres"); self.raises("SELECT web.rs_camp_save('%s'::uuid,'1111111','{}'::jsonb)" % A, "rs_invalid", "postgres")
+        g = json.loads(q("SELECT web.rs_camps('%s')" % A)); self.assertEqual((len(g), g[0]["account"], g[0]["camps"][0]["spend"]), (1, "1111111", 12.5)); self.assertTrue(g[0]["at"])
+        self.assertEqual(json.loads(q("SELECT web.rs_camps('%s')" % B)), [])      # وكيل ثاني ما يشوف
+        self.sql("UPDATE web.resellers SET revoked_at = now() WHERE reseller_id = '%s'" % A); self.assertEqual(json.loads(q("SELECT web.rs_camps('%s')" % A)), [])      # وكيل موقوف = لا شي
+        self.assertEqual(json.loads(q("SELECT web.rs_camp_targets()", "postgres")), [])
+        self.file("150_web_rs_camps_down.sql"); self.assertEqual(self.sql("SELECT count(*)::text FROM pg_proc WHERE proname IN ('rs_camps','rs_camp_save','rs_camp_targets')"), "0"); self.file("150_web_rs_camps.sql")
+
     def test_22_idempotent_apply_changes_nothing_outside_web_and_down_cleans(self):
         self.assertEqual(self.sql(B.SNAP), self.base2); self.file("84_web_actions.sql"); self.assertEqual(self.sql(B.SNAP), self.base2)
         self.file("144_web_reseller_adopt_down.sql"); self.file("143_web_reseller_link_down.sql"); self.file("142_web_reseller_agencies_down.sql"); self.file("141_web_guard_events_down.sql"); self.file("140_web_resellers_down.sql"); self.file("139_web_delegate_reviews_down.sql"); self.file("138_web_delegate_spend_down.sql"); self.file("137_web_delegate_billing_down.sql"); self.file("134_web_devices_down.sql"); self.file("133_web_delegates_down.sql"); self.file("132_web_mail_reports_down.sql"); self.file("131_web_no_daily_cap_down.sql"); self.file("130_web_launch_throughput_down.sql"); self.file("129_web_tt_health_down.sql"); self.file("128_web_daily_cap_down.sql"); self.file("127_web_wa_forget_down.sql"); self.file("126_web_action_replay_down.sql"); self.file("108_web_admin_subs_down.sql"); self.file("107_web_plans_down.sql"); self.file("106_web_landing_down.sql"); self.file("105_web_wa_down.sql"); self.file("104_web_admin_message_down.sql"); self.file("103_web_first_launch_limit_down.sql"); self.file("102_web_review_down.sql"); self.file("101_web_objectives_down.sql"); self.file("99_web_snap_reads_down.sql"); self.file("98_web_menu_balances_down.sql"); self.file("97_web_bc_balance_down.sql"); self.file("96_web_read_balance_meta_down.sql"); self.file("95_web_read_balance_down.sql"); self.file("94_web_fb_pages_down.sql"); self.file("93_web_fb_shares_down.sql"); self.file("92_web_interests_down.sql"); self.file("91_web_reads_down.sql"); self.file("90_web_testimonials_down.sql"); self.file("89_web_reviews_down.sql"); self.file("88_web_notify_down.sql"); self.file("87_web_platform_links_down.sql"); self.file("86_web_signup_down.sql"); self.file("85_web_chat_down.sql"); self.file("84_web_actions_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND (p.proname LIKE 'action%' OR p.proname LIKE 'chat%')"), "0")

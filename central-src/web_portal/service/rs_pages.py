@@ -90,7 +90,7 @@ def pwd_page(csrf, token, name, error=""):
                    "<form class=\"card\" method=\"post\" action=\"/ag/login\" autocomplete=\"off\">%s<label>كلمة السر</label><input type=\"password\" name=\"password\" maxlength=\"64\" required autocomplete=\"current-password\"><button class=\"btn\">دخول</button></form>" % _hid(csrf, t=token))
 
 
-def home_page(csrf, rs, items, note="", ok="", f="all", q="", fresh=None):
+def home_page(csrf, rs, items, note="", ok="", f="all", q="", fresh=None, camps=None):
     f = f if f in dict(_FILT) else "all"; q = (q or "").strip()[:40]
     counts = {"all": len(items), "on": 0, "off": 0}
     for x in items: counts["on" if adv_state(x)[0] == "on" else "off"] += 1
@@ -102,7 +102,7 @@ def home_page(csrf, rs, items, note="", ok="", f="all", q="", fresh=None):
     new = ("<div class=\"card\"><h2>%s تم. هذا رابط «%s»</h2><p class=\"warn m\">انسخه الحين وأرسله له. ما راح يظهر مرة ثانية (إذا ضاع اضغط «رابط جديد» من تفاصيله).</p><input readonly dir=\"ltr\" value=\"%s\"></div>"
            % (U.ic("check", 18), esc(fresh.get("label")), esc(fresh.get("url")))) if fresh else ""
     quick = "<div class=\"row2\" style=\"margin:0 0 10px\"><a class=\"btn\" href=\"/ag/launch\">%s ارفع حملة</a><a class=\"btn g\" href=\"/ag/campaigns\">%s حملاتي</a></div>" % (U.ic("mega", 18), U.ic("check", 18))      # v155
-    body = (U.note("e", note) + U.note("o", ok) + new + quick + _tiles(rs.get("totals")) + srch + seg + (cards or "<div class=\"empty\">ما في معلنين بهذا الفلتر.</div>") +
+    body = (U.note("e", note) + U.note("o", ok) + new + quick + direct_summary(camps) + _tiles(rs.get("totals")) + srch + seg + (cards or "<div class=\"empty\">ما في معلنين بهذا الفلتر.</div>") +
             ("<p class=\"cap\">يُعرض أول 200 فقط؛ استعمل البحث.</p>" if len(shown) > 200 else "") +
             "<p class=\"cap\">الأرقام تتحدّث تلقائياً كل 2–5 دقايق من تيك توك. «رسائل واتساب» = نتائج الحملات كما يرجعها تيك توك.</p>"
             "<a class=\"fab\" href=\"/ag/add\">%s إضافة معلن</a>" % U.ic("plus", 20))
@@ -295,7 +295,57 @@ def launch_pick_page(csrf, rs, rows, names):
     return U.shell("ارفع حملة", "<p class=\"cap\">اختار الوكالة اللي تريد ترفع عليها. الميزانية ما تتقيّد برصيد الوكالة، والصرف الفعلي ينوقف لما يخلص رصيدها.</p>" + body, tab="", name="ارفع حملة", sub=rs.get("name") or "", back="/ag")
 
 
-def campaigns_page(csrf, rs, items, names, note="", ok=""):
+def _dc_rows(camps):
+    """v158: حملات الوكيل المباشرة (من عامل القراءة) كقائمة مسطّحة: النشطة أول ثم الأكثر صرفاً."""
+    rows = []
+    for g in camps or []:
+        if not isinstance(g, dict): continue
+        for c in g.get("camps") or []:
+            if isinstance(c, dict) and re.fullmatch(r"[0-9]{4,25}", str(c.get("id") or "")): rows.append({**c, "_agency": g.get("agency"), "_account": g.get("account")})
+    rows.sort(key=lambda c: (0 if c.get("code") == "on" else 1, -float(c.get("spend") or 0)))
+    return rows
+
+
+def _dc_status(c):
+    rv = str(c.get("review") or "")
+    if rv == "rejected": return "bad", "مرفوضة", str(c.get("review_reason") or "")
+    if rv == "review": return "", "قيد المراجعة", ""
+    return ("ok" if c.get("code") == "on" else ""), (str(c.get("label") or "") or "غير معروفة"), ""
+
+
+def _money(v, cur):
+    if v is None: return "—"
+    cur = str(cur or "USD")[:3]
+    return ("%s$" % _g(v)) if cur == "USD" else ("%s %s" % (_g(v), cur))
+
+
+def _dc_card(c):
+    cls, lab, why = _dc_status(c); cur = c.get("currency") or "USD"; msg = c.get("results_kind") == "messages"
+    tl = "<div class=\"tiles\">%s%s%s%s</div>" % (_tile("c", "spend", "صرف اليوم", esc(_money(c.get("spend_today"), cur))), _tile("p", "spend", "الصرف الكلي", esc(_money(c.get("spend"), cur))),
+                                                  _tile("p", "eye", "المشاهدات", _n(c.get("impressions"))), _tile("g", "wa", "رسائل واتساب" if msg else "النتائج", _n(c.get("results"))))
+    wh = ("<div class=\"why\">%s سبب الرفض: %s</div>" % (U.ic("x", 16), esc(why or "تيك توك ما رجّع السبب بالـAPI؛ شوفه من إدارة الإعلانات."))) if cls == "bad" else ""
+    return ("<div class=\"card\"><div class=\"t\"><b>%s</b><span class=\"bdg %s\">%s</span></div><p class=\"cap\"><span class=\"bdg ok\">🏷️ حملة الوكيل</span> %s · <span dir=\"ltr\">%s</span></p>%s%s"
+            "<p class=\"cap\">%s · آخر تحديث: %s</p></div>"
+            % (esc(c.get("name") or "حملة"), cls, esc(lab), esc(c.get("_agency") or ""), esc(c.get("_account") or ""), tl, wh,
+               ("سعر الرسالة: %s" % esc(_money(c.get("cpr"), cur))) if c.get("cpr") is not None else "سعر النتيجة: —", esc(str(c.get("at") or "")[:16].replace("T", " ") or "—")))
+
+
+def direct_summary(camps):
+    """v158: بطاقة ملخص «حملاتي المباشرة» للرئيسية (تظهر فقط لما في حملات مقروءة)."""
+    rows = _dc_rows(camps)
+    if not rows: return ""
+    sp, tot, res = {}, {}, 0.0
+    for c in rows:
+        cur = str(c.get("currency") or "USD")[:3]
+        sp[cur] = sp.get(cur, 0.0) + float(c.get("spend_today") or 0); tot[cur] = tot.get(cur, 0.0) + float(c.get("spend") or 0); res += float(c.get("results") or 0)
+    f = lambda d: " + ".join(_money(round(v, 2), k) for k, v in sorted(d.items()))
+    on = len([c for c in rows if _dc_status(c)[0] == "ok"])
+    return ("<a class=\"card\" href=\"/ag/campaigns\" style=\"display:block;color:inherit;text-decoration:none\"><h2>🏷️ حملاتي المباشرة (حملة الوكيل)</h2><div class=\"tiles\">%s%s%s</div>"
+            "<p class=\"cap\">%d حملة (%d نشطة) · الصرف الكلي %s · اضغط للتفاصيل</p></a>"
+            % (_tile("c", "spend", "صرف اليوم", esc(f(sp))), _tile("p", "mega", "الحملات", _n(len(rows))), _tile("g", "wa", "نتائج/رسائل", _n(res)), len(rows), on, esc(f(tot))))
+
+
+def campaigns_page(csrf, rs, items, names, note="", ok="", camps=None):
     """v155: «حملاتي»: الحملات اللي رفعها الوكيل مباشرة (الحالة من تيك توك بعد المراجعة، مو نجاح مزيف)."""
     from .pages import ACT_STAT
     rows = []
@@ -305,7 +355,10 @@ def campaigns_page(csrf, rs, items, names, note="", ok=""):
         st = str(r.get("status") or ""); cls = "ok" if st == "done" else "bad" if st == "failed" else ""
         rows.append("<a class=\"card\" href=\"/ag/action/%s\" style=\"display:block;color:inherit;text-decoration:none\"><b>%s</b> <span class=\"bdg %s\">%s</span><p class=\"cap\">%s · %s %s · %s</p></a>"
                     % (esc(aid), esc(r.get("name") or "حملة"), cls, esc(ACT_STAT.get(st, st)), esc(r.get("agency") or names.get(str(r.get("ad_account"))) or r.get("ad_account")), esc(_g(r.get("usd_total"))), esc(r.get("currency") or "USD"), esc(str(r.get("created_at") or "")[:16])))
-    body = U.note("e", note) + U.note("o", ok) + ("".join(rows) or "<div class=\"empty\">ما رفعت حملات مباشرة بعد.</div>") + "<a class=\"fab\" href=\"/ag/launch\">%s ارفع حملة</a>" % U.ic("plus", 20)
+    dc = _dc_rows(camps)
+    top = ("<h2 style=\"margin:6px 0\">🏷️ حملاتي المباشرة</h2>" + "".join(_dc_card(c) for c in dc[:60]) + "<p class=\"cap\">الأرقام من تيك توك وتتحدّث كل ≤5 دقايق. «رسائل واتساب» = النتائج كما يرجعها تيك توك.</p>") if dc else (
+        "<p class=\"cap\">🏷️ أرقام حملاتك المباشرة (صرف/مشاهدات/رسائل) تظهر هنا بعد أول قراءة من تيك توك (≤5 دقايق من انتهاء الرفع).</p>" if rows else "")
+    body = U.note("e", note) + U.note("o", ok) + top + (("<h2 style=\"margin:14px 0 6px\">سجل عمليات الرفع</h2>" if dc else "") + ("".join(rows) or "<div class=\"empty\">ما رفعت حملات مباشرة بعد.</div>")) + "<a class=\"fab\" href=\"/ag/launch\">%s ارفع حملة</a>" % U.ic("plus", 20)
     return U.shell("حملاتي", body, tab="", name="حملاتي", sub=rs.get("name") or "", back="/ag")
 
 

@@ -1245,6 +1245,11 @@ def make_handler(store, cookie_secure=True, cfg=None):
             pages.CTX.who = {"rs": True, "label": r.get("name")}
             return {**r, "_tok": t}
 
+        def rs_camps(self, rs):
+            """v158: حملات الوكيل المباشرة (أرقام مخزّنة من العامل)؛ أي خطأ = بدون القسم (ما نكسر الصفحة)."""
+            try: return store.rs_camps(rs["reseller_id"]) or []
+            except Exception as e: log("rs_camps_error %s" % type(e).__name__); return []
+
         def rs_start(self, rid):
             sid = sec.new_token()
             try: ok = store.rs_session_create(rid, sec.token_hash(sid), self.RS_HOURS)
@@ -1340,13 +1345,13 @@ def make_handler(store, cookie_secure=True, cfg=None):
             note = self.RS_ERR.get((q.get("e") or [""])[0], ""); ok = self.RS_MSG.get((q.get("m") or [""])[0], "")
             try:
                 if path == "/ag":
-                    return self.send(200, rs_pages.home_page(csrf, rs, store.rs_dg_list(rs["reseller_id"]), note, ok, (q.get("f") or ["all"])[0][:6], (q.get("q") or [""])[0]), cookies=ck)
+                    return self.send(200, rs_pages.home_page(csrf, rs, store.rs_dg_list(rs["reseller_id"]), note, ok, (q.get("f") or ["all"])[0][:6], (q.get("q") or [""])[0], None, self.rs_camps(rs)), cookies=ck)
                 if path == "/ag/contacts": return self.send(200, rs_pages.contacts_page(csrf, rs, store.rs_dg_list(rs["reseller_id"]) or [], note, ok), cookies=ck)
                 if path == "/ag/add": return self.send(200, rs_pages.add_page(csrf, rs, self.rs_names(rs), note), cookies=ck)
                 if path == "/ag/launch": return self.rs_launch_pick(rs, csrf, ck)
                 m = re.fullmatch(r"/ag/launch/([0-9]{5,25})", path)
                 if m: return self.rs_launch_page(rs, m.group(1), csrf, ck)
-                if path == "/ag/campaigns": return self.send(200, rs_pages.campaigns_page(csrf, rs, store.rs_actions(rs["reseller_id"], 60) or [], self.rs_names(rs), note, ok), cookies=ck)
+                if path == "/ag/campaigns": return self.send(200, rs_pages.campaigns_page(csrf, rs, store.rs_actions(rs["reseller_id"], 60) or [], self.rs_names(rs), note, ok, self.rs_camps(rs)), cookies=ck)
                 m = re.fullmatch(r"/ag/action/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", path)
                 if m:
                     a = store.rs_action_get(rs["reseller_id"], m.group(1))

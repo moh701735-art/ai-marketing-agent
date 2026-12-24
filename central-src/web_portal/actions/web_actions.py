@@ -899,6 +899,46 @@ def process_rs_bal(deps, out=print, now=time.time, every=600):
 process_rs_bal.last = 0.0
 
 
+RS_CAMP_TARGETS_SQL = "SELECT web.rs_camp_targets()::text;"
+RS_CAMP_SAVE_SQL = "SELECT web.rs_camp_save(:'r'::uuid, :'a', :'c'::jsonb);"
+
+
+def process_rs_camps(deps, out=print, now=time.time, every=300):
+    """v158: حملات الوكيل المباشرة (اللي رفعها من «ارفع حملة»): كل 5 دقايق يقرأ من تيك توك (قراءة فقط) حالة الموافقة والصرف والظهور ونتائج/رسائل واتساب لكل حملة ويخزّنها للوكيل صاحبها. قراءة واحدة لكل (عميل، حساب). فشل القراءة = ما نغيّر المخزّن؛ ما في أي كتابة لتيك توك."""
+    if now() - process_rs_camps.last < every: return False
+    process_rs_camps.last = now()
+    try: tg = json.loads(deps.psql(RS_CAMP_TARGETS_SQL).strip() or "[]")
+    except Exception as e: out("rs camps targets failed: %s" % scrub(e, 120)); return False
+    cache, saved = {}, 0
+    for t in tg if isinstance(tg, list) else []:
+        try:
+            rid, tid, acct = str(t.get("reseller_id") or ""), str(t.get("tenant_id") or ""), str(t.get("ad_account") or "")
+            cids = [str(c) for c in (t.get("cids") or []) if re.fullmatch(r"[0-9]{5,25}", str(c))]; acts = t.get("acts") if isinstance(t.get("acts"), dict) else {}
+            if not (UUID_RE.fullmatch(rid) and UUID_RE.fullmatch(tid) and re.fullmatch(r"[0-9]{5,25}", acct) and cids): continue
+            key = (tid, acct)
+            if key not in cache:
+                try: cache[key] = read_campaigns(deps, read_ctx(deps, tid), acct, t.get("currency"), today=True, review=True)
+                except Exception as e: cache[key] = None; out("rs camps read failed %s: %s" % (acct[-6:], scrub(e, 100)))
+            rc = cache[key]
+            if not rc or not rc.get("metrics"): continue
+            by = {x.get("id"): x for x in rc.get("items") or [] if isinstance(x, dict)}
+            rows = []
+            for cid in cids:
+                x = by.get(cid)
+                if not x: continue
+                rows.append({"id": cid, "aid": str(acts.get(cid) or "") if UUID_RE.fullmatch(str(acts.get(cid) or "")) else "", "name": scrub(x.get("name"), 80), "code": str(x.get("code") or "")[:10], "label": scrub(x.get("label"), 40),
+                             "review": str(x.get("review") or "")[:12], "review_label": scrub(x.get("review_label"), 40), "review_reason": scrub(x.get("review_reason"), 200),
+                             "spend": x.get("spend"), "spend_today": x.get("spend_today"), "impressions": x.get("impressions"), "clicks": x.get("clicks"), "results": x.get("results"),
+                             "results_kind": "messages" if x.get("results_kind") == "messages" else "results", "cpr": x.get("cpr"), "currency": str(rc.get("currency") or "")[:3], "at": rc.get("updated")})
+            if not rows: continue
+            deps.psql(RS_CAMP_SAVE_SQL, {"r": rid, "a": acct, "c": json.dumps(rows, ensure_ascii=False)}); saved += 1
+        except Exception as e: out("rs camps item failed: %s" % scrub(e, 120))
+    return saved > 0
+
+
+process_rs_camps.last = 0.0
+
+
 DG_STAT_SQL = "SELECT web.dg_stat_targets()::text;"
 DG_STAT_SAVE_SQL = "SELECT web.dg_stat_save(:'id'::uuid, :'stat'::jsonb, :'out'::boolean);"
 
@@ -2809,6 +2849,7 @@ def main():
     threading.Thread(target=loop, args=(process_dg_billing, "dgbill", 120, 60), daemon=True).start()
     threading.Thread(target=loop, args=(process_dg_spend, "dgspend", 60, 30), daemon=True).start()
     threading.Thread(target=loop, args=(process_rs_bal, "rsbal", 120, 60), daemon=True).start()      # رصيد حسابات الوكلاء لصفحة «الرصيد» (v152، قراءة فقط)
+    threading.Thread(target=loop, args=(process_rs_camps, "rscamps", 120, 75), daemon=True).start()      # أرقام حملات الوكيل المباشرة من تيك توك (v158، قراءة فقط)
     threading.Thread(target=loop, args=(process_dg_review, "dgreview", 30, 30), daemon=True).start()      # بطاقة حالة الحملة (مراجعة/نشطة/مرفوضة) للمعلن (v145)      # حارس صرف المعلنين الحقيقي (v144)      # رسوم المعلنين من المحفظة (v142؛ مطفأة افتراضياً بـweb.billing_cfg)
     threading.Thread(target=loop, args=(process_guard, "guard", 60, 15), daemon=True).start()      # حارس الصرف لحملات فيسبوك من الموقع
     threading.Thread(target=loop, args=(process_backfill, "backfill", 120, 20), daemon=True).start()

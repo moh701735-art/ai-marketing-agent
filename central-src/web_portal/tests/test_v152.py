@@ -55,3 +55,38 @@ class TWallet(unittest.TestCase):
 
 
 if __name__ == "__main__": unittest.main()
+
+
+class TCamps(unittest.TestCase):
+    """v158: حملات الوكيل المباشرة من تيك توك (قراءة فقط): نخزّن حملات الوكيل بس وبأرقامها."""
+    RID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"; AID = "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee"
+    class DD:
+        def __init__(self, tgs): self.tgs, self.saved = tgs, []
+        def psql(self, sql, v=None):
+            if sql == wa.RS_CAMP_TARGETS_SQL: return json.dumps(self.tgs)
+            if sql == wa.RS_CAMP_SAVE_SQL: self.saved.append((v["r"], v["a"], json.loads(v["c"]))); return "1"
+            return ""
+    def setUp(self):
+        wa.process_rs_camps.last = 0.0; self.o = (wa.read_ctx, wa.read_campaigns); self.reads = []
+        wa.read_ctx = lambda deps, tid: "ctx"
+        def rc(deps, ctx, acct, cur, **k):
+            self.reads.append((acct, k)); return {"metrics": True, "currency": "USD", "updated": "2026-12-24T16:30:00Z", "items": [
+                {"id": "1885472898567362", "name": "حملة مهند", "code": "on", "label": "نشطة", "spend": 12.5, "spend_today": 3.0, "impressions": 100, "clicks": 5, "results": 4, "results_kind": "messages", "cpr": 3.12, "review": "review", "review_label": "قيد المراجعة"},
+                {"id": "1885400000000001", "name": "حملة معلن غيره", "code": "on", "label": "نشطة", "spend": 99, "results": 9}]}
+        wa.read_campaigns = rc
+    def tearDown(self): wa.read_ctx, wa.read_campaigns = self.o
+    def tg(self, **k): return {"reseller_id": self.RID, "owner_user_id": UID, "tenant_id": TID, "ad_account": "7610438789115854856", "currency": "USD", "cids": ["1885472898567362", "1885499999999999"], "acts": {"1885472898567362": self.AID}, **k}
+
+    def test_01_saves_only_the_resellers_campaigns_with_numbers_and_reads_once_per_account(self):
+        d = self.DD([self.tg(), self.tg(reseller_id="cccccccc-bbbb-cccc-dddd-eeeeeeeeeeee", cids=["1885472898567362"])]); self.assertTrue(wa.process_rs_camps(d, lambda m: None))
+        self.assertEqual(len(self.reads), 1); self.assertTrue(self.reads[0][1].get("today") and self.reads[0][1].get("review"))      # قراءة وحدة للحساب + حالة المراجعة
+        self.assertEqual(len(d.saved), 2); r, a, rows = d.saved[0]; self.assertEqual((r, a, len(rows)), (self.RID, "7610438789115854856", 1))      # ما نحفظ حملة المعلن ولا الحملة اللي ما انقرأت
+        x = rows[0]; self.assertEqual((x["id"], x["aid"], x["spend"], x["results"], x["results_kind"], x["review"], x["cpr"]), ("1885472898567362", self.AID, 12.5, 4, "messages", "review", 3.12))
+
+    def test_02_failure_and_bad_targets_change_nothing_and_every_5_minutes(self):
+        d = self.DD([self.tg(reseller_id="x"), self.tg(ad_account="bad"), self.tg(cids=[])]); self.assertFalse(wa.process_rs_camps(d, lambda m: None)); self.assertEqual(d.saved, [])
+        wa.process_rs_camps.last = 0.0; wa.read_campaigns = lambda *a, **k: {"metrics": False, "items": []}; d2 = self.DD([self.tg()]); self.assertFalse(wa.process_rs_camps(d2, lambda m: None)); self.assertEqual(d2.saved, [])
+        wa.process_rs_camps.last = 0.0
+        def boom(*a, **k): raise RuntimeError("tiktok down")
+        wa.read_campaigns = boom; d3 = self.DD([self.tg()]); self.assertFalse(wa.process_rs_camps(d3, lambda m: None)); self.assertEqual(d3.saved, [])
+        d4 = self.DD([self.tg()]); self.assertFalse(wa.process_rs_camps(d4, lambda m: None)); self.assertEqual(d4.saved, [])      # قبل 5 دقايق ما يعيد
