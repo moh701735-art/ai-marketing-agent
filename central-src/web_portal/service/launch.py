@@ -36,6 +36,18 @@ def cap_of(opts):
     return TRIAL_CAP_USD if (opts or {}).get("trial") else CAP_USD
 
 
+CONT_DG_DAYS, CONT_OWNER_DAYS, CONT_OWNER_RESERVE = 30, 90, 7      # v153.6 «مستمر»: ميزانية يومية بدون نهاية فعلية (نافذة طويلة تنتهي أو توقفها يدوياً). المعلن يحجز 30 يوم من رصيده، المالك سقف الرفعة يُقاس على 7 أيام.
+
+
+def cont_days(opts):
+    o = opts or {}      # opts من الخادم فقط (مو من النموذج): cont_days يحافظ على نافذة الحملة الأصلية عند إعادة البناء
+    return o["cont_days"] if o.get("cont_days") in (CONT_DG_DAYS, CONT_OWNER_DAYS) else (CONT_DG_DAYS if o.get("dg") else CONT_OWNER_DAYS)
+
+
+def cont_reserve(days):
+    return CONT_DG_DAYS if days == CONT_DG_DAYS else CONT_OWNER_RESERVE
+
+
 def over_cap_msg(usd, opts):
     cap = cap_of(opts)
     if (opts or {}).get("trial"): return "الميزانية (%.2f$ تقريباً) فوق حد التجربة المجانية %d$ للرفعة الواحدة. اشترك لترفع حتى %d$." % (usd, cap, CAP_USD)
@@ -136,16 +148,21 @@ def build_plan(form, acct, opts=None):
     ucur = str(form.get("currency")).upper()
     usd = usd_of(v, ucur)
     if usd < MIN_USD: return None, "الميزانية أقل من الحد الأدنى (%d دولار تقريباً)." % MIN_USD
-    if usd > cap_of(opts): return None, over_cap_msg(usd, opts)
-    try: days = int(str(form.get("days") or "").strip().translate(AR_DIGITS))
-    except Exception: return None, "عدد الأيام لازم رقم (1 إلى 30)."
-    if not 1 <= days <= 30: return None, "عدد الأيام لازم بين 1 و 30."
+    cont = str(form.get("cont") or "").strip().lower() in ("1", "on", "yes", "true")      # v153.6: مستمر = ميزانية يومية
+    if cont:
+        days = cont_days(opts); usd_day = usd; usd = round(usd_day * cont_reserve(days), 2)      # usd = أقصى تعرّض محجوز (يومية × أيام الحجز)
+        if usd > cap_of(opts): return None, "ميزانية «مستمر» اليومية %.2f$ تحجز %.2f$ (%d يوم) وهذا أكثر من السقف %d$ للرفعة. صغّر الميزانية اليومية." % (usd_day, usd, cont_reserve(days), cap_of(opts))
+    else:
+        if usd > cap_of(opts): return None, over_cap_msg(usd, opts)
+        try: days = int(str(form.get("days") or "").strip().translate(AR_DIGITS))
+        except Exception: return None, "عدد الأيام لازم رقم (1 إلى 30)."
+        if not 1 <= days <= 30: return None, "عدد الأيام لازم بين 1 و 30."
     name = clean_text(form.get("name"), 120) or "حملة موقع"
     # ميزانية بعملة الحساب (Broker يتوقع عملة الحساب): نفس تحويل تليجرام
     if ucur == acur: budget = round(v) if acur == "IQD" else round(v, 2)
-    elif acur == "IQD": budget = round(usd * FX)      # المبلغ بالدولار ← حساب دينار
+    elif acur == "IQD": budget = round((usd_day if cont else usd) * FX)      # المبلغ بالدولار ← حساب دينار
     else: budget = round(v / FX, 2)                   # المبلغ بالدينار ← حساب دولار
-    params = {"objective": obj, "budget": budget, "budget_mode": "total", "days": days, "campaign_name": name, "activate_now": True,
+    params = {"objective": obj, "budget": budget, "budget_mode": "daily" if cont else "total", "days": days, "campaign_name": name, "activate_now": True,
               "allow_plain_video": form.get("allow_plain_video") is True}      # v107: التحويل لفيديو عادي (عند رفض تيك توك للإضافات التفاعلية) فقط بموافقة صريحة من العميل؛ الافتراضي False صراحةً
     if vurl: params["video_url"] = vurl
     else: params["spark_codes"] = codes
@@ -215,14 +232,15 @@ def build_plan(form, acct, opts=None):
     if mode not in ("manual", "smart"): return None, "نوع الحملة غير صالح."
     smart = mode == "smart" and obj == "whatsapp"      # سمارت فقط لمحادثات واتساب (Broker ما يدعمه لغيرها)؛ غير هيك نتجاهله ونرفعها يدوية
     if smart:
+        if cont: return None, "«مستمر» ما يدعم سمارت. اختار حملة يدوية."
         if usd < 2: return None, "سمارت يحتاج ميزانية 2$ أو أكثر."
         params["smart"] = True
     card = [
         ("الحساب", "%s (%s)" % (clean_text(acct.get("name"), 60) or acct["id"], acur)),
         ("الهدف", OBJECTIVES[obj]),
-        ("الميزانية الإجمالية", "%s %s ≈ %.2f$ (إجمالي، مو يومي)" % (("{:,}".format(int(round(v))) if ucur == "IQD" else "%.2f" % v), "دينار" if ucur == "IQD" else "دولار", usd)),
-        ("بعملة الحساب", "%s %s" % (("{:,}".format(int(budget)) if acur == "IQD" else "%.2f" % budget), acur)),
-        ("المدة", "%d يوم" % days),
+        (("الميزانية اليومية 🔁", "%s %s ≈ %.2f$ كل يوم (مستمر)" % (("{:,}".format(int(round(v))) if ucur == "IQD" else "%.2f" % v), "دينار" if ucur == "IQD" else "دولار", usd_day)) if cont else ("الميزانية الإجمالية", "%s %s ≈ %.2f$ (إجمالي، مو يومي)" % (("{:,}".format(int(round(v))) if ucur == "IQD" else "%.2f" % v), "دينار" if ucur == "IQD" else "دولار", usd))),
+        ("بعملة الحساب", "%s %s%s" % (("{:,}".format(int(budget)) if acur == "IQD" else "%.2f" % budget), acur, " يومياً" if cont else "")),
+        (("المدة", "مستمرة: تصرف يومياً لين توقفها بنفسك (أو لين تنتهي نافذة %d يوم). أقصى تعرّض محجوز %.2f$ (%d يوم)%s." % (days, usd, cont_reserve(days), " ينحسب من رصيد الرفع وما يرجع بعد الإيقاف" if (opts or {}).get("dg") else "")) if cont else ("المدة", "%d يوم" % days)),
         (("رابط الفيديو", clean_text(vurl, 120)) if vurl else ("أكواد Spark", "%d: %s" % (len(codes), "، ".join(mask(c) for c in codes)))),
         ("الاسم", name),
     ]
@@ -249,18 +267,23 @@ def validate_params(params, usd, acct_currency):
     if extra: return "مفاتيح غير مسموحة: " + "، ".join(str(k)[:30] for k in extra[:5])
     if "guard" in params and params["guard"] is not True: return "guard"
     if params.get("objective") not in OBJECTIVES: return "هدف غير معروف"
-    if params.get("budget_mode") != "total": return "budget_mode لازم total"
+    if params.get("budget_mode") not in ("total", "daily"): return "budget_mode لازم total أو daily"
+    cont = params.get("budget_mode") == "daily"      # v153.6: daily مسموح فقط لـ«مستمر» (نافذة 30 للمعلن / 90 للمالك) بدون سمارت
     if params.get("activate_now") is not True: return "activate_now"
     try: usd = float(usd)
     except Exception: return "usd"
     if not MIN_USD <= usd <= CAP_USD: return "المبلغ خارج الحدود"
     b = params.get("budget")
     if not isinstance(b, (int, float)) or isinstance(b, bool) or b <= 0: return "budget"
+    if cont:
+        dd = params.get("days")
+        if isinstance(dd, bool) or dd not in (CONT_DG_DAYS, CONT_OWNER_DAYS) or params.get("smart"): return "مستمر"
+        usd = usd / cont_reserve(dd)      # الميزانية اليومية بالدولار = المحجوز ÷ أيام الحجز
     if acct_currency == "IQD" and not 0.8 * usd * FX <= b <= 1.2 * usd * FX: return "الميزانية لا تطابق المبلغ"
     if acct_currency == "USD" and not 0.8 * usd <= b <= 1.2 * usd: return "الميزانية لا تطابق المبلغ"
     if acct_currency not in ("USD", "IQD"): return "عملة"
     d = params.get("days")
-    if not isinstance(d, int) or isinstance(d, bool) or not 1 <= d <= 30: return "days"
+    if not isinstance(d, int) or isinstance(d, bool) or not 1 <= d <= (CONT_OWNER_DAYS if cont else 30): return "days"
     c = params.get("spark_codes"); vu = params.get("video_url")
     if vu is not None:      # v108: رابط فيديو بدل كود Spark (حصرياً)
         if c is not None or not isinstance(vu, str) or not URL_RE.fullmatch(vu): return "video_url"
@@ -639,7 +662,8 @@ def form_from_params(kind, params, acur):
     form = {"objective": s("objective"), "codes": "\n".join(str(c) for c in (p.get("spark_codes") or [])), "video_url": s("video_url"), "vsrc": "link" if p.get("video_url") else "code", "budget": s("budget"), "currency": acur, "days": s("days"), "name": s("campaign_name"),
             "whatsapp": s("whatsapp_number"), "url": s("landing_url"), "page_name": s("page_name"), "countries": list(p.get("countries") or []), "age_min": s("age_min"), "age_max": s("age_max"),
             "gender": s("gender") or "all", "mode": "smart" if p.get("smart") else "manual", "interest_pick": ids, "allow_plain_video": p.get("allow_plain_video") is True}
-    return form, {"picked": [{"id": i, "name": names[k] if k < len(names) else ""} for k, i in enumerate(ids)]}
+    if p.get("budget_mode") == "daily": form["cont"] = "1"      # v153.6: «مستمر» يبقى مستمر عند إعادة البناء بنفس نافذته
+    return form, {"picked": [{"id": i, "name": names[k] if k < len(names) else ""} for k, i in enumerate(ids)], "cont_days": p.get("days") if p.get("budget_mode") == "daily" else None}
 
 
 def rebuild_plan(kind, params, acct, opts=None, delta=None):

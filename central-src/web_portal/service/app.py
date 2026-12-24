@@ -871,6 +871,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 msg = pages.TT_PREFLIGHT_MSG.get(self.tt_preflight_of(uid, acct_id))
                 if msg: return self.send(400, pages.message_page("حسابك غير جاهز للرفع", msg))
             opts = self.opts_of(uid)
+            if dg: opts = {**opts, "dg": True}      # v153.6: «مستمر» للمعلن يحجز 30 يوم (مو 90)
             if not meta and not snap: opts = {**opts, "wa_numbers": self.wa_eligible(uid, acct_id)}      # يرجع نموذج الخطأ بنفس قائمة الأرقام
             if meta:
                 try: opts = {**opts, "pages": store.fb_pages(uid)}

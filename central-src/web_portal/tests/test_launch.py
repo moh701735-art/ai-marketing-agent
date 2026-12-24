@@ -455,5 +455,29 @@ class TGuard362(unittest.TestCase):
         bad = {**p["params"], "guard": "yes"}; self.assertEqual(L.validate_params(bad, p["usd"], "IQD"), "guard")
         p2, e = L.rebuild_plan("tiktok_launch", p["params"], IQ, {}, {}); self.assertIsNone(e); self.assertIs(p2["params"]["guard"], True)
 
+    def test_11_continuous_daily(self):      # v153.6 «مستمر»
+        p, e = L.build_plan(F(budget="20", currency="USD", cont="1", days=""), US); self.assertIsNone(e, e)
+        pr = p["params"]; self.assertEqual((pr["budget_mode"], pr["days"], pr["budget"]), ("daily", 90, 20.0)); self.assertEqual(p["usd"], 140.0)      # المالك: سقف على 7 أيام
+        self.assertIsNone(L.validate_params(pr, p["usd"], "USD")); self.assertNotIn("cont", pr)
+        txt = " ".join(a + " " + b for a, b in p["card"]); self.assertIn("مستمر", txt); self.assertIn("يومياً", txt)
+        d, e = L.build_plan(F(budget="5", currency="USD", cont="1"), US, {"dg": True}); self.assertIsNone(e, e)      # المعلن: حجز 30 يوم
+        self.assertEqual((d["params"]["days"], d["usd"]), (30, 150.0)); self.assertIsNone(L.validate_params(d["params"], d["usd"], "USD"))
+        p, e = L.build_plan(F(budget="20", currency="USD", cont="1"), US, {"dg": True}); self.assertIsNone(p); self.assertIn("السقف", e)      # 20×30=600 > 300
+        p, e = L.build_plan(F(budget="50", currency="USD", cont="1"), US); self.assertIsNone(p)      # 50×7=350 > 300
+        p, e = L.build_plan(F(budget="10", currency="USD", cont="1", days="3"), US, {"trial": True}); self.assertIsNone(p)      # تجريبي: 70 > 50
+        p, e = L.build_plan(F(budget="20000", currency="IQD", cont="1"), IQ); self.assertIsNone(e, e); self.assertEqual(p["params"]["budget"], 20000)
+        self.assertIsNone(L.validate_params(p["params"], p["usd"], "IQD"))
+        p, e = L.build_plan(F(budget="5", currency="USD", cont="1", mode="smart"), US); self.assertIsNone(p); self.assertIn("سمارت", e)
+    def test_12_continuous_validate_rejects_tampering(self):
+        p, _ = L.build_plan(F(budget="5", currency="USD", cont="1"), US); pr, usd = p["params"], p["usd"]
+        for k, v in (("days", 60), ("days", 1), ("days", True), ("budget", 500), ("smart", True)):
+            q = dict(pr); q[k] = v; self.assertTrue(L.validate_params(q, usd, "USD"), k)
+        self.assertTrue(L.validate_params(pr, usd * 10, "USD"))      # المحجوز لازم يطابق يومية × أيام الحجز
+        p2, _ = L.build_plan(F(budget="5", currency="USD"), US); q = {**p2["params"], "budget_mode": "daily"}; self.assertTrue(L.validate_params(q, p2["usd"], "USD"))      # total مع days=1 ما يصير daily
+    def test_13_continuous_survives_rebuild_and_keeps_window(self):
+        d, _ = L.build_plan(F(budget="5", currency="USD", cont="1"), US, {"dg": True})
+        r, e = L.rebuild_plan("tiktok_launch", d["params"], US, {}, {"age_min": "20", "age_max": "30"}); self.assertIsNone(e, e)
+        self.assertEqual((r["params"]["budget_mode"], r["params"]["days"], r["usd"]), ("daily", 30, 150.0))
+
 
 if __name__ == "__main__": unittest.main()

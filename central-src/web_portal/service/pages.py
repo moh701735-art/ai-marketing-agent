@@ -762,6 +762,13 @@ def guard_box(v):
             "<div class=\"cap\">إذا فعّلته: تنبيه لما سعر النتيجة يوصل 0.30$ ثم 0.40$ وإيقاف تلقائي عند 0.50$. إذا ما فعّلته: الحملة تكمل بدون إيقاف تلقائي وتراقب الصرف بنفسك.</div></div>") % (" checked" if on else "")
 
 
+def cont_box(v, dg=False):
+    """v153.6: خيار «مستمر» (تيك توك): الميزانية تصير يومية وتظل لين توقفها. المعلن يحجز 30 يوم من رصيده."""
+    on = str((v or {}).get("cont") or "").lower() in ("1", "on", "yes", "true")
+    return ("<div class=\"fld\"><label class=\"ck\"><input type=\"checkbox\" name=\"cont\" value=\"1\"%s> 🔁 مستمر (الميزانية أعلاه تصير <b>يومية</b> وتظل شغالة لين توقفها)</label>"
+            "<div class=\"cap\">إذا فعّلته: الرقم اللي كتبته يُصرف كل يوم، وحقل «عدد الأيام» يُتجاهل. تظل الحملة تصرف يومياً لين توقفها بنفسك من زر الإيقاف (أو لين تنتهي نافذة %d يوم). %s</div></div>") % (" checked" if on else "", 30 if dg else 90, "يُحجز من رصيدك مقدار 30 يوم (ميزانية اليوم × 30) وما يرجع بعد الإيقاف؛ الصرف الحقيقي بس اللي يصرفه تيك توك فعلاً." if dg else "سقف الرفعة يُحسب على 7 أيام من الميزانية اليومية.")
+
+
 def account_page(csrf, who, acct, enabled, recent, note="", v=None, opts=None, chat=None, camps=None, acct_id="", pgs=None, dg=False):
     v = v or {}; opts = opts or {"countries": ["IQ"], "audiences": []}
     g = lambda k, d="": esc(v.get(k, d))
@@ -789,8 +796,8 @@ def account_page(csrf, who, acct, enabled, recent, note="", v=None, opts=None, c
                 "<div class=\"fld vsb f-vcode\"><label>أكواد Spark (كود بكل سطر)</label><textarea name=\"codes\" rows=\"3\" dir=\"ltr\" placeholder=\"AbCdEf123456\">%s</textarea></div>"
                 "<div class=\"fld vsb f-vlink\"><label>رابط الفيديو (https مباشر لملف الفيديو)</label><input name=\"video_url\" inputmode=\"url\" dir=\"ltr\" value=\"%s\" placeholder=\"https://.../video.mp4\"><div class=\"cap\">بدل كود Spark: نرفع الفيديو من الرابط كإعلان عادي (بدون لايكات وتعليقات منشور). لازم الرابط يفتح الملف مباشرة. إذا اخترت «رابط فيديو» ما نستعمل الكود، والعكس.</div></div>"
                 "<div class=\"two\"><div><label>الميزانية الإجمالية (أرقام فقط)</label><input name=\"budget\" inputmode=\"decimal\" required dir=\"ltr\" value=\"%s\" placeholder=\"25000\"></div><div><label>العملة</label>%s</div></div>"
-                "<div class=\"two\"><div><label>عدد الأيام (1 إلى 30)</label><input name=\"days\" inputmode=\"numeric\" required dir=\"ltr\" value=\"%s\" placeholder=\"1\"></div><div><label>اسم الحملة (اختياري)</label><input name=\"name\" maxlength=\"120\" value=\"%s\"></div></div>"
-                "<!--WAP-->"
+                "<div class=\"two\"><div><label>عدد الأيام (1 إلى 30)</label><input name=\"days\" inputmode=\"numeric\" dir=\"ltr\" value=\"%s\" placeholder=\"1\"></div><div><label>اسم الحملة (اختياري)</label><input name=\"name\" maxlength=\"120\" value=\"%s\"></div></div>"
+                "<!--CONT--><!--WAP-->"
                 "<div class=\"fld only f-wa\"><label>رقم واتساب (للمحادثات)</label><input name=\"whatsapp\" inputmode=\"tel\" dir=\"ltr\" value=\"%s\" placeholder=\"0770XXXXXXX\"><div class=\"cap\">لازم يكون مربوط بحساب الإعلان بتيك توك.</div></div>"
                 "<div class=\"fld only f-sm\"><label>نوع الحملة</label><div class=\"seg\"><input type=\"radio\" name=\"mode\" id=\"m-manual\" value=\"manual\" checked><label for=\"m-manual\">يدوية</label><input type=\"radio\" name=\"mode\" id=\"m-smart\" value=\"smart\"><label for=\"m-smart\">سمارت</label></div>"
                 "<div class=\"cap\">يدوية: استهدافك المختار بالضبط. سمارت (هجين): نصف الميزانية يدوي ونصفها حملة سمارت+ منفصلة، تيك توك يوسّع جمهورها تلقائياً (ما تحترم العمر/الجنس/الاهتمامات، والعراق فقط).</div></div>"
@@ -801,9 +808,9 @@ def account_page(csrf, who, acct, enabled, recent, note="", v=None, opts=None, c
                 "<!--PG-->"
                 "<!--WEB-->"
                 "<div class=\"fld only f-url\"><label>رابط الوجهة (للزيارات) / رابط موقعك (لتحويلات الموقع)</label><input name=\"url\" inputmode=\"url\" dir=\"ltr\" value=\"%s\" placeholder=\"https://...\"><div class=\"cap\">عندك صفحة هبوط من «صفحات الهبوط»؟ حط رابطها هنا ونضيف مصدر الحملة تلقائياً لتعرف من وين جت الطلبات.</div></div>"
-                "<p class=\"cap\">الميزانية إجمالية للحملة كلها (مو يومية). حد الموقع 300$ للرفعة. اللغة: العربية. راح تشوف بطاقة مراجعة قبل أي صرف.</p>"
+                "<p class=\"cap\">الميزانية إجمالية للحملة كلها (مو يومية)، إلا إذا فعّلت «مستمر». حد الموقع 300$ للرفعة. اللغة: العربية. راح تشوف بطاقة مراجعة قبل أي صرف.</p>"
                 "<!--GRD--><button>مراجعة الحملة</button></form></div>" % (msg("e", note), radios, esc(csrf), esc(acct.get("external_id")), seg, vsrc_ui(v), g("codes"), g("video_url"), g("budget"), curseg, g("days", "1"), g("name"), g("whatsapp"), ages("age_min"), ages("age_max"), gseg, cseg, asel, g("url")))
-    form = form.replace("<!--WAP-->", wa_picker(opts.get("wa_numbers"))).replace("<!--GRD-->", guard_box(v))
+    form = form.replace("<!--WAP-->", wa_picker(opts.get("wa_numbers"))).replace("<!--GRD-->", guard_box(v)).replace("<!--CONT-->", cont_box(v, dg))
     form = form.replace("<!--WEB-->", web_fields(acct_id or acct.get("external_id"), v))
     form = form.replace("<!--PG-->", "<div class=\"fld only f-pg\"><label>صفحة الهبوط (من صفحات هذا الحساب)</label>%s</div>" % pages_field(pgs, acct_id or acct.get("external_id"), v.get("page_name")))
     body = head + ("" if dg else campaigns_card(camps, acct.get("currency"), acct_id or acct.get("external_id"))) + form + ("" if dg else "<div class=\"c\"><h2>آخر رفعات الموقع على هذا الحساب</h2>%s</div>" % _recent_rows(recent))
