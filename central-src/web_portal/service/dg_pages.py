@@ -35,7 +35,7 @@ def menu_html(w, csrf):
 def _allow_line(d):
     if d.get("role") != "admin": return ""
     left = max(0.0, float(d.get("allowance") or 0) - float(d.get("spent") or 0))
-    return "<span class=\"chip\">رصيدك للرفع: %s$ من %s$</span>" % (esc("%g" % round(left, 2)), esc("%g" % float(d.get("allowance") or 0)))
+    return "<span class=\"chip\">متاح للرفع: %s$ من %s$</span>" % (esc("%g" % round(left, 2)), esc("%g" % float(d.get("allowance") or 0)))
 
 
 _APPR = {"submitted": ("", "📨 تم الرفع"), "review": ("", "⏳ قيد المراجعة"), "rejected": ("off", "🚫 تم رفض الحملة"), "active": ("ok", "✅ تم التنشيط — نشطة حالياً"), "scheduled": ("ok", "✅ تم التنشيط — تبدأ بموعدها"), "approved": ("ok", "✅ تم التنشيط")}
@@ -182,10 +182,25 @@ def review_card(d, owner=False):
     return "<div class=\"c\"><h2>📋 حالة حملاتي</h2>%s%s</div>" % (_RV_CSS, "".join(out))
 
 
+def _bal_bar(d):
+    """v153.5: خط الرصيد: الأخضر = متاح للرفع، الكهرماني = محجوز لحملات انرفعت ولسا ما انصرفت ميزانيتها كاملة، الوردي = المصروف فعلياً (من حارس الصرف). كل سنت ينصرف الخط ينقص. المسح من «آخر العمليات» ما يحرّر المحجوز (الحملة تبقى بتيك توك)."""
+    A = float(d.get("allowance") or 0)
+    if A <= 0: return ""
+    stt = d.get("stat") if isinstance(d.get("stat"), dict) else {}
+    S = float(stt.get("spend_total") or 0) if (stt.get("currency") or "USD") == "USD" else 0.0
+    C = float(d.get("spent") or 0); S = min(S, A)
+    res = max(0.0, C - S); free = max(0.0, A - max(C, S)); pct = lambda v: round(100.0 * v / A, 2)
+    seg = lambda w, c: ("<i style=\"display:block;height:100%%;width:%s%%;background:%s\"></i>" % (w, c)) if w > 0 else ""
+    bar = "<div dir=\"ltr\" style=\"display:flex;height:16px;border-radius:9px;overflow:hidden;background:rgba(255,255,255,.1);margin:6px 0\">%s%s%s</div>" % (seg(pct(free), "#22c55e"), seg(pct(res), "#f59e0b"), seg(pct(S), "#ff3d8b"))
+    leg = ("<p class=\"m\">💰 رصيدك <b>%s$</b> · صرفت فعلياً <b>%s$</b> · محجوز لحملات انرفعت <b>%s$</b> · متاح للرفع <b>%s$</b></p>"
+           % (esc(_g(A)), esc(_g(S)), esc(_g(res)), esc(_g(free))))
+    return bar + leg
+
+
 def stat_card(d):
     if d.get("role") != "admin": return ""
     out = "<div class=\"warn\">🛑 رصيدك خلص: صرفت %s$ من %s$. حملاتك انوقفت وما تقدر ترفع حملة أو تشغّل حملة. كلّم صاحب الحساب يزيد رصيدك.</div>" % (esc(_g((d.get("stat") or {}).get("spend_total"))), esc(_g(d.get("allowance")))) if d.get("spend_out") else ""
-    return "<div class=\"c\"><h2>📊 رصيدي وصرفي</h2>%s%s</div>" % (out, stat_html(d))
+    return "<div class=\"c\"><h2>📊 رصيدي وصرفي</h2>%s%s%s</div>" % (_bal_bar(d), out, stat_html(d))
 
 
 def home_page(csrf, d, st, acts, note="", ok="", f="all"):

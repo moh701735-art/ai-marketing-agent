@@ -636,6 +636,7 @@ class T(unittest.TestCase):
         for x in ("صرف المعلن", "صرف اليوم", "12.25", "60.5 من 100", "المتبقي من الرصيد", "39.5", "3 (نشطة 2)", "15,234", "حملات اليوم"): self.assertIn(x, b)
         s, b, _ = c.req("GET", "/d"); self.assertEqual(s, 200)
         for x in ("رصيدي وصرفي", "12.25", "39.5", "15,234"): self.assertIn(x, b)
+        for x in ("صرفت فعلياً", "محجوز لحملات انرفعت", "متاح للرفع", "background:#22c55e", "background:#ff3d8b"): self.assertIn(x, b)      # v153.5: خط الرصيد
         self.assertNotIn("رصيدك خلص", b)
         d["spend_out"] = True
         self.assertIn("رصيدك خلص", c.req("GET", "/d")[1]); self.assertIn("وصل سقف الصرف", self.cl.req("GET", "/agents")[1])
