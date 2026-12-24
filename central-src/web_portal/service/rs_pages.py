@@ -40,14 +40,13 @@ def _rv_counts(x, now=None, hrs=48):
 
 
 def adv_state(x, now=None):
-    """(كود, فئة badge, نص): كود on|off|att. ما نخمّن: بلا أرقام = «جديد». v153.7: الرفض يُحسب فقط لو آخر حملة (خلال 48 ساعة) هي المرفوضة."""
+    """(كود, فئة badge, نص): كود on|off|att. ما نخمّن: بلا أرقام = «جديد». v153.8: نشط لو في حملات نشطة فعلاً، وإلا قيد المراجعة لو في مراجعة، وإلا «ماكو حملات نشطة»."""
     n = _rv_counts(x, now); stt = x.get("stat") if isinstance(x.get("stat"), dict) else None
     if x.get("spend_out"): return "att", "bad", "رصيده خلص"
     if x.get("expired"): return "off", "idle", "منتهي"
-    if n["latest"] == "rejected": return "att", "bad", "حملة مرفوضة"
+    if stt and int(stt.get("active") or 0) > 0: return "on", "ok", "نشط"      # v153.8: الشارة تتبع الحملات النشطة الفعلية (الرفض يبقى بتفاصيل المعلن وسجل الحارس)
     if n["review"]: return "on", "wt", "قيد المراجعة"
-    if stt and int(stt.get("active") or 0) > 0: return "on", "ok", "نشط"
-    return "off", "idle", "بلا حملات شغّالة" if stt else "جديد"
+    return "off", "idle", "ماكو حملات نشطة" if stt else "جديد"
 
 
 def _n(v):
