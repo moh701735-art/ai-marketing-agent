@@ -399,6 +399,10 @@ class FakeStore:
     def rs_action_get(self, rid, aid):
         a = getattr(self, "actions", {}).get(aid)
         return {"action_id": aid, "kind": a["kind"], "status": a["status"], "message": a["message"], "result": a["result"], "card": a["card"], "usd_total": a["usd"]} if a and a.get("rs") == rid else None
+    def rs_camp_status(self, rid, cid, status, name, idem, chash, hide=False):      # v160
+        self._chk(); self.actions = getattr(self, "actions", {}); aid = "%08x-0000-0000-0000-%012x" % (len(self.actions) + 1, len(self.actions) + 1)
+        self.actions[aid] = {"kind": "campaign_status", "user": self.rss[rid]["owner"], "rs": rid, "acct": "x", "params": {"campaign_id": cid, "status": status, "name": name, "hide": hide}, "card": [], "usd": 0, "cur": "USD", "idem": idem, "hash": chash, "status": "confirmed", "message": None, "result": None}
+        self.rs_status_calls = getattr(self, "rs_status_calls", []) + [(rid, cid, status, name, hide)]; return {"action_id": aid, "name": name}
     def rs_actions(self, rid, n=50): return [{"action_id": k, "status": a["status"], "usd_total": a["usd"], "currency": a["cur"], "created_at": "2026-12-24T10:00:00Z", "ad_account": a["acct"], "name": a["params"].get("campaign_name")} for k, a in getattr(self, "actions", {}).items() if a.get("rs") == rid and a["status"] != "draft"]
     def rs_read_request(self, rid, kind, key, ttl=120):
         r = self.rss[rid]
@@ -961,6 +965,21 @@ class T(unittest.TestCase):
         self.assertIn("حملة &lt;b&gt;مهند&lt;/b&gt;", b); self.assertNotIn("حملة <b>مهند</b>", b)
         s, b, _ = c.req("GET", "/ag"); self.assertIn("حملاتي المباشرة (حملة الوكيل)", b); self.assertIn("2 حملة (1 نشطة)", b)
         self.assertNotIn("حملة الوكيل", c2.req("GET", "/ag/campaigns")[1]); self.assertNotIn("حملاتي المباشرة (حملة الوكيل)", c2.req("GET", "/ag")[1])
+        # v160: أزرار إيقاف/تشغيل/مسح + حكم النجاح على بطاقة حملة الوكيل
+        s, b, _ = c.req("GET", "/ag/campaigns"); t = c.csrf("/ag/campaigns")
+        for x in ('action="/ag/camp/status"', 'action="/ag/camp/hide"', "⏸ إيقاف", "🗑 مسح", "ضعيفة (صرف بلا نتائج)"): self.assertIn(x, b)
+        self.assertEqual(b.count('action="/ag/camp/hide"'), 2)
+        self.assertNotIn("▶ تشغيل", b.split("مرفوضة")[0].split("حملة الوكيل")[1])      # النشطة: إيقاف مو تشغيل
+        s, _, h = c.req("POST", "/ag/camp/status", {"csrf": t, "cid": "1885472898567362", "to": "pause"}); self.assertEqual(s, 302); self.assertTrue(h["location"].startswith("/ag/action/"))
+        self.assertEqual(self.st.rs_status_calls[-1], (rid, "1885472898567362", "PAUSED", "حملة <b>مهند</b>", False))      # الاسم من القراءة المخزّنة
+        s, _, h = c.req("POST", "/ag/camp/status", {"csrf": t, "cid": "1885472898567362", "to": "resume"}); self.assertEqual(self.st.rs_status_calls[-1][2], "ACTIVE")
+        s, _, h = c.req("POST", "/ag/camp/hide", {"csrf": t, "cid": "1885472898567362"}); self.assertEqual(s, 302); self.assertEqual(self.st.rs_status_calls[-1], (rid, "1885472898567362", "PAUSED", "حملة <b>مهند</b>", True))
+        n = len(self.st.rs_status_calls)
+        self.assertEqual(c.req("POST", "/ag/camp/status", {"csrf": t, "cid": "1111111111", "to": "pause"})[0], 404)      # حملة مو من حملاته
+        self.assertEqual(c.req("POST", "/ag/camp/status", {"csrf": t, "cid": "x", "to": "pause"})[0], 302); self.assertEqual(c.req("POST", "/ag/camp/status", {"csrf": t, "cid": "1885472898567362", "to": "zz"})[0], 302)
+        self.assertEqual(c.req("POST", "/ag/camp/status", {"cid": "1885472898567362", "to": "pause"})[0], 403)             # بلا CSRF
+        t2 = c2.csrf("/ag/add"); s2, b2, _ = c2.req("POST", "/ag/camp/hide", {"csrf": t2, "cid": "1885472898567362"}); self.assertEqual(s2, 404, b2[-300:])      # وكيل ثاني ما يمسح حملة غيره
+        self.assertEqual(len(self.st.rs_status_calls), n)
         self.assertEqual(self.st.actions[aid]["status"], "confirmed")
 
     # ---- v123: حد الأجهزة (موبايل واحد + لابتوب واحد) ----

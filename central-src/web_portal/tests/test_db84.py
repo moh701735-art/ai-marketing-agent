@@ -1908,6 +1908,42 @@ class T84(B.WebDB):
         self.file("151_web_rs_admin_only_down.sql"); self.assertEqual(self.sql("SELECT count(*)::text FROM pg_trigger WHERE tgname = 'rs_admin_only'"), "0")
         self.assertIn("reseller_id", mk("a3")); self.file("151_web_rs_admin_only.sql")
 
+    def test_152_reseller_campaign_pause_resume_hide_isolation(self):
+        """v160: الوكيل يوقّف/يشغّل/يمسح حملاته المباشرة فقط؛ المسح مشتق (يظهر بعد نجاح الإيقاف فقط)؛ عزل بين الوكلاء؛ التراجع."""
+        hs = lambda t: __import__("hashlib").sha256(t.encode()).hexdigest()
+        for f in ("133_web_delegates.sql", "137_web_delegate_billing.sql", "138_web_delegate_spend.sql", "139_web_delegate_reviews.sql", "140_web_resellers.sql", "141_web_guard_events.sql", "142_web_reseller_agencies.sql", "143_web_reseller_link.sql", "144_web_reseller_adopt.sql", "145_web_dg_action_hide.sql", "146_web_dg_phone.sql", "147_web_rs_launch.sql", "148_web_dg_mode.sql", "149_web_rs_nocap.sql", "150_web_rs_camps.sql", "151_web_rs_admin_only.sql"): self.file(f)
+        self.file("152_web_rs_camp_status.sql")      # إعادة التطبيق آمنة
+        self.enable("acme")
+        self.sql("UPDATE web.users SET is_admin = true WHERE user_id = '%s'" % self.ua)
+        for t in ("web.guard_events", "web.delegate_log", "web.delegate_sessions", "web.delegates", "web.reseller_sessions", "web.link_requests", "web.link_states", "web.resellers"): self.sql("DELETE FROM %s" % t)
+        q = lambda s, r="web_rt": self.sql(s, r)
+        A = json.loads(q("SELECT web.rs_create('%s'::uuid,'وكيل','بغداد','%s',ARRAY['1111111'],5,100)" % (self.ua, hs("agA"))))["reseller_id"]
+        B = json.loads(q("SELECT web.rs_create('%s'::uuid,'وكيل ب','دبي','%s',ARRAY[]::text[],5,100)" % (self.ua, hs("agB"))))["reseller_id"]
+        a1 = json.loads(q("SELECT web.rs_action_create('%s'::uuid,'1111111','%s'::jsonb,'[[\"a\",\"b\"]]'::jsonb,30,'IQD','wa-%030x','%s')" % (A, json.dumps(PARAMS), 0xfee100, hs("t"))))["action_id"]
+        self.sql("UPDATE web.actions SET status='done', result='{\"campaign_id\":\"1885472898567362\"}'::jsonb WHERE action_id='%s'" % a1)
+        cs = lambda rs, cid, st, i, hide="false", nm="حملة": q("SELECT web.rs_camp_status('%s'::uuid,'%s','%s','%s','wa-%030x','%s',%s)" % (rs, cid, st, nm, i, hs("c%d" % i), hide))
+        r = json.loads(cs(A, "1885472898567362", "PAUSED", 0xa01)); self.assertTrue(r["action_id"])
+        row = self.sql("SELECT kind||'|'||status||'|'||ad_account||'|'||(reseller_id = '%s')::text||'|'||(params->>'status')||'|'||(params->>'hide') FROM web.actions WHERE action_id='%s'" % (A, r["action_id"]))
+        self.assertEqual(row, "campaign_status|confirmed|1111111|true|PAUSED|false")
+        self.raises("SELECT web.rs_camp_status('%s'::uuid,'1885472898567362','PAUSED','x','wa-%030x','%s',false)" % (B, 0xa02, hs("z")), "action_invalid")      # وكيل ثاني ما يلمس حملة غيره
+        self.raises("SELECT web.rs_camp_status('%s'::uuid,'1885472898567000','PAUSED','x','wa-%030x','%s',false)" % (A, 0xa03, hs("y")), "action_invalid")      # حملة مو مرفوعة منه
+        self.raises("SELECT web.rs_camp_status('%s'::uuid,'1885472898567362','BAD','x','wa-%030x','%s',false)" % (A, 0xa04, hs("w")), "action_invalid")
+        self.raises("SELECT web.rs_camp_status('%s'::uuid,'1885472898567362','ACTIVE','x','wa-%030x','%s',true)" % (A, 0xa05, hs("v")), "action_invalid")      # المسح إيقاف فقط
+        self.raises("SELECT web.rs_camp_status('%s'::uuid,'1885472898567362','PAUSED','x','bad','%s',false)" % (A, hs("u")), "action_invalid")
+        rows = [{"id": "1885472898567362", "name": "حملة", "spend": 1}, {"id": "1885472898567363", "name": "ثانية", "spend": 2}]
+        q("SELECT web.rs_camp_save('%s'::uuid,'1111111','%s'::jsonb)" % (A, json.dumps(rows)), "postgres")
+        r2 = json.loads(cs(A, "1885472898567362", "PAUSED", 0xa07, "true"))      # مسح: ما يختفي قبل ما ينجح الإيقاف
+        self.assertEqual(len(json.loads(q("SELECT web.rs_camps('%s')" % A))[0]["camps"]), 2)
+        self.sql("UPDATE web.actions SET status='failed' WHERE action_id='%s'" % r2["action_id"]); self.assertEqual(len(json.loads(q("SELECT web.rs_camps('%s')" % A))[0]["camps"]), 2)      # فشل = تبقى ظاهرة
+        self.sql("UPDATE web.actions SET status='done' WHERE action_id='%s'" % r2["action_id"])
+        g = json.loads(q("SELECT web.rs_camps('%s')" % A))[0]["camps"]; self.assertEqual([c["id"] for c in g], ["1885472898567363"])      # نجح الإيقاف = تختفي
+        self.assertEqual(json.loads(q("SELECT web.rs_camps('%s')" % B)), [])
+        for i in range(38): cs(A, "1885472898567362", "PAUSED", 0xb00 + i)      # 2 سبقت = 40 بالساعة
+        self.raises("SELECT web.rs_camp_status('%s'::uuid,'1885472898567362','PAUSED','x','wa-%030x','%s',false)" % (A, 0xbff, hs("r")), "rate_limited")
+        self.sql("UPDATE web.resellers SET revoked_at = now() WHERE reseller_id = '%s'" % A)
+        self.raises("SELECT web.rs_camp_status('%s'::uuid,'1885472898567362','PAUSED','x','wa-%030x','%s',false)" % (A, 0xc00, hs("q")), "rs_inactive")
+        self.file("152_web_rs_camp_status_down.sql"); self.assertEqual(self.sql("SELECT count(*)::text FROM pg_proc WHERE proname = 'rs_camp_status'"), "0"); self.file("152_web_rs_camp_status.sql")
+
     def test_22_idempotent_apply_changes_nothing_outside_web_and_down_cleans(self):
         self.assertEqual(self.sql(B.SNAP), self.base2); self.file("84_web_actions.sql"); self.assertEqual(self.sql(B.SNAP), self.base2)
         self.file("144_web_reseller_adopt_down.sql"); self.file("143_web_reseller_link_down.sql"); self.file("142_web_reseller_agencies_down.sql"); self.file("141_web_guard_events_down.sql"); self.file("140_web_resellers_down.sql"); self.file("139_web_delegate_reviews_down.sql"); self.file("138_web_delegate_spend_down.sql"); self.file("137_web_delegate_billing_down.sql"); self.file("134_web_devices_down.sql"); self.file("133_web_delegates_down.sql"); self.file("132_web_mail_reports_down.sql"); self.file("131_web_no_daily_cap_down.sql"); self.file("130_web_launch_throughput_down.sql"); self.file("129_web_tt_health_down.sql"); self.file("128_web_daily_cap_down.sql"); self.file("127_web_wa_forget_down.sql"); self.file("126_web_action_replay_down.sql"); self.file("108_web_admin_subs_down.sql"); self.file("107_web_plans_down.sql"); self.file("106_web_landing_down.sql"); self.file("105_web_wa_down.sql"); self.file("104_web_admin_message_down.sql"); self.file("103_web_first_launch_limit_down.sql"); self.file("102_web_review_down.sql"); self.file("101_web_objectives_down.sql"); self.file("99_web_snap_reads_down.sql"); self.file("98_web_menu_balances_down.sql"); self.file("97_web_bc_balance_down.sql"); self.file("96_web_read_balance_meta_down.sql"); self.file("95_web_read_balance_down.sql"); self.file("94_web_fb_pages_down.sql"); self.file("93_web_fb_shares_down.sql"); self.file("92_web_interests_down.sql"); self.file("91_web_reads_down.sql"); self.file("90_web_testimonials_down.sql"); self.file("89_web_reviews_down.sql"); self.file("88_web_notify_down.sql"); self.file("87_web_platform_links_down.sql"); self.file("86_web_signup_down.sql"); self.file("85_web_chat_down.sql"); self.file("84_web_actions_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND (p.proname LIKE 'action%' OR p.proname LIKE 'chat%')"), "0")

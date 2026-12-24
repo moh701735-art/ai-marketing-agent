@@ -1410,6 +1410,15 @@ def make_handler(store, cookie_secure=True, cfg=None):
                     try: store.rs_action_confirm(rid, aid, sec.token_hash(token))
                     except Exception as e: return self.act_error(e)
                     log("rs_launch_confirmed %s" % aid[:8]); return self.send(302, "", location="/ag/action/" + aid)
+                if path in ("/ag/camp/status", "/ag/camp/hide"):      # v160: إيقاف/تشغيل/مسح (إيقاف ثم إخفاء) حملة الوكيل المباشرة؛ الاسم من القراءة المخزّنة مو من النموذج
+                    cid = str(f.get("cid", "")); hide = path == "/ag/camp/hide"; to = "pause" if hide else str(f.get("to", ""))
+                    if not re.fullmatch(r"[0-9]{5,25}", cid) or to not in ("pause", "resume"): return self.send(302, "", location="/ag/campaigns?e=bad_req")
+                    it = next((c for c in rs_pages._dc_rows(self.rs_camps(rs)) if str(c.get("id")) == cid), None)
+                    if not it: return self.send(404, pages.message_page("غير موجود", "هذي الحملة مو من حملاتك المباشرة."))
+                    token = secrets.token_hex(16); idem = "wa-" + secrets.token_hex(15)
+                    try: r = store.rs_camp_status(rid, cid, "PAUSED" if to == "pause" else "ACTIVE", str(it.get("name") or ""), idem, sec.token_hash(token), hide)
+                    except Exception as e: return self.act_error(e)
+                    log("rs_camp_%s %s" % ("hide" if hide else to, str(r.get("action_id"))[:8])); return self.send(302, "", location="/ag/action/" + str(r["action_id"]))
                 if path == "/ag/create":
                     label = dgm.clean_label(f.get("label")); acct = str(f.get("account", "")); role = str(f.get("role", "")); allow = dgm.parse_money(f.get("allow") or "0", 0, 100000); daily = dgm.parse_daily(f.get("daily"), None)
                     if not label or not re.fullmatch(r"[0-9]{5,25}", acct) or role not in dgm.ROLES or allow is None or daily is None:

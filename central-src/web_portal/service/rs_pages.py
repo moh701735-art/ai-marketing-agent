@@ -332,15 +332,34 @@ def _money(v, cur):
     return ("%s$" % _g(v)) if cur == "USD" else ("%s %s" % (_g(v), cur))
 
 
-def _dc_card(c):
+def _dc_verdict(c):
+    """v160: حكم النجاح بنفس قواعد المعلن (dgm.verdict): ناجحة / تجيب نتائج / ضعيفة / جديدة / متوقفة. المرفوضة/قيد المراجعة بدون حكم."""
+    if str(c.get("review") or "") in ("rejected", "review"): return ""
+    try: v = dgm.verdict(c, c.get("currency") or "USD")
+    except Exception: return ""
+    return "<span class=\"bdg %s\">%s %s</span>" % ("ok" if v == "strong" else "bad" if v == "weak" else "", dgm.EMOJI.get(v, ""), esc(dgm.VERDICT_AR.get(v, v)))
+
+
+def _dc_btns(csrf, c):
+    """v160: ⏸ إيقاف (نشطة/قيد الانتظار) أو ▶ تشغيل (متوقفة غير مرفوضة) + 🗑 مسح (يوقف الحملة ويخفيها من لوحة الوكيل)."""
+    cid = str(c.get("id") or ""); rv = str(c.get("review") or "")
+    on = c.get("code") in ("on", "warn", "wait")
+    b = ""
+    if rv != "rejected" or on:
+        b += "<form method=\"post\" action=\"/ag/camp/status\" style=\"flex:1;margin:0\">%s<button class=\"btn %s\" style=\"margin-top:10px;padding:12px;font-size:.95rem\" type=\"submit\">%s</button></form> " % (_hid(csrf, cid=cid, to="pause" if on else "resume"), "g" if on else "", "⏸ إيقاف" if on else "▶ تشغيل")
+    b += ("<form method=\"post\" action=\"/ag/camp/hide\" style=\"flex:1;margin:0\" onsubmit=\"return confirm('توقّف الحملة وتختفي من لوحتك؟ ما تنحذف من تيك توك.')\">%s<button class=\"btn no\" style=\"margin-top:10px;padding:12px;font-size:.95rem\" type=\"submit\">🗑 مسح</button></form>" % _hid(csrf, cid=cid))
+    return "<div style=\"display:flex;gap:8px\">%s</div>" % b
+
+
+def _dc_card(c, csrf=""):
     cls, lab, why = _dc_status(c); cur = c.get("currency") or "USD"; msg = c.get("results_kind") == "messages"
     tl = "<div class=\"tiles\">%s%s%s%s</div>" % (_tile("c", "spend", "صرف اليوم", esc(_money(c.get("spend_today"), cur))), _tile("p", "spend", "الصرف الكلي", esc(_money(c.get("spend"), cur))),
                                                   _tile("p", "eye", "المشاهدات", _n(c.get("impressions"))), _tile("g", "wa", "رسائل واتساب" if msg else "النتائج", _n(c.get("results"))))
     wh = ("<div class=\"why\">%s سبب الرفض: %s</div>" % (U.ic("x", 16), esc(why or "تيك توك ما رجّع السبب بالـAPI؛ شوفه من إدارة الإعلانات."))) if cls == "bad" else ""
-    return ("<div class=\"card\"><div class=\"t\"><b>%s</b><span class=\"bdg %s\">%s</span></div><p class=\"cap\"><span class=\"bdg ok\">🏷️ حملة الوكيل</span> %s · <span dir=\"ltr\">%s</span></p>%s%s"
-            "<p class=\"cap\">%s · آخر تحديث: %s</p></div>"
-            % (esc(c.get("name") or "حملة"), cls, esc(lab), esc(c.get("_agency") or ""), esc(c.get("_account") or ""), tl, wh,
-               ("سعر الرسالة: %s" % esc(_money(c.get("cpr"), cur))) if c.get("cpr") is not None else "سعر النتيجة: —", esc(str(c.get("at") or "")[:16].replace("T", " ") or "—")))
+    return ("<div class=\"card\"><div class=\"t\"><b>%s</b><span class=\"bdg %s\">%s</span> %s</div><p class=\"cap\"><span class=\"bdg ok\">🏷️ حملة الوكيل</span> %s · <span dir=\"ltr\">%s</span></p>%s%s"
+            "<p class=\"cap\">%s · آخر تحديث: %s</p>%s</div>"
+            % (esc(c.get("name") or "حملة"), cls, esc(lab), _dc_verdict(c), esc(c.get("_agency") or ""), esc(c.get("_account") or ""), tl, wh,
+               ("سعر الرسالة: %s" % esc(_money(c.get("cpr"), cur))) if c.get("cpr") is not None else "سعر النتيجة: —", esc(str(c.get("at") or "")[:16].replace("T", " ") or "—"), _dc_btns(csrf, c) if csrf else ""))
 
 
 def direct_summary(camps):
@@ -369,7 +388,7 @@ def campaigns_page(csrf, rs, items, names, note="", ok="", camps=None):
         rows.append("<a class=\"card\" href=\"/ag/action/%s\" style=\"display:block;color:inherit;text-decoration:none\"><b>%s</b> <span class=\"bdg %s\">%s</span><p class=\"cap\">%s · %s %s · %s</p></a>"
                     % (esc(aid), esc(r.get("name") or "حملة"), cls, esc(ACT_STAT.get(st, st)), esc(r.get("agency") or names.get(str(r.get("ad_account"))) or r.get("ad_account")), esc(_g(r.get("usd_total"))), esc(r.get("currency") or "USD"), esc(str(r.get("created_at") or "")[:16])))
     dc = _dc_rows(camps)
-    top = ("<h2 style=\"margin:6px 0\">🏷️ حملاتي المباشرة</h2>" + "".join(_dc_card(c) for c in dc[:60]) + "<p class=\"cap\">الأرقام من تيك توك وتتحدّث كل ≤5 دقايق. «رسائل واتساب» = النتائج كما يرجعها تيك توك.</p>") if dc else (
+    top = ("<h2 style=\"margin:6px 0\">🏷️ حملاتي المباشرة</h2>" + "".join(_dc_card(c, csrf) for c in dc[:60]) + "<p class=\"cap\">الأرقام من تيك توك وتتحدّث كل ≤5 دقايق. «رسائل واتساب» = النتائج كما يرجعها تيك توك.</p>") if dc else (
         "<p class=\"cap\">🏷️ أرقام حملاتك المباشرة (صرف/مشاهدات/رسائل) تظهر هنا بعد أول قراءة من تيك توك (≤5 دقايق من انتهاء الرفع).</p>" if rows else "")
     body = U.note("e", note) + U.note("o", ok) + top + (("<h2 style=\"margin:14px 0 6px\">سجل عمليات الرفع</h2>" if dc else "") + ("".join(rows) or "<div class=\"empty\">ما رفعت حملات مباشرة بعد.</div>")) + "<a class=\"fab\" href=\"/ag/launch\">%s ارفع حملة</a>" % U.ic("plus", 20)
     return U.shell("حملاتي", body, tab="", name="حملاتي", sub=rs.get("name") or "", back="/ag")
