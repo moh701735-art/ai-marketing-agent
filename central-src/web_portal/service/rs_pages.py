@@ -5,9 +5,35 @@ import re
 from . import delegate as dgm
 from . import ag_ui as U
 from .pages import esc, page, LOGO, _ago
-from .dg_pages import _m, _hid, _g, invalid_page
+from .dg_pages import _m, _hid, _g, invalid_page, ACT_STAT
 
-_FILT = (("all", "الكل"), ("on", "نشط"), ("off", "متوقف"))
+_FILT = (("all", "الكل"), ("on", "نشط"), ("off", "متوقف"), ("att", "يحتاج متابعة"))
+
+
+def _dt(v):
+    import datetime
+    try:
+        d = datetime.datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+        return d if d.tzinfo else d.replace(tzinfo=datetime.timezone.utc)
+    except Exception: return None
+
+
+def attn(x, now=None):
+    """v167: أسباب «يحتاج متابعة» (مراقبة المدير لموظفيه) من بيانات المعلن الموجودة أصلاً بلا استعلام جديد؛ قائمة فاضية = كل شي تمام."""
+    import datetime
+    now = now or datetime.datetime.now(datetime.timezone.utc); r = []
+    if x.get("spend_out"): r.append("وصل سقف الصرف وانوقفت حملاته")
+    n = _rv_counts(x, now)
+    if n["rejected"]: r.append("%d حملة مرفوضة" % n["rejected"])
+    try:
+        if int(x.get("daily_limit") or 0) > 0 and int(x.get("today_used") or 0) >= int(x.get("daily_limit")): r.append("وصل حد حملات اليوم")
+    except (TypeError, ValueError): pass
+    if x.get("expired"): r.append("رابطه منتهي")
+    ls, cr = _dt(x.get("last_seen_at")), _dt(x.get("created_at"))
+    if ls is None:
+        if cr is not None and (now - cr).total_seconds() > 86400 and not int(x.get("uses") or 0): r.append("ما دخل أبداً")
+    elif (now - ls).total_seconds() >= 3 * 86400: r.append("ما دخل من %d يوم" % int((now - ls).total_seconds() // 86400))
+    return r
 
 
 def _since_age(v, now=None):
@@ -83,8 +109,11 @@ def _card(x):
     else: st = "<span>ما في أرقام بعد (تتحدّث كل 5 دقايق)</span>"
     n = _rv_counts(x); bits = (["مرفوضة %d" % n["rejected"]] if n["rejected"] else []) + (["قيد المراجعة %d" % n["review"]] if n["review"] else [])
     if stt: st += "<span class=\"cap\" style=\"flex-basis:100%%\">%s</span>" % esc(("آخر 24 ساعة: " + " · ".join(bits)) if bits else ("ما رفع حملات جديدة بآخر 24 ساعة" if not n["active"] else "ما في مرفوضة بآخر 24 ساعة"))
-    return ("<a class=\"adv\" href=\"/ag/a/%s\"><div class=\"h\"><div class=\"av\">%s</div><div class=\"nm\"><b>%s</b><span>#%s</span></div><span class=\"bdg %s\">%s</span></div><div class=\"st\">%s</div></a>"
-            % (esc(did), esc(nm[:1]), esc(nm), esc(x.get("ad_account")), cls, esc(txt), st))
+    why = attn(x)
+    if why: st += "<span class=\"cap\" style=\"flex-basis:100%%;color:#ffb86b\">⚠️ %s</span>" % esc(" · ".join(why))
+    return ("<div class=\"advw\"><a class=\"adv\" href=\"/ag/a/%s\"><div class=\"h\"><div class=\"av\">%s</div><div class=\"nm\"><b>%s</b><span>#%s</span></div><span class=\"bdg %s\">%s</span></div><div class=\"st\">%s</div></a>"
+            "<a class=\"btn\" href=\"/ag/a/%s/view\" style=\"margin:-4px 0 14px;padding:13px;background:linear-gradient(90deg,#1c9d55,#2fd47a);box-shadow:none\">%s الدخول إلى المعلن</a></div>"
+            % (esc(did), esc(nm[:1]), esc(nm), esc(x.get("ad_account")), cls, esc(txt), st, esc(did), U.ic("eye", 18)))
 
 
 def menu_html(w, csrf):
@@ -99,9 +128,11 @@ def pwd_page(csrf, token, name, error=""):
 
 def home_page(csrf, rs, items, note="", ok="", f="all", q="", fresh=None, camps=None):
     f = f if f in dict(_FILT) else "all"; q = (q or "").strip()[:40]
-    counts = {"all": len(items), "on": 0, "off": 0}
-    for x in items: counts["on" if adv_state(x)[0] == "on" else "off"] += 1
-    shown = [x for x in items if (f == "all" or (adv_state(x)[0] == "on") == (f == "on")) and (not q or q.lower() in str(x.get("label") or "").lower() or q in str(x.get("ad_account") or ""))]
+    counts = {"all": len(items), "on": 0, "off": 0, "att": 0}
+    for x in items:
+        counts["on" if adv_state(x)[0] == "on" else "off"] += 1
+        if attn(x): counts["att"] += 1
+    shown = [x for x in items if (f == "all" or (bool(attn(x)) if f == "att" else (adv_state(x)[0] == "on") == (f == "on"))) and (not q or q.lower() in str(x.get("label") or "").lower() or q in str(x.get("ad_account") or ""))]
     cards = "".join(_card(x) for x in shown[:200])
     seg = "<div class=\"seg\">%s</div>" % "".join("<a class=\"%s\" href=\"/ag%s\">%s (%d)</a>" % ("on" if f == k else "", "" if k == "all" else "?f=" + k, esc(t), counts[k]) for k, t in _FILT)
     srch = ("<form class=\"srch\" method=\"get\" action=\"/ag\">%s<input name=\"q\" value=\"%s\" placeholder=\"ابحث عن معلن أو حساب إعلاني\" maxlength=\"40\">%s<button>بحث</button></form>"
@@ -109,11 +140,65 @@ def home_page(csrf, rs, items, note="", ok="", f="all", q="", fresh=None, camps=
     new = ("<div class=\"card\"><h2>%s تم. هذا رابط «%s»</h2><p class=\"warn m\">انسخه الحين وأرسله له. ما راح يظهر مرة ثانية (إذا ضاع اضغط «رابط جديد» من تفاصيله).</p><input readonly dir=\"ltr\" value=\"%s\"></div>"
            % (U.ic("check", 18), esc(fresh.get("label")), esc(fresh.get("url")))) if fresh else ""
     quick = "<div class=\"row2\" style=\"margin:0 0 10px\"><a class=\"btn\" href=\"/ag/launch\">%s ارفع حملة</a><a class=\"btn g\" href=\"/ag/campaigns\">%s حملاتي</a></div>" % (U.ic("mega", 18), U.ic("check", 18))      # v155
-    body = (U.note("e", note) + U.note("o", ok) + new + quick + direct_summary(camps) + _tiles(rs.get("totals")) + srch + seg + (cards or "<div class=\"empty\">ما في معلنين بهذا الفلتر.</div>") +
+    body = (U.note("e", note) + U.note("o", ok) + new + quick + direct_summary(camps) + _tiles(rs.get("totals")) + _watch(items) + srch + seg + (cards or "<div class=\"empty\">ما في معلنين بهذا الفلتر.</div>") +
             ("<p class=\"cap\">يُعرض أول 200 فقط؛ استعمل البحث.</p>" if len(shown) > 200 else "") +
             "<p class=\"cap\">الأرقام تتحدّث تلقائياً كل 2–5 دقايق من تيك توك. «رسائل واتساب» = نتائج الحملات كما يرجعها تيك توك.</p>"
             "<a class=\"fab\" href=\"/ag/add\">%s إضافة معلن</a>" % U.ic("plus", 20))
     return U.shell("لوحة وكيل %s" % (rs.get("name") or ""), body, tab="home", name=rs.get("name") or "الوكيل", sub=rs.get("city") or "")
+
+
+def _watch(items):
+    """v167: شريط «يحتاج متابعة» أعلى صفحة الوكيل: أول 6 معلنين عندهم سبب، كل سطر رابط لواجهته (الدخول إلى المعلن)."""
+    rows = []
+    for x in items or []:
+        did = str(x.get("delegate_id") or ""); why = attn(x)
+        if why and re.fullmatch(r"[0-9a-f-]{36}", did): rows.append("<a href=\"/ag/a/%s/view\" style=\"display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-top:1px solid rgba(255,255,255,.07);color:inherit\"><div><b>%s</b><br><span class=\"cap\">%s</span></div></a>" % (esc(did), esc(x.get("label") or "؟"), esc(" · ".join(why))))
+    if not rows: return ""
+    return "<div class=\"card\"><h2>⚠️ يحتاج متابعة (%d)</h2>%s%s</div>" % (len(rows), "".join(rows[:6]), "<p class=\"m\"><a href=\"/ag?f=att\">اعرض الكل</a></p>" if len(rows) > 6 else "")
+
+
+def view_banner(x):
+    """v167: شريط «وضع المراقبة» أعلى واجهة المعلن اللي يشوفها الوكيل."""
+    did = esc(x.get("delegate_id"))
+    return ("<div class=\"c\" style=\"border:1px solid #2fd47a\"><p>👁️ <b>وضع المراقبة</b> — هذي واجهة «%s» بالضبط كما يشوفها. مشاهدة فقط (الأزرار معطّلة).</p>"
+            "<div class=\"btns\"><a class=\"b\" href=\"/ag/a/%s/log\">📋 سجل نشاطه</a> <a class=\"b\" href=\"/ag/a/%s\">⚙️ إدارة المعلن</a> <a class=\"b\" href=\"/ag\">↩ رجوع</a></div></div>" % (esc(x.get("label")), did, did))
+
+
+_RO_TAG = re.compile(r"<(input|select|textarea|button)\b", re.I)
+
+
+def view_html(html, did):
+    """v167: يحوّل صفحة المعلن لنسخة مراقبة: يعطّل كل حقل/زر ونماذج بلا إرسال، ويحوّل روابط /d/* لمسارات الوكيل (/ag/a/<id>/…)."""
+    d = esc(did); h = _RO_TAG.sub(lambda m: "<%s disabled" % m.group(1), html)
+    h = re.sub(r'(<form\b[^>]*?)\saction="[^"]*"', r'\1 action="#"', h).replace("<form ", "<form onsubmit=\"return false\" ")
+    h = re.sub(r'href="/d/action/([0-9a-f-]{36})"', lambda m: 'href="/ag/a/%s/log#a%s"' % (d, m.group(1)), h)
+    h = h.replace('href="/d/launch"', 'href="/ag/a/%s/view/launch"' % d)
+    return re.sub(r'href="/d(\?[^"]*)?"', lambda m: 'href="/ag/a/%s/view%s"' % (d, m.group(1) or ""), h)
+
+
+_KIND_AR = {"tiktok_launch": "رفع حملة", "campaign_status": "إيقاف/تشغيل حملة"}
+
+
+def activity_page(rs, x, rows):
+    """v167: سجل نشاط المعلن كاملاً (حتى اللي مسحها من واجهته)."""
+    import datetime
+    did = str(x.get("delegate_id") or ""); now = datetime.datetime.now(datetime.timezone.utc); rows = rows or []
+    day = [r for r in rows if (_dt(r.get("created_at")) or now - datetime.timedelta(days=9)) > now - datetime.timedelta(days=1)]
+    fail = sum(1 for r in day if r.get("status") == "failed"); usd = sum(float(r.get("usd_total") or 0) for r in day if r.get("kind") == "tiktok_launch" and r.get("status") in ("confirmed", "processing", "done"))
+    tl = "<div class=\"tiles\">%s%s%s</div>" % (_tile("c", "mega", "عمليات 24 ساعة", _n(len(day))), _tile("p", "x", "فاشلة 24 ساعة", _n(fail)), _tile("g", "spend", "مرفوع 24 ساعة", "%s$" % esc(_g(usd))))
+    info = "<p class=\"m\">آخر دخول: %s · دخل %d مرة · حد حملات اليوم %d (استعمل %d)</p>" % (esc(_ago(x.get("last_seen_at")) if x.get("last_seen_at") else "ما دخل"), int(x.get("uses") or 0), int(x.get("daily_limit") or 0), int(x.get("today_used") or 0))
+    out = []
+    for r in rows:
+        aid = str(r.get("action_id") or "")
+        if not re.fullmatch(r"[0-9a-f-]{36}", aid): continue
+        st = str(r.get("status") or ""); msg = str(r.get("message") or "")
+        out.append("<div id=\"a%s\" style=\"display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-top:1px solid rgba(255,255,255,.07);color:inherit\"><div><b>%s</b><br><span class=\"cap\">%s · %s%s%s</span>%s</div><span class=\"bdg %s\">%s</span></div>" % (
+            esc(aid), esc(r.get("name") or _KIND_AR.get(r.get("kind"), str(r.get("kind") or ""))), esc(_KIND_AR.get(r.get("kind"), str(r.get("kind") or ""))), esc(str(r.get("created_at") or "")[:16].replace("T", " ")),
+            (" · %s$" % esc(_g(r.get("usd_total")))) if float(r.get("usd_total") or 0) else "", " · 🗑 مسحها من واجهته" if r.get("hidden") else "",
+            ("<br><span class=\"cap\" style=\"color:#ff9aa5\">%s</span>" % esc(msg)) if st == "failed" and msg else "", "ok" if st == "done" else "bad" if st == "failed" else "idle", esc(ACT_STAT.get(st, st))))
+    body = U.hero(x.get("label") or "المعلن", "سجل نشاطه — كل عملياته حتى اللي مسحها من واجهته (آخر %d)" % len(rows)) + tl + "<div class=\"card\">%s%s</div>" % (info, "".join(out) or "<p class=\"m\">ما سوى أي عملية بعد.</p>")
+    body += "<div class=\"row2\"><a class=\"btn\" href=\"/ag/a/%s/view\">%s الدخول إلى المعلن</a><a class=\"btn g\" href=\"/ag/a/%s\">إدارة المعلن</a></div>" % (esc(did), U.ic("eye", 18), esc(did))
+    return U.shell("نشاط %s" % (x.get("label") or ""), body, tab="home", name=x.get("label") or "المعلن", sub=rs.get("name") or "", back="/ag/a/%s" % did)
 
 
 def add_page(csrf, rs, names, note=""):

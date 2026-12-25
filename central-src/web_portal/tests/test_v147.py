@@ -100,6 +100,20 @@ class TRsPages(unittest.TestCase):
         try: h = pages.menu_html(); self.assertIn("Power", h); self.assertIn("2999-01-24", h)
         finally: pages.CTX.who = None
 
+    def test_02e_monitoring_button_attn_filter_and_readonly(self):      # v167
+        did = "11111111-1111-1111-1111-111111111111"
+        ok = X(delegate_id=did, role="admin", allowance=100, daily_limit=3, today_used=1, uses=5, last_seen_at="2999-01-01T00:00:00Z", created_at="2020-01-01T00:00:00Z")
+        bad = X(delegate_id="22222222-2222-2222-2222-222222222222", label="<متعثر>", spend_out=True, daily_limit=3, today_used=3, uses=0, last_seen_at="2020-01-01T00:00:00Z", created_at="2020-01-01T00:00:00Z")
+        self.assertEqual(rp.attn(ok), []); w = rp.attn(bad); self.assertIn("وصل سقف الصرف وانوقفت حملاته", w); self.assertIn("وصل حد حملات اليوم", w); self.assertTrue(any(s.startswith("ما دخل من") for s in w))
+        self.assertEqual(rp.attn(X(uses=0, last_seen_at=None, created_at="2999-01-01T00:00:00Z")), []); self.assertEqual(rp.attn(X(uses=0, last_seen_at=None, created_at="2020-01-01T00:00:00Z")), ["ما دخل أبداً"])
+        c = rp._card(ok); self.assertIn('href="/ag/a/%s/view"' % did, c); self.assertIn("الدخول إلى المعلن", c); self.assertNotIn("⚠️", c); self.assertIn("⚠️", rp._card(bad)); self.assertNotIn("<متعثر>", rp._card(bad))
+        rs = {"name": "x", "city": "x", "totals": {"n": 2}, "accounts": [], "has_pwd": False, "max_allow_usd": 200}
+        h = rp.home_page("c", rs, [ok, bad]); self.assertIn("يحتاج متابعة (1)", h); self.assertIn("/ag?f=att", h)
+        h = rp.home_page("c", rs, [ok, bad], f="att"); self.assertIn("&lt;متعثر&gt;", h); self.assertNotIn('href="/ag/a/%s"' % did, h)
+        v = rp.view_html('<a href="/d/launch">a</a><a href="/d?f=on">b</a><a href="/d">c</a><a href="/d/action/aaaaaaaa-1111-2222-3333-444444444444">d</a><form method="post" action="/d/pwd"><input name="x"><button>go</button></form>', did)
+        for f in ('/ag/a/%s/view/launch' % did, '/ag/a/%s/view?f=on' % did, 'href="/ag/a/%s/view"' % did, '/ag/a/%s/log#aaaaaaaaa-1111' % did, 'action="#"', "<input disabled", "<button disabled", 'onsubmit="return false"'): self.assertIn(f, v, f)
+        self.assertNotIn('"/d', v)
+
     def test_03_add_page_no_accounts_and_owner_page_escapes(self):
         self.assertIn("ما عندك حسابات إعلانية مخصّصة", rp.add_page("c", {"accounts": []}, {}))
         h = rp.add_page("c", {"accounts": ["7593807340588253185", "bad"], "max_allow_usd": 200}, {"7593807340588253185": "<x>"}); self.assertIn("&lt;x&gt;", h); self.assertNotIn('value="bad"', h)

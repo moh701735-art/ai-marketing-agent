@@ -311,6 +311,11 @@ class FakeStore:
         for a in accs: r["agency"].pop(a, None)
         return len(accs)
     def rs_dg_list(self, rid): self._chk(); return [{**{k: v for k, v in d.items() if k not in ("hash", "pwd", "sessions", "owner", "reseller")}, "has_pwd": bool(d["pwd"]), "daily_limit": 3, "today_used": 0, "stat": d.get("stat"), "reviews": d.get("reviews")} for d in self._rsd(rid)]
+    def rs_dg_activity(self, rid, did, n=100):      # v167
+        d = getattr(self, "dgs", {}).get(did)
+        if not d or d.get("reseller") != rid or d["revoked"]: return None
+        return [{"action_id": "aaaaaaaa-1111-2222-3333-444444444444", "kind": "tiktok_launch", "status": "done", "message": "", "usd_total": 5, "created_at": "2026-12-25T10:00:00Z", "name": "حملة <ظاهرة>", "hidden": False},
+                {"action_id": "bbbbbbbb-1111-2222-3333-444444444444", "kind": "tiktok_launch", "status": "failed", "message": "رفض <تيك توك>", "usd_total": 3, "created_at": "2026-12-25T09:00:00Z", "name": "حملة مخفية", "hidden": True}]
     def rs_dg_create(self, rid, label, acct, role, allow, h, daily):
         r = self.rss[rid]
         if r["revoked"]: raise RuntimeError("rs_inactive")
@@ -678,6 +683,21 @@ class T(unittest.TestCase):
         self.st.extra_accts = [self.ACCT]; self.st.launch_on = True; self.login(); t = self.cl.csrf("/resellers")
         s, b, _ = self.cl.req("POST", "/resellers/create", {"csrf": t, "name": name, "city": city, "accts": self.ACCT["external_id"] if accts is None else accts, "mx": mx, "mxa": mxa}); self.assertEqual(s, 200, b[:300])
         m = re.search(r'value="(https://app\.example\.test/ag/([A-Za-z0-9_-]{43}))"', b); self.assertTrue(m, b[:400]); return m.group(2), Client(self.port)
+
+    def test_v167_reseller_enters_advertiser_view_readonly_and_log(self):
+        tok, c = self.rs_owner_make(); c.req("GET", "/ag/" + tok); t = c.csrf("/ag/add")
+        c.req("POST", "/ag/create", {"csrf": t, "label": "متجر النور", "account": self.ACCT["external_id"], "role": "admin", "allow": "50", "daily": "4"})
+        did = list(self.st.dgs.values())[0]["delegate_id"]
+        b = c.req("GET", "/ag")[1]; self.assertIn("/ag/a/%s/view" % did, b); self.assertIn("الدخول إلى المعلن", b)                            # الزر الأخضر بالبطاقة
+        s, b, _ = c.req("GET", "/ag/a/%s/view" % did); self.assertEqual(s, 200, b[:300]); self.assertIn("وضع المراقبة", b); self.assertIn("متجر النور", b)
+        self.assertNotRegex(b, r'<(input|button|select|textarea)\b(?![^>]*\bdisabled)'); self.assertNotIn('action="/d/', b); self.assertNotIn('href="/d/', b)   # مشاهدة فقط، ولا رابط /d
+        self.assertIn("/ag/a/%s/view/launch" % did, b); self.assertIn("/ag/a/%s/log#aaaaaaaaa-1111" % did, b)
+        s, b, _ = c.req("GET", "/ag/a/%s/view/launch" % did); self.assertEqual(s, 200, b[:300]); self.assertIn("وضع المراقبة", b); self.assertNotRegex(b, r'<(input|button|select|textarea)\b(?![^>]*\bdisabled)')
+        s, b, _ = c.req("GET", "/ag/a/%s/log" % did); self.assertEqual(s, 200); self.assertIn("مسحها من واجهته", b); self.assertIn("حملة مخفية", b); self.assertIn("رفض &lt;تيك توك&gt;", b); self.assertNotIn("<ظاهرة>", b)
+        self.assertEqual(Client(self.port).req("GET", "/ag/a/%s/view" % did)[0], 401)                                                    # بلا جلسة وكيل
+        tok2, c2 = self.rs_owner_make("وكيل دبي", "دبي")
+        c2.req("GET", "/ag/" + tok2)
+        for sfx in ("/view", "/view/launch", "/log"): self.assertEqual(c2.req("GET", "/ag/a/%s%s" % (did, sfx))[0], 404)                 # وكيل ثاني ما يدخل معلن غيره
 
     def test_v147_reseller_owner_creates_link_reseller_adds_advertiser_and_isolation(self):
         self.assertEqual(self.cl.req("GET", "/resellers")[0], 302)                                   # بدون جلسة مالك

@@ -1806,6 +1806,30 @@ class T84(B.WebDB):
         tg = json.loads(self.sql("SELECT web.dg_stat_targets()")); self.assertTrue(tg and tg[0]["daily_mode"] is True)
         self.sql("UPDATE web.billing_cfg SET fee_on = false")
 
+    def test_155_reseller_sees_advertiser_activity_including_hidden(self):
+        """v167: سجل نشاط المعلن للوكيل صاحبه فقط، يشمل اللي مسحها المعلن من واجهته؛ وكيل ثاني/معرّف غلط = NULL؛ الحد 100."""
+        hs = lambda t: __import__("hashlib").sha256(t.encode()).hexdigest()
+        for f in ("133_web_delegates.sql", "137_web_delegate_billing.sql", "138_web_delegate_spend.sql", "139_web_delegate_reviews.sql", "140_web_resellers.sql", "141_web_guard_events.sql", "142_web_reseller_agencies.sql", "143_web_reseller_link.sql", "144_web_reseller_adopt.sql", "145_web_dg_action_hide.sql", "146_web_dg_phone.sql", "147_web_rs_launch.sql", "155_web_rs_dg_activity.sql"): self.file(f)
+        self.file("155_web_rs_dg_activity.sql")      # إعادة التطبيق آمنة
+        self.enable("acme")
+        self.sql("UPDATE web.users SET is_admin = true WHERE user_id = '%s'" % self.ua)
+        for t in ("web.guard_events", "web.delegate_log", "web.delegate_sessions", "web.delegates", "web.reseller_sessions", "web.link_requests", "web.link_states", "web.resellers"): self.sql("DELETE FROM %s" % t)
+        self.sql("DELETE FROM web.actions")
+        q = lambda s, r="web_rt": self.sql(s, r)
+        A = json.loads(q("SELECT web.rs_create('%s'::uuid,'وكيل','بغداد','%s',ARRAY['1111111'],5,100)" % (self.ua, hs("agA"))))["reseller_id"]
+        B = json.loads(q("SELECT web.rs_create('%s'::uuid,'وكيل ب','دبي','%s',ARRAY[]::text[],5,100)" % (self.ua, hs("agB"))))["reseller_id"]
+        dg = json.loads(q("SELECT web.rs_dg_create('%s'::uuid,'متجر','1111111','admin',10,'%s',3)" % (A, hs("dg155"))))["delegate_id"]
+        a1, a2 = self.create(self.ua), self.create(self.ua)
+        self.sql("UPDATE web.actions SET delegate_id = '%s'::uuid, status = 'done' WHERE action_id = '%s'" % (dg, a1))
+        self.sql("UPDATE web.actions SET delegate_id = '%s'::uuid, status = 'failed', message = 'x', dg_hidden_at = now() WHERE action_id = '%s'" % (dg, a2))
+        rows = json.loads(q("SELECT web.rs_dg_activity('%s'::uuid,'%s'::uuid,100)" % (A, dg)))
+        self.assertEqual(sorted((r["status"], r["hidden"]) for r in rows), [("done", False), ("failed", True)])                 # المخفي ظاهر للوكيل
+        self.assertEqual([x["status"] for x in json.loads(q("SELECT web.dg_actions('%s'::uuid, 20)" % dg))], ["done"])             # وواجهة المعلن ما تغيّرت
+        self.assertEqual(q("SELECT web.rs_dg_activity('%s'::uuid,'%s'::uuid,100)" % (B, dg)), "")                                  # وكيل ثاني = NULL
+        self.assertEqual(q("SELECT web.rs_dg_activity('%s'::uuid,'%s'::uuid,100)" % (A, "00000000-0000-0000-0000-000000000000")), "")
+        self.assertEqual(len(json.loads(q("SELECT web.rs_dg_activity('%s'::uuid,'%s'::uuid,1)" % (A, dg)))), 1)
+        self.file("155_web_rs_dg_activity_down.sql"); self.assertEqual(q("SELECT count(*) FROM pg_proc WHERE proname = 'rs_dg_activity'", "postgres"), "0"); self.file("155_web_rs_dg_activity.sql")
+
     def test_147_reseller_phone_and_direct_launch_with_agency_balance_cap(self):
         """v154/v155: رقم المعلن للوكيل صاحبه فقط (أرقام فقط)؛ الوكيل يرفع مباشرة من وكالته بسقف رصيدها (مجهول/قديم/عملة مختلفة/وكالة غيره = رفض)، ويشوف عملياته فقط."""
         hs = lambda t: __import__("hashlib").sha256(t.encode()).hexdigest()

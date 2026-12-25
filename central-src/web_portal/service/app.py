@@ -1322,6 +1322,30 @@ def make_handler(store, cookie_secure=True, cfg=None):
             self._dgrw = True; self._rsrw = True; self._rsacct = aid
             return self.send(200, html.replace("<div class=\"w\">", "<div class=\"w\">" + ban, 1), cookies=ck)
 
+        def rs_view(self, rs, x, kind, csrf, ck, q):
+            """v167: عرض واجهة المعلن للوكيل (GET فقط، بلا أي إرسال): kind = view | view/launch | log."""
+            rid = rs["reseller_id"]; did = str(x.get("delegate_id"))
+            try: rows = store.rs_dg_activity(rid, did, 100)
+            except Exception as e: log("rs_view_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
+            if rows is None: return self.send(404, pages.message_page("غير موجود", "ما لقيت هذا المعلن عندك."))
+            if kind == "log": return self.send(200, rs_pages.activity_page(rs, x, rows), cookies=ck)
+            d = {**x, "_rs": rid, "owner_user_id": rs["owner_user_id"], "dg": True}; ban = rs_pages.view_banner(x)
+            if kind == "view":
+                st = self.dg_read(d, "campaigns", d["ad_account"], "refresh" in q)
+                html = dg_pages.home_page(csrf, d, st, [r for r in rows if not r.get("hidden")][:8], "", "", (q.get("f") or ["all"])[0][:8])
+            else:
+                if d.get("role") != "admin": return self.send(200, rs_pages.view_html(dg_pages.page("رفع حملة", "<div class=\"c\"><p>هذا المعلن «مشاهد»: صلاحيته مشاهدة فقط، ما عنده صفحة رفع حملات.</p></div>"), did).replace("<div class=\"w\">", "<div class=\"w\">" + ban, 1), cookies=ck)
+                ow = {"user_id": rs["owner_user_id"], "plan": {}}; aid = d["ad_account"]
+                try:
+                    acct = self.tiktok_account(ow, aid)
+                    if not acct: return self.send(404, pages.message_page("غير موجود", "هذا الحساب غير متاح حالياً."))
+                    enabled = self.launch_on(ow["user_id"])
+                    opts = ({**self.opts_of(ow["user_id"]), "wa_numbers": self.wa_eligible(ow["user_id"], aid)}) if enabled else None
+                    html = pages.account_page(csrf, {"dg": True, "label": d.get("label")}, acct, enabled, [], "", self.pre_obj("tiktok"), opts, None, None, aid, self.dg_read(d, "pages", aid, False, 600) if enabled else None, dg=True)
+                except Exception as e: log("rs_view_launch_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
+            html = rs_pages.view_html(html, did)
+            return self.send(200, html.replace("<div class=\"w\">", "<div class=\"w\">" + ban, 1) if "<div class=\"w\">" in html else html.replace("<body>", "<body>" + ban, 1), cookies=ck)
+
         def rs_names(self, rs):
             return {str(a.get("external_id")): str(a.get("name") or "") for a in self.agents_accounts(rs["owner_user_id"])}
 
@@ -1374,6 +1398,11 @@ def make_handler(store, cookie_secure=True, cfg=None):
                     x = self.rs_item(rs, m.group(1))
                     if not x: return self.send(404, pages.message_page("غير موجود", "ما لقيت هذا المعلن عندك."))
                     return self.send(200, rs_pages.advertiser_page(csrf, rs, x, note, ok), cookies=ck)
+                m = re.fullmatch(r"/ag/a/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/(view|view/launch|log)", path)
+                if m:      # v167: «الدخول إلى المعلن» (مراقبة المدير): واجهة المعلن كما يشوفها (مشاهدة فقط) + سجل نشاطه الكامل. معلن هذا الوكيل فقط.
+                    x = self.rs_item(rs, m.group(1))
+                    if not x: return self.send(404, pages.message_page("غير موجود", "ما لقيت هذا المعلن عندك."))
+                    return self.rs_view(rs, x, m.group(2), csrf, ck, q)
             except Exception as e:
                 log("rs_get_error %s" % type(e).__name__); return self.send(503, pages.message_page("خطأ مؤقت", "حاول بعد قليل."))
             return self.send(404, pages.message_page("غير موجود", "هذي الصفحة غير موجودة."))
