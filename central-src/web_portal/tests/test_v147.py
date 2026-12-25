@@ -79,6 +79,13 @@ class TRsPages(unittest.TestCase):
         h = rp.advertiser_page("c", rs, X(role="admin", allowance=100, daily_limit=3, stat=st, reviews=rv)); self.assertIn("ادعاء غير مثبت", h); self.assertIn("&lt;k&gt;", h); self.assertNotIn("<k>", h)
         self.assertIn("width:62%", h); self.assertIn("المتبقي: 38$", h); self.assertIn("48,200", h)
 
+    def test_02c_iqd_account_shown_in_dinar_not_dollar(self):      # v165
+        rs = {"name": "x", "city": "x", "totals": {"n": 1}, "accounts": ["7598585002137501703"], "has_pwd": False, "max_allow_usd": 200}
+        st = {"active": 1, "campaigns": 1, "currency": "IQD", "spend_today": 45.38, "spend_total": 45.38, "results": 0, "impressions": 175, "at": "2026-12-25T17:28:24Z"}
+        it = X(role="admin", allowance=100, daily_limit=10, stat=st)
+        for h in (rp.advertiser_page("c", rs, it), rp._card(it)):
+            self.assertIn("45.38 IQD", h); self.assertNotIn("45.38$", h); self.assertNotIn("$45.38", h)
+        self.assertNotIn("width:", rp.advertiser_page("c", rs, it).split("رصيده وصرفه")[1].split("حالة حملاته")[0]); self.assertIn("100$", rp.advertiser_page("c", rs, it))      # الرصيد بالدولار بلا نسبة
     def test_03_add_page_no_accounts_and_owner_page_escapes(self):
         self.assertIn("ما عندك حسابات إعلانية مخصّصة", rp.add_page("c", {"accounts": []}, {}))
         h = rp.add_page("c", {"accounts": ["7593807340588253185", "bad"], "max_allow_usd": 200}, {"7593807340588253185": "<x>"}); self.assertIn("&lt;x&gt;", h); self.assertNotIn('value="bad"', h)

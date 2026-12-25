@@ -58,6 +58,11 @@ def _tile(cls, icon, label, val):
     return "<div class=\"tile %s\"><small>%s%s</small><b>%s</b></div>" % (cls, U.ic(icon, 16), esc(label), val)
 
 
+def _sm(v, stt):
+    """v165: مبلغ بعملة حساب المعلن (دولار → X$، غيره → X IQD) — كان كله يُطبع بعلامة $ حتى لحسابات الدينار."""
+    return _money(v, (stt or {}).get("currency"))
+
+
 def _tiles(t):
     t = t or {}
     return "<div class=\"tiles\">%s%s%s</div>" % (
@@ -71,10 +76,10 @@ def _card(x):
     _, cls, txt = adv_state(x); stt = x.get("stat") if isinstance(x.get("stat"), dict) else None
     nm = str(x.get("label") or "؟").strip() or "؟"
     if stt:
-        try: _r = float(stt.get("results") or 0); _cpm = ("%s$" % _g(round(float(stt.get("spend_total") or 0) / _r, 2))) if _r > 0 and stt.get("spend_total") is not None else "—"
+        try: _r = float(stt.get("results") or 0); _cpm = _sm(round(float(stt.get("spend_total") or 0) / _r, 2), stt) if _r > 0 and stt.get("spend_total") is not None else "—"
         except (TypeError, ValueError): _cpm = "—"
-        st = ("<span>%s صرف اليوم <b>%s$</b></span><span>%s حملات <b>%d</b> (نشطة %d)</span><span>%s رسائل <b>%s</b></span><span>%s سعر الرسالة <b>%s</b></span>"
-              % (U.ic("spend", 15), esc(_g(stt.get("spend_today"))), U.ic("mega", 15), int(stt.get("campaigns") or 0), _rv_counts(x)["active"], U.ic("wa", 15), _n(stt.get("results")), U.ic("spend", 15), esc(_cpm)))
+        st = ("<span>%s صرف اليوم <b>%s</b></span><span>%s حملات <b>%d</b> (نشطة %d)</span><span>%s رسائل <b>%s</b></span><span>%s سعر الرسالة <b>%s</b></span>"
+              % (U.ic("spend", 15), esc(_sm(stt.get("spend_today"), stt)), U.ic("mega", 15), int(stt.get("campaigns") or 0), _rv_counts(x)["active"], U.ic("wa", 15), _n(stt.get("results")), U.ic("spend", 15), esc(_cpm)))
     else: st = "<span>ما في أرقام بعد (تتحدّث كل 5 دقايق)</span>"
     n = _rv_counts(x); bits = (["مرفوضة %d" % n["rejected"]] if n["rejected"] else []) + (["قيد المراجعة %d" % n["review"]] if n["review"] else [])
     if stt: st += "<span class=\"cap\" style=\"flex-basis:100%%\">%s</span>" % esc(("آخر 24 ساعة: " + " · ".join(bits)) if bits else ("ما رفع حملات جديدة بآخر 24 ساعة" if not n["active"] else "ما في مرفوضة بآخر 24 ساعة"))
@@ -191,12 +196,15 @@ def advertiser_page(csrf, rs, x, note="", ok="", fresh=None):
     head += "<div class=\"card\"><h2>%s هاتف المعلن</h2>%s</div>" % (U.ic("phone", 20), _phone_row(csrf, x))
     if x.get("role") == "admin" and stt:
         tot = float(stt.get("spend_today" if md == "daily" else "spend_total") or 0); pct = int(min(100, round(100 * tot / allow))) if allow > 0 and md != "open" else 0; left = max(0.0, allow - tot)
-        tl = ("<div class=\"tiles\">%s%s%s</div>" % (_tile("c", "spend", "الصرف اليوم", "%s$" % esc(_g(stt.get("spend_today")))), _tile("p", "eye", "المشاهدات", _n(stt.get("impressions"))), _tile("g", "wa", "رسائل واتساب", _n(stt.get("results")))))
+        tl = ("<div class=\"tiles\">%s%s%s</div>" % (_tile("c", "spend", "الصرف اليوم", esc(_sm(stt.get("spend_today"), stt))), _tile("p", "eye", "المشاهدات", _n(stt.get("impressions"))), _tile("g", "wa", "رسائل واتساب", _n(stt.get("results")))))
         bal = ("<div class=\"card\"><h2>%s رصيده وصرفه</h2><div class=\"big\">%s <small>%s</small></div>%s<p class=\"m\">%s · حملات اليوم %d من %d · آخر تحديث %s</p>%s</div>"
                % (U.ic("spend", 20), ("%s$ صرف اليوم" % esc(_g(tot))) if md == "open" else ("تم صرف %s$ %s" % (esc(_g(tot)), "اليوم" if md == "daily" else "")), ("· رصيده مفتوح بلا سقف" if md == "open" else "من %s$%s" % (esc(_g(allow)), " باليوم" if md == "daily" else "")),
                   "" if md == "open" else "<div class=\"bar%s\"><i style=\"width:%d%%\"></i></div>" % (" low" if pct >= 90 else "", pct),
                   "نوع الرصيد: مفتوح" if md == "open" else ("المتبقي: %s$ · %d%%%s" % (esc(_g(left)), pct, " · يتجدد باجر" if md == "daily" else "")), int(x.get("today_used") or 0), int(x.get("daily_limit") or 0), esc(str(stt.get("at") or "")[:16].replace("T", " ")),
                   ("<div class=\"err-box\">وصل سقف الصرف اليومي وانوقفت حملاته. يرجع يشتغل باجر (تشغّلها من جديد) أو غيّر له الرصيد.</div>" if md == "daily" else "<div class=\"err-box\">وصل سقف الصرف وانوقفت حملاته. ارفع الصرف المسموح أو خلّيه مفتوح ليرجع يشتغل.</div>") if x.get("spend_out") else ""))
+        if str(stt.get("currency") or "USD")[:3] != "USD":      # v165: حساب بغير الدولار: الصرف بعملته، والرصيد المسموح بالدولار بدون نسبة/متبقٍ (ما نخلط عملتين)
+            bal = ("<div class=\"card\"><h2>%s رصيده وصرفه</h2><div class=\"big\">تم صرف %s <small>(%s)</small></div><p class=\"m\">رصيده المسموح %s$ (بالدولار) · حساب بعملة %s، فالنسبة والمتبقي ما تنحسب هنا · حملات اليوم %d من %d · آخر تحديث %s</p></div>"
+                   % (U.ic("spend", 20), esc(_sm(stt.get("spend_total"), stt)), "اليوم %s" % esc(_sm(stt.get("spend_today"), stt)), esc(_g(allow)), esc(str(stt.get("currency"))[:3]), int(x.get("today_used") or 0), int(x.get("daily_limit") or 0), esc(str(stt.get("at") or "")[:16].replace("T", " "))))
         mid = tl + bal + "<div class=\"card\"><h2>%s حالة حملاته (%d)</h2>%s</div>" % (U.ic("mega", 20), int(stt.get("campaigns") or 0), _camps(x))
     elif x.get("role") == "admin": mid = "<div class=\"card\"><p class=\"m\">الأرقام تظهر بعد أول حملة (تتحدّث كل 5 دقايق).</p></div>" + "<div class=\"card\"><h2>%s حالة حملاته</h2>%s</div>" % (U.ic("mega", 20), _camps(x))
     else: mid = "<div class=\"card\"><h2>معلن مشاهد</h2><p class=\"m\">يشوف حملات حسابه ويوقف/يشغّل فقط، بلا رفع حملات.</p></div>"
