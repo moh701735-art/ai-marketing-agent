@@ -4,6 +4,7 @@
 المبلغ يُكتب مع عملته صراحةً (بلا تخمين) ويُحوَّل لعملة حساب الإعلان، والوجهات: واتساب/زيارات/عملاء محتملين/مبيعات.
 الاستهداف (العراق + العربية...) يُفرض داخل Broker (spark.validate) ولا نعيد تنفيذه هنا."""
 import re
+import unicodedata
 try: from . import prevalidate as _pre
 except ImportError:      # تشغيل من خارج الحزمة
     import prevalidate as _pre
@@ -78,8 +79,8 @@ def mask(c):
 
 def wa_local(raw):
     """07XXXXXXXXX من أي شكل عراقي (+964 7XX / 9647XX / 07XX)، أو None"""
-    s = re.sub(r"[\s\-+()]", "", str(raw or "").translate(AR_DIGITS))
-    m = re.fullmatch(r"(?:964|0)?(7[3-9][0-9]{8})", s)
+    s = re.sub(r"[^0-9]", "", unicodedata.normalize("NFKC", str(raw or "")).translate(AR_DIGITS))      # v163: يشيل أي رمز (فواصل/رموز غير مرئية من اللصق) ويقبل +964 07… و 00964…
+    m = re.fullmatch(r"(?:00964|964|0)?0?(7[3-9][0-9]{8})", s)
     return "0" + m.group(1) if m else None
 
 

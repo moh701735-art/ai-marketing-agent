@@ -44,6 +44,8 @@ class T(unittest.TestCase):
     def test_06_objective_requirements(self):
         self.assertIsNone(L.build_plan(F(whatsapp="12345"), IQ)[0]); self.assertIsNone(L.build_plan(F(whatsapp="0660000000"), IQ)[0])
         for n in ("+964 770 123 4567", "9647701234567", "٠٧٧٠١٢٣٤٥٦٧", "0770-123-4567"): self.assertEqual(L.wa_local(n), "07701234567", n)
+        for n in ("+964 07701234567", "009647701234567", "\u200e0770 123 4567\u200f", "0770.123.4567", "٠٧٧٠١٢٣٤٥٦٧ ", "７７０１２３４５６７", "770 123 4567"): self.assertEqual(L.wa_local(n), "07701234567", repr(n))
+        for n in ("0660000000", "077012345", "077012345678", "06701234567", "", None, "abc"): self.assertIsNone(L.wa_local(n), repr(n))
         p, e = L.build_plan(F(objective="traffic", url="https://example.com/p?x=1"), IQ); self.assertIsNone(e); self.assertEqual(p["params"]["landing_url"], "https://example.com/p?x=1"); self.assertNotIn("whatsapp_number", p["params"])
         for u in ("http://example.com", "example.com", "https://a b.com", "javascript:alert(1)", "https://x.com/<script>"): self.assertIsNone(L.build_plan(F(objective="traffic", url=u), IQ)[0], u)
         p, e = L.build_plan(F(objective="leads", whatsapp="x", url="y"), IQ); self.assertIsNone(e); self.assertNotIn("whatsapp_number", p["params"]); self.assertNotIn("landing_url", p["params"])
