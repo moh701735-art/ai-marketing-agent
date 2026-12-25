@@ -7,6 +7,7 @@ from . import ag_ui as U
 from .pages import esc, page, LOGO, _ago
 from .dg_pages import _m, _hid, _g, invalid_page, ACT_STAT
 
+RS_BADGE = "شريك معتمد"      # v168: لقب ثابت لكل الوكلاء بهيدر الرئيسية
 _FILT = (("all", "الكل"), ("on", "نشط"), ("off", "متوقف"), ("att", "يحتاج متابعة"))
 
 
@@ -144,7 +145,7 @@ def home_page(csrf, rs, items, note="", ok="", f="all", q="", fresh=None, camps=
             ("<p class=\"cap\">يُعرض أول 200 فقط؛ استعمل البحث.</p>" if len(shown) > 200 else "") +
             "<p class=\"cap\">الأرقام تتحدّث تلقائياً كل 2–5 دقايق من تيك توك. «رسائل واتساب» = نتائج الحملات كما يرجعها تيك توك.</p>"
             "<a class=\"fab\" href=\"/ag/add\">%s إضافة معلن</a>" % U.ic("plus", 20))
-    return U.shell("لوحة وكيل %s" % (rs.get("name") or ""), body, tab="home", name=rs.get("name") or "الوكيل", sub=rs.get("city") or "")
+    return U.shell("لوحة وكيل %s" % (rs.get("name") or ""), body, tab="home", name=rs.get("name") or "الوكيل", sub=rs.get("city") or "", badge=RS_BADGE)
 
 
 def _watch(items):

@@ -34,7 +34,7 @@ body{margin:0;min-height:100vh;color:var(--tx);font-family:-apple-system,"SF Ara
 background:radial-gradient(900px 500px at 85% -5%,rgba(120,70,255,.38),transparent 60%),radial-gradient(700px 500px at -10% 40%,rgba(40,90,220,.22),transparent 60%),var(--bg);background-attachment:fixed;padding-bottom:96px}
 a{color:inherit;text-decoration:none}
 .top{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:max(14px,env(safe-area-inset-top)) 18px 10px;position:sticky;top:0;z-index:5;background:linear-gradient(180deg,rgba(9,9,32,.96),rgba(9,9,32,.78));backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid rgba(255,255,255,.06)}
-.top h1{margin:0;font-size:1.15rem;display:flex;align-items:center;gap:8px}.top h1 .ic{color:#9b8cff}
+.top h1{margin:0;font-size:1.15rem;display:flex;align-items:center;gap:8px}.top h1 .ic{color:#9b8cff}.top h1 .pt{font-size:.68rem;font-weight:700;color:#ffd978;border:1px solid rgba(255,217,120,.55);background:rgba(255,217,120,.1);border-radius:10px;padding:3px 9px;white-space:nowrap}
 .top .sub{font-size:.8rem;color:var(--mut)}
 .wrap{max-width:560px;margin:0 auto;padding:6px 16px 90px;overflow-x:hidden}.wrap *{min-width:0}form,.field,.card{max-width:100%}
 .tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:14px 0}
@@ -102,10 +102,10 @@ details.dz{margin-top:14px;border:1px dashed rgba(255,90,106,.45);border-radius:
 _TABS = (("home", "/ag", "المعلنون", "users"), ("wallet", "/ag/agencies", "الوكالات", "spend"), ("add", "/ag/add", "إضافة", "plus"), ("me", "/ag/me", "حسابي", "user"))
 
 
-def shell(title, body, tab="", name="", sub="", back=""):
+def shell(title, body, tab="", name="", sub="", back="", badge=""):
     """وثيقة HTML كاملة: ترويسة (اسم الوكيل) + محتوى + شريط تنقّل سفلي. tab: home|add|me أو '' بدون شريط (دخول/خطأ)."""
-    hd = ("<header class=\"top\"><div><h1>%s %s</h1>%s</div>%s</header>"
-          % (ic("badge", 22) if name else "", esc(name or title), ("<div class=\"sub\">%s</div>" % esc(sub)) if sub else "",
+    hd = ("<header class=\"top\"><div><h1>%s %s%s</h1>%s</div>%s</header>"
+          % (ic("badge", 22) if name else "", esc(name or title), ("<span class=\"pt\">%s</span>" % esc(badge)) if badge else "", ("<div class=\"sub\">%s</div>" % esc(sub)) if sub else "",
              ("<a href=\"%s\" aria-label=\"رجوع\" style=\"color:#b8a4ff\">%s</a>" % (esc(back), ic("back", 24))) if back else
              ("<a href=\"/ag/contacts\" aria-label=\"جهات اتصال المعلنين\" style=\"color:#b8a4ff\">%s</a>" % ic("menu", 26)) if tab in ("home", "wallet", "me") else ""))
     nav = ""

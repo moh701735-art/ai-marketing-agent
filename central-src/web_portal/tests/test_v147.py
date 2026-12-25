@@ -114,6 +114,12 @@ class TRsPages(unittest.TestCase):
         for f in ('/ag/a/%s/view/launch' % did, '/ag/a/%s/view?f=on' % did, 'href="/ag/a/%s/view"' % did, '/ag/a/%s/log#aaaaaaaaa-1111' % did, 'action="#"', "<input disabled", "<button disabled", 'onsubmit="return false"'): self.assertIn(f, v, f)
         self.assertNotIn('"/d', v)
 
+    def test_02f_partner_badge_only_on_home_header(self):      # v168
+        rs = {"name": "مهند", "city": "x", "totals": {"n": 0}, "accounts": [], "has_pwd": False, "max_allow_usd": 200}
+        h = rp.home_page("c", rs, []); self.assertIn('<span class="pt">شريك معتمد</span>', h); self.assertIn("مهند", h)
+        self.assertNotIn("شريك معتمد", rp.advertiser_page("c", rs, X(role="admin")))
+        self.assertNotIn("شريك معتمد", rp.me_page("c", rs))
+
     def test_03_add_page_no_accounts_and_owner_page_escapes(self):
         self.assertIn("ما عندك حسابات إعلانية مخصّصة", rp.add_page("c", {"accounts": []}, {}))
         h = rp.add_page("c", {"accounts": ["7593807340588253185", "bad"], "max_allow_usd": 200}, {"7593807340588253185": "<x>"}); self.assertIn("&lt;x&gt;", h); self.assertNotIn('value="bad"', h)
