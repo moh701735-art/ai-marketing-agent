@@ -170,6 +170,9 @@ class Store:
     def plan_info(self, uid):
         v = self._js(self._one("SELECT web.plan_info(%s::uuid)", (uid,)))
         return v if isinstance(v, dict) else {}      # باقة المستخدم: tier/pages/snapchat/instagram/chat/wa
+    def sub_info(self, uid):      # v166: sub_ends_at/trial_ends_at/free لقائمة «حسابي»
+        v = self._js(self._one("SELECT web.sub_info(%s::uuid)", (uid,)))
+        return v if isinstance(v, dict) else {}
     # ---- مدير أرقام واتساب (v62): كل الدوال تتحقق من المستخدم/الحساب/الباقة بالقاعدة
     def wa_info(self, uid):
         v = self._js(self._one("SELECT web.wa_info(%s::uuid)", (uid,)))

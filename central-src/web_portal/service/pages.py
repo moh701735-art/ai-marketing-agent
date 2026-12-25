@@ -227,6 +227,26 @@ def launch_off_note():
     return "<p class=\"m\">الرفع من الموقع متوقف لحسابك حالياً.</p>"
 
 
+def sub_rows(w):
+    """v166: صفوف «حسابي» للاشتراك: مشترك ← «الباقة: <اسمها> · ينتهي YYYY-MM-DD»؛ غير مشترك/منتهي ← «الاشتراك: …». sub مجهول (فشل القراءة) = الباقة فقط لو معروفة، بلا تخمين."""
+    import datetime
+    sub = w.get("sub") if isinstance(w.get("sub"), dict) else None; p = w.get("plan") if isinstance(w.get("plan"), dict) else {}
+    nm = PLAN_AR.get(p.get("tier"))
+    if sub is None: return [("الباقة", nm)] if nm else []
+    def _d(v):
+        try:
+            d = datetime.datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+            return d if d.tzinfo else d.replace(tzinfo=datetime.timezone.utc)
+        except Exception: return None
+    ends = _d(sub.get("sub_ends_at")); now = datetime.datetime.now(datetime.timezone.utc)
+    if not sub.get("free") and ends is not None:
+        day = ends.strftime("%Y-%m-%d")
+        if ends > now: return [("الباقة", "%s · ينتهي %s" % (nm or "كاملة", day))]
+        return [("الاشتراك", "انتهى اشتراكك بتاريخ %s" % day)]
+    if sub.get("free") or sub.get("trial_ends_at"): return [("الاشتراك", "أنت غير مشترك حالياً في الموقع")]
+    return [("الباقة", "%s · مشترك" % (nm or "كاملة"))]
+
+
 def plan_of():
     """باقة المستخدم الحالي من سياق الطلب ({} = بدون باقة/غير معروفة ← بدون قفل بالواجهة؛ الحدود الحقيقية بالقاعدة)."""
     w = getattr(CTX, "who", None); p = (w or {}).get("plan") if isinstance(w, dict) else None
@@ -330,7 +350,7 @@ def menu_html():
     kv = [("الاسم", w.get("name") or "-"), ("البريد", w.get("email") or "-"), ("الحالة", STAT.get(st, st) if st else "-")]
     tb = trial_banner(w.get("trial_ends_at")) or quota_banner(w); tl = re.search(r"<b>(.*?)</b>", tb)
     if tl: kv.append(("التجربة المجانية", re.sub(r"<[^>]+>", "", tl.group(1))))
-    if plan_of().get("tier") in PLAN_AR: kv.append(("الباقة", PLAN_AR[plan_of()["tier"]]))
+    kv.extend(sub_rows(w))
     try: n_ord = max(0, int(w.get("new_orders") or 0))
     except (TypeError, ValueError): n_ord = 0
     nb = ("<span class=\"nb\" aria-label=\"%d طلب جديد\">%d</span>" % (n_ord, n_ord)) if n_ord else ""

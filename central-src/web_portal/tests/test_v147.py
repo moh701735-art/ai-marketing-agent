@@ -86,6 +86,20 @@ class TRsPages(unittest.TestCase):
         for h in (rp.advertiser_page("c", rs, it), rp._card(it)):
             self.assertIn("45.38 IQD", h); self.assertNotIn("45.38$", h); self.assertNotIn("$45.38", h)
         self.assertNotIn("width:", rp.advertiser_page("c", rs, it).split("رصيده وصرفه")[1].split("حالة حملاته")[0]); self.assertIn("100$", rp.advertiser_page("c", rs, it))      # الرصيد بالدولار بلا نسبة
+    def test_02d_menu_subscription_rows(self):      # v166
+        from service import pages
+        fut, past = "2999-01-24T10:00:00+00:00", "2020-01-01T00:00:00+00:00"
+        r = pages.sub_rows({"plan": {"tier": "p2"}, "sub": {"sub_ends_at": fut, "free": False}}); self.assertEqual(r, [("الباقة", "🔵 Power · ينتهي 2999-01-24")])
+        self.assertIn("Starter", pages.sub_rows({"plan": {"tier": "p1"}, "sub": {"sub_ends_at": fut}})[0][1]); self.assertIn("Titan", pages.sub_rows({"plan": {"tier": "p3"}, "sub": {"sub_ends_at": fut}})[0][1])
+        self.assertEqual(pages.sub_rows({"plan": {"tier": ""}, "sub": {"sub_ends_at": fut}}), [("الباقة", "كاملة · ينتهي 2999-01-24")])
+        self.assertEqual(pages.sub_rows({"plan": {}, "sub": {"trial_ends_at": fut}}), [("الاشتراك", "أنت غير مشترك حالياً في الموقع")])
+        self.assertEqual(pages.sub_rows({"plan": {}, "sub": {"free": True}}), [("الاشتراك", "أنت غير مشترك حالياً في الموقع")])
+        self.assertEqual(pages.sub_rows({"plan": {"tier": "p2"}, "sub": {"sub_ends_at": past}}), [("الاشتراك", "انتهى اشتراكك بتاريخ 2020-01-01")])
+        self.assertEqual(pages.sub_rows({"plan": {"tier": "p2"}}), [("الباقة", "🔵 Power")]); self.assertEqual(pages.sub_rows({"plan": {}}), [])      # فشل قراءة sub: بلا تخمين
+        pages.CTX.who = {"name": "x", "email": "a@b.c", "status": "active", "plan": {"tier": "p2"}, "sub": {"sub_ends_at": fut}}
+        try: h = pages.menu_html(); self.assertIn("Power", h); self.assertIn("2999-01-24", h)
+        finally: pages.CTX.who = None
+
     def test_03_add_page_no_accounts_and_owner_page_escapes(self):
         self.assertIn("ما عندك حسابات إعلانية مخصّصة", rp.add_page("c", {"accounts": []}, {}))
         h = rp.add_page("c", {"accounts": ["7593807340588253185", "bad"], "max_allow_usd": 200}, {"7593807340588253185": "<x>"}); self.assertIn("&lt;x&gt;", h); self.assertNotIn('value="bad"', h)

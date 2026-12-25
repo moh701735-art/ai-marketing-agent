@@ -214,6 +214,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if w:                                  # v56: باقة المستخدم (الحدود تنفذ بالقاعدة؛ هذا للعرض/القفل فقط). فشل القراءة = بدون قفل بالواجهة (الحارس بالقاعدة يبقى)
                 try: w = {**w, "plan": store.plan_info(w["user_id"]) or {}}
                 except Exception: pass
+                try: w = {**w, "sub": store.sub_info(w["user_id"]) or {}}      # v166: حالة الاشتراك لقائمة «حسابي» (فشل القراءة = ما نعرض شي)
+                except Exception: pass
             if w: pages.CTX.who = w            # قائمة الموقع (ثلاث خطوط) تظهر لكل صفحة بعد الدخول
             return w
 
