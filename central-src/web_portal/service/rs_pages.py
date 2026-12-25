@@ -268,8 +268,8 @@ def wallet_page(csrf, rs, rows, names, info=None, note="", ok="", advs=None):
     if n_ag >= mx: add = "<div class=\"agc\"><div class=\"sub\">وصلت أقصى عدد وكالات (%d). شيل وكالة لو تبي تضيف ثانية.</div></div>" % mx
     else:
         add = ("<form class=\"agc\" method=\"post\" action=\"/ag/agency/start\" autocomplete=\"off\">%s<div class=\"h\"><b>＋ ربط وكالة تيك توك</b><span class=\"sub\">%d من %d</span></div>"
-               "<label>اسم الوكالة (مثلاً: نور)</label><input name=\"agency\" maxlength=\"40\" required><p class=\"cap\">تفتح لك صفحة تيك توك: سجّل بحساب الوكالة، علّم على حساباتها الإعلانية (حتى %d حساب، دولار أو دينار) ووافق. بعدها ترجع هنا وتنربط تلقائياً.</p>"
-               "<button class=\"btn\"%s>اربط الوكالة بتيك توك</button></form>" % (_hid(csrf), n_ag, mx, mc, " disabled" if busy else ""))
+               "<label>اسم الوكالة (مثلاً: نور)</label><input name=\"agency\" maxlength=\"40\" required><p class=\"cap\">تفتح لك صفحة تيك توك: سجّل بحساب الوكالة، علّم على حساباتها الإعلانية (%s، دولار أو دينار) ووافق. بعدها ترجع هنا وتنربط تلقائياً.</p>"
+               "<button class=\"btn\"%s>اربط الوكالة بتيك توك</button></form>" % (_hid(csrf), n_ag, mx, ("كل حسابات الوكالة" if mc >= 1000 else "حتى %d حساب" % mc), " disabled" if busy else ""))
     cards = []
     for k in order:
         g = groups[k]; lines = []
@@ -279,7 +279,7 @@ def wallet_page(csrf, rs, rows, names, info=None, note="", ok="", advs=None):
             spl = " · ".join("%s %s (اليوم %s)" % (esc(_g(v[1])), esc(c), esc(_g(v[0]))) for c, v in sorted(sp.get(a, {}).items()))
             lines.append("<div class=\"ac\"><span>%s <span dir=\"ltr\" class=\"cap\">#%s</span>%s</span><b>%s</b></div>" % (esc(names.get(a) or "حساب تيك توك"), esc(a), ("<div class=\"cap\">الصرف: %s</div>" % spl) if spl else "", val))
         rm = "" if k == "\0" else ("<form method=\"post\" action=\"/ag/agency/remove\" onsubmit=\"return confirm('تشيل هذي الوكالة من موقعك؟ الحسابات تبقى مربوطة والمعلنون القدامى ما يتأثرون.')\">%s<input type=\"hidden\" name=\"agency\" value=\"%s\"><button class=\"btn no\">🗑 إزالة الوكالة</button></form>" % (_hid(csrf), esc(g["name"])))
-        cap = (" · %d من %d" % (g["n"], mc)) if k != "\0" else ""
+        cap = (" · %d من %d" % (g["n"], mc)) if k != "\0" and mc < 1000 else ""
         cards.append("<div class=\"agc\"><div class=\"h\"><div><b>%s</b><div class=\"sub\">%d حساب%s · انقرأ رصيد %d</div><div class=\"sub\">الصرف: %s</div></div><div class=\"amt\">%s</div></div><details><summary class=\"cap\" style=\"cursor:pointer;margin-top:8px\">تفاصيل الحسابات</summary>%s%s</details></div>"
                      % (esc(g["name"]), g["n"], cap, g["ok"], (" + ".join("%s %s (اليوم %s)" % (esc(_g(v[1])), esc(c), esc(_g(v[0]))) for c, v in sorted((g.get("sp") or {}).items())) or "ما في صرف مسجّل"), _money_by_cur(g["sum"]), "".join(lines), rm))
     body = (U.note("e", note) + U.note("o", ok) + st + top + add + ("".join(cards) or "<div class=\"empty\">ما عندك وكالات بعد. اربط أول وكالة من فوق.</div>") +

@@ -1330,7 +1330,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
         def rs_int(t, lo, hi, default):
             v = str(t or "").strip().translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
             if v == "": return default
-            return int(v) if re.fullmatch(r"[0-9]{1,3}", v) and lo <= int(v) <= hi else None
+            return int(v) if re.fullmatch(r"[0-9]{1,6}", v) and lo <= int(v) <= hi else None
 
         def rs_url(self, tok):
             base = (cfg.get("base_url") or "").rstrip("/") or ("https://" + str(self.headers.get("Host") or "").split(",")[0].strip())
@@ -1530,7 +1530,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
                     except Exception as e: return self.send(302, "", location="/resellers?e=" + ("adopt_limit" if "agency_limit" in str(e) else "adopt_bad"))
                     return self.send(302, "", location="/resellers?m=" + ("adopted" if n else "adopt_none"))
                 if path == "/resellers/limits":
-                    ma = self.rs_int(f.get("ma"), 1, 30, None); mc = self.rs_int(f.get("mc"), 1, 100, None)
+                    ma = self.rs_int(f.get("ma"), 1, 30, None); mc = self.rs_int(f.get("mc"), 1, 100000, None)
                     if ma is None or mc is None: return self.send(302, "", location="/resellers?m=none")
                     return self.send(302, "", location="/resellers?m=" + ("updated" if store.rs_set_limits(uid, rid, ma, mc) else "none"))
                 if path == "/resellers/agency":

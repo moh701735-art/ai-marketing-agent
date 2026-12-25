@@ -1944,6 +1944,26 @@ class T84(B.WebDB):
         self.raises("SELECT web.rs_camp_status('%s'::uuid,'1885472898567362','PAUSED','x','wa-%030x','%s',false)" % (A, 0xc00, hs("q")), "rs_inactive")
         self.file("152_web_rs_camp_status_down.sql"); self.assertEqual(self.sql("SELECT count(*)::text FROM pg_proc WHERE proname = 'rs_camp_status'"), "0"); self.file("152_web_rs_camp_status.sql")
 
+    def test_153_reseller_agency_accounts_not_capped_at_30(self):
+        """v161: وكالة بـ54 حساب تنخصّص كلها (الحد الافتراضي صار 100000)؛ rs_set_limits يقبل رقم كبير؛ التراجع يرجّع 1..100."""
+        hs = lambda t: __import__("hashlib").sha256(t.encode()).hexdigest()
+        for f in ("133_web_delegates.sql", "137_web_delegate_billing.sql", "138_web_delegate_spend.sql", "139_web_delegate_reviews.sql", "140_web_resellers.sql", "141_web_guard_events.sql", "142_web_reseller_agencies.sql", "143_web_reseller_link.sql", "144_web_reseller_adopt.sql", "145_web_dg_action_hide.sql", "146_web_dg_phone.sql", "147_web_rs_launch.sql", "148_web_dg_mode.sql", "149_web_rs_nocap.sql", "150_web_rs_camps.sql", "151_web_rs_admin_only.sql", "152_web_rs_camp_status.sql"): self.file(f)
+        self.file("153_web_rs_no_account_cap.sql")      # إعادة التطبيق آمنة
+        self.enable("acme")
+        self.sql("UPDATE web.users SET is_admin = true WHERE user_id = '%s'" % self.ua)
+        for t in ("web.guard_events", "web.delegate_log", "web.delegate_sessions", "web.delegates", "web.reseller_sessions", "web.link_requests", "web.link_states", "web.resellers"): self.sql("DELETE FROM %s" % t)
+        q = lambda s, r="web_rt": self.sql(s, r)
+        A = json.loads(q("SELECT web.rs_create('%s'::uuid,'وكيل','بغداد','%s',ARRAY[]::text[],5,100)" % (self.ua, hs("agC"))))["reseller_id"]
+        self.assertEqual(self.sql("SELECT max_agency_accounts::text FROM web.resellers WHERE reseller_id = '%s'" % A), "100000")      # الافتراضي الجديد
+        self.sql("UPDATE web.resellers SET max_agency_accounts = 30 WHERE reseller_id = '%s'" % A); self.file("153_web_rs_no_account_cap.sql")
+        self.assertEqual(self.sql("SELECT max_agency_accounts::text FROM web.resellers WHERE reseller_id = '%s'" % A), "100000")      # المايغريشن يرفع القديم
+        self.assertEqual(q("SELECT web.rs_set_limits('%s'::uuid,'%s'::uuid,10,5000)" % (self.ua, A)), "t")
+        self.raises("SELECT web.rs_set_limits('%s'::uuid,'%s'::uuid,10,100001)" % (self.ua, A), "rs_invalid"); self.raises("SELECT web.rs_set_limits('%s'::uuid,'%s'::uuid,31,10)" % (self.ua, A), "rs_invalid")
+        self.sql("UPDATE web.resellers SET max_agency_accounts = 100000 WHERE reseller_id = '%s'" % A)
+        self.file("153_web_rs_no_account_cap_down.sql"); self.assertEqual(self.sql("SELECT max_agency_accounts::text FROM web.resellers WHERE reseller_id = '%s'" % A), "100")
+        self.raises("UPDATE web.resellers SET max_agency_accounts = 500 WHERE reseller_id = '%s'" % A, "check", "postgres")
+        self.file("153_web_rs_no_account_cap.sql")
+
     def test_22_idempotent_apply_changes_nothing_outside_web_and_down_cleans(self):
         self.assertEqual(self.sql(B.SNAP), self.base2); self.file("84_web_actions.sql"); self.assertEqual(self.sql(B.SNAP), self.base2)
         self.file("144_web_reseller_adopt_down.sql"); self.file("143_web_reseller_link_down.sql"); self.file("142_web_reseller_agencies_down.sql"); self.file("141_web_guard_events_down.sql"); self.file("140_web_resellers_down.sql"); self.file("139_web_delegate_reviews_down.sql"); self.file("138_web_delegate_spend_down.sql"); self.file("137_web_delegate_billing_down.sql"); self.file("134_web_devices_down.sql"); self.file("133_web_delegates_down.sql"); self.file("132_web_mail_reports_down.sql"); self.file("131_web_no_daily_cap_down.sql"); self.file("130_web_launch_throughput_down.sql"); self.file("129_web_tt_health_down.sql"); self.file("128_web_daily_cap_down.sql"); self.file("127_web_wa_forget_down.sql"); self.file("126_web_action_replay_down.sql"); self.file("108_web_admin_subs_down.sql"); self.file("107_web_plans_down.sql"); self.file("106_web_landing_down.sql"); self.file("105_web_wa_down.sql"); self.file("104_web_admin_message_down.sql"); self.file("103_web_first_launch_limit_down.sql"); self.file("102_web_review_down.sql"); self.file("101_web_objectives_down.sql"); self.file("99_web_snap_reads_down.sql"); self.file("98_web_menu_balances_down.sql"); self.file("97_web_bc_balance_down.sql"); self.file("96_web_read_balance_meta_down.sql"); self.file("95_web_read_balance_down.sql"); self.file("94_web_fb_pages_down.sql"); self.file("93_web_fb_shares_down.sql"); self.file("92_web_interests_down.sql"); self.file("91_web_reads_down.sql"); self.file("90_web_testimonials_down.sql"); self.file("89_web_reviews_down.sql"); self.file("88_web_notify_down.sql"); self.file("87_web_platform_links_down.sql"); self.file("86_web_signup_down.sql"); self.file("85_web_chat_down.sql"); self.file("84_web_actions_down.sql"); self.assertEqual(self.sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'web' AND (p.proname LIKE 'action%' OR p.proname LIKE 'chat%')"), "0")

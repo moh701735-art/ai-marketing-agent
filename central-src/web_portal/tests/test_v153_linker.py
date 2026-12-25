@@ -47,6 +47,16 @@ class T(unittest.TestCase):
         d = D(already="2", mine="\n".join(ids), own="\n".join(ids)); d.refresh_rows = "\n".join("%s|c1|ref1|active" % a for a in ids) + "\n"; go(d, ids, {a: ("x", "IQD") for a in ids})
         self.assertEqual([f[0] for f in d.finish()], ["done"]); self.assertTrue(d.refreshed); self.assertEqual(d.assigned[0]["only"], "true")                                 # رسالة واحدة وتخصيص بأصل مسجّل
 
+    def test_04b_renew_picks_up_new_accounts_in_agency(self):
+        """v161: تجديد تفويض وكالة كبرت: الحسابات الجديدة غير المربوطة تنربط وتنخصّص (only=false) بحدود الغرفة؛ المربوطة عند غيره ما تنمس."""
+        ids = ["70010000001", "70010000002", "70010000003", "70010000004", "70010000005"]; old, new = ids[:2], ids[2:]
+        d = D(room="500|0|10", already="2", mine="\n".join(old), own="\n".join(old), taken="\n".join(old + ["70010000004"])); d.refresh_rows = "\n".join("%s|c1|ref1|active" % a for a in old) + "\n"
+        go(d, ids, {a: ("x", "IQD") for a in ids}); f = d.finish()
+        self.assertEqual([x[0] for x in f], ["done"]); self.assertEqual(f[0][2]["added"], 2); self.assertIn("وضفنا 2", f[0][1])
+        self.assertEqual(d.linked[3], ["70010000003", "70010000005"]); self.assertEqual([a["only"] for a in d.assigned], ["true", "false"]); self.assertEqual(d.assigned[1]["accs"], "70010000003,70010000005")
+        d = D(room="1|0|10", already="2", mine="\n".join(old), own="\n".join(old), taken="\n".join(old)); d.refresh_rows = "\n".join("%s|c1|ref1|active" % a for a in old) + "\n"; go(d, ids, {a: ("x", "IQD") for a in ids})
+        self.assertEqual(len(d.linked[3]), 1)      # الغرفة تحدّد
+
     def test_05_plain_owner_claim_unchanged(self):
         d = Deps(); ids = ["70010000001", "70010000002"]; go(d, ids, {a: ("x", "USD") for a in ids});
         self.assertNotIn(wl.RS_ASSIGN_SQL, [s for s, v in d.log])

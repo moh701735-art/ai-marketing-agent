@@ -518,6 +518,24 @@ def refresh_existing(deps, tid, slug, token, granted, info_fn, out, done):
 
 
 
+def add_new_agency_accounts(deps, rs, tid, slug, token, granted, info_fn, out):
+    """v161: تجديد تفويض وكالة وكيل: الحسابات الممنوحة اللي ما انربطت بأي مكان (USD/IQD، قابلة للقراءة) تنربط وتنخصّص لنفس الوكيل بنفس اسم الوكالة، ضمن حد الغرفة. ما يمسّ حسابات مربوطة عند أحد. يرجّع عدد المضاف."""
+    taken = set(deps.psql("SELECT external_id FROM core.ad_accounts WHERE platform = 'tiktok' AND unlinked_at IS NULL;").split())
+    cand = sorted(a for a in granted if a not in taken)
+    if not cand: return 0
+    info = info_fn(token, cand)
+    chosen = [a for a in cand if a in info and info[a][1] in ("USD", "IQD")]
+    try: room = int(deps.psql(RS_ROOM_SQL, {"uid": rs["uid"], "rs": rs["id"], "ag": rs["ag"]}).strip().splitlines()[0].split("|")[0])
+    except Exception: return 0
+    chosen = chosen[:max(room, 0)]
+    if not chosen: return 0
+    deps.do_link(slug, tid, token, chosen, info)
+    try: deps.psql(RS_ASSIGN_SQL, {"uid": rs["uid"], "rs": rs["id"], "ag": rs["ag"], "accs": ",".join(chosen), "only": "false"})
+    except Exception as e: raise Stop("انربطت الحسابات الجديدة لكن ما انخصّصت لموقعك (%s). راسل الإدارة." % type(e).__name__)
+    out("renew-added slug=%s accounts=%d" % (slug, len(chosen)))
+    return len(chosen)
+
+
 def process_one(deps, cfg, out=print, exch=exchange, info_fn=account_info, snap_ex=snap_exchange, snap_list=snap_accounts, meta_ex=meta_exchange, meta_list=meta_assets):
     """يعالج طلباً واحداً. يرجّع True لو كان فيه طلب (حتى لو فشل)، False لو ما كو شي."""
     raw = deps.psql(CLAIM_SQL).strip()
@@ -551,7 +569,8 @@ def process_one(deps, cfg, out=print, exch=exchange, info_fn=account_info, snap_
                     if not (mine & set(granted)) <= own: raise Stop("هذي الوكالة (أو جزء منها) مربوطة عند الإدارة مو من طرفك، ما انربط شي. راسل الإدارة.")
                     refresh_existing(deps, tid, slug, token, granted, info_fn, out, done_quiet(done))
                     back = deps.psql(RS_ASSIGN_SQL, {"uid": rs["uid"], "rs": rs["id"], "ag": rs["ag"], "accs": ",".join(sorted(granted)), "only": "true"}).strip().splitlines()[:1]
-                    done("done", "تم تجديد ربط الوكالة. رجّعنا %s حساب لموقعك. جاري تجهيز الحساب تلقائياً." % (back[0] if back else "0"), {"renewed": True}); return True
+                    added = add_new_agency_accounts(deps, rs, tid, slug, token, granted, info_fn, out)      # v161: الحسابات الجديدة بالوكالة (اللي ما انربطت قبل) تنضاف بنفس التفويض
+                    done("done", "تم تجديد ربط الوكالة. رجّعنا %s حساب لموقعك%s. جاري تجهيز الحساب تلقائياً." % (back[0] if back else "0", (" وضفنا %d حساب جديد" % added) if added else ""), {"renewed": True, "added": added}); return True
                 return refresh_existing(deps, tid, slug, token, granted, info_fn, out, done)      # v112: نفس الوكالة = تجديد توكن الاتصال الموجود (بدل الرفض/الفسخ اللي يكسر الربط)
         info = info_fn(token, granted)
         readable = [a for a in granted if a in info]
