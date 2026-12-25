@@ -71,8 +71,10 @@ def _card(x):
     _, cls, txt = adv_state(x); stt = x.get("stat") if isinstance(x.get("stat"), dict) else None
     nm = str(x.get("label") or "؟").strip() or "؟"
     if stt:
-        st = ("<span>%s صرف اليوم <b>%s$</b></span><span>%s حملات <b>%d</b> (نشطة %d)</span><span>%s رسائل <b>%s</b></span>"
-              % (U.ic("spend", 15), esc(_g(stt.get("spend_today"))), U.ic("mega", 15), int(stt.get("campaigns") or 0), _rv_counts(x)["active"], U.ic("wa", 15), _n(stt.get("results"))))
+        try: _r = float(stt.get("results") or 0); _cpm = ("%s$" % _g(round(float(stt.get("spend_total") or 0) / _r, 2))) if _r > 0 and stt.get("spend_total") is not None else "—"
+        except (TypeError, ValueError): _cpm = "—"
+        st = ("<span>%s صرف اليوم <b>%s$</b></span><span>%s حملات <b>%d</b> (نشطة %d)</span><span>%s رسائل <b>%s</b></span><span>%s سعر الرسالة <b>%s</b></span>"
+              % (U.ic("spend", 15), esc(_g(stt.get("spend_today"))), U.ic("mega", 15), int(stt.get("campaigns") or 0), _rv_counts(x)["active"], U.ic("wa", 15), _n(stt.get("results")), U.ic("spend", 15), esc(_cpm)))
     else: st = "<span>ما في أرقام بعد (تتحدّث كل 5 دقايق)</span>"
     n = _rv_counts(x); bits = (["مرفوضة %d" % n["rejected"]] if n["rejected"] else []) + (["قيد المراجعة %d" % n["review"]] if n["review"] else [])
     if stt: st += "<span class=\"cap\" style=\"flex-basis:100%%\">%s</span>" % esc(("آخر 24 ساعة: " + " · ".join(bits)) if bits else ("ما رفع حملات جديدة بآخر 24 ساعة" if not n["active"] else "ما في مرفوضة بآخر 24 ساعة"))
