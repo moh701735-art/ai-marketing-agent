@@ -37,7 +37,8 @@ def cap_of(opts):
     return TRIAL_CAP_USD if (opts or {}).get("trial") else CAP_USD
 
 
-CONT_DG_DAYS, CONT_OWNER_DAYS, CONT_OWNER_RESERVE = 30, 90, 7      # v153.6 «مستمر»: ميزانية يومية بدون نهاية فعلية (نافذة طويلة تنتهي أو توقفها يدوياً). المعلن يحجز 30 يوم من رصيده، المالك سقف الرفعة يُقاس على 7 أيام.
+CONT_DG_DAYS, CONT_OWNER_DAYS, CONT_OWNER_RESERVE, CONT_DG_RESERVE = 30, 90, 7, 1      # v153.6 «مستمر»: ميزانية يومية بدون نهاية فعلية (نافذة طويلة تنتهي أو توقفها يدوياً). المالك سقف الرفعة يُقاس على 7 أيام.
+# v164: المعلن يحجز يوم واحد فقط من رصيده (مو 30)؛ الحماية الفعلية = حارس الصرف الحقيقي (كل 5 دقايق) يوقف حملاته لما صرفه الكلي يوصل سقفه، ويمنعه من الرفع لين المالك يزيد رصيده.
 
 
 def cont_days(opts):
@@ -46,7 +47,7 @@ def cont_days(opts):
 
 
 def cont_reserve(days):
-    return CONT_DG_DAYS if days == CONT_DG_DAYS else CONT_OWNER_RESERVE
+    return CONT_DG_RESERVE if days == CONT_DG_DAYS else CONT_OWNER_RESERVE
 
 
 def over_cap_msg(usd, opts):
@@ -241,7 +242,7 @@ def build_plan(form, acct, opts=None):
         ("الهدف", OBJECTIVES[obj]),
         (("الميزانية اليومية 🔁", "%s %s ≈ %.2f$ كل يوم (مستمر)" % (("{:,}".format(int(round(v))) if ucur == "IQD" else "%.2f" % v), "دينار" if ucur == "IQD" else "دولار", usd_day)) if cont else ("الميزانية الإجمالية", "%s %s ≈ %.2f$ (إجمالي، مو يومي)" % (("{:,}".format(int(round(v))) if ucur == "IQD" else "%.2f" % v), "دينار" if ucur == "IQD" else "دولار", usd))),
         ("بعملة الحساب", "%s %s%s" % (("{:,}".format(int(budget)) if acur == "IQD" else "%.2f" % budget), acur, " يومياً" if cont else "")),
-        (("المدة", "مستمرة: تصرف يومياً لين توقفها بنفسك (أو لين تنتهي نافذة %d يوم). أقصى تعرّض محجوز %.2f$ (%d يوم)%s." % (days, usd, cont_reserve(days), " ينحسب من رصيد الرفع وما يرجع بعد الإيقاف" if (opts or {}).get("dg") else "")) if cont else ("المدة", "%d يوم" % days)),
+        (("المدة", ("مستمرة: تصرف يومياً (%.2f$ باليوم) لين توقفها بنفسك أو لين يوصل صرفك الكلي لرصيدك فتتوقف حملاتك تلقائياً (نافذة %d يوم). ينحسب من رصيد الرفع يوم واحد، والباقي حسب الصرف الفعلي." % (usd, days)) if (opts or {}).get("dg") else ("مستمرة: تصرف يومياً لين توقفها بنفسك (أو لين تنتهي نافذة %d يوم). أقصى تعرّض محجوز %.2f$ (%d يوم)." % (days, usd, cont_reserve(days)))) if cont else ("المدة", "%d يوم" % days)),
         (("رابط الفيديو", clean_text(vurl, 120)) if vurl else ("أكواد Spark", "%d: %s" % (len(codes), "، ".join(mask(c) for c in codes)))),
         ("الاسم", name),
     ]
