@@ -311,6 +311,22 @@ class FakeStore:
         for a in accs: r["agency"].pop(a, None)
         return len(accs)
     def rs_dg_list(self, rid): self._chk(); return [{**{k: v for k, v in d.items() if k not in ("hash", "pwd", "sessions", "owner", "reseller")}, "has_pwd": bool(d["pwd"]), "daily_limit": 3, "today_used": 0, "stat": d.get("stat"), "reviews": d.get("reviews")} for d in self._rsd(rid)]
+    def rs_mail_get(self, rid):      # v169
+        m = getattr(self, "mails", {}).get(rid)
+        return {} if not m else {"email": m["email"], "verified": m["ok"], "pending": m["h"] is not None, "enabled": m["on"], "hours": m["hours"], "alerts": m["al"]}
+    def rs_mail_request(self, rid, email, code, h):
+        self.mails = getattr(self, "mails", {}); self.mail_codes = getattr(self, "mail_codes", [])
+        if "@" not in email: return "bad"
+        self.mails[rid] = {"email": email.lower(), "h": h, "ok": False, "on": True, "hours": [10, 14, 17, 20, 22], "al": True}; self.mail_codes.append(code); return "sent"
+    def rs_mail_verify(self, rid, h):
+        m = getattr(self, "mails", {}).get(rid)
+        if not m or m["h"] is None: return "none"
+        if m["h"] != h: return "bad"
+        m["ok"] = True; m["h"] = None; return "ok"
+    def rs_mail_prefs(self, rid, enabled, hours, alerts):
+        m = getattr(self, "mails", {}).get(rid)
+        if not m or not m["ok"]: return False
+        m.update(on=enabled, hours=list(hours), al=alerts); return True
     def rs_dg_activity(self, rid, did, n=100):      # v167
         d = getattr(self, "dgs", {}).get(did)
         if not d or d.get("reseller") != rid or d["revoked"]: return None
@@ -683,6 +699,21 @@ class T(unittest.TestCase):
         self.st.extra_accts = [self.ACCT]; self.st.launch_on = True; self.login(); t = self.cl.csrf("/resellers")
         s, b, _ = self.cl.req("POST", "/resellers/create", {"csrf": t, "name": name, "city": city, "accts": self.ACCT["external_id"] if accts is None else accts, "mx": mx, "mxa": mxa}); self.assertEqual(s, 200, b[:300])
         m = re.search(r'value="(https://app\.example\.test/ag/([A-Za-z0-9_-]{43}))"', b); self.assertTrue(m, b[:400]); return m.group(2), Client(self.port)
+
+    def test_v169_reseller_mail_reports_setup_verify_and_prefs(self):
+        tok, c = self.rs_owner_make(); c.req("GET", "/ag/" + tok); rid = list(self.st.rss)[0]
+        b = c.req("GET", "/ag/me")[1]; self.assertIn("التقارير على الإيميل", b); self.assertIn("أرسل رمز التأكيد", b)
+        t = c.csrf("/ag/me")
+        s_, _, h = c.req("POST", "/ag/mail/req", {"csrf": t, "email": "bad"}); self.assertIn("e=mail_bad", h["location"])
+        s_, _, h = c.req("POST", "/ag/mail/req", {"csrf": t, "email": "Boss@X.co"}); self.assertIn("m=mail_sent", h["location"])
+        b = c.req("GET", "/ag/me?m=mail_sent")[1]; self.assertIn("boss@x.co", b); self.assertIn("أكّد", b); self.assertNotIn(self.st.mail_codes[0], b)      # الرمز ما يظهر بالصفحة
+        s_, _, h = c.req("POST", "/ag/mail/verify", {"csrf": t, "code": "000000"}); self.assertIn("e=mail_bad", h["location"])
+        s_, _, h = c.req("POST", "/ag/mail/verify", {"csrf": t, "code": self.st.mail_codes[0]}); self.assertIn("m=mail_ok", h["location"])
+        b = c.req("GET", "/ag/me")[1]; self.assertIn("الإيميل مؤكَّد", b); self.assertEqual(b.count('name="h"'), 5); self.assertIn("10 صباحاً", b); self.assertIn("10 مساءً", b)
+        c.req("POST", "/ag/mail/prefs", {"csrf": t, "on": "1", "h": "14", "al": ""})
+        m = self.st.mails[rid]; self.assertEqual((m["on"], m["hours"], m["al"]), (True, [14], False))
+        c.req("POST", "/ag/mail/prefs", {"csrf": t, "on": "1", "h": "99"}); self.assertEqual(self.st.mails[rid]["hours"], [])             # ساعة خارج القائمة تنتجاهل
+        self.assertIn(Client(self.port).req("POST", "/ag/mail/req", {"csrf": t, "email": "a@b.co"})[0], (401, 403))
 
     def test_v167_reseller_enters_advertiser_view_readonly_and_log(self):
         tok, c = self.rs_owner_make(); c.req("GET", "/ag/" + tok); t = c.csrf("/ag/add")

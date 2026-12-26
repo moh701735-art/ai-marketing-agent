@@ -490,7 +490,32 @@ def campaigns_page(csrf, rs, items, names, note="", ok="", camps=None):
     return U.shell("حملاتي", body, tab="", name="حملاتي", sub=rs.get("name") or "", back="/ag")
 
 
-def me_page(csrf, rs, ok="", note=""):
+def mail_card(csrf, mail):
+    """v169: «التقارير على الإيميل». mail = None (ما انقرأت) | {} (ما سجّل) | {email,verified,pending,enabled,hours,alerts}."""
+    from . import rs_mail as M
+    if mail is None: return ""
+    mail = mail or {}; em = str(mail.get("email") or "")
+    newf = ("<form method=\"post\" action=\"/ag/mail/req\" autocomplete=\"off\">%s<label>إيميلك</label><input type=\"email\" name=\"email\" maxlength=\"120\" dir=\"ltr\" required value=\"%s\">"
+            "<button class=\"btn\">أرسل رمز التأكيد</button></form>" % (_hid(csrf), esc(em)))
+    head = "<h2>📧 التقارير على الإيميل</h2>"
+    if mail.get("verified"):
+        hrs = set(int(h) for h in (mail.get("hours") or []))
+        boxes = "".join("<label class=\"cb\"><input type=\"checkbox\" name=\"h\" value=\"%d\"%s> %s</label>" % (h, " checked" if h in hrs else "", esc(M.SLOT_AR[h])) for h in M.SLOTS)
+        body = ("<p class=\"m\">✅ الإيميل مؤكَّد: <b dir=\"ltr\">%s</b></p><form method=\"post\" action=\"/ag/mail/prefs\">%s"
+                "<label class=\"cb\"><input type=\"checkbox\" name=\"on\" value=\"1\"%s> فعّل التقارير</label><label style=\"margin-top:10px\">أوقات التقرير (بتوقيت بغداد)</label>%s"
+                "<label class=\"cb\" style=\"margin-top:10px\"><input type=\"checkbox\" name=\"al\" value=\"1\"%s> تنبيه فوري (سقف صرف، حملة مرفوضة، حد حملات اليوم)</label>"
+                "<button class=\"btn\">احفظ</button></form><details style=\"margin-top:12px\"><summary style=\"cursor:pointer\">غيّر الإيميل</summary>%s</details>"
+                % (esc(em), _hid(csrf), " checked" if mail.get("enabled") else "", boxes, " checked" if mail.get("alerts") else "", newf.replace(esc(em), "")))
+    elif mail.get("pending"):
+        body = ("<p class=\"m\">انرسل رمز من 6 أرقام إلى <b dir=\"ltr\">%s</b> (يوصل خلال دقيقة، شوف الـSpam). اكتبه هنا:</p>"
+                "<form method=\"post\" action=\"/ag/mail/verify\" autocomplete=\"off\">%s<input name=\"code\" inputmode=\"numeric\" maxlength=\"6\" dir=\"ltr\" required><button class=\"btn\">أكّد</button></form>"
+                "<details style=\"margin-top:12px\"><summary style=\"cursor:pointer\">إيميل غلط؟ غيّره</summary>%s</details>" % (esc(em), _hid(csrf), newf))
+    else:
+        body = "<p class=\"m\">استلم تقرير بحالة معلنيك على إيميلك عدة مرات باليوم (10 ص، 2 ظ، 5 ع، 8 م، 10 م) + تنبيه فوري لو صار شي يحتاج تدخل.</p>" + newf
+    return "<div class=\"card\">%s%s</div>" % (head, body)
+
+
+def me_page(csrf, rs, ok="", note="", mail=None):
     t = rs.get("totals") or {}
     pw = ("<p class=\"m\">رابطك محمي بكلمة سر.</p>" if rs.get("has_pwd") else
           "<details><summary style=\"cursor:pointer;font-weight:700\">احمِ رابطك بكلمة سر (اختياري)</summary><form method=\"post\" action=\"/ag/pwd\" autocomplete=\"off\">%s<label style=\"margin-top:12px\">كلمة السر</label><input type=\"password\" name=\"pwd\" maxlength=\"64\" required autocomplete=\"new-password\">"
@@ -498,7 +523,7 @@ def me_page(csrf, rs, ok="", note=""):
     kv = ("<dl class=\"kv\"><dt>الوكيل</dt><dd>%s</dd><dt>المدينة</dt><dd>%s</dd><dt>المعلنون</dt><dd>%s</dd><dt>الصرف اليوم</dt><dd>%s$</dd><dt>الحسابات المخصّصة لك</dt><dd>%d</dd></dl>"
           % (esc(rs.get("name")), esc(rs.get("city") or "—"), _n(t.get("n")), esc(_g(t.get("spend_today"))), len(rs.get("accounts") or [])))
     out = "<form method=\"post\" action=\"/ag/logout\">%s<button class=\"btn g\">تسجيل الخروج</button></form>" % _hid(csrf)
-    return U.shell("حسابي", U.note("e", note) + U.note("o", ok) + "<div class=\"card\"><h2>%s حسابي</h2>%s</div><div class=\"card\">%s</div>%s" % (U.ic("user", 20), kv, pw, out), tab="me", name="حسابي", sub=rs.get("name") or "")
+    return U.shell("حسابي", U.note("e", note) + U.note("o", ok) + "<div class=\"card\"><h2>%s حسابي</h2>%s</div><div class=\"card\">%s</div>%s%s" % (U.ic("user", 20), kv, pw, mail_card(csrf, mail), out), tab="me", name="حسابي", sub=rs.get("name") or "")
 
 
 def owner_page(csrf, items, accounts, note="", ok="", fresh=None, agmap=None):

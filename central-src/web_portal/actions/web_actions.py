@@ -1874,6 +1874,68 @@ def process_mail_reports(deps, out=print, send=None):
     return busy
 
 
+# ---- تقارير الوكيل على الإيميل (هجرة 156، v169): رمز تأكيد، تقرير بعدة أوقات باليوم (بتوقيت بغداد)، وتنبيه فوري. مرسِل واحد (mail.env).
+RS_MAIL_CODE_SQL = ("SELECT coalesce(jsonb_agg(jsonb_build_object('rid', reseller_id, 'email', email, 'code', code)), '[]'::jsonb)::text FROM (SELECT reseller_id, email, code FROM web.rs_mail "
+                    "WHERE code IS NOT NULL AND code_expires > now() ORDER BY req_at LIMIT 5) q;")
+RS_MAIL_CODE_DONE_SQL = "UPDATE web.rs_mail SET code = NULL WHERE reseller_id = :'rid'::uuid;"
+RS_MAIL_ROWS_SQL = ("SELECT coalesce(jsonb_agg(jsonb_build_object('rid', m.reseller_id, 'name', r.name, 'email', m.email, 'hours', m.hours, 'sent_day', m.sent_day, 'sent_slots', m.sent_slots, 'alerts', m.alerts, "
+                    "'alert_keys', (SELECT coalesce(jsonb_agg(k), '[]'::jsonb) FROM jsonb_object_keys(m.alert_state) k), 'last_alert', extract(epoch FROM m.last_alert_at), 'now', extract(epoch FROM now()), "
+                    "'today', (now() AT TIME ZONE 'Asia/Baghdad')::date, 'hour', extract(hour FROM now() AT TIME ZONE 'Asia/Baghdad')::int, 'hhmm', to_char(now() AT TIME ZONE 'Asia/Baghdad', 'HH24:MI'))), '[]'::jsonb)::text "
+                    "FROM web.rs_mail m JOIN web.resellers r ON r.reseller_id = m.reseller_id AND r.revoked_at IS NULL JOIN web.users u ON u.user_id = r.owner_user_id AND u.status = 'active' "
+                    "WHERE m.verified_at IS NOT NULL AND m.enabled;")
+RS_MAIL_ITEMS_SQL = "SELECT coalesce(web.rs_dg_list(:'rid'::uuid), '[]'::jsonb)::text;"
+RS_MAIL_SENT_SQL = ("UPDATE web.rs_mail SET sent_slots = (CASE WHEN sent_day = :'today'::date THEN sent_slots ELSE '{}'::int[] END) || :'slots'::int[], sent_day = :'today'::date, updated_at = now() "
+                    "WHERE reseller_id = :'rid'::uuid;")
+RS_MAIL_ALERT_SQL = "UPDATE web.rs_mail SET alert_state = :'st'::jsonb, last_alert_at = CASE WHEN :'sent' = '1' THEN now() ELSE last_alert_at END WHERE reseller_id = :'rid'::uuid;"
+_RS_MAIL_WARNED = []
+
+
+def process_rs_mail(deps, out=print, send=None):
+    send = send or mailer.send_mail; busy = False
+    if not mailer.configured():
+        if not _RS_MAIL_WARNED: _RS_MAIL_WARNED.append(1); out("rs-mail: إعدادات الإيميل غير مكتملة (mail.env) — تقارير الوكيل معطّلة")
+        return False
+    try:
+        from service import rs_mail as M
+        codes = json.loads(deps.psql(RS_MAIL_CODE_SQL) or "[]")
+    except Exception as e: out("rs mail code read failed: %s" % scrub(e, 140)); return False
+    for r in codes:
+        rid = str(r.get("rid") or "")
+        if not UUID_RE.fullmatch(rid) or not re.fullmatch(r"[0-9]{6}", str(r.get("code") or "")): continue
+        try: send(r.get("email"), "رمز تأكيد إيميل التقارير", M.code_text(r["code"]))
+        except Exception as e: out("rs mail code send failed %s: %s" % (rid[:8], scrub(e, 140)))
+        busy = True
+        try: deps.psql(RS_MAIL_CODE_DONE_SQL, {"rid": rid})      # نمسح الرمز العادي بعد المحاولة (نجحت أو فشلت)؛ الفشل = يطلب رمز جديد
+        except Exception as e: out("rs mail code clear failed %s: %s" % (rid[:8], scrub(e, 120)))
+    try: rows = json.loads(deps.psql(RS_MAIL_ROWS_SQL) or "[]")
+    except Exception as e: out("rs mail rows failed: %s" % scrub(e, 140)); return busy
+    for r in rows:
+        rid = str(r.get("rid") or "")
+        if not UUID_RE.fullmatch(rid): continue
+        sent_slots = r.get("sent_slots") or [] if str(r.get("sent_day") or "") == str(r.get("today") or "") else []
+        slot, due = M.due_slot(r.get("hours"), int(r.get("hour") or 0), sent_slots)
+        want_alert = bool(r.get("alerts"))
+        if not slot and not due and not want_alert: continue
+        try: items = json.loads(deps.psql(RS_MAIL_ITEMS_SQL, {"rid": rid}) or "[]")
+        except Exception as e: out("rs mail items failed %s: %s" % (rid[:8], scrub(e, 120))); continue
+        if slot:
+            try: send(r.get("email"), "📊 تقرير الوكيل · %s" % scrub(r.get("name"), 30), M.report_text(r.get("name"), items, bagh_hhmm=r.get("hhmm") or ""))
+            except Exception as e: out("rs mail report send failed %s: %s" % (rid[:8], scrub(e, 140))); due = []      # ما نعلّم مرسل لو فشل؛ يعيد بالدورة الجاية (داخل نافذة 3 ساعات)
+            else: busy = True
+        if due:
+            try: deps.psql(RS_MAIL_SENT_SQL, {"rid": rid, "today": r.get("today"), "slots": "{%s}" % ",".join(str(int(h)) for h in due)})
+            except Exception as e: out("rs mail mark failed %s: %s" % (rid[:8], scrub(e, 120)))
+        if want_alert:
+            cur = M.alert_state(items); old = set(r.get("alert_keys") or []); new = [v for k, v in cur.items() if k not in old]; sent_a = False
+            if new and (r.get("last_alert") is None or float(r.get("now") or 0) - float(r.get("last_alert") or 0) >= 1800):
+                try: send(r.get("email"), "⚠️ تنبيه الوكيل · %s" % scrub(r.get("name"), 30), M.alert_text(r.get("name"), new)); sent_a = True; busy = True
+                except Exception as e: out("rs mail alert send failed %s: %s" % (rid[:8], scrub(e, 140)))
+            if (new and sent_a) or (not new and old != set(cur)):
+                try: deps.psql(RS_MAIL_ALERT_SQL, {"rid": rid, "st": json.dumps({k: 1 for k in cur}), "sent": "1" if sent_a else "0"})
+                except Exception as e: out("rs mail alert mark failed %s: %s" % (rid[:8], scrub(e, 120)))
+    return busy
+
+
 # ---- «نسيت كلمة السر» (هجرة 115، v74): الموقع يكتب طلب الرمز؛ هذا العامل يرسل الإيميل (المرسِل actions/mailer.py، mail.env). فشل الإرسال لا يُكشف للمستخدم (رد محايد) ويُسجَّل بدون أسرار.
 PWD_SWEEP_SQL = "UPDATE web.pwd_resets SET code = NULL, status = CASE WHEN status = 'pending' THEN 'failed' ELSE status END WHERE code IS NOT NULL AND expires_at <= now();"
 PWD_CLAIM_SQL = ("SELECT jsonb_build_object('uid', r.user_id, 'email', u.email, 'code', r.code)::text FROM web.pwd_resets r JOIN web.users u ON u.user_id = r.user_id AND u.status = 'active' "
@@ -2866,6 +2928,7 @@ def main():
     threading.Thread(target=loop, args=(process_pwd, "pwd", 15, 1, "pwd"), daemon=True).start()      # إيميل رموز «نسيت كلمة السر» (v74)
     threading.Thread(target=loop, args=(process_wa, "wa", 20, 5), daemon=True).start()      # رموز تحقق واتساب + التقرير اليومي (v54)
     threading.Thread(target=loop, args=(process_mail_reports, "mailrep", 30, 5), daemon=True).start()      # تقارير + تنبيهات على إيميل الحساب (v121)
+    threading.Thread(target=loop, args=(process_rs_mail, "rsmail", 60, 10), daemon=True).start()      # تقارير الوكيل على الإيميل (v169)
     threading.Thread(target=loop, args=(process_dg_billing, "dgbill", 120, 60), daemon=True).start()
     threading.Thread(target=loop, args=(process_dg_spend, "dgspend", 60, 30), daemon=True).start()
     threading.Thread(target=loop, args=(process_rs_bal, "rsbal", 120, 60), daemon=True).start()      # رصيد حسابات الوكلاء لصفحة «الرصيد» (v152، قراءة فقط)

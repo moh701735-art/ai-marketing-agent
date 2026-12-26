@@ -1830,6 +1830,36 @@ class T84(B.WebDB):
         self.assertEqual(len(json.loads(q("SELECT web.rs_dg_activity('%s'::uuid,'%s'::uuid,1)" % (A, dg)))), 1)
         self.file("155_web_rs_dg_activity_down.sql"); self.assertEqual(q("SELECT count(*) FROM pg_proc WHERE proname = 'rs_dg_activity'", "postgres"), "0"); self.file("155_web_rs_dg_activity.sql")
 
+    def test_156_reseller_mail_verify_prefs_and_isolation(self):
+        """v169: إيميل تقارير الوكيل: رمز تأكيد (محاولات/انتهاء/تحديد معدل)، إعدادات بعد التأكيد فقط، وكيل ثاني ما يشوف، أوقات متعددة."""
+        hs = lambda t: __import__("hashlib").sha256(t.encode()).hexdigest()
+        for f in ("133_web_delegates.sql", "137_web_delegate_billing.sql", "138_web_delegate_spend.sql", "139_web_delegate_reviews.sql", "140_web_resellers.sql", "141_web_guard_events.sql", "142_web_reseller_agencies.sql", "143_web_reseller_link.sql", "144_web_reseller_adopt.sql", "156_web_rs_mail.sql"): self.file(f)
+        self.file("156_web_rs_mail.sql")      # إعادة التطبيق آمنة
+        self.enable("acme")
+        for t in ("web.rs_mail", "web.guard_events", "web.delegate_log", "web.delegate_sessions", "web.delegates", "web.reseller_sessions", "web.link_requests", "web.link_states", "web.resellers"): self.sql("DELETE FROM %s" % t)
+        q = lambda s, r="web_rt": self.sql(s, r)
+        A = json.loads(q("SELECT web.rs_create('%s'::uuid,'وكيل','بغداد','%s',ARRAY['1111111'],5,100)" % (self.ua, hs("agA"))))["reseller_id"]
+        B = json.loads(q("SELECT web.rs_create('%s'::uuid,'وكيل ب','دبي','%s',ARRAY[]::text[],5,100)" % (self.ua, hs("agB"))))["reseller_id"]
+        self.assertEqual(q("SELECT web.rs_mail_get('%s'::uuid)" % A), "{}")
+        self.assertEqual(q("SELECT web.rs_mail_request('%s'::uuid,'bad','111111','%s')" % (A, hs("111111"))), "bad")
+        self.assertEqual(q("SELECT web.rs_mail_request('%s'::uuid,' Boss@X.co ','123456','%s')" % (A, hs("123456"))), "sent")
+        self.assertEqual(q("SELECT web.rs_mail_request('%s'::uuid,'b2@x.co','222222','%s')" % (A, hs("222222"))), "wait")                  # أقل من دقيقتين
+        g = json.loads(q("SELECT web.rs_mail_get('%s'::uuid)" % A)); self.assertEqual((g["email"], g["verified"], g["pending"]), ("boss@x.co", False, True)); self.assertNotIn("code", json.dumps(g))
+        self.assertEqual(q("SELECT web.rs_mail_prefs('%s'::uuid,true,ARRAY[10],true)" % A), "f")                                               # قبل التأكيد ما تنحفظ إعدادات
+        self.assertEqual(q("SELECT web.rs_mail_verify('%s'::uuid,'%s')" % (B, hs("123456"))), "none")                                          # وكيل ثاني ما يقدر يؤكد
+        for _ in range(5): self.assertEqual(q("SELECT web.rs_mail_verify('%s'::uuid,'%s')" % (A, hs("000000"))), "bad")
+        self.assertEqual(q("SELECT web.rs_mail_verify('%s'::uuid,'%s')" % (A, hs("123456"))), "locked")                                         # بعد 5 محاولات غلط حتى الصحيح مقفول
+        self.sql("UPDATE web.rs_mail SET req_at = now() - interval '10 minutes' WHERE reseller_id = '%s'" % A, "postgres")
+        self.assertEqual(q("SELECT web.rs_mail_request('%s'::uuid,'boss@x.co','654321','%s')" % (A, hs("654321"))), "sent")
+        self.assertEqual(q("SELECT web.rs_mail_verify('%s'::uuid,'%s')" % (A, hs("654321"))), "ok")
+        self.assertEqual(q("SELECT web.rs_mail_request('%s'::uuid,'boss@x.co','1','%s')" % (A, hs("1"))), "same")                              # نفس الإيميل المؤكد
+        self.assertEqual(q("SELECT web.rs_mail_prefs('%s'::uuid,true,ARRAY[22,10,14,10,99,17],false)" % A), "t")
+        g = json.loads(q("SELECT web.rs_mail_get('%s'::uuid)" % A)); self.assertEqual((g["verified"], g["hours"], g["alerts"], g["pending"]), (True, [10, 14, 17, 22], False, False))
+        self.assertEqual(q("SELECT code IS NULL AND code_hash IS NULL FROM web.rs_mail WHERE reseller_id = '%s'" % A, "postgres"), "t")
+        self.sql("UPDATE web.resellers SET revoked_at = now() WHERE reseller_id = '%s'" % A, "postgres")
+        self.assertEqual(q("SELECT web.rs_mail_get('%s'::uuid)" % A), "")                                                                          # وكيل موقوف = NULL
+        self.file("156_web_rs_mail_down.sql"); self.assertEqual(q("SELECT count(*) FROM pg_proc WHERE proname LIKE 'rs_mail%'", "postgres"), "0")      # نتركها محذوفة: الجدول يعتمد على web.resellers وtest_22 يحذفه
+
     def test_147_reseller_phone_and_direct_launch_with_agency_balance_cap(self):
         """v154/v155: رقم المعلن للوكيل صاحبه فقط (أرقام فقط)؛ الوكيل يرفع مباشرة من وكالته بسقف رصيدها (مجهول/قديم/عملة مختلفة/وكالة غيره = رفض)، ويشوف عملياته فقط."""
         hs = lambda t: __import__("hashlib").sha256(t.encode()).hexdigest()

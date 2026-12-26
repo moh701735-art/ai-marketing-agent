@@ -127,6 +127,10 @@ class Store:
     def rs_link_begin(self, rid, h, code): return self._js(self._one("SELECT web.rs_link_begin(%s::uuid, %s, %s)", (rid, h, code)))
     def rs_agency_info(self, rid): return self._js(self._one("SELECT web.rs_agency_info(%s::uuid)", (rid,))) or {}
     def rs_agency_remove(self, rid, agency): return int(self._one("SELECT web.rs_agency_remove(%s::uuid, %s)", (rid, agency)) or 0)
+    def rs_mail_get(self, rid): return self._js(self._one("SELECT web.rs_mail_get(%s::uuid)", (rid,)))      # v169: None = وكيل غير فعّال، {} = ما سجّل إيميل
+    def rs_mail_request(self, rid, email, code, h): return str(self._one("SELECT web.rs_mail_request(%s::uuid, %s, %s, %s)", (rid, email, code, h)) or "none")
+    def rs_mail_verify(self, rid, h): return str(self._one("SELECT web.rs_mail_verify(%s::uuid, %s)", (rid, h)) or "none")
+    def rs_mail_prefs(self, rid, enabled, hours, alerts): return bool(self._one("SELECT web.rs_mail_prefs(%s::uuid, %s, %s::int[], %s)", (rid, bool(enabled), list(hours), bool(alerts))))
     def rs_dg_list(self, rid): return self._js(self._one("SELECT web.rs_dg_list(%s::uuid)", (rid,))) or []
     def rs_dg_create(self, rid, label, acct, role, allow, h, daily): return self._js(self._one("SELECT web.rs_dg_create(%s::uuid, %s, %s, %s, %s::numeric, %s, %s::int)", (rid, label, acct, role, allow, h, daily)))
     # v155: الوكيل يرفع مباشرة من وكالاته (سقف رصيد الوكالة)

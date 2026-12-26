@@ -175,7 +175,7 @@ def make_handler(store, cookie_secure=True, cfg=None):
             if n < 0 or n > MAX_BODY: return None
             raw = self.rfile.read(n).decode("utf-8", "replace")
             q = urllib.parse.parse_qs(raw, keep_blank_values=True, max_num_fields=450)
-            d = {k: v[0] for k, v in q.items()}; d["countries"] = q.get("countries", []); d["interest_pick"] = q.get("interest_pick", []); d["provinces"] = q.get("provinces", []); d["govs"] = q.get("govs", []); d["regions"] = q.get("regions", []); d["interests"] = q.get("interests", []); d["accts"] = q.get("accts", [])      # الدول والاهتمامات والمحافظات المختارة متعددة القيم
+            d = {k: v[0] for k, v in q.items()}; d["countries"] = q.get("countries", []); d["interest_pick"] = q.get("interest_pick", []); d["h"] = q.get("h", []); d["provinces"] = q.get("provinces", []); d["govs"] = q.get("govs", []); d["regions"] = q.get("regions", []); d["interests"] = q.get("interests", []); d["accts"] = q.get("accts", [])      # الدول والاهتمامات والمحافظات المختارة متعددة القيم
             return d
 
         def device(self):
@@ -1235,8 +1235,8 @@ def make_handler(store, cookie_secure=True, cfg=None):
         RS_ERR = {"phone": "رقم الهاتف غير صحيح (7–15 رقم، مثال 07701234567 أو +9647701234567).", "bad": "تأكد من البيانات: الاسم، الحساب، الصرف (أرقام)، وعدد الحملات اليومي (1–50).", "rs_limit": "وصلت أقصى عدد معلنين مسموح لك.", "rs_account": "هذا الحساب الإعلاني مو ضمن حساباتك المخصّصة.",
                   "rs_invalid": "القيم خارج المسموح (الصرف فوق السقف المحدد لك أو أرقام غير صحيحة).", "account_invalid": "الحساب الإعلاني غير صالح أو غير مفعّل.", "wallet_low": "رصيد صاحب الحساب ما يكفي لرسم المعلن الجديد. كلّمه يشحن.",
                   "rs_inactive": "حساب الوكيل غير فعّال.", "agency_exists": "عندك وكالة بنفس الاسم. اختار اسم ثاني.", "agency_limit": "وصلت أقصى عدد وكالات مسموح لك.", "request_in_progress": "عندك ربط وكالة قيد المعالجة. انتظر ينتهي.",
-                  "agency_busy": "ما تقدر تشيل الوكالة وعليها معلنين شغّالين. أوقف/امسح معلنيها أول.", "no_app": "ربط تيك توك غير مفعّل بعد. كلّم الإدارة.", "link_denied": "ما وافقت على الربط عند تيك توك (أو انلغى). حاول من جديد.", "link_bad": "ما وصل رمز تفويض صالح من تيك توك (أو الرابط انتهى). ابدأ من جديد.", "tmp": "خطأ مؤقت، حاول بعد قليل.", "r_limit": "وصلت الحد الأقصى للوكلاء (20)."}
-        RS_MSG = {"phone": "تم حفظ الرقم.", "revoked": "تم إيقاف المعلن.", "deleted": "تم مسح المعلن نهائياً.", "updated": "تم الحفظ.", "pwdclear": "انمسحت كلمة سر المعلن.", "pwd_ok": "تم حفظ كلمة السر.", "none": "ما لقيت المعلن (يمكن انمسح).", "linking": "استلمنا تفويض تيك توك. جاري ربط الحسابات (دقيقة تقريباً)، حدّث الصفحة.", "agency_removed": "انشالت الوكالة من موقعك."}
+                  "agency_busy": "ما تقدر تشيل الوكالة وعليها معلنين شغّالين. أوقف/امسح معلنيها أول.", "no_app": "ربط تيك توك غير مفعّل بعد. كلّم الإدارة.", "link_denied": "ما وافقت على الربط عند تيك توك (أو انلغى). حاول من جديد.", "link_bad": "ما وصل رمز تفويض صالح من تيك توك (أو الرابط انتهى). ابدأ من جديد.", "tmp": "خطأ مؤقت، حاول بعد قليل.", "r_limit": "وصلت الحد الأقصى للوكلاء (20).", "mail_bad": "الإيميل أو الرمز غير صحيح.", "mail_wait": "انتظر دقيقتين قبل طلب رمز جديد.", "mail_limit": "وصلت حد الطلبات اليوم (5). حاول باجر.", "mail_expired": "انتهى الرمز. اطلب رمز جديد.", "mail_locked": "غلطت أكثر من مرة. اطلب رمز جديد.", "mail_none": "ما لقيت طلب تأكيد فعّال. اطلب رمز جديد."}
+        RS_MSG = {"phone": "تم حفظ الرقم.", "revoked": "تم إيقاف المعلن.", "deleted": "تم مسح المعلن نهائياً.", "updated": "تم الحفظ.", "pwdclear": "انمسحت كلمة سر المعلن.", "pwd_ok": "تم حفظ كلمة السر.", "none": "ما لقيت المعلن (يمكن انمسح).", "linking": "استلمنا تفويض تيك توك. جاري ربط الحسابات (دقيقة تقريباً)، حدّث الصفحة.", "agency_removed": "انشالت الوكالة من موقعك.", "mail_sent": "انرسل رمز التأكيد إلى إيميلك (خلال دقيقة).", "mail_ok": "تم تأكيد الإيميل. التقارير شغّالة.", "mail_saved": "انحفظت إعدادات التقارير."}
 
         def rs_session(self):
             t = self.cookies().get("ag")
@@ -1392,7 +1392,10 @@ def make_handler(store, cookie_secure=True, cfg=None):
                         try: advs = store.rs_dg_list(rs["reseller_id"]) or []
                         except Exception: advs = []
                     return self.send(200, rs_pages.wallet_page(csrf, rs, rows, self.rs_names(rs), info, note, ok, advs), cookies=ck)
-                if path == "/ag/me": return self.send(200, rs_pages.me_page(csrf, rs, ok, note), cookies=ck)
+                if path == "/ag/me":
+                    try: mail = store.rs_mail_get(rs["reseller_id"])
+                    except Exception as e: log("rs_mail_get_error %s" % type(e).__name__); mail = None
+                    return self.send(200, rs_pages.me_page(csrf, rs, ok, note, mail), cookies=ck)
                 m = re.fullmatch(r"/ag/a/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", path)
                 if m:
                     x = self.rs_item(rs, m.group(1))
@@ -1478,6 +1481,17 @@ def make_handler(store, cookie_secure=True, cfg=None):
                 if path == "/ag/agency/remove":
                     ag = dgm.clean_label(f.get("agency"), 40); n = store.rs_agency_remove(rid, ag) if ag else 0
                     return self.send(302, "", location="/ag/agencies?m=agency_removed" if n else "/ag/agencies?e=bad")
+                if path == "/ag/mail/req":      # v169: رمز تأكيد لإيميل التقارير (الرمز يُخزَّن مهروساً، والعامل يرسله)
+                    code = "%06d" % secrets.randbelow(1000000)
+                    r = store.rs_mail_request(rid, str(f.get("email", ""))[:120], code, sec.token_hash(code))
+                    return self.send(302, "", location="/ag/me?" + {"sent": "m=mail_sent", "same": "m=mail_saved"}.get(r, "e=mail_" + r))
+                if path == "/ag/mail/verify":
+                    code = re.sub(r"\D", "", str(f.get("code", "")))[:6]
+                    if len(code) != 6: return self.send(302, "", location="/ag/me?e=mail_bad")
+                    r = store.rs_mail_verify(rid, sec.token_hash(code)); return self.send(302, "", location="/ag/me?" + ("m=mail_ok" if r == "ok" else "e=mail_" + r))
+                if path == "/ag/mail/prefs":
+                    hrs = sorted(set(int(h) for h in (f.get("h") or []) if str(h).isdigit() and int(h) in (10, 14, 17, 20, 22)))
+                    return self.send(302, "", location="/ag/me?" + ("m=mail_saved" if store.rs_mail_prefs(rid, f.get("on") == "1", hrs, f.get("al") == "1") else "e=mail_none"))
                 if path == "/ag/pwd":
                     err = sec.password_problem(str(f.get("pwd", "")), str(f.get("pwd2", "")))
                     if err: return self.send(302, "", location="/ag?e=bad")
