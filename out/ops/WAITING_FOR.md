@@ -324,3 +324,4 @@
 - العامل الحقيقي `/opt/central/ops/web-actions.py` (مو web_portal/actions/web_actions.py القديمة). نشر v169 (تقارير الإيميل `process_rs_mail`) + v170 (إيقاف حسابات الدينار عند السقف بسعر 1555) انطبق عليه 2026-12-27: sha 64387e75c2b1، backup `ops/web-actions.py.pre1701`. قبل هذا التاريخ تقارير الإيميل ما كانت ترسل فعلياً.
 - v171: وكيل يعيد ربط وكالة مربوطة عند الإدارة (يرفض فقط إذا عند وكيل ثاني). منشور على `/opt/central/ops/web-linker.py`: sha 5a5449960866، backup `ops/web-linker.py.pre171`، خدمة web-linker active.
 - معلّق: عميل zainabquartz2026@gmil.com (صفحة «لا يوجد اتصال»، الحساب سليم؛ مشكلة شبكة/كاش عنده).
+- v172 (2026-12-30): وكالة مربوطة عند وكيل ثاني لنفس المالك تنتقل للوكيل الجديد عند إعادة الربط (المعلنون الفعّالون ينتقلون معها). دالة `web.rs_link_take` (migration 157) + web-linker sha 1a67a7fe4302، backup `ops/web-linker.py.pre172`. غير مغطى: حسابات مربوطة عند مالك/موقع ثاني (tenant ثاني) تبقى مرفوضة.

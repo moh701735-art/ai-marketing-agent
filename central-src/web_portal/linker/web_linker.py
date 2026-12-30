@@ -18,6 +18,7 @@ RS_ROOM_SQL = ("SELECT (r.max_agency_accounts - (SELECT count(*) FROM web.resell
                "(SELECT count(DISTINCT agency) FROM web.reseller_accounts a WHERE a.reseller_id = r.reseller_id AND a.agency IS NOT NULL AND a.agency <> :'ag')::text || '|' || r.max_agencies::text "
                "FROM web.resellers r WHERE r.reseller_id = :'rs'::uuid AND r.owner_user_id = :'uid'::uuid AND r.revoked_at IS NULL;")
 RS_ASSIGN_SQL = "SELECT web.rs_link_assign(:'uid'::uuid, :'rs'::uuid, :'ag', string_to_array(:'accs', ','), :'only'::boolean);"
+RS_TAKE_SQL = "SELECT web.rs_link_take(:'uid'::uuid, :'rs'::uuid, string_to_array(:'accs', ','));"
 RS_OTHER_SQL = "SELECT ad_account FROM web.reseller_linked WHERE owner_user_id = :'uid'::uuid AND reseller_id <> :'rs'::uuid;"
 RS_LINKED_SQL = "SELECT ad_account FROM web.reseller_linked WHERE owner_user_id = :'uid'::uuid AND reseller_id = :'rs'::uuid;"
 FINISH_SQL = "UPDATE web.link_requests SET status = :'st', message = :'msg', result = :'res'::jsonb, auth_code = NULL, updated_at = now() WHERE req_id = :'rid'::uuid;"
@@ -568,8 +569,9 @@ def process_one(deps, cfg, out=print, exch=exchange, info_fn=account_info, snap_
                 if rs:      # v153: وكيل يعيد تفويض وكالة: مسموح فقط لو الحسابات المتقاطعة أصلها هذا الوكيل (ما يجدّد اتصال المالك/غيره بتوكنه)
                     own = set(deps.psql(RS_LINKED_SQL, {"uid": rs["uid"], "rs": rs["id"]}).split())
                     other = set(deps.psql(RS_OTHER_SQL, {"uid": rs["uid"], "rs": rs["id"]}).split())      # v171: المرفوض فقط لو الحساب عند وكيل ثاني؛ المربوط عند المالك/الإدارة بلا وكيل = مسموح ويستلمه هذا الوكيل
-                    if (mine & set(granted)) & other: raise Stop("هذي الوكالة (أو جزء منها) مربوطة عند وكيل ثاني، ما انربط شي. راسل الإدارة.")
+                    taken_from = (mine & set(granted)) & other      # v172: عند وكيل ثاني لنفس المالك = تنتقل للوكيل الجديد (بقرار المالك) بعد ما التجديد ينجح
                     refresh_existing(deps, tid, slug, token, granted, info_fn, out, done_quiet(done))
+                    if taken_from: deps.psql(RS_TAKE_SQL, {"uid": rs["uid"], "rs": rs["id"], "accs": ",".join(sorted(taken_from))}); out("take slug=%s accounts=%d" % (slug, len(taken_from)))
                     back = deps.psql(RS_ASSIGN_SQL, {"uid": rs["uid"], "rs": rs["id"], "ag": rs["ag"], "accs": ",".join(sorted(granted)), "only": "true" if (mine & set(granted)) <= own else "false"}).strip().splitlines()[:1]
                     added = add_new_agency_accounts(deps, rs, tid, slug, token, granted, info_fn, out)      # v161: الحسابات الجديدة بالوكالة (اللي ما انربطت قبل) تنضاف بنفس التفويض
                     done("done", "تم تجديد ربط الوكالة. رجّعنا %s حساب لموقعك%s. جاري تجهيز الحساب تلقائياً." % (back[0] if back else "0", (" وضفنا %d حساب جديد" % added) if added else ""), {"renewed": True, "added": added}); return True

@@ -14,6 +14,7 @@ class D(Deps):
         if sql == wl.RS_ROOM_SQL: self.log.append((sql, dict(v or {}))); return self.room + "\n"
         if sql == wl.RS_LINKED_SQL: return self.own
         if sql == wl.RS_OTHER_SQL: return self.other
+        if sql == wl.RS_TAKE_SQL: self.taken_calls = getattr(self, "taken_calls", []) + [dict(v)]; return "1\n"
         if sql == wl.RS_ASSIGN_SQL: self.assigned.append(dict(v)); return "%d\n" % len([x for x in v["accs"].split(",") if x])
         return Deps.psql(self, sql, v)
 
@@ -44,7 +45,8 @@ class T(unittest.TestCase):
 
     def test_04_reauthorize_only_own_origin(self):
         ids = ["70010000001", "70010000002"]
-        d = D(already="2", mine="\n".join(ids), own="", other=ids[1]); go(d, ids, {a: ("x", "IQD") for a in ids}); self.assertEqual(d.finish()[0][0], "failed"); self.assertIsNone(getattr(d, "refreshed", None)); self.assertEqual(d.assigned, [])   # v171: عند وكيل ثاني = رفض
+        d = D(already="2", mine="\n".join(ids), own="", other=ids[1]); d.refresh_rows = "\n".join("%s|c1|ref1|active" % a for a in ids) + "\n"; go(d, ids, {a: ("x", "IQD") for a in ids})   # v172: عند وكيل ثاني لنفس المالك = ينتقل
+        self.assertEqual([f[0] for f in d.finish()], ["done"]); self.assertEqual(d.taken_calls[0]["accs"], ids[1]); self.assertEqual(d.assigned[0]["only"], "false")
         d = D(already="2", mine="\n".join(ids), own=""); d.refresh_rows = "\n".join("%s|c1|ref1|active" % a for a in ids) + "\n"; go(d, ids, {a: ("x", "IQD") for a in ids})   # v171: مربوطة عند المالك بلا وكيل = يستلمها الوكيل
         self.assertEqual([f[0] for f in d.finish()], ["done"]); self.assertTrue(d.refreshed); self.assertEqual(d.assigned[0]["only"], "false")
         d = D(already="2", mine="\n".join(ids), own="\n".join(ids)); d.refresh_rows = "\n".join("%s|c1|ref1|active" % a for a in ids) + "\n"; go(d, ids, {a: ("x", "IQD") for a in ids})
