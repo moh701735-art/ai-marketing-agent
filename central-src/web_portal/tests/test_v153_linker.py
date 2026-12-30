@@ -8,11 +8,12 @@ RS, OWN = "bbbbbbbb-1111-2222-3333-444444444444", "cccccccc-1111-2222-3333-44444
 
 
 class D(Deps):
-    def __init__(self, room="30|0|10", own="", **k):
-        Deps.__init__(self, claim="%s|%s|%s|web-demo|IQD|tiktok|%s|نور|%s" % (RID, TID, CODE, RS, OWN), **k); self.room = room; self.own = own; self.assigned = []
+    def __init__(self, room="30|0|10", own="", other="", **k):
+        Deps.__init__(self, claim="%s|%s|%s|web-demo|IQD|tiktok|%s|نور|%s" % (RID, TID, CODE, RS, OWN), **k); self.room = room; self.own = own; self.other = other; self.assigned = []
     def psql(self, sql, v=None):
         if sql == wl.RS_ROOM_SQL: self.log.append((sql, dict(v or {}))); return self.room + "\n"
         if sql == wl.RS_LINKED_SQL: return self.own
+        if sql == wl.RS_OTHER_SQL: return self.other
         if sql == wl.RS_ASSIGN_SQL: self.assigned.append(dict(v)); return "%d\n" % len([x for x in v["accs"].split(",") if x])
         return Deps.psql(self, sql, v)
 
@@ -43,7 +44,9 @@ class T(unittest.TestCase):
 
     def test_04_reauthorize_only_own_origin(self):
         ids = ["70010000001", "70010000002"]
-        d = D(already="2", mine="\n".join(ids), own=""); go(d, ids, {a: ("x", "IQD") for a in ids}); self.assertEqual(d.finish()[0][0], "failed"); self.assertIsNone(getattr(d, "refreshed", None)); self.assertEqual(d.assigned, [])   # أصلها المالك
+        d = D(already="2", mine="\n".join(ids), own="", other=ids[1]); go(d, ids, {a: ("x", "IQD") for a in ids}); self.assertEqual(d.finish()[0][0], "failed"); self.assertIsNone(getattr(d, "refreshed", None)); self.assertEqual(d.assigned, [])   # v171: عند وكيل ثاني = رفض
+        d = D(already="2", mine="\n".join(ids), own=""); d.refresh_rows = "\n".join("%s|c1|ref1|active" % a for a in ids) + "\n"; go(d, ids, {a: ("x", "IQD") for a in ids})   # v171: مربوطة عند المالك بلا وكيل = يستلمها الوكيل
+        self.assertEqual([f[0] for f in d.finish()], ["done"]); self.assertTrue(d.refreshed); self.assertEqual(d.assigned[0]["only"], "false")
         d = D(already="2", mine="\n".join(ids), own="\n".join(ids)); d.refresh_rows = "\n".join("%s|c1|ref1|active" % a for a in ids) + "\n"; go(d, ids, {a: ("x", "IQD") for a in ids})
         self.assertEqual([f[0] for f in d.finish()], ["done"]); self.assertTrue(d.refreshed); self.assertEqual(d.assigned[0]["only"], "true")                                 # رسالة واحدة وتخصيص بأصل مسجّل
 

@@ -988,12 +988,12 @@ def process_dg_spend(deps, out=print, now=time.time, every=300):
             stat = {"spend_total": tot, "spend_today": round(sum(float(x.get("spend_today") or 0) for x in mine), 2), "campaigns": len(mine), "active": len([x for x in mine if x.get("code") == "on"]), "act": [x["id"] for x in mine if x.get("code") == "on"][:200],
                     "impressions": int(sum(float(x.get("impressions") or 0) for x in mine)), "results": int(sum(float(x.get("results") or 0) for x in mine)), "currency": str(rc.get("currency") or "USD")[:3],
                     "at": rc.get("updated")}
-            allow = float(t.get("allowance") or 0); usd_acct = stat["currency"] == "USD"
-            dly = bool(t.get("daily_mode")); basis = stat["spend_today"] if dly else tot      # v156: يومي = نقارن صرف اليوم الفعلي؛ مفتوح (سقف 100000) = ما نوقف
-            is_out = usd_acct and 0 < allow < 100000 and basis >= allow      # الرصيد بالدولار: ما نقارنه بعملة ثانية (ما نخمّن سعر صرف)
+            allow = float(t.get("allowance") or 0); cur = stat["currency"]; conv = cur in ("USD", "IQD")      # v170: الدينار يتحوّل بنفس سعر الرفع (1555)؛ عملة ثانية ما نخمّن لها سعر
+            dly = bool(t.get("daily_mode")); basis = guard_usd(stat["spend_today"] if dly else tot, cur) if conv else 0.0      # v156: يومي = نقارن صرف اليوم الفعلي؛ مفتوح (سقف 100000) = ما نوقف
+            is_out = conv and 0 < allow < 100000 and basis >= allow
             st = (deps.psql(DG_STAT_SAVE_SQL, {"id": did, "stat": json.dumps(stat, ensure_ascii=False), "out": "true" if is_out else "false"}) or "").strip().splitlines()[-1:] or ["ok"]
             st = st[0]; lab = scrub(t.get("label"), 60); owner = str(t["owner_user_id"]); acted = acted or st != "ok"
-            if not usd_acct and now() - process_dg_spend.warned.get("c" + did, 0) > 86400:
+            if not conv and now() - process_dg_spend.warned.get("c" + did, 0) > 86400:
                 process_dg_spend.warned["c" + did] = now()
                 try: deps.psql(DG_BILL_MSG_SQL, {"u": owner, "body": "ℹ️ حساب المعلن «%s» بعملة %s، فالإيقاف التلقائي عند سقف الصرف (بالدولار) مو مفعّل له. تابع صرفه من بطاقته أو من تيك توك." % (lab, stat["currency"]), "payload": json.dumps({"kind": "alert"}, ensure_ascii=False)}); acted = True
                 except Exception as x: out("dg spend note failed: %s" % scrub(x, 100))

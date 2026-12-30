@@ -56,9 +56,15 @@ class TSpend(unittest.TestCase):
         def boom(*a, **k): raise RuntimeError("x")
         wa.read_campaigns = boom; d = D([target()]); wa.process_dg_spend(d, lambda m: None); self.assertEqual((d.saved, self.paused), ([], []))
 
-    def test_05_non_usd_account_never_auto_stops_but_owner_is_told_once(self):
-        self.rc([item("1850000000000001", "on", 900000)], cur="IQD"); d = D([target(cur="IQD", cids=("1850000000000001",))]); wa.process_dg_spend(d, lambda m: None)
-        self.assertEqual((d.saved[0][0], self.paused, len(d.msgs)), ("false", [], 1)); self.assertIn("IQD", d.msgs[0]["body"])
+    def test_05_unconvertible_currency_never_auto_stops_but_owner_is_told_once(self):
+        self.rc([item("1850000000000001", "on", 900000)], cur="EUR"); d = D([target(cur="EUR", cids=("1850000000000001",))]); wa.process_dg_spend(d, lambda m: None)
+        self.assertEqual((d.saved[0][0], self.paused, len(d.msgs)), ("false", [], 1)); self.assertIn("EUR", d.msgs[0]["body"])
+
+    def test_05b_iqd_account_converted_at_1555_stops_at_allowance(self):
+        self.rc([item("1850000000000001", "on", 100000)], cur="IQD"); d = D([target(cur="IQD", cids=("1850000000000001",))]); wa.process_dg_spend(d, lambda m: None)      # 100000 IQD = 64.31$ < 100$
+        self.assertEqual((d.saved[0][0], self.paused, d.msgs), ("false", [], []))
+        wa.process_dg_spend.last = 0.0; self.rc([item("1850000000000001", "on", 155500)], cur="IQD"); d = D([target(cur="IQD", cids=("1850000000000001",))], save="new_out"); wa.process_dg_spend(d, lambda m: None)      # 155500 IQD = 100$
+        self.assertEqual((d.saved[0][0], self.paused), ("true", [("1850000000000001", "PAUSED")])); self.assertIn("وصل سقف الصرف", d.msgs[0]["body"])
 
     def test_06_throttled_five_minutes_and_bad_targets_skipped(self):
         d = D([target(), {"delegate_id": "bad"}, {**target(), "cids": []}]); self.rc([item("1850000000000001", "on", 1)]); self.assertFalse(wa.process_dg_spend(d, lambda m: None)); self.assertEqual(len(d.saved), 1)
